@@ -16,6 +16,24 @@ const productSchema = new mongoose.Schema({
   tags:          [{ type: String }],
   images:        [{ type: String }],   // Cloudinary public URLs
   imagePublicIds:[{ type: String }],
+  variantListings: [{
+    id:             { type: String, trim: true },
+    values:         { type: mongoose.Schema.Types.Mixed, default: {} },
+    title:          { type: String, trim: true, default: '' },
+    description:    { type: String, default: '' },
+    specifications: [{ key: { type: String, trim: true }, value: { type: String, trim: true } }],
+    bulletPoints:   [{ type: String, trim: true }],
+    sku:            { type: String, trim: true, default: '' },
+    price:          { type: Number, min: 0, default: 0 },
+    compareAtPrice: { type: Number, min: 0, default: null },
+    stock:          { type: Number, min: 0, default: 0 },
+    images:         [{ type: String }],
+    imagePublicIds: [{ type: String }],
+    seoTitle:       { type: String, default: '' },
+    seoDescription: { type: String, default: '' },
+    promoBanner:    { type: String, default: '' },
+    badges:         [{ type: String }],
+  }],
   thumbnail:     { type: String, default: '' },
   transparentThumbnail: { type: String, default: '' },
   transparentThumbnailPublicId: { type: String, default: '' },
@@ -87,6 +105,8 @@ const productSchema = new mongoose.Schema({
   decoration: {
     badges:       [{ type: String }],   // 'Bestseller' | 'New' | 'Limited Edition'
     promoBanner:  { type: String, default: '' },
+    highlights:   [{ type: String }],
+    aPlusContent: { type: [mongoose.Schema.Types.Mixed], default: [] },
     faqs: [{
       question: { type: String },
       answer:   { type: String },

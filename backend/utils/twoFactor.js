@@ -13,6 +13,7 @@ const ADMIN_DELETE_TOKEN_TTL_MS = 2 * 60 * 1000;
 const MAX_ATTEMPTS = 5;
 const PASSWORD_ATTEMPT_LIMIT = 5;
 const PASSWORD_ATTEMPT_WINDOW_MS = 24 * 60 * 60 * 1000;
+const TWO_FACTOR_CHALLENGE_METHODS = ['sms', 'authenticator'];
 
 const ACTION_LABELS = {
   change_password: 'change your password',
@@ -40,6 +41,7 @@ const ACTION_LABELS = {
   admin_review_price_change: 'review this price-change request as an admin',
   admin_revoke_seller: 'revoke this seller status as an admin',
   admin_update_support_request: 'update this support request as an admin',
+  transfer_group_ownership: 'transfer this group ownership',
 };
 
 const getSigningSecret = () => getDedicatedSecret({ key: 'TWO_FACTOR_SECRET' });
@@ -208,10 +210,14 @@ const getChallengeMethodsPayload = (user) => {
   };
 };
 
+const getChallengeCleanupMethods = (method) =>
+  TWO_FACTOR_CHALLENGE_METHODS.includes(method) ? TWO_FACTOR_CHALLENGE_METHODS : [method];
+
 const createTwoFactorChallenge = async ({ userId, action, method, code = '', metadata = {}, ttlMs = CHALLENGE_TTL_MS }) => {
   await TwoFactorChallenge.deleteMany({
     user: userId,
     action,
+    method: { $in: getChallengeCleanupMethods(method) },
     consumedAt: null,
     expiresAt: { $gt: new Date() },
   });
@@ -456,6 +462,7 @@ module.exports = {
   createVerifiedActionToken,
   createTwoFactorChallenge,
   generateBase32Secret,
+  getChallengeCleanupMethods,
   generateSmsCode,
   getChallengeMethodsPayload,
   getPreferredMethod,

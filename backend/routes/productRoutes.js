@@ -24,6 +24,9 @@ const {
 const router  = express.Router();
 const allowedProductImageMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const allowedProductImageExtensions = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+const maxVariantListings = 12;
+const maxImagesPerVariant = 8;
+const maxAPlusImages = 8;
 const marketplaceExternalClickLimiter = createRedisBackedRateLimiter({
   windowMs: toPositiveInt(process.env.MARKETPLACE_EXTERNAL_CLICK_RATE_LIMIT_WINDOW_MS, 60 * 1000),
   max: toPositiveInt(process.env.MARKETPLACE_EXTERNAL_CLICK_RATE_LIMIT_MAX, 30),
@@ -130,9 +133,17 @@ router.post('/wishlist/:id', protect, toggleWishlist);
 
 // ── Seller product management (static — MUST be before /:slug) ───────────────
 router.get('/seller/products',       sellerAuth, getSellerProducts);
-router.post('/seller/products',      sellerAuth, mediaUploadLimiter, upload.array('images', 8), createProduct);
+router.post('/seller/products',      sellerAuth, mediaUploadLimiter, upload.fields([
+  { name: 'images', maxCount: 8 },
+  { name: 'variantImages', maxCount: maxVariantListings * maxImagesPerVariant },
+  { name: 'aplusImages', maxCount: maxAPlusImages },
+]), createProduct);
 router.get('/seller/products/:id',   sellerAuth, getSellerProductById);
-router.put('/seller/products/:id',   sellerAuth, mediaUploadLimiter, upload.array('images', 8), updateProduct);
+router.put('/seller/products/:id',   sellerAuth, mediaUploadLimiter, upload.fields([
+  { name: 'images', maxCount: 8 },
+  { name: 'variantImages', maxCount: maxVariantListings * maxImagesPerVariant },
+  { name: 'aplusImages', maxCount: maxAPlusImages },
+]), updateProduct);
 router.delete('/seller/products/:id',sellerAuth, archiveProduct);
 router.post('/seller/products/:id/upload-file', sellerAuth, digitalFileUploadLimiter, handleDigitalFileUpload, uploadDigitalFile);
 router.post('/seller/products/:id/remove-background/retry', sellerAuth, retryBackgroundRemoval);

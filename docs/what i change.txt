@@ -1,0 +1,270 @@
+During the mid time I change the file "redirect/src/pages/ProductDetail.js", I place the new code on this some features are not wired correctly which are newly added, so you have to check all of this.
+
+Next rework on the file "redirect/src/pages/AddProduct.js", on this i also add new features and redesign the UI/UX and some feature and functionalities are not wired so you have to check all of this and wired it up.
+
+
+# Add Product Wizard — Integration Notes
+
+## Where this assumes it lives
+
+Built assuming the original `AddProduct.jsx` was at `src/pages/AddProduct.jsx`
+(it imported `../context/AuthContext` and `../services/api`). This rebuild is
+one folder deeper — `src/pages/add-product/index.jsx` — so those two imports
+become `../../context/AuthContext` and `../../services/api` in `index.jsx`.
+Everything else only imports within the `add-product/` folder.
+
+If your real path differs, only `index.jsx`'s two top imports need adjusting.
+
+## File map
+
+```
+add-product/
+  index.jsx                  Orchestrator: state, validation, save/publish, layout
+  constants.js                Option lists, Tailwind class fragments, the Premium-entitlement check
+  wizardSteps.js               Type-aware step list + field/step maps
+  productFormUtils.js          Pure helpers: default form, cleaning, variant matrix builder, signatures
+  useProductWorkingCopy.js     "Save to this device" (IndexedDB) as a hook
+  components/                  Shared UI: form fields, stepper, action bar, modals, live preview
+  steps/                       One file per wizard step (Basic, Attributes, Images, Variants, Details/*, Pricing, Marketing, Review)
+  aplus/                       The A+ Content Manager (module library, list, form, canvas preview, upsell)
+  steps/aplus/APlusContentStep.jsx   Wizard-step wrapper that launches the A+ Content Manager
+```
+
+## What's new vs. the original file
+
+- **Attributes step**: brand, manufacturer, model/part number, up to 5 "About
+  this item" bullet points, a product identifier (UPC/EAN/ISBN/GTIN),
+  backend-only search keywords (separate from customer-facing tags),
+  condition, safety warning. `warranty` and `countryOfOrigin` moved here from
+  Basic Info.
+- **Variants step** (physical products only): up to 2 attributes (e.g. Size,
+  Color), auto-generated combination matrix with per-combination SKU/price
+  override/stock/active flag, and an image picker that reuses the already
+  uploaded product gallery (no separate per-variant upload).
+- **A+ Content Manager**: a schema-driven module system (`aplusModuleLibrary.js`)
+  — 6 Basic modules (hero banner, image+text, three-column highlights,
+  comparison table, image gallery, brand story text) and 3 Premium modules
+  (video, full-bleed image, large split brand story). Basic renders in a
+  fixed 970px canvas (horizontally scrollable on narrow screens, so it never
+  reflows); Premium renders edge-to-edge at the full width of the editor
+  overlay. Reordering is up/down buttons, not drag-and-drop (see Gaps below).
+- **Responsive layout**: desktop (`lg:` and up) shows the full step list with
+  labels and a persistent live-preview sidebar next to the form; mobile
+  shows a compact pill stepper and a floating "Preview" button that opens
+  the same preview in a bottom sheet, instead of everything being one tap
+  away from a generic "Review" step.
+
+## Submission payload — new fields
+
+`handleSave` in `index.jsx` appends these to the existing `FormData`, in
+addition to everything the original file already sent:
+
+| Field | Shape |
+|---|---|
+| `brand`, `manufacturer`, `modelNumber`, `condition`, `warranty`, `countryOfOrigin`, `safetyWarning` | plain strings |
+| `bulletPoints` | JSON string array, max 5 |
+| `identifiers` | JSON `{ type, value }` |
+| `searchKeywords` | JSON string array |
+| `variants` (physical + enabled only) | JSON `{ attributes: [{name, options[]}], combinations: [{sku, price, stock, imageIndex, active, values}] }` |
+| `aplusContent` | JSON `{ tier: 'basic'|'premium', modules: [{ id, type, content }] }` — any local image inside a module's `content` is replaced with `{ __upload: N }`, and the matching file is appended under the repeated `aplusImages` field in upload order. Your endpoint needs to resolve each `__upload: N` placeholder to the Nth file in `aplusImages` and swap in the stored URL. |
+
+`physical.stock` is now the sum of active variant stock when variants are
+enabled, otherwise the single `stock` field as before.
+
+## Things you need to wire up
+
+1. **Premium A+ entitlement** — `hasAPlusPremiumEntitlement(user)` in
+   `constants.js` currently checks `user.sellerAddons.aplusPremium` or
+   `user.sellerPlan === 'aplus_premium'`. Change it to whatever your
+   backend actually puts on the user/session object, or replace it with a
+   real subscription-status API call.
+2. **Upgrade flow** — `onUpgradeClick` in `index.jsx` just navigates to
+   `/seller/billing/aplus-premium`, a guessed route. Point it at your real
+   billing/upsell page (no payment flow is implemented here).
+3. **AI endpoint** — `runProductAi('bulletPoints')` posts the same
+   `/ai/product-listing` endpoint with `target: 'bulletPoints'` and expects
+   back `{ bulletPoints: [...] }`. If your AI endpoint doesn't handle that
+   target yet, that one AI button will just show its "didn't return
+   anything" message — everything else in the wizard works without it.
+4. **Backend schema** — none of this includes backend model/migration
+   changes; it's the frontend half of the contract above.
+
+## Deliberate scope cuts (so nothing here surprises you later)
+
+- Reordering A+ modules uses up/down buttons, not drag-and-drop — more
+  reliable on touch and avoids pulling in a DnD library without checking
+  with you first. Swappable for `@dnd-kit` later if you want true dragging.
+- Basic A+'s "same on every device" behavior is done via a fixed 970px
+  canvas you scroll horizontally on narrow screens, not scale-to-fit. Scale-
+  to-fit is possible but needs a `ResizeObserver` and is a bit more fragile.
+- Variant images reuse the product's existing gallery (pick by index) rather
+  than supporting a separate upload per variant combination.
+- No payment/subscription purchase flow for Premium A+ — only the gating
+  UI and an upgrade-click hook.
+- Everything here is for *creating* a product. An edit-existing-product flow
+  would reuse almost all of this but wasn't in scope for this pass.
+
+
+## Implementation log - 2026-09-11
+
+### Scope respected
+
+- Updated only `redirect/src/pages/ProductDetail.js`, files inside
+  `redirect/src/pages/AddProduct/`, and this logbook.
+- Left all existing unrelated frontend and backend changes untouched.
+
+### Add Product wizard
+
+- Replaced the desktop vertical step list and mobile pills with one compact,
+  horizontally scrollable progress rail at the top. It keeps numbered steps,
+  completion marks, errors, and disabled future steps visible in one flow.
+- Changed device-local `Save` to persist the full listing every time: form
+  values, product images, digital file, active step, and progress. It remains
+  separate from server-side `Save Draft`, keeps the one-hour expiry, and is
+  still cleared only by Cancel or a successful server save/publish.
+- Removed the persistent live preview and its mobile sheet. `Preview` now
+  opens a dedicated product-detail-page-style modal from any wizard step.
+- Kept required-field asterisks on all fields currently enforced by the
+  validation flow: product type/title, physical stock/weight/dimensions,
+  paid-product price, external URL, and service delivery time.
+- Added country-of-origin choices and practical variant presets (Size, Color,
+  Material, Style, Pack Size, Capacity, Scent, Pattern) to make listing faster
+  while retaining a custom attribute path.
+- Expanded variants to up to three attributes and twelve options per
+  attribute. The generated combination matrix still supports per-combination
+  SKU, price, stock, active status, and gallery display image.
+- Added a dashed shared-variant-gallery area. Cover and gallery images are
+  uploaded once for the complete product and can be selected for every
+  combination; no duplicate per-variant image uploads are created.
+- Rebuilt Review & Publish into expandable sections containing the entered
+  basics, attributes, images, physical details, marketing data, and A+
+  summary. Variant combinations are viewed through a dropdown.
+
+### Publishing and persistence
+
+- Fixed the publish failure caused by appending `aplusImages` to a route that
+  accepts only the repeated `images` field. A+ media now reuses the product
+  gallery, so the existing upload endpoint accepts the full request.
+- Stored new listing metadata (brand, manufacturer, model, condition,
+  identifier, safety warning, bullets, and full variant combination data) in
+  a namespaced existing specifications row. This is frontend-only and avoids
+  an unapproved backend schema change.
+- Stored A+ module configuration in an existing decoration testimonial entry.
+  This preserves the product's promotion and badge fields and avoids a
+  separate unsupported upload endpoint.
+- Saved physical variant attributes to the existing `physical.variants` field
+  and calculates aggregate physical stock from active combinations.
+
+### A+ Content
+
+- Premium A+ is unlocked for all sellers while no billing gate is connected.
+- Adapted the supplied A+ manager into the current Add Product folder instead
+  of embedding its separate Vite application. Premium modules can be selected
+  directly, keep the existing editor/preview workflow, and use the product
+  gallery rather than a second media library.
+- Removed the unused always-on live preview component.
+
+### Product details page
+
+- Reads the namespaced listing metadata safely and hides that internal row
+  from customer-facing specifications.
+- Shows entered About This Item bullets, brand data, condition, identifier,
+  and selected variant price, stock, SKU, and gallery image.
+- Adds a product-page variant dropdown and supports both new A+ module shapes
+  and the older A+ shapes already handled by the page.
+
+### Final cleanup
+
+- Removed the obsolete per-step field map so device-local Save has only the
+  full-listing path.
+- Removed the unused A+ image-upload serializer and upgrade panel. A+ keeps
+  using the product gallery, and Premium is selectable directly.
+- Avoided parsing persisted A+ data twice on the product details page.
+
+### Save Draft and Publish repair
+
+- Save Draft now validates only the server-required Basic Information fields
+  (product type and title). Publish still validates every required listing
+  field before it sends the request.
+- Removed manually forced multipart headers from product and digital-file
+  requests so the browser supplies the required multipart boundary. This lets
+  the existing upload middleware read the submitted fields and images.
+
+## Variant listing rewrite and publishing repair - 2026-09-11
+
+This section supersedes the earlier shared-gallery variant notes above. Physical
+variants now have independent listing records and independent media, instead
+of pointing at one common product gallery.
+
+### Add Product files
+
+- Reordered the physical-product wizard so `Variants & Images` follows Basic
+  Information. The regular Images step remains for listings without variants.
+- Rebuilt the variant form around Size, Color, Material, and custom option
+  types. It generates up to twelve active variants and lets the seller select
+  each variant by its banner tile.
+- Added a dashed image area to every variant: its first image is the banner
+  cover and it can have up to seven more gallery images. Each accepted image
+  must be JPG, PNG, or WEBP and no more than 4 MB.
+- Added a required publish/Next validation for a banner cover on every active
+  variant. A device-local Save Draft still requires only Basic Information.
+- Added per-variant fields for title, About This Item, bullet points,
+  specifications, SKU, stock, price, MRP, SEO, promo banner, and badges.
+- Rebuilt Physical Details, Pricing, Marketing, Review & Publish, and the
+  product-page Preview around a selected variant. They display only the
+  selected variant's content and gallery, while retaining the shared physical
+  shipping details.
+- Added a `Skip for now` option to A+ Content. The integrated A+ manager from
+  the supplied package remains available and Premium modules remain unlocked;
+  the separate downloaded Vite project is not embedded into this application.
+- Kept the existing AI controls in place without expanding their behavior.
+
+### Product details page
+
+- ProductDetail now prefers native saved variant records when they exist and
+  keeps compatibility with the previous metadata-only records.
+- Selecting a variant banner changes its title, About This Item, bullets,
+  specifications, SKU, stock, price, MRP, badges, promo banner, thumbnail,
+  gallery thumbnails, and fullscreen gallery together. It never combines all
+  variant image galleries on one product page.
+
+### Product persistence and publishing
+
+- Added native `variantListings` to the Product model for all per-variant
+  content, inventory, prices, and image URLs/public IDs.
+- Changed the seller product upload route to accept normal `images` or up to
+  eight `variantImages` for each of twelve variants. Existing normal product
+  uploads continue to use the `images` field.
+- The create controller now validates variant records and a matching image
+  manifest, uploads every variant gallery, attaches the URLs to its owning
+  variant, and uses the first active variant banner as the product thumbnail.
+- Added validation against duplicate, missing, or mismatched variant image
+  manifest entries. Product deletion now also cleans up every variant image.
+- Updated public product sanitization to expose variant image URLs but never
+  Cloudinary public IDs.
+
+## Product publishing and admin 2FA repair - 2026-09-21
+
+### Product persistence
+
+- Registered the optional `aplusImages` multipart field on seller product
+  create and update routes. This removes the `Invalid upload` failure when a
+  listing includes A+ images.
+- Product creation now uploads A+ images, replaces each temporary upload
+  reference with its saved URL, persists A+ content and About This Item
+  highlights, and cleans those media assets up if saving fails or the product
+  is deleted.
+- Save Draft now checks only Basic Information in the client. Publish still
+  checks every required step. Server-side Save Draft is available on every
+  wizard step, while the existing local Save remains device-only. Multipart
+  requests now let the browser provide its own boundary. External-link drafts
+  no longer require a destination URL until they are published.
+
+### Admin two-factor verification
+
+- Fixed the step-up challenge cleanup so creating an authenticator or SMS
+  challenge no longer deletes the just-verified password token for the same
+  admin action. Co-admin changes and seller-application approvals can now
+  complete after password and authenticator verification.
+- Added `backend/scripts/smokeTwoFactorStepUp.js` to verify password and
+  second-factor challenges are isolated during cleanup.

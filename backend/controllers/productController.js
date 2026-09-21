@@ -37,6 +37,10 @@ const REVIEW_TITLE_MAX_LENGTH = Math.max(1, Number(process.env.REVIEW_TITLE_MAX_
 const REVIEW_BODY_MAX_LENGTH = Math.max(1, Number(process.env.REVIEW_BODY_MAX_LENGTH) || 1000);
 const REVIEW_REPLY_MAX_LENGTH = Math.max(1, Number(process.env.REVIEW_REPLY_MAX_LENGTH) || 1000);
 const MARKETPLACE_PRODUCT_TYPES = new Set(['digital', 'physical', 'service', 'external']);
+const MAX_VARIANT_LISTINGS = 12;
+const MAX_VARIANT_IMAGES = 8;
+const MAX_VARIANT_SPECIFICATIONS = 30;
+const MAX_VARIANT_BULLET_POINTS = 5;
 const MARKETPLACE_SORT_FIELDS = new Set(['createdAt', 'price', 'rating', 'popular']);
 const PRODUCT_EXTERNAL_PLATFORMS = new Set(['Amazon', 'Etsy', 'Gumroad', 'Flipkart', 'Other']);
 const PRODUCT_IMAGE_SIGNATURE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -95,6 +99,35 @@ const extractCloudinaryPublicId = (url = '') => {
   return match ? decodeURIComponent(match[1]) : '';
 };
 
+const resolveAPlusUploadReferences = (value, uploads) => {
+  if (Array.isArray(value)) return value.map((item) => resolveAPlusUploadReferences(item, uploads));
+  if (!value || typeof value !== 'object') return value;
+
+  if (Object.prototype.hasOwnProperty.call(value, '__upload')) {
+    const index = Number(value.__upload);
+    if (!Number.isInteger(index) || !uploads[index]?.secure_url) {
+      throw buildValidationError('A+ content image information is incomplete.');
+    }
+    return uploads[index].secure_url;
+  }
+
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [key, resolveAPlusUploadReferences(item, uploads)])
+  );
+};
+
+const getAPlusImagePublicIds = (value, publicIds = []) => {
+  if (Array.isArray(value)) {
+    value.forEach((item) => getAPlusImagePublicIds(item, publicIds));
+  } else if (value && typeof value === 'object') {
+    Object.values(value).forEach((item) => getAPlusImagePublicIds(item, publicIds));
+  } else if (typeof value === 'string') {
+    const publicId = extractCloudinaryPublicId(value);
+    if (publicId) publicIds.push(publicId);
+  }
+  return publicIds;
+};
+
 const parseJsonField = (value) => {
   if (value === undefined || value === null || value === '') return undefined;
   if (typeof value !== 'string') return value;
@@ -116,6 +149,11 @@ const parseObjectField = (value) => {
   const parsed = parseJsonField(value);
   if (parsed === undefined) return undefined;
   return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+};
+
+const getUploadedFiles = (req, field) => {
+  if (Array.isArray(req.files)) return field === 'images' ? req.files : [];
+  return Array.isArray(req.files?.[field]) ? req.files[field] : [];
 };
 
 const parseBooleanField = (value) => {
@@ -144,6 +182,90 @@ const normalizeBoundedOptionalText = (value, maxLength, fieldName) => {
     throw buildValidationError(`${fieldName} must be ${maxLength} characters or fewer.`);
   }
   return text;
+};
+
+const normalizeVariantListings = (value) => {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > MAX_VARIANT_LISTINGS) {
+    throw buildValidationError(`A product can have up to ${MAX_VARIANT_LISTINGS} variants.`);
+  }
+
+  const ids = new Set();
+  return value.map((variant) => {
+    const id = normalizeBoundedOptionalText(variant?.id, 120, 'Variant id');
+    if (!id || ids.has(id)) throw buildValidationError('Every variant needs a unique id.');
+    ids.add(id);
+
+    const values = variant?.values && typeof variant.values === 'object' && !Array.isArray(variant.values)
+      ? Object.fromEntries(Object.entries(variant.values).slice(0, 3).map(([key, item]) => [
+        normalizeBoundedOptionalText(key, 80, 'Variant option name'),
+        normalizeBoundedOptionalText(item, 80, 'Variant option'),
+      ]).filter(([key, item]) => key && item))
+      : {};
+    const price = Number(variant?.price);
+    const stock = Number(variant?.stock || 0);
+    const compareAtPrice = variant?.compareAtPrice === null || variant?.compareAtPrice === undefined || variant?.compareAtPrice === ''
+      ? null
+      : Number(variant.compareAtPrice);
+    if (!Number.isFinite(price) || price < 0 || !Number.isFinite(stock) || stock < 0 || (compareAtPrice !== null && (!Number.isFinite(compareAtPrice) || compareAtPrice < 0))) {
+      throw buildValidationError('Variant price, MRP, and stock must be valid positive numbers.');
+    }
+
+    const specifications = (Array.isArray(variant?.specifications) ? variant.specifications : [])
+      .slice(0, MAX_VARIANT_SPECIFICATIONS)
+      .map((item) => ({
+        key: normalizeBoundedOptionalText(item?.key, 120, 'Variant specification key'),
+        value: normalizeBoundedOptionalText(item?.value, 500, 'Variant specification value'),
+      }))
+      .filter((item) => item.key || item.value);
+
+    return {
+      id,
+      values,
+      title: normalizeBoundedOptionalText(variant?.title, 200, 'Variant title'),
+      description: normalizeBoundedOptionalText(variant?.description, 10000, 'Variant description'),
+      specifications,
+      bulletPoints: (Array.isArray(variant?.bulletPoints) ? variant.bulletPoints : [])
+        .slice(0, MAX_VARIANT_BULLET_POINTS)
+        .map((item) => normalizeBoundedOptionalText(item, 500, 'Variant bullet point'))
+        .filter(Boolean),
+      sku: normalizeBoundedOptionalText(variant?.sku, 120, 'Variant SKU'),
+      price,
+      compareAtPrice,
+      stock,
+      seoTitle: normalizeBoundedOptionalText(variant?.seoTitle, 200, 'Variant SEO title'),
+      seoDescription: normalizeBoundedOptionalText(variant?.seoDescription, 160, 'Variant SEO description'),
+      promoBanner: normalizeBoundedOptionalText(variant?.promoBanner, 300, 'Variant promo banner'),
+      badges: (Array.isArray(variant?.badges) ? variant.badges : [])
+        .slice(0, 8)
+        .map((item) => normalizeBoundedOptionalText(item, 60, 'Variant badge'))
+        .filter(Boolean),
+    };
+  });
+};
+
+const normalizeVariantImageManifest = (value, variants = []) => {
+  if (!variants.length) return [];
+  if (!Array.isArray(value) || value.length !== variants.length) {
+    throw buildValidationError('Variant image information is incomplete.');
+  }
+
+  const variantIds = new Set(variants.map((variant) => variant.id));
+  const countsById = new Map();
+  value.forEach((item) => {
+    const id = String(item?.variantId || '');
+    if (!variantIds.has(id) || countsById.has(id)) {
+      throw buildValidationError('Variant image information is incomplete.');
+    }
+    countsById.set(id, Number(item?.count));
+  });
+  return variants.map((variant) => {
+    const count = countsById.get(variant.id);
+    if (!Number.isInteger(count) || count < 0 || count > MAX_VARIANT_IMAGES) {
+      throw buildValidationError(`Each variant can have up to ${MAX_VARIANT_IMAGES} images.`);
+    }
+    return count;
+  });
 };
 
 const uploadBufferToCloudinary = (file, folder) => {
@@ -437,6 +559,12 @@ const sanitizePublicProduct = (product, { includeDigitalPreview = false } = {}) 
   delete obj.backgroundRemovalSourceHash;
   delete obj.backgroundRemovedAt;
   delete obj.__v;
+  if (Array.isArray(obj.variantListings)) {
+    obj.variantListings = obj.variantListings.map((variant) => {
+      const { imagePublicIds, ...publicVariant } = variant;
+      return publicVariant;
+    });
+  }
 
   if (obj.digital) {
     obj.digital = { ...obj.digital };
@@ -452,6 +580,11 @@ const getProductImagePublicIds = (product) =>
   compactUnique([
     ...(product.imagePublicIds || []),
     ...(product.images || []).map(extractCloudinaryPublicId),
+    ...(product.variantListings || []).flatMap((variant) => [
+      ...(variant.imagePublicIds || []),
+      ...(variant.images || []).map(extractCloudinaryPublicId),
+    ]),
+    ...getAPlusImagePublicIds(product.decoration?.aPlusContent),
     product.thumbnail ? extractCloudinaryPublicId(product.thumbnail) : '',
     product.transparentThumbnailPublicId,
     product.transparentThumbnail ? extractCloudinaryPublicId(product.transparentThumbnail) : '',
@@ -512,6 +645,8 @@ const normalizeProductBody = (body = {}) => ({
   service: parseObjectField(body.service),
   external: normalizeExternalProductDetails(parseObjectField(body.external)),
   decoration: parseObjectField(body.decoration),
+  variantListings: normalizeVariantListings(parseArrayField(body.variantListings)),
+  variantImageManifest: parseArrayField(body.variantImageManifest),
   isFree: parseBooleanField(body.isFree),
   replaceImages: parseBooleanField(body.replaceImages),
 });
@@ -1024,13 +1159,14 @@ exports.createProduct = async (req, res) => {
       price, compareAtPrice, currency, isFree,
       digital, physical, service, external,
       seoTitle, seoDescription, decoration, status,
+      variantListings, variantImageManifest,
     } = body;
 
     if (!MARKETPLACE_PRODUCT_TYPES.has(type)) {
       return res.status(400).json({ success: false, message: 'Invalid product type.' });
     }
 
-    if (type === 'external' && !external?.url) {
+    if (type === 'external' && status !== 'draft' && !external?.url) {
       return res.status(400).json({ success: false, message: 'External products require a valid http or https URL.' });
     }
 
@@ -1059,14 +1195,58 @@ exports.createProduct = async (req, res) => {
     if (type === 'service'  && service)  product.service  = service;
     if (type === 'external' && external) product.external = external;
 
-    // Handle multi-image upload (req.files from multer)
-    if (req.files && req.files.length > 0) {
+    const productImageFiles = getUploadedFiles(req, 'images');
+    const variantImageFiles = getUploadedFiles(req, 'variantImages');
+    const aplusImageFiles = getUploadedFiles(req, 'aplusImages');
+
+    const aplusUploads = await Promise.all(
+      aplusImageFiles.map((file) => uploadBufferToCloudinary(file, 'lekhon/products'))
+    );
+    uploadedImagePublicIds = aplusUploads.map((upload) => upload.public_id).filter(Boolean);
+    product.decoration.aPlusContent = resolveAPlusUploadReferences(
+      product.decoration.aPlusContent || [],
+      aplusUploads
+    );
+
+    if (variantListings?.length) {
+      const imageCounts = normalizeVariantImageManifest(variantImageManifest, variantListings);
+      const expectedImageCount = imageCounts.reduce((total, count) => total + count, 0);
+      if (variantImageFiles.length !== expectedImageCount) {
+        throw buildValidationError('Variant images did not match the submitted variants.');
+      }
+      if (productImageFiles.length) {
+        throw buildValidationError('Use either the default gallery or variant galleries, not both.');
+      }
+
       const uploads = await Promise.all(
-        req.files.map(f => uploadBufferToCloudinary(f, 'lekhon/products'))
+        variantImageFiles.map((file) => uploadBufferToCloudinary(file, 'lekhon/products'))
+      );
+      uploadedImagePublicIds = compactUnique([
+        ...uploadedImagePublicIds,
+        ...uploads.map((upload) => upload.public_id).filter(Boolean),
+      ]);
+      let imageOffset = 0;
+      product.variantListings = variantListings.map((variant, index) => {
+        const variantUploads = uploads.slice(imageOffset, imageOffset + imageCounts[index]);
+        imageOffset += imageCounts[index];
+        return {
+          ...variant,
+          images: variantUploads.map((upload) => upload.secure_url).filter(Boolean),
+          imagePublicIds: variantUploads.map((upload) => upload.public_id).filter(Boolean),
+        };
+      });
+
+      const defaultVariant = product.variantListings[0];
+      product.images = defaultVariant.images || [];
+      product.imagePublicIds = defaultVariant.imagePublicIds || [];
+      product.thumbnail = product.images[0] || '';
+    } else if (productImageFiles.length > 0) {
+      const uploads = await Promise.all(
+        productImageFiles.map((file) => uploadBufferToCloudinary(file, 'lekhon/products'))
       );
       product.images    = uploads.map(r => r.secure_url).filter(Boolean);
       product.imagePublicIds = uploads.map(r => r.public_id).filter(Boolean);
-      uploadedImagePublicIds = product.imagePublicIds;
+      uploadedImagePublicIds = compactUnique([...uploadedImagePublicIds, ...product.imagePublicIds]);
       product.thumbnail = product.images[0] || '';
     }
 
@@ -1130,10 +1310,11 @@ exports.updateProduct = async (req, res) => {
       (product.transparentThumbnail ? extractCloudinaryPublicId(product.transparentThumbnail) : '');
 
     // Handle image updates
-    if (req.files && req.files.length > 0) {
+    const productImageFiles = getUploadedFiles(req, 'images');
+    if (productImageFiles.length > 0) {
       // Upload new images
       const uploads = await Promise.all(
-        req.files.map(f => uploadBufferToCloudinary(f, 'lekhon/products'))
+        productImageFiles.map((file) => uploadBufferToCloudinary(file, 'lekhon/products'))
       );
       const newUrls = uploads.map(r => r.secure_url).filter(Boolean);
       const newPublicIds = uploads.map(r => r.public_id).filter(Boolean);
