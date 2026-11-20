@@ -19,7 +19,7 @@ This checkpoint records the physical listing and QC contract used by the synthet
 
 `CatalogDraft.packageContents` is optional. Its `kind` is `single`, `bundle`, or `null`. A bundle holds up to 20 distinct components. Each component stores its name, category, positive whole quantity, origin country code, and imported-stock answer. Unknown facts can be saved. A new approval requires a declared package type, complete and eligible components for a bundle, and a reviewer-confirmed `contentsEvidence` reference. An omitted `packageContents` on edit preserves the stored declaration.
 
-New draft decisions use `physical-qc-v9` and append the reviewed origin, delivery, contents, and gallery snapshots. Approval also copies them into the immutable Listing version. Evidence references stay in the QC log. An exact retry of the latest recorded decision uses its recorded policy version, including earlier `physical-qc-v1` through `physical-qc-v8` approvals. Legacy Add Product defaults are outside the pilot declaration path. The pilot gate controls listing approval. Enforcing delivery destinations at order time requires a separate checkpoint.
+New draft decisions use `physical-qc-v10` and append the reviewed origin, delivery, contents, and gallery snapshots. Approval also copies them into the immutable Listing version. Evidence references stay in the QC log. An exact retry of the latest recorded decision uses its recorded policy version, including earlier `physical-qc-v1` through `physical-qc-v9` approvals. Legacy Add Product defaults are outside the pilot declaration path. The pilot gate controls listing approval. Enforcing delivery destinations at order time requires a separate checkpoint.
 
 ## Synthetic product photos
 
@@ -46,6 +46,8 @@ Origin registrations preserve the opaque provenance record ID and its version, s
 The existing admin review response returns only the registered references for the current submitted revision. New approvals select all six reference IDs. The review transaction checks each ID against its draft, revision and evidence slot, then copies the source identities and versions into the append-only decision. These snapshots stay out of seller responses, the Listing, and the buyer preview. A new revision needs its own registrations, including after a hold. Earlier approvals can replay without registering evidence retroactively.
 
 `SellerApplication` contains verification outcomes and attempt history that may support a future seller eligibility integration. Live use requires a trusted mapping to the reviewed source version for each slot. Store no underlying identity documents or financial details in the catalog registry. [Seller application model](../backend/models/SellerApplication.js)
+
+The delivery registration pins the version of the verified fulfillment configuration, its dispatch country, destination countries, verification time and the submitted listing digest. The approval transaction requires India dispatch and a destination list containing only India. These facts must match the seller declaration. The audit retains the verification. Older references without the configuration result need a fresh revision. Live destination enforcement at order time is separate.
 
 ## Database setup and runtime access
 

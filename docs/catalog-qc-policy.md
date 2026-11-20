@@ -1,6 +1,6 @@
 # Catalog QC policy
 
-New draft decisions use `physical-qc-v9`. Earlier decisions retain the policy version recorded at review. The synthetic legacy carryover rehearsal uses `physical-qc-v1`. The approved first physical rollout covers Handmade and local goods, Books and stationery, and Home decor. Other categories can be submitted and stay pending without a QC decision. Broad category labels and evidence examples do not grant exemptions. Approval in this checkpoint is limited to the isolated synthetic pilot.
+New draft decisions use `physical-qc-v10`. Earlier decisions retain the policy version recorded at review. The synthetic legacy carryover rehearsal uses `physical-qc-v1`. The approved first physical rollout covers Handmade and local goods, Books and stationery, and Home decor. Other categories can be submitted and stay pending without a QC decision. Broad category labels and evidence examples do not grant exemptions. Approval in this checkpoint is limited to the isolated synthetic pilot.
 
 Reviewers use the [approved evidence checklist](catalog-qc-evidence-checklist.md) for each subcategory. Keep a listing pending whenever another potentially regulated category could apply and its rules or accepted evidence are unresolved.
 
@@ -19,7 +19,7 @@ For a submitted pilot listing in the approved categories, reviewers can record a
 
 For a new pilot approval, the seller declares India as the finished item's origin and confirms that the offered stock was not imported. The reviewer compares those facts with a verified, dated synthetic maker, supplier or batch record for the exact offered item or lot. Its registered source version must match the current submitted revision and agree with both declarations. Missing or conflicting provenance, uncertain import status, foreign origin, and imported stock keep the listing pending. An India dispatch address or an India default in the legacy form cannot clear origin QC.
 
-For delivery, the seller declares dispatch from India and coverage limited to India. The reviewer verifies both against the fulfillment record and supplies its reference. Unknown fulfillment details, dispatch outside India, and any overseas delivery option keep the listing pending. A legacy India shipping-zone default cannot clear delivery QC.
+For delivery, the seller declares dispatch from India and coverage limited to India. The reviewer verifies both against a dated synthetic fulfillment configuration for the exact submitted offer. That record must confirm an India dispatch country and list India as the sole destination country. Unknown or conflicting fulfillment details, dispatch outside India, and any overseas delivery option keep the listing pending. A legacy India shipping-zone default cannot clear delivery QC.
 
 For package contents, the seller identifies a single item or lists the distinct components of a bundle or multipack. The reviewer verifies the actual contents and supplies an evidence reference. A missing package type, empty or incomplete bundle, or any component with an unresolved category, origin, or import status holds the whole listing. The primary category cannot clear a component outside the rollout.
 

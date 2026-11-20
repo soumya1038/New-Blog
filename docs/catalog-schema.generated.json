@@ -1,7 +1,7 @@
 {
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
-  "physicalPilotPolicyVersion": "physical-qc-v9",
+  "physicalPilotPolicyVersion": "physical-qc-v10",
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -1404,6 +1404,48 @@
                     "null"
                   ]
                 },
+                "deliveryVerification": {
+                  "required": [
+                    "listingVersion",
+                    "sourceType",
+                    "dispatchCountryCode",
+                    "destinationCountries",
+                    "verifiedAt"
+                  ],
+                  "properties": {
+                    "listingVersion": {
+                      "bsonType": "string"
+                    },
+                    "sourceType": {
+                      "bsonType": "string",
+                      "enum": [
+                        "fulfillment_config"
+                      ]
+                    },
+                    "dispatchCountryCode": {
+                      "bsonType": "string",
+                      "enum": [
+                        "IN"
+                      ]
+                    },
+                    "destinationCountries": {
+                      "bsonType": "array",
+                      "items": {
+                        "bsonType": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "verifiedAt": {
+                      "bsonType": "date"
+                    }
+                  },
+                  "bsonType": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "referenceId": {
                   "bsonType": "objectId"
                 }
@@ -1919,6 +1961,48 @@
               },
               "importedStock": {
                 "bsonType": "bool"
+              },
+              "verifiedAt": {
+                "bsonType": "date"
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
+          "deliveryVerification": {
+            "required": [
+              "listingVersion",
+              "sourceType",
+              "dispatchCountryCode",
+              "destinationCountries",
+              "verifiedAt"
+            ],
+            "properties": {
+              "listingVersion": {
+                "bsonType": "string"
+              },
+              "sourceType": {
+                "bsonType": "string",
+                "enum": [
+                  "fulfillment_config"
+                ]
+              },
+              "dispatchCountryCode": {
+                "bsonType": "string",
+                "enum": [
+                  "IN"
+                ]
+              },
+              "destinationCountries": {
+                "bsonType": "array",
+                "items": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
               },
               "verifiedAt": {
                 "bsonType": "date"

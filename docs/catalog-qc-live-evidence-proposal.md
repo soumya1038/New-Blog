@@ -122,7 +122,11 @@ The synthetic writer binds explicitly reviewed rule results to the submitted lis
 
 ### Origin and import-status rehearsal
 
-The synthetic writer registers a verified maker, supplier or batch record for the exact submitted listing. It preserves the source ID and version and the verified origin and import facts. Approval compares those facts with the current declaration and listing digest. Live provenance still requires an agreed source owner and a workflow for verifying the actual item or batch. [Origin fixture writer](../backend/scripts/catalogOriginFixture.js)
+The synthetic writer registers a verified maker, supplier or batch record for the exact submitted listing. It preserves the source ID and version and the verified origin and import facts. Approval compares those facts with the current declaration and listing digest. Live provenance still requires an agreed source owner and a workflow for verifying the actual item or batch. [Origin fixture writer](../backend/scripts/catalogPhysicalEvidenceFixture.js)
+
+### Delivery coverage rehearsal
+
+The synthetic fulfillment configuration pins the dispatch country and explicit destination countries for the submitted offer. The pilot approves this slot only when dispatch and the sole configured destination are India and the listing agrees. Live fulfillment configuration and order-time destination enforcement still require verification. [Delivery fixture writer](../backend/scripts/catalogPhysicalEvidenceFixture.js)
 
 ## Before adopting this proposal
 
