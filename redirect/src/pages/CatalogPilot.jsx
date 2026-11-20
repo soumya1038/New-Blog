@@ -8,6 +8,7 @@ import { inputCls } from './AddProduct/constants';
 const endpoint = '/catalog-pilot';
 const emptyForm = { title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', stock: '', searchKeywords: '' };
 const statusNames = { draft: 'Draft', submitted: 'Submitted', rejected: 'Needs changes', approved: 'Approved' };
+const reviewActions = { approved: 'Approve listing', rejected: 'Send back for changes', required: 'Record compliance hold' };
 const secondary = 'min-h-11 rounded-lg border border-[var(--border-color)] px-4 text-sm font-semibold disabled:opacity-50';
 const primary = 'min-h-11 rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50';
 const message = (error) => error.response?.data?.message || error.message || 'Something went wrong. Try again.';
@@ -49,6 +50,7 @@ function ReviewForm({ submit, busy }) {
         <select className={inputCls} name="outcome" value={outcome} onChange={event => setOutcome(event.target.value)}>
           <option value="approved">Approve</option>
           <option value="rejected">Request changes</option>
+          <option value="required">Compliance hold</option>
         </select>
       </label>
       {outcome === 'approved' ? <>
@@ -63,8 +65,9 @@ function ReviewForm({ submit, busy }) {
         <ListingField label="Seller and store eligibility evidence" name="sellerEvidence" required maxLength={200} />
         <ListingField label="Compliance evidence or basis for exemption" name="complianceEvidence" required maxLength={200} />
         <ListingField label="Listing quality review reference" name="qualityEvidence" required maxLength={200} />
-      </> : <ListingField label="What should the seller change?" name="reason" required maxLength={500} multiline rows={3} />}
-      <button className={primary} type="submit" disabled={busy}>{outcome === 'approved' ? 'Approve listing' : 'Send back for changes'}</button>
+      </> : <ListingField key={outcome} label={outcome === 'required' ? 'Compliance hold reason' : 'What should the seller change?'}
+        name="reason" required maxLength={500} multiline rows={3} />}
+      <button className={primary} type="submit" disabled={busy}>{reviewActions[outcome]}</button>
     </form>
   );
 }
@@ -228,6 +231,7 @@ function Workspace({ review }) {
           {notice && <p role="status" className="text-sm text-[var(--text-secondary)]">{notice}</p>}
           {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
           {draft?.rejectionReason && <p className="border-l-2 border-amber-600 pl-3 text-sm"><strong>Changes requested.</strong> {draft.rejectionReason}</p>}
+          {review && draft?.complianceHoldReason && <p className="border-l-2 border-amber-600 pl-3 text-sm"><strong>Compliance hold.</strong> {draft.complianceHoldReason}</p>}
           {draft?.llid && <p className="break-all text-sm"><strong>Listing ID</strong> {draft.llid}</p>}
           {draft?.qcPolicyPending && <p className="text-sm">Category pending QC policy approval.</p>}
           {draft && <button className={secondary} type="button" disabled={busy} onClick={() => open(draft.id)}>Reload listing</button>}

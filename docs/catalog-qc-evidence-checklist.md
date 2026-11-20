@@ -27,7 +27,7 @@ Use these examples to identify which category rules the reviewer needs to verify
 
 - **Approve:** All applicable checks passed or have a recorded basis for inapplicability. Tie the decision to the listing revision and policy version.
 - **Request changes:** Tell the seller what they can correct or provide. Keep the listing unpublished until the corrected revision is reviewed.
-- **Keep pending:** Use this when the category is outside the rollout, policy applicability is unresolved, or evidence needs verification. A reviewer must not select “not applicable” simply because the rules or documents are missing.
+- **Keep pending:** Listings outside the rollout stay pending by policy. For listings in the rollout, record a compliance hold with a reason when policy applicability is unresolved or evidence needs verification. Only record “not applicable” when an approved rule supports it.
 - **Carry over an existing active listing:** Verify any new mandatory checks against the source listing. Carry over approval only when those checks are clear. Preserve the old decision and record any later hold as a new event.
 
 For every QC decision, append the listing or legacy record reference, revision or fingerprint, policy version, reviewer, timestamp, outcome and evidence references or reason. Preserve every earlier event when recording a later decision.

@@ -51,7 +51,7 @@ const loadDraft = async (id, sellerId, session = null) => {
   return draft;
 };
 
-const draftView = async (draft, session = null) => {
+const draftView = async (draft, session = null, reviewer = false) => {
   const product = await CatalogProduct.findById(draft.productId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const variant = await CatalogVariant.findById(draft.variantId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const offer = await CatalogOffer.findById(draft.offerId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
@@ -59,8 +59,8 @@ const draftView = async (draft, session = null) => {
     ? await CatalogListing.findById(draft.listingId).select('publicId').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS)
     : null;
   if (!product || !variant || !offer || (draft.listingId && !listing)) throw new Error('Catalog draft reference is missing.');
-  const rejection = draft.status === 'rejected' && draft.lastDecisionId
-    ? await CatalogQcDecision.findById(draft.lastDecisionId).select('reason').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS)
+  const decision = draft.lastDecisionId && (draft.status === 'rejected' || (reviewer && draft.status === 'submitted'))
+    ? await CatalogQcDecision.findById(draft.lastDecisionId).select('outcome reason').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS)
     : null;
   return {
     id: draft.id,
@@ -79,7 +79,8 @@ const draftView = async (draft, session = null) => {
     stock: offer.stock,
     sellerSku: offer.sellerSku,
     searchKeywords: draft.searchKeywords || [],
-    rejectionReason: draft.status === 'rejected' ? rejection?.reason || draft.decisions.at(-1)?.reason : undefined,
+    rejectionReason: draft.status === 'rejected' ? decision?.reason || draft.decisions.at(-1)?.reason : undefined,
+    complianceHoldReason: reviewer && decision?.outcome === 'required' ? decision.reason : undefined,
     qcPolicyPending: !isRolloutCategory(product.legacyCategory),
   };
 };
@@ -148,6 +149,8 @@ const reviewDraft = (reviewerId, id, body) => {
   let decision;
   if (outcome === 'rejected') {
     decision = { reason: text(body.reason, 'Rejection reason', 1, 500) };
+  } else if (outcome === 'required') {
+    decision = { reason: text(body.reason, 'Compliance hold reason', 1, 500) };
   } else if (outcome === 'approved') {
     if (!['passed', 'not_applicable'].includes(body.compliance)) fail(400, 'Record the mandatory compliance outcome before approval.');
     decision = {
@@ -158,19 +161,21 @@ const reviewDraft = (reviewerId, id, body) => {
         { check: 'category_compliance', outcome: body.compliance, evidenceRef: text(body.complianceEvidence, 'Compliance evidence or basis for exemption', 1, 200) },
       ],
     };
-  } else fail(400, 'Review outcome must be approved or rejected.');
+  } else fail(400, 'Review outcome must be approved, rejected or required.');
+
+  const nextStatus = outcome === 'required' ? 'submitted' : outcome;
 
   return runCatalogTransaction(async (session) => {
     const draft = await loadDraft(id, null, session);
     if (String(draft.sellerId) === String(reviewerId)) fail(403, 'A seller cannot review their own listing.');
     const actorRef = String(reviewerId);
     const fingerprint = snapshotHash([draft.id, revision, POLICY_VERSION, actorRef, outcome, decision]);
-    if (draft.status === outcome && draft.revision === revision + 1) {
+    if (draft.status === nextStatus && draft.revision === revision + 1) {
       const previous = await CatalogQcDecision.findById(draft.lastDecisionId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
       if (previous?.fingerprint !== fingerprint) {
         fail(409, 'This revision already has a different review decision.');
       }
-      return draftView(draft, session);
+      return draftView(draft, session, true);
     }
     requireRevision(draft, revision);
     if (draft.status !== 'submitted') fail(409, 'Only a submitted draft can be reviewed.');
@@ -192,14 +197,14 @@ const reviewDraft = (reviewerId, id, body) => {
       draft.listingId = listing._id;
     }
     draft.lastDecisionId = audit._id;
-    draft.status = outcome;
+    draft.status = nextStatus;
     await draft.save({ session });
-    return draftView(draft, session);
+    return draftView(draft, session, true);
   });
 };
 
 const getDraft = (sellerId, id) => runCatalogTransaction(async (session) =>
-  draftView(await loadDraft(id, sellerId, session), session));
+  draftView(await loadDraft(id, sellerId, session), session, sellerId === null));
 
 const listDrafts = async (sellerId, before) => {
   const filter = sellerId ? { sellerId } : { status: 'submitted' };

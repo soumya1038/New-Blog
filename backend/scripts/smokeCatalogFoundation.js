@@ -238,10 +238,10 @@ test('seller and admin HTTP routes save, review and publish one physical listing
       else process.env[key] = value;
     }
   });
-  const [seller, otherSeller, admin] = [true, true, false].map(isSeller => ({
+  const [seller, otherSeller, admin, nextAdmin] = [true, true, false, false].map(isSeller => ({
     _id: new mongoose.Types.ObjectId(), role: isSeller ? 'user' : 'admin', isSeller, isActive: true, authVersion: 0,
   }));
-  await User.collection.insertMany([seller, otherSeller, admin]);
+  await User.collection.insertMany([seller, otherSeller, admin, nextAdmin]);
   const runtimeUri = process.env.CATALOG_PILOT_RUNTIME_MONGODB_URI;
   if (runtimeUri) {
     assert.ok(isCatalogRehearsalUri(runtimeUri) && new URL(runtimeUri).host === new URL(uri).host);
@@ -386,6 +386,62 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     t.diagnostic('Restricted runtime approved a listing and MongoDB denied seven unauthorized audit or DDL operations.');
   }
 
+  const lamp = (await request('POST', '/drafts', seller, {
+    ...input, clientRequestId: 'catalog-pilot-hold-lamp', sellerSku: 'LAMP-HOLD-001',
+    title: 'Plug-in ceramic wall lamp', category: 'Home decor', searchKeywords: [],
+    description: 'Glazed ceramic wall lamp with a mains plug and wall mounting hardware.',
+  })).draft;
+  const lampDraftPath = `/drafts/${lamp.id}`;
+  const lampReviewPath = `/reviews/${lamp.id}`;
+  const submittedLamp = (await request('POST', `${lampDraftPath}/submit`, seller, { revision: lamp.revision })).draft;
+  const hold = { outcome: 'required', revision: submittedLamp.revision, reason: 'Electrical compliance evidence is awaiting verification.' };
+  const reviewLamp = (decision, reviewer = admin) => request('POST', lampReviewPath, reviewer, decision);
+  const lampEvents = () => CatalogQcDecision.find({ scope: 'draft', subjectId: lamp.id }).sort({ revision: 1 }).lean();
+  assert.equal((await reviewLamp(hold, seller)).status, 403);
+  assert.equal((await reviewLamp({ ...hold, reason: ' ' })).status, 400);
+
+  const failHoldWrite = t.mock.method(models.CatalogDraft.collection, 'updateOne', async () => {
+    throw new Error('Fixture failure after appending the hold');
+  });
+  assert.equal((await reviewLamp(hold)).status, 500);
+  failHoldWrite.mock.restore();
+  assert.deepEqual(await lampEvents(), []);
+  assert.equal((await request('GET', lampReviewPath, admin)).draft.revision, submittedLamp.revision);
+
+  const holds = await Promise.all([reviewLamp(hold), reviewLamp(hold)]);
+  assert.ok(holds.every(result => result.status === 200), JSON.stringify(holds));
+  const heldLamp = holds[0].draft;
+  assert.equal(heldLamp.status, 'submitted');
+  assert.equal(heldLamp.revision, submittedLamp.revision + 1);
+  assert.equal(heldLamp.llid, null);
+  assert.equal(heldLamp.complianceHoldReason, hold.reason);
+  const recordedHold = await lampEvents();
+  assert.equal(recordedHold.length, 1);
+  assert.equal(recordedHold[0].revision, submittedLamp.revision);
+  assert.equal(recordedHold[0].policyVersion, POLICY_VERSION);
+  assert.equal(recordedHold[0].actorRef, String(admin._id));
+  assert.equal(recordedHold[0].outcome, 'required');
+  assert.equal(recordedHold[0].reason, hold.reason);
+  assert.ok(recordedHold[0].createdAt instanceof Date);
+  assert.equal(await CatalogListing.exists({ offerId: (await models.CatalogDraft.findById(lamp.id)).offerId }), null);
+  assert.equal((await reviewLamp({ ...hold, reason: 'A different reason' })).status, 409);
+  assert.equal((await request('GET', lampDraftPath, seller)).draft.complianceHoldReason, undefined);
+  assert.equal((await request('GET', '/reviews', nextAdmin)).page.items[0].id, lamp.id);
+  assert.equal((await request('GET', lampReviewPath, nextAdmin)).draft.complianceHoldReason, hold.reason);
+
+  const lampApproval = { ...approval, compliance: 'passed', complianceEvidence: 'fixture-lamp-verification' };
+  assert.equal((await reviewLamp({ ...lampApproval, revision: submittedLamp.revision }, nextAdmin)).status, 409);
+  const releasedLamp = (await reviewLamp({ ...lampApproval, revision: heldLamp.revision }, nextAdmin)).draft;
+  assert.equal(releasedLamp.status, 'approved');
+  assert.match(releasedLamp.llid, /^LKL-/);
+  assert.equal(releasedLamp.complianceHoldReason, undefined);
+  const finalLampEvents = await lampEvents();
+  assert.deepEqual(finalLampEvents.map(event => event.outcome), ['required', 'approved']);
+  assert.deepEqual(finalLampEvents[0], recordedHold[0]);
+  assert.equal(finalLampEvents[1].actorRef, String(nextAdmin._id));
+  assert.deepEqual((await request('GET', '/reviews', nextAdmin)).page.items, []);
+  t.diagnostic('Compliance hold survived retries and later approval with its original audit record intact.');
+
   if (process.env.CATALOG_REHEARSAL_LOAD === 'true') {
     const draftCount = 24;
     for (const concurrency of [1, 4, 8]) {
@@ -470,6 +526,9 @@ test('categories outside the approved rollout stay pending without a QC decision
   }), { statusCode: 409 });
   await assert.rejects(reviewDraft(new mongoose.Types.ObjectId(), draft.id, {
     outcome: 'rejected', revision: submitted.revision, reason: 'Fixture decision for a pending category',
+  }), { statusCode: 409 });
+  await assert.rejects(reviewDraft(new mongoose.Types.ObjectId(), draft.id, {
+    outcome: 'required', revision: submitted.revision, reason: 'Fixture hold for a pending category',
   }), { statusCode: 409 });
   assert.equal(await CatalogQcDecision.countDocuments({ scope: 'draft', subjectId: draft.id }), 0);
   assert.equal((await models.CatalogDraft.findById(draft.id)).status, 'submitted');
