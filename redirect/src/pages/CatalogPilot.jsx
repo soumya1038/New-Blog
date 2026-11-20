@@ -8,10 +8,11 @@ import { inputCls } from './AddProduct/constants';
 const endpoint = '/catalog-pilot';
 const emptyForm = {
   title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', stock: '', searchKeywords: '',
-  originCountry: '', importedStock: '',
+  originCountry: '', importedStock: '', dispatchCountry: '', deliveryScope: '',
 };
 const statusNames = { draft: 'Draft', submitted: 'Submitted', rejected: 'Needs changes', approved: 'Approved' };
 const reviewActions = { approved: 'Approve listing', rejected: 'Send back for changes', required: 'Record compliance hold' };
+const deliveryScopes = { domestic_only: 'India only', includes_cross_border: 'Includes overseas delivery' };
 const secondary = 'min-h-11 rounded-lg border border-[var(--border-color)] px-4 text-sm font-semibold disabled:opacity-50';
 const primary = 'min-h-11 rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50';
 const message = (error) => error.response?.data?.message || error.message || 'Something went wrong. Try again.';
@@ -29,6 +30,8 @@ const toForm = (draft) => ({
   searchKeywords: draft.searchKeywords.join(', '),
   originCountry: draft.origin?.countryCode || '',
   importedStock: draft.origin?.importedStock == null ? '' : String(draft.origin.importedStock),
+  dispatchCountry: draft.delivery?.dispatchCountryCode || '',
+  deliveryScope: draft.delivery?.scope || '',
 });
 
 function ListingField({ label, name, multiline = false, ...props }) {
@@ -70,6 +73,7 @@ function ReviewForm({ submit, busy, canApprove }) {
         <ListingField label="Seller and store eligibility evidence" name="sellerEvidence" required maxLength={200} />
         <ListingField label="Compliance evidence or basis for exemption" name="complianceEvidence" required maxLength={200} />
         <ListingField label="Verified origin and import status reference" name="originEvidence" required maxLength={200} />
+        <ListingField label="Verified dispatch and delivery scope reference" name="deliveryEvidence" required maxLength={200} />
         <ListingField label="Listing quality review reference" name="qualityEvidence" required maxLength={200} />
       </> : <ListingField key={outcome} label={outcome === 'required' ? 'Compliance hold reason' : 'What should the seller change?'}
         name="reason" required maxLength={500} multiline rows={3} />}
@@ -167,6 +171,7 @@ function Workspace({ review }) {
         sellingPricePaise: rupeesToPaise(form.price), mrpPaise: form.mrp.trim() ? rupeesToPaise(form.mrp) : null,
         stock: Number(form.stock), searchKeywords: form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean),
         origin: { countryCode: form.originCountry.trim() || null, importedStock: form.importedStock ? form.importedStock === 'true' : null },
+        delivery: { dispatchCountryCode: form.dispatchCountry.trim() || null, scope: form.deliveryScope || null },
       };
       if (!draft) requestId.current ||= crypto.randomUUID();
       const { data } = draft
@@ -242,6 +247,7 @@ function Workspace({ review }) {
           {draft?.llid && <p className="break-all text-sm"><strong>Listing ID</strong> {draft.llid}</p>}
           {draft?.qcPolicyPending && <p className="text-sm">Category pending QC policy approval.</p>}
           {review && draft?.originApprovalBlock && <p className="text-sm">{draft.originApprovalBlock}</p>}
+          {review && draft?.deliveryApprovalBlock && <p className="text-sm">{draft.deliveryApprovalBlock}</p>}
           {draft && <button className={secondary} type="button" disabled={busy} onClick={() => open(draft.id)}>Reload listing</button>}
           {review && !draft && <p className="text-sm text-[var(--text-secondary)]">Select a submitted listing to review it.</p>}
           {editable && page && (
@@ -270,6 +276,17 @@ function Workspace({ review }) {
                       <option value="true">Yes</option>
                     </select>
                   </label>
+                  <div>
+                    {field('dispatchCountry', 'Dispatch country code', { maxLength: 2, pattern: '[A-Za-z]{2}', 'aria-describedby': 'catalog-dispatch-help' })}
+                    <p id="catalog-dispatch-help" className="mt-1 text-xs text-[var(--text-secondary)]">Use the code for where the stock ships from, such as IN for India.</p>
+                  </div>
+                  <label className="block space-y-1.5 text-sm font-medium">
+                    <span>Delivery scope</span>
+                    <select className={inputCls} value={form.deliveryScope} onChange={event => update('deliveryScope', event.target.value)}>
+                      <option value="">Unknown</option>
+                      {Object.entries(deliveryScopes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                    </select>
+                  </label>
                 </div>
                 <SearchTagsField id="catalog-pilot-search-tags" value={form.searchKeywords}
                   onChange={value => update('searchKeywords', value)} error={tagError} />
@@ -289,12 +306,15 @@ function Workspace({ review }) {
                 ['Stock quantity', draft.stock], ['Search Tags', draft.searchKeywords.join(', ') || '—'],
                 ['Country of origin code', draft.origin?.countryCode || 'Unknown'],
                 ['Imported stock', draft.origin?.importedStock == null ? 'Unknown' : (draft.origin.importedStock ? 'Yes' : 'No')],
+                ['Dispatch country code', draft.delivery?.dispatchCountryCode || 'Unknown'],
+                ['Delivery scope', deliveryScopes[draft.delivery?.scope] || 'Unknown'],
               ].map(([label, value]) => <div key={label}><dt className="text-sm font-medium">{label}</dt>
                 <dd className="break-words whitespace-pre-wrap text-sm text-[var(--text-secondary)]">{value}</dd></div>)}
             </dl>
           )}
           {review && draft?.status === 'submitted' && !draft.qcPolicyPending &&
-            <ReviewForm key={`${draft.id}:${draft.revision}`} submit={transition} busy={busy} canApprove={!draft.originApprovalBlock} />}
+            <ReviewForm key={`${draft.id}:${draft.revision}`} submit={transition} busy={busy}
+              canApprove={!draft.originApprovalBlock && !draft.deliveryApprovalBlock} />}
         </section>
       </div>
     </div>

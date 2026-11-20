@@ -11,11 +11,13 @@ This checkpoint records the physical listing and QC contract used by the synthet
 - The authenticated seller can edit and submit owned drafts. The authenticated admin applies the [approved evidence checklist](catalog-qc-evidence-checklist.md) and cannot approve their own draft. The pilot records reviewer references. It relies on the reviewer to verify the underlying evidence and resolve category applicability.
 - Approval is limited to the three policy categories. Listing approval is private to the pilot. This checkpoint leaves buyer reads, checkout, payments, inventory accounting and cutover outside its scope.
 
-## Pilot origin declarations
+## Pilot origin and delivery declarations
 
 `CatalogDraft.origin` is optional. Its `countryCode` holds two uppercase ASCII letters or `null`. `importedStock` holds a boolean or `null`. Missing declarations are unknown. An omitted `origin` on an older client's edit preserves the prior declaration. The pilot accepts incomplete drafts for review. Before creating a Listing, the reviewer must confirm origin and import status with `originEvidence`, and the approved revision must declare `IN` and `importedStock: false`. The server checks this within the same transaction that records the decision and issues the listing ID.
 
-New draft decisions use `physical-qc-v2` and append the reviewed origin snapshot. Approval also copies the snapshot into the immutable Listing version. The evidence reference stays in the QC log. An exact retry of the latest recorded decision uses its recorded policy version, including a prior `physical-qc-v1` approval without origin evidence. The legacy Add Product defaults are outside the pilot declaration path. Delivery scope and bundle contents have their own implementation checkpoints.
+`CatalogDraft.delivery` is optional. Its `dispatchCountryCode` holds two uppercase ASCII letters or `null`. Its `scope` is `domestic_only`, `includes_cross_border`, or `null`. Omitted delivery data on an edit preserves the prior declaration. A new approval requires dispatch from `IN`, `scope: 'domestic_only'`, and the reviewer-confirmed `deliveryEvidence` reference. Validate the declarations and evidence in the existing approval transaction.
+
+New draft decisions use `physical-qc-v3` and append the reviewed origin and delivery snapshots. Approval also copies them into the immutable Listing version. Evidence references stay in the QC log. An exact retry of the latest recorded decision uses its recorded policy version, including earlier `physical-qc-v1` and `physical-qc-v2` approvals without delivery evidence. Legacy Add Product defaults are outside the pilot declaration path. The pilot gate controls listing approval. Enforcing delivery destinations at order time and capturing bundle contents require separate checkpoints.
 
 ## Database setup and runtime access
 

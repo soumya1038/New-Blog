@@ -3,7 +3,7 @@ const { isObjectIdOrHexString } = require('mongoose');
 const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogListing, CatalogQcDecision } = require('../models/catalogFoundation');
 const { newIdentity, createPhysicalCatalogRecords, runCatalogTransaction, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
-const { PILOT_POLICY_VERSION, ROLLOUT_CATEGORIES, isRolloutCategory, isQcReference } = require('../utils/catalogQcPolicy');
+const { PILOT_POLICY_VERSION, DELIVERY_SCOPES, ROLLOUT_CATEGORIES, isRolloutCategory, isQcReference } = require('../utils/catalogQcPolicy');
 
 const fail = (statusCode, message) => { throw Object.assign(new Error(message), { statusCode }); };
 const text = (value, label, min, max) => {
@@ -23,17 +23,26 @@ const validId = (id) => {
 };
 const snapshotHash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
+const countryCode = (value, label) => {
+  if (value == null) return null;
+  if (typeof value !== 'string' || !/^[A-Za-z]{2}$/.test(value.trim())) fail(400, `Enter a two-letter ${label} code.`);
+  return value.trim().toUpperCase();
+};
+
 const draftOrigin = (origin) => {
   if (origin === undefined) return undefined;
   if (!origin || typeof origin !== 'object' || Array.isArray(origin)) fail(400, 'Enter a valid origin declaration.');
-  const countryCode = typeof origin.countryCode === 'string' ? origin.countryCode.trim() : origin.countryCode;
-  if (countryCode != null && (typeof countryCode !== 'string' || !/^[A-Za-z]{2}$/.test(countryCode))) {
-    fail(400, 'Enter a two-letter country of origin code.');
-  }
   if (origin.importedStock != null && typeof origin.importedStock !== 'boolean') {
     fail(400, 'Select whether the offered stock was imported.');
   }
-  return { countryCode: countryCode?.toUpperCase() ?? null, importedStock: origin.importedStock ?? null };
+  return { countryCode: countryCode(origin.countryCode, 'country of origin'), importedStock: origin.importedStock ?? null };
+};
+
+const draftDelivery = (delivery) => {
+  if (delivery === undefined) return undefined;
+  if (!delivery || typeof delivery !== 'object' || Array.isArray(delivery)) fail(400, 'Enter a valid delivery declaration.');
+  if (delivery.scope != null && !DELIVERY_SCOPES.includes(delivery.scope)) fail(400, 'Select a valid delivery scope.');
+  return { dispatchCountryCode: countryCode(delivery.dispatchCountryCode, 'dispatch country'), scope: delivery.scope ?? null };
 };
 
 const originApprovalBlock = (origin) => {
@@ -41,6 +50,14 @@ const originApprovalBlock = (origin) => {
   if (origin.countryCode !== 'IN') return 'Listings made outside India stay pending in this pilot.';
   if (origin.importedStock === true) return 'Imported stock stays pending, including stock already in India.';
   if (origin.importedStock !== false) return 'The seller needs to declare whether the stock was imported.';
+  return null;
+};
+
+const deliveryApprovalBlock = (delivery) => {
+  if (!delivery?.dispatchCountryCode) return 'The seller needs to declare the dispatch country.';
+  if (delivery.dispatchCountryCode !== 'IN') return 'Listings dispatched from outside India stay pending in this pilot.';
+  if (delivery.scope === 'includes_cross_border') return 'Listings offered for overseas delivery stay pending in this pilot.';
+  if (delivery.scope !== 'domestic_only') return 'The seller needs to confirm India-only delivery.';
   return null;
 };
 
@@ -62,6 +79,7 @@ const draftInput = (body) => {
     },
     searchKeywords: normalizeSearchKeywords(body.searchKeywords),
     origin: draftOrigin(body.origin),
+    delivery: draftDelivery(body.delivery),
   };
 };
 
@@ -103,6 +121,8 @@ const draftView = async (draft, session = null, reviewer = false) => {
     searchKeywords: draft.searchKeywords || [],
     origin: draft.origin?.toObject(),
     originApprovalBlock: reviewer && draft.status === 'submitted' ? originApprovalBlock(draft.origin) : undefined,
+    delivery: draft.delivery?.toObject(),
+    deliveryApprovalBlock: reviewer && draft.status === 'submitted' ? deliveryApprovalBlock(draft.delivery) : undefined,
     rejectionReason: draft.status === 'rejected' ? decision?.reason || draft.decisions.at(-1)?.reason : undefined,
     complianceHoldReason: reviewer && decision?.outcome === 'required' ? decision.reason : undefined,
     qcPolicyPending: !isRolloutCategory(product.legacyCategory),
@@ -125,6 +145,7 @@ const createDraft = (sellerId, body) => {
     const draft = new CatalogDraft({
       sellerId, clientRequestId, createFingerprint, productId: product._id, variantId: variant._id, offerId: offer._id,
       slug: `${titleSlug || 'product'}-${product.publicId.toLowerCase()}`, searchKeywords: input.searchKeywords, origin: input.origin,
+      delivery: input.delivery,
     });
     await draft.save({ session });
     return draftView(draft, session);
@@ -148,6 +169,7 @@ const editDraft = (sellerId, id, body) => {
     draft.status = 'draft';
     if (input.searchKeywords !== undefined) draft.searchKeywords = input.searchKeywords;
     if (input.origin !== undefined) draft.origin = input.origin;
+    if (input.delivery !== undefined) draft.delivery = input.delivery;
     // Draft revision must advance even if the edit only changed the associated Product or Offer.
     draft.increment();
     await draft.save({ session });
@@ -190,6 +212,10 @@ const reviewDraft = (reviewerId, id, body) => {
       if (!isQcReference(body.originEvidence)) fail(400, 'Enter a valid verified origin and import status reference.');
       decision.originEvidence = body.originEvidence.trim();
     }
+    if (body.deliveryEvidence !== undefined) {
+      if (!isQcReference(body.deliveryEvidence)) fail(400, 'Enter a valid verified dispatch and delivery scope reference.');
+      decision.deliveryEvidence = body.deliveryEvidence.trim();
+    }
   } else fail(400, 'Review outcome must be approved, rejected or required.');
 
   const nextStatus = outcome === 'required' ? 'submitted' : outcome;
@@ -213,22 +239,24 @@ const reviewDraft = (reviewerId, id, body) => {
     if (!isRolloutCategory(product.legacyCategory)) fail(409, 'This category is pending QC policy approval.');
 
     if (outcome === 'approved') {
-      const blocked = originApprovalBlock(draft.origin);
+      const blocked = originApprovalBlock(draft.origin) || deliveryApprovalBlock(draft.delivery);
       if (blocked) fail(409, blocked);
       if (!decision.originEvidence) fail(400, 'Record the verified origin and import status reference before approval.');
+      if (!decision.deliveryEvidence) fail(400, 'Record the verified dispatch and delivery scope reference before approval.');
     }
 
     const origin = draft.origin?.toObject() ?? { countryCode: null, importedStock: null };
+    const delivery = draft.delivery?.toObject() ?? { dispatchCountryCode: null, scope: null };
     const fingerprint = snapshotHash([draft.id, revision, PILOT_POLICY_VERSION, actorRef, outcome, decision]);
     const audit = new CatalogQcDecision({
       eventKey: `draft:${draft.id}:${revision}`, scope: 'draft', subjectId: draft._id, revision,
-      policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, ...decision,
+      policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, ...decision,
     });
     await audit.save({ session });
     if (outcome === 'approved') {
       const listing = new CatalogListing({
         ...newIdentity('LKL'), offerId: draft.offerId, version: 1, slug: draft.slug, searchKeywords: draft.searchKeywords,
-        origin, approval: { source: 'pilot_qc', policyVersion: PILOT_POLICY_VERSION, fingerprint, decisionId: audit._id },
+        origin, delivery, approval: { source: 'pilot_qc', policyVersion: PILOT_POLICY_VERSION, fingerprint, decisionId: audit._id },
       });
       await listing.save({ session });
       draft.listingId = listing._id;

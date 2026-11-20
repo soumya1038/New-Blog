@@ -35,7 +35,7 @@ For each decision, the walkthrough verified the reviewer, reviewed revision, tim
 
 ## Proposed pilot design
 
-The synthetic pilot now captures origin and imported-stock declarations under `physical-qc-v2`. Delivery scope and package contents remain proposed. [Catalog technical requirements](catalog-trd.md#pilot-origin-declarations)
+The synthetic pilot now captures origin, imported-stock, dispatch country and delivery scope declarations under `physical-qc-v3`. Package contents remain proposed. [Catalog technical requirements](catalog-trd.md#pilot-origin-and-delivery-declarations)
 
 Capture these declarations on `CatalogDraft` for the seller's offer and submitted revision. A seller can save incomplete drafts and submit them for review. Missing or uncertain declarations keep the listing pending. Show why approval is blocked in the reviewer view and let the reviewer record a hold or request an actionable seller correction.
 
@@ -62,5 +62,5 @@ Capture these declarations on `CatalogDraft` for the seller's offer and submitte
 
 ## Before adopting this proposal
 
-- Implement and verify delivery scope and package contents against synthetic fixtures. The live rollout also needs verification that delivery restrictions are enforced at ordering time.
+- Implement and verify package contents against synthetic fixtures. The live rollout also needs verification that delivery restrictions are enforced at ordering time.
 - Confirm the planned launch date and review the rules effective on that date. The 2026 amendment to the e-commerce rules takes effect on **1 January 2027** and changes several consumer-facing requirements. Have the person responsible for marketplace compliance review the applicable disclosures and local exceptions before approving the live rules. [2026 Gazette amendment](https://consumeraffairs.gov.in/public/upload/files/E%20Commerce%20Amendment%20Rules%202026_1789128659.pdf)

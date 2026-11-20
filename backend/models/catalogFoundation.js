@@ -1,4 +1,5 @@
 const { Schema, model } = require('mongoose');
+const { DELIVERY_SCOPES } = require('../utils/catalogQcPolicy');
 
 const options = { timestamps: true, autoCreate: false, autoIndex: false };
 const objectId = Schema.Types.ObjectId;
@@ -11,6 +12,10 @@ const identity = () => ({
 const physicalOrigin = new Schema({
   countryCode: { type: String, match: /^[A-Z]{2}$/ },
   importedStock: Boolean,
+}, { _id: false });
+const physicalDelivery = new Schema({
+  dispatchCountryCode: { type: String, match: /^[A-Z]{2}$/ },
+  scope: { type: String, enum: [...DELIVERY_SCOPES, null] },
 }, { _id: false });
 
 const product = new Schema({
@@ -57,6 +62,7 @@ const listing = new Schema({
   slug: { type: String, required: true, immutable: true },
   searchKeywords: { type: [String], default: undefined, select: false, immutable: true },
   origin: { type: physicalOrigin, immutable: true },
+  delivery: { type: physicalDelivery, immutable: true },
   approval: {
     source: { type: String, enum: ['legacy_active', 'pilot_qc'], required: true, immutable: true },
     policyVersion: { type: String, required: true, immutable: true },
@@ -77,6 +83,7 @@ const draft = new Schema({
   status: { type: String, enum: ['draft', 'submitted', 'rejected', 'approved'], default: 'draft', required: true },
   searchKeywords: { type: [String], default: undefined, select: false },
   origin: physicalOrigin,
+  delivery: physicalDelivery,
   listingId: { type: String, ref: 'CatalogListing' },
   lastDecisionId: { type: objectId, ref: 'CatalogQcDecision' },
   decisions: { type: [{
@@ -108,6 +115,8 @@ const qcDecision = new Schema({
   evidenceRef: String,
   origin: physicalOrigin,
   originEvidence: String,
+  delivery: physicalDelivery,
+  deliveryEvidence: String,
   checks: [{
     _id: false,
     check: { type: String, enum: ['seller_store', 'listing_accuracy', 'product_identity', 'category_compliance'], required: true },

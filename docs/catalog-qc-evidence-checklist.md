@@ -13,6 +13,8 @@ Approved for the synthetic physical pilot. The [catalog QC policy](catalog-qc-po
 
 For new pilot approvals, verify the seller's declared origin and whether the offered stock was imported. Use synthetic maker, supplier or provenance records that match the exact item or batch. Record the verified reference and keep the listing pending when the declaration is missing, the origin is outside India, the stock was imported, or the evidence is unresolved.
 
+For delivery, compare the declared dispatch country and destination coverage with the synthetic fulfillment record for the offer. Record the verified reference when the stock dispatches from India and delivery is limited to India. Keep the listing pending when the declaration or evidence is unresolved, dispatch is overseas, or the offer includes overseas delivery.
+
 Keep evidence references in the decision log. Store underlying documents in the authorized system with access limited to the reviewers who need them. Do not put raw identity documents, bank details or credentials in the log.
 
 ## Evidence by subcategory
