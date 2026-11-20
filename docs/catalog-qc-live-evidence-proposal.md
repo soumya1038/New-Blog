@@ -2,7 +2,7 @@
 
 **Status** — Live readiness reviewed on 20 November 2026. The synthetic pilot covers the six evidence slots. The planned first live rollout covers sellers and buyers in India with domestic delivery. Imports and cross-border fulfillment stay pending in this rollout. Live use remains blocked on policy adoption, authoritative sources, and verification of the buyer and ordering paths. [Pilot evidence checklist](catalog-qc-evidence-checklist.md)
 
-**Launch timing** — The date for making the new catalog available to real sellers and buyers is undecided. The date determines the final rules and disclosures to verify before release. Local catalog development and synthetic verification can continue in the meantime.
+**Launch timing** — Release the new catalog to real sellers and buyers as soon as the release checks below are satisfied. There is no fixed launch date. Continue local development and synthetic verification, and confirm the rules and disclosures in effect when the catalog is ready for release.
 
 ## Evidence for the first rollout
 
@@ -148,6 +148,6 @@ The synthetic writer registers a verified pack specification or a result based o
 
 ## Before adopting this proposal
 
-1. Record the launch date, named policy owner, adopted rule version, approved item scope, effective dates, and accepted evidence or exemption basis for each rule. The three broad pilot categories are a starting scope for the review.
+1. Record the named policy owner, adopted rule version, approved item scope, effective dates, and accepted evidence or exemption basis for each rule. Confirm that the adopted rules apply on the actual release date. The three broad pilot categories are a starting scope for the review.
 2. Confirm the six evidence sources and their owners. Agree which changes invalidate each result before approval. Test unavailable, expired, revoked, and superseded evidence. Keep the listing pending when status cannot be confirmed. For a published listing with invalidated evidence, define how operations stops its sale and appends a review event while retaining the original decision.
 3. Verify the intended buyer page and order-time destination enforcement. Check that the reviewed pricing, disclosures and photo versions reach the buyer page, and that a destination outside the offer's coverage is rejected before accepting the order. Record those results before any cutover decision.
