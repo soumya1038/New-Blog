@@ -55,6 +55,8 @@ In a development frontend, eligible users see a link on their dashboard when the
 | List submitted drafts | `GET /reviews` | Admin bearer token and optional `before` cursor |
 | Read for QC | `GET /reviews/:id` | Admin bearer token |
 | Read submitted photo | `GET /reviews/:id/photos/:photoId` | Admin bearer token and submitted `revision` query parameter |
+| Preview approved listing | `GET /reviews/:id/approved-preview` | Admin bearer token and an approved draft with a saved listing-accuracy snapshot |
+| Read approved preview photo | `GET /reviews/:id/approved-preview/photos/:photoId` | Admin bearer token and a photo ID from the approved gallery |
 | Record QC decision | `POST /reviews/:id` | Current `revision` and `outcome`. A compliance hold (`required`) or rejection (`rejected`) requires `reason`. New approval (`approved`) requires `sellerEvidence`, `qualityEvidence`, `compliance` (`passed` or `not_applicable`), `complianceEvidence`, `originEvidence`, `deliveryEvidence`, and `contentsEvidence` |
 
 For approval, the seller's `origin` must declare `countryCode: 'IN'` and `importedStock: false`. The seller's `delivery` must declare `dispatchCountryCode: 'IN'` and `scope: 'domestic_only'`. The `packageContents.kind` must be `single` or `bundle`. A bundle needs at least one component and supports up to 20. Each component requires `name`, `category`, `quantity`, `countryCode: 'IN'`, and `importedStock: false` to clear QC. An unknown or out-of-scope component blocks the whole bundle. New approvals require an attached photo, six registered evidence IDs, a matching listing accuracy snapshot, current category rule results and verified seller eligibility, origin, delivery coverage and package contents. New decisions record the reviewed declarations, gallery, and source versions under `physical-qc-v11`.
@@ -74,6 +76,8 @@ For `package_contents`, use `registerContentsFixture(registry, draft, source)` w
 Recording a hold keeps the listing in the queue and advances its revision. Admin detail and review responses expose the current reason as `complianceHoldReason`. Seller views show the listing as submitted. After verifying evidence, approve the latest revision to keep both events in the audit history.
 
 In the admin pilot, open **Preview buyer listing** on the submitted revision to check which origin, delivery, and package information the buyer would see. The private preview uses the existing review response. Verify internal review notes and evidence in the reviewer workspace.
+
+After approval, open **Preview approved listing** in the same review workspace. It uses the saved approval fields and approved gallery, so changing the working Product or Offer does not change this preview. Older approvals without saved listing-accuracy snapshots have no approved preview.
 
 The pilot uses existing seller and admin authorization and checks ownership on seller reads and writes. It stores QC evidence references with the review decision. Production reviewers still need the authoritative category rules, verification evidence and a review queue. The pilot supports one default variant and INR prices. An approved pilot Listing is stored privately and has no buyer-facing route.
 

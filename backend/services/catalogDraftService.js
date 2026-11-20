@@ -194,6 +194,13 @@ const uploadPhoto = (sellerId, id, body, file) => {
   });
 };
 
+const readDraftPhoto = async (draft, photoId, session) => {
+  const photo = await CatalogPhoto.findOne({ _id: photoId, draftId: draft._id, sellerId: draft.sellerId })
+    .select('+bytes').session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  if (!photo) fail(404, 'Photo not found.');
+  return photo;
+};
+
 const readPhoto = (sellerId, draftId, photoId, reviewRevision) => runCatalogTransaction(async (session) => {
   const draft = await loadDraft(draftId, sellerId, session);
   validId(photoId);
@@ -202,10 +209,48 @@ const readPhoto = (sellerId, draftId, photoId, reviewRevision) => runCatalogTran
     requireRevision(draft, revision);
     if (draft.status !== 'submitted' || !draft.photoIds?.some(id => String(id) === photoId.toLowerCase())) fail(404, 'Photo not found.');
   }
-  const photo = await CatalogPhoto.findOne({ _id: photoId, draftId: draft._id, sellerId: draft.sellerId })
-    .select('+bytes').session(session).maxTimeMS(QUERY_TIMEOUT_MS);
-  if (!photo) fail(404, 'Photo not found.');
-  return photo;
+  return readDraftPhoto(draft, photoId, session);
+});
+
+const approvedPreview = async (draft, session) => {
+  if (draft.status !== 'approved' || !draft.listingId || !draft.lastDecisionId) fail(404, 'Approved preview is unavailable.');
+  const listing = await CatalogListing.findOne({
+    _id: draft.listingId, offerId: draft.offerId, 'approval.source': 'pilot_qc', 'approval.decisionId': draft.lastDecisionId,
+  }).select('photoIds approval').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  if (!listing) fail(404, 'Approved preview is unavailable.');
+  const decision = await CatalogQcDecision.findOne({
+    _id: draft.lastDecisionId, scope: 'draft', subjectId: draft._id, outcome: 'approved',
+    revision: draft.revision - 1, fingerprint: listing.approval.fingerprint, policyVersion: listing.approval.policyVersion,
+  }).select('revision linkedEvidence').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  const quality = decision?.linkedEvidence?.find(record => record.kind === 'listing_accuracy');
+  const snapshot = quality?.listingAccuracy;
+  if (!snapshot || quality.sourceVersion !== listingAccuracyVersion(draft.id, decision.revision, snapshot)) {
+    fail(404, 'Approved preview is unavailable.');
+  }
+  const photoIds = (listing.photoIds || []).map(String);
+  if (photoIds.length !== snapshot.photoIds?.length || !photoIds.every((id, index) => id === String(snapshot.photoIds[index]))) {
+    fail(404, 'Approved preview is unavailable.');
+  }
+  const { title, description, category, sellingPricePaise, mrpPaise, origin, delivery, packageContents } = snapshot;
+  return {
+    revision: decision.revision, title, description, category, sellingPricePaise, mrpPaise, photoIds,
+    origin: { countryCode: origin?.countryCode },
+    delivery: { dispatchCountryCode: delivery?.dispatchCountryCode, scope: delivery?.scope },
+    packageContents: {
+      kind: packageContents?.kind,
+      components: (packageContents?.components || []).map(({ name, quantity, countryCode }) => ({ name, quantity, countryCode })),
+    },
+  };
+};
+
+const readApprovedPreview = (id) => runCatalogTransaction(async (session) => approvedPreview(await loadDraft(id, null, session), session));
+
+const readApprovedPreviewPhoto = (id, photoId) => runCatalogTransaction(async (session) => {
+  validId(photoId);
+  const draft = await loadDraft(id, null, session);
+  const { photoIds } = await approvedPreview(draft, session);
+  if (!photoIds.includes(photoId.toLowerCase())) fail(404, 'Photo not found.');
+  return readDraftPhoto(draft, photoId, session);
 });
 
 const readEvidence = async (draft, fields, session) => {
@@ -481,4 +526,6 @@ const listDrafts = async (sellerId, before) => {
   };
 };
 
-module.exports = { createDraft, getDraft, editDraft, submitDraft, reviewDraft, listDrafts, uploadPhoto, readPhoto };
+module.exports = {
+  createDraft, getDraft, editDraft, submitDraft, reviewDraft, listDrafts, uploadPhoto, readPhoto, readApprovedPreview, readApprovedPreviewPhoto,
+};

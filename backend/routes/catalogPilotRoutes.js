@@ -81,6 +81,12 @@ router.get('/reviews', adminAuth, checkStorage, handle(req => drafts.listDrafts(
 router.get('/reviews/:id', adminAuth, checkStorage, handle(req => drafts.getDraft(null, req.params.id)));
 router.get('/reviews/:id/photos/:photoId', adminAuth, checkStorage,
   handle(req => drafts.readPhoto(null, req.params.id, req.params.photoId, req.query.revision), 'photo', sendPhoto));
+router.get('/reviews/:id/approved-preview', adminAuth, checkStorage,
+  handle(req => drafts.readApprovedPreview(req.params.id), 'preview', (res, preview) => (
+    res.set('Cache-Control', 'private, no-store').json({ success: true, preview })
+  )));
+router.get('/reviews/:id/approved-preview/photos/:photoId', adminAuth, checkStorage,
+  handle(req => drafts.readApprovedPreviewPhoto(req.params.id, req.params.photoId), 'photo', sendPhoto));
 router.post('/reviews/:id', adminAuth, checkStorage, handle(req => drafts.reviewDraft(req.user._id, req.params.id, req.body || {})));
 
 module.exports = router;

@@ -477,6 +477,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal((await request('GET', '/availability', seller)).status, 404);
   assert.equal((await request('POST', '/drafts', seller, input)).status, 404);
   assert.equal((await request('POST', `/reviews/${earlierApprovals[0].draft.id}`, admin, earlierApprovals[0].requestBody)).status, 404);
+  assert.equal((await request('GET', `/reviews/${earlierApprovals.at(-1).draft.id}/approved-preview`, admin)).status, 404);
   process.env.NODE_ENV = 'test';
   const db = mongoose.connection.db;
   const collection = db.collection.bind(db);
@@ -497,6 +498,10 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     assert.deepEqual(replay.draft.photoIds, (listing.photoIds || []).map(String));
     const decisions = await CatalogQcDecision.find({ subjectId: draft._id }).lean();
     assert.deepEqual(decisions.map(decision => decision.policyVersion), [policyVersion]);
+    const preview = await request('GET', `/reviews/${draft.id}/approved-preview`, admin);
+    const reviewed = decisions[0].linkedEvidence?.some(record => record.listingAccuracy);
+    assert.equal(preview.status, reviewed ? 200 : 404);
+    if (reviewed) assert.equal(preview.preview.revision, requestBody.revision);
   }
   for (const delivery of [[], { dispatchCountryCode: 'India' }, { dispatchCountryCode: 'ın' }, { scope: 'worldwide' }]) {
     assert.equal((await request('POST', '/drafts', seller, { ...input, delivery })).status, 400);
@@ -557,7 +562,10 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(savedGallery.draft.photoIds, gallery);
   const submit = (draft) => request('POST', `${draftRoute}/submit`, seller, { revision: draft.revision });
   const submitted = (await submit(savedGallery.draft)).draft;
+  const approvedPreviewPath = `${reviewRoute}/approved-preview`;
   assert.equal(submitted.status, 'submitted');
+  assert.equal((await request('GET', approvedPreviewPath, admin)).status, 404);
+  assert.equal((await request('GET', `${approvedPreviewPath}/photos/${firstPhoto}`, admin)).status, 404);
   assert.equal((await request('GET', '/reviews', admin)).page.items[0].id, initial.id);
   assert.equal((await submit(savedGallery.draft)).draft.revision, submitted.revision);
   assert.equal((await request('GET', `${reviewRoute}/photos/${firstPhoto}?revision=${submitted.revision}`, seller)).status, 403);
@@ -588,6 +596,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const rejected = (await request('POST', reviewRoute, admin, {
     revision: submitted.revision, outcome: 'rejected', reason: 'Clarify the package quantity.',
   })).draft;
+  assert.equal((await request('GET', approvedPreviewPath, admin)).status, 404);
   assert.equal(rejected.status, 'rejected');
   assert.equal(rejected.rejectionReason, 'Clarify the package quantity.');
   assert.equal(rejected.llid, null);
@@ -801,6 +810,32 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(String(storedDraft.lastDecisionId), String(decisions[1]._id));
   assert.equal(String(listing.approval.decisionId), String(decisions[1]._id));
   assert.equal(listing.approval.policyVersion, PILOT_POLICY_VERSION);
+  const previewResponse = await send('GET', approvedPreviewPath, admin);
+  assert.equal(previewResponse.status, 200);
+  assert.equal(previewResponse.headers.get('cache-control'), 'private, no-store');
+  const { preview } = await previewResponse.json();
+  assert.deepEqual(preview, {
+    revision: ready.revision, title: 'Folded banana-shaped bookmark', description: ready.description, category: ready.category,
+    sellingPricePaise: 11999, mrpPaise: ready.mrpPaise, photoIds: [secondPhoto, replacementPhoto],
+    origin: { countryCode: 'IN' }, delivery: ready.delivery, packageContents: { kind: 'single', components: [] },
+  });
+  for (const path of [approvedPreviewPath, `${approvedPreviewPath}/photos/${secondPhoto}`]) {
+    assert.equal((await request('GET', path)).status, 401);
+    for (const actor of [seller, otherSeller]) assert.equal((await request('GET', path, actor)).status, 403);
+  }
+  assert.equal((await request('GET', `${approvedPreviewPath}/photos/${firstPhoto}`, admin)).status, 404);
+  const previewPhoto = await send('GET', `${approvedPreviewPath}/photos/${secondPhoto}`, admin);
+  assert.equal(previewPhoto.status, 200);
+  assert.equal(previewPhoto.headers.get('cache-control'), 'private, no-store');
+  assert.equal(previewPhoto.headers.get('content-type'), 'image/webp');
+  assert.deepEqual(Buffer.from(await previewPhoto.arrayBuffer()), webpPhoto);
+  const storedProducts = fixtureWriter.db().collection(CatalogProduct.collection.name);
+  await storedProducts.updateOne({ _id: storedDraft.productId }, { $set: { title: 'Synthetic title edited after review' } });
+  await storedOffers.updateOne({ _id: storedDraft.offerId }, { $set: { sellingPricePaise: 500 } });
+  assert.deepEqual((await request('GET', approvedPreviewPath, admin)).preview, preview);
+  await storedProducts.updateOne({ _id: storedDraft.productId }, { $set: { title: preview.title } });
+  await storedOffers.updateOne({ _id: storedDraft.offerId }, { $set: { sellingPricePaise: preview.sellingPricePaise } });
+  t.diagnostic('The admin-only approved preview used frozen listing fields and gallery photos, and excluded private evidence.');
   assert.deepEqual(listing.origin, initial.origin);
   assert.deepEqual(decisions[1].origin.toObject(), initial.origin);
   assert.equal(decisions[1].originEvidence, approval.originEvidence);

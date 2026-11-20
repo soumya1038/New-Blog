@@ -50,3 +50,10 @@ test('shows gaps for missing declarations and for an empty bundle', () => {
   expect(markup).not.toContain('India only');
   expect(markup).not.toContain('MRP');
 });
+
+test('approved preview waits for the approved snapshot instead of displaying draft fields', () => {
+  const markup = renderToStaticMarkup(<CatalogListingPreview draft={draft} approved />);
+  expect(markup).toContain('Preview approved listing');
+  expect(markup).not.toContain(draft.title);
+  expect(markup).not.toContain('Submitted revision');
+});

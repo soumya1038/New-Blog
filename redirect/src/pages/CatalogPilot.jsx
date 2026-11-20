@@ -369,6 +369,7 @@ function Workspace({ review }) {
           {draft && <button className={secondary} type="button" disabled={busy} onClick={() => open(draft.id)}>Reload listing</button>}
           {review && !draft && <p className="text-sm text-[var(--text-secondary)]">Select a submitted listing to review it.</p>}
           {review && draft?.status === 'submitted' && <CatalogListingPreview key={`preview-${draft.id}:${draft.revision}`} draft={draft} />}
+          {review && draft?.status === 'approved' && <CatalogListingPreview key={`preview-${draft.id}:${draft.revision}`} draft={draft} approved />}
           {editable && page && (
             <form className="space-y-4" onSubmit={save}>
               <fieldset disabled={busy} className="space-y-4">

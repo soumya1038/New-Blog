@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import CatalogPhotoImage from './CatalogPhotoImage';
+import api from '../services/api';
 
 export const deliveryScopes = { domestic_only: 'India only', includes_cross_border: 'Includes overseas delivery' };
 export const packageKinds = { single: 'Single item', bundle: 'Bundle or multipack' };
@@ -9,9 +10,24 @@ const regions = new Intl.DisplayNames(['en-IN'], { type: 'region' });
 const missing = 'Not provided';
 const country = code => /^[A-Z]{2}$/.test(code ?? '') ? regions.of(code) : missing;
 
-export default function CatalogListingPreview({ draft }) {
-  const { title, description, category, revision, sellingPricePaise, mrpPaise, origin, delivery, packageContents } = draft;
+export default function CatalogListingPreview({ draft, approved = false }) {
   const [open, setOpen] = useState(false);
+  const [approvedResult, setApprovedResult] = useState(null);
+  const reviewPath = `/catalog-pilot/reviews/${draft.id}`;
+  const previewPath = `${reviewPath}/approved-preview`;
+  useEffect(() => {
+    if (!approved || !open) return undefined;
+    const request = new AbortController();
+    api.get(previewPath, { signal: request.signal }).then(({ data }) => {
+      if (!request.signal.aborted) setApprovedResult({ listing: data.preview });
+    }).catch(() => {
+      if (!request.signal.aborted) setApprovedResult({ unavailable: true });
+    });
+    return () => request.abort();
+  }, [approved, open, previewPath]);
+
+  const listing = approved ? approvedResult?.listing : draft;
+  const { title, description, category, revision, sellingPricePaise, mrpPaise, origin, delivery, packageContents, photoIds } = listing || {};
   const details = [
     ['Country of origin', country(origin?.countryCode)],
     ['Dispatch country', country(delivery?.dispatchCountryCode)],
@@ -20,16 +36,19 @@ export default function CatalogListingPreview({ draft }) {
   ];
 
   return (
-    <details className="min-w-0 rounded-xl border border-[var(--border-color)]" onToggle={event => setOpen(event.currentTarget.open)}>
+    <details className="min-w-0 rounded-xl border border-[var(--border-color)]" onToggle={event => {
+      if (approved) setApprovedResult(null);
+      setOpen(event.currentTarget.open);
+    }}>
       <summary className="min-h-11 cursor-pointer rounded-xl px-4 py-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2">
-        Preview buyer listing
+        {approved ? 'Preview approved listing' : 'Preview buyer listing'}
       </summary>
-      <div className="space-y-3 border-t border-[var(--border-color)] p-3 sm:p-4">
-        <p className="text-sm text-[var(--text-secondary)]">Private preview · Submitted revision {revision}</p>
+      {listing ? <div className="space-y-3 border-t border-[var(--border-color)] p-3 sm:p-4">
+        <p className="text-sm text-[var(--text-secondary)]">Private preview · {approved ? 'Approved' : 'Submitted'} revision {revision}</p>
         <article aria-label="Buyer listing preview" className="min-w-0 space-y-5 rounded-lg bg-[var(--bg-secondary)] p-4 sm:p-6">
-          {open && (draft.photoIds?.length ? <ul aria-label="Listing photos" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {draft.photoIds.map((id, index) => <li key={id} className="min-w-0">
-              <CatalogPhotoImage path={`/catalog-pilot/reviews/${draft.id}/photos/${id}`} revision={revision} alt={`Listing photo ${index + 1}`} />
+          {open && (photoIds?.length ? <ul aria-label="Listing photos" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+            {photoIds.map((id, index) => <li key={id} className="min-w-0">
+              <CatalogPhotoImage path={`${approved ? previewPath : reviewPath}/photos/${id}`} revision={approved ? undefined : revision} alt={`Listing photo ${index + 1}`} />
             </li>)}
           </ul> : <p className="text-sm text-[var(--text-secondary)]">No product photos provided.</p>)}
           <header className="space-y-2">
@@ -63,7 +82,9 @@ export default function CatalogListingPreview({ draft }) {
             ) : <p className="text-sm text-[var(--text-secondary)]">{missing}</p>}
           </section>}
         </article>
-      </div>
+      </div> : open && <p role="status" className="border-t border-[var(--border-color)] p-4 text-sm">
+        {approvedResult?.unavailable ? 'Approved preview is unavailable.' : 'Loading approved listing…'}
+      </p>}
     </details>
   );
 }
