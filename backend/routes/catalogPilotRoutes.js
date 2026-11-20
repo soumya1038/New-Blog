@@ -1,10 +1,24 @@
 const express = require('express');
 const mongoose = require('mongoose');
+const multer = require('multer');
 const { protect, sellerAuth, adminAuth } = require('../middleware/auth');
+const { mediaUploadLimiter } = require('../middleware/uploadLimiters');
 const { rehearsalDb, requireReplicaSetPrimary, requireCatalogIndexes } = require('../utils/catalogStorage');
+const { MAX_CATALOG_PHOTO_BYTES } = require('../utils/catalogQcPolicy');
 const drafts = require('../services/catalogDraftService');
 
 const router = express.Router();
+const readPhotoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_CATALOG_PHOTO_BYTES + 1, files: 1, fields: 2, fieldSize: 120 },
+}).single('photo');
+const receivePhoto = (req, res, next) => readPhotoUpload(req, res, error => {
+  if (error) return res.status(400).json({ success: false, message: 'Send one photo up to 4 MiB with its draft revision and upload key.' });
+  next();
+});
+const sendPhoto = (res, photo) => res.set({
+  'Content-Type': photo.mimeType, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+}).end(photo.bytes);
 router.use((req, res, next) => {
   if (process.env.CATALOG_PHYSICAL_PILOT_ENABLED !== 'true' ||
       !['development', 'test'].includes(process.env.NODE_ENV) ||
@@ -32,9 +46,9 @@ const checkStorage = async (req, res, next) => {
   next();
 };
 
-const handle = (operation, field = 'draft') => async (req, res, next) => {
+const handle = (operation, field = 'draft', send = (res, result) => res.json({ success: true, [field]: result })) => async (req, res, next) => {
   try {
-    return res.json({ success: true, [field]: await operation(req) });
+    return send(res, await operation(req));
   } catch (error) {
     if ([400, 403, 404, 409].includes(error.statusCode)) {
       return res.status(error.statusCode).json({
@@ -57,10 +71,16 @@ router.get('/availability', protect, (req, res, next) => {
 router.get('/drafts', sellerAuth, checkStorage, handle(req => drafts.listDrafts(req.user._id, req.query.before), 'page'));
 router.post('/drafts', sellerAuth, checkStorage, handle(req => drafts.createDraft(req.user._id, req.body || {})));
 router.get('/drafts/:id', sellerAuth, checkStorage, handle(req => drafts.getDraft(req.user._id, req.params.id)));
+router.post('/drafts/:id/photos', sellerAuth, checkStorage, mediaUploadLimiter, receivePhoto,
+  handle(req => drafts.uploadPhoto(req.user._id, req.params.id, req.body || {}, req.file), 'photo'));
+router.get('/drafts/:id/photos/:photoId', sellerAuth, checkStorage,
+  handle(req => drafts.readPhoto(req.user._id, req.params.id, req.params.photoId), 'photo', sendPhoto));
 router.put('/drafts/:id', sellerAuth, checkStorage, handle(req => drafts.editDraft(req.user._id, req.params.id, req.body || {})));
 router.post('/drafts/:id/submit', sellerAuth, checkStorage, handle(req => drafts.submitDraft(req.user._id, req.params.id, req.body || {})));
 router.get('/reviews', adminAuth, checkStorage, handle(req => drafts.listDrafts(null, req.query.before), 'page'));
 router.get('/reviews/:id', adminAuth, checkStorage, handle(req => drafts.getDraft(null, req.params.id)));
+router.get('/reviews/:id/photos/:photoId', adminAuth, checkStorage,
+  handle(req => drafts.readPhoto(null, req.params.id, req.params.photoId, req.query.revision), 'photo', sendPhoto));
 router.post('/reviews/:id', adminAuth, checkStorage, handle(req => drafts.reviewDraft(req.user._id, req.params.id, req.body || {})));
 
 module.exports = router;

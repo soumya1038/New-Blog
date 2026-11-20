@@ -17,6 +17,8 @@ For delivery, compare the declared dispatch country and destination coverage wit
 
 For package contents, compare each component and its quantity with the pack photos or specifications. Match each component's category, origin, and import status to the evidence. A bundle with a toy or another out-of-scope component stays pending even when the primary listing category is eligible. An ordinary multipack uses one component row with its quantity. Record the verified contents reference for either package type.
 
+Open the submitted gallery in **Preview buyer listing** and compare the photos with the item, format, and contents in the evidence. Keep the listing pending if an attached photo is unavailable or the gallery does not show the offered item accurately.
+
 Keep evidence references in the decision log. Store underlying documents in the authorized system with access limited to the reviewers who need them. Do not put raw identity documents, bank details or credentials in the log.
 
 ## Evidence by subcategory

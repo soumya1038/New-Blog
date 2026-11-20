@@ -22,6 +22,9 @@ const { isCatalogRehearsalUri } = require('../utils/catalogStorage');
 const { CatalogProduct, CatalogVariant, CatalogOffer, LegacyCatalogLink, CatalogListing, CatalogQcDecision } = models;
 const assessmentRef = { assessmentId: 'fixture-assessment-1', reviewerRef: 'fixture-reviewer', evidenceRef: 'fixture-evidence' };
 const connectOptions = { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 };
+const pngPhoto = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGP8YG7DAAZMEIqBgQEAGeYBZyHVxXMAAAAASUVORK5CYII=', 'base64');
+const webpPhoto = Buffer.from('UklGRjgAAABXRUJQVlA4ICwAAADwAQCdASoDAAIAAUAmJaACdLoB+AAF9AAA/vFNr/xDPR6l4f/zBK/INyoAAA==', 'base64');
+const jpegPhoto = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAACAAMBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8ASH//2Q==', 'base64');
 const fixture = {
   sellerId: new mongoose.Types.ObjectId(),
   type: 'physical',
@@ -83,9 +86,9 @@ test('legacy Product and catalog models have distinct names and MongoDB collecti
   assert.equal(Product.collection.name, 'products');
   assert.equal(mongoose.model('Product'), Product);
   assert.deepEqual(Object.values(models).map(model => model.modelName), [
-    'CatalogProduct', 'CatalogVariant', 'CatalogOffer', 'LegacyCatalogLink', 'CatalogListing', 'CatalogDraft', 'CatalogQcDecision',
+    'CatalogProduct', 'CatalogVariant', 'CatalogOffer', 'LegacyCatalogLink', 'CatalogListing', 'CatalogDraft', 'CatalogQcDecision', 'CatalogPhoto',
   ]);
-  assert.equal(new Set([Product, ...Object.values(models)].map(model => model.collection.name)).size, 8);
+  assert.equal(new Set([Product, ...Object.values(models)].map(model => model.collection.name)).size, 9);
 });
 
 test('only the three approved physical categories are in rollout', () => {
@@ -111,7 +114,7 @@ test('catalog rehearsal preserves legacy references and commits or rolls back as
   const setupUri = process.env.CATALOG_PILOT_SETUP_MONGODB_URI || uri;
   assert.ok(isCatalogRehearsalUri(setupUri) && new URL(setupUri).host === new URL(uri).host);
   const setupResult = setupCli(setupUri).trim();
-  assert.equal(setupResult, 'Catalog storage is ready (7 collections).');
+  assert.equal(setupResult, 'Catalog storage is ready (8 collections).');
   assert.equal(setupCli(setupUri).trim(), setupResult);
   t.diagnostic(setupResult);
 
@@ -231,6 +234,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   t.after(() => mongoose.disconnect());
   const pilotEnv = {
     CATALOG_PHYSICAL_PILOT_ENABLED: 'false', NODE_ENV: 'test', JWT_SECRET: 'disposable-local-catalog-pilot-fixture-signing-key',
+    MEDIA_UPLOAD_RATE_LIMIT_MAX: '200',
   };
   const previousEnv = Object.fromEntries(Object.keys(pilotEnv).map(key => [key, process.env[key]]));
   Object.assign(process.env, pilotEnv);
@@ -246,13 +250,14 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   await User.collection.insertMany([seller, otherSeller, admin, nextAdmin, formerPilotSeller]);
   const { createDraft, submitDraft } = require('../services/catalogDraftService');
   const earlierApprovals = [];
-  for (const policyVersion of [POLICY_VERSION, 'physical-qc-v2', 'physical-qc-v3']) {
+  for (const policyVersion of [POLICY_VERSION, 'physical-qc-v2', 'physical-qc-v3', 'physical-qc-v4']) {
     const origin = policyVersion === POLICY_VERSION ? undefined : { countryCode: 'IN', importedStock: false };
-    const delivery = policyVersion === 'physical-qc-v3' ? { dispatchCountryCode: 'IN', scope: 'domestic_only' } : undefined;
+    const delivery = ['physical-qc-v3', 'physical-qc-v4'].includes(policyVersion) ? { dispatchCountryCode: 'IN', scope: 'domestic_only' } : undefined;
+    const packageContents = policyVersion === 'physical-qc-v4' ? { kind: 'single', components: [] } : undefined;
     const earlierDraft = await createDraft(formerPilotSeller._id, {
       clientRequestId: `former-pilot-approval-${policyVersion}`, title: 'Earlier paper ornament', category: 'Handmade and local goods',
       description: 'This older synthetic approval predates the package contents declaration.',
-      sellingPricePaise: 100, sellerSku: 'FORMER', stock: 1, origin, delivery,
+      sellingPricePaise: 100, sellerSku: 'FORMER', stock: 1, origin, delivery, packageContents,
     });
     const submitted = await submitDraft(formerPilotSeller._id, earlierDraft.id, { revision: earlierDraft.revision });
     const requestBody = {
@@ -260,6 +265,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
       sellerEvidence: 'former-seller', qualityEvidence: 'former-quality', complianceEvidence: 'former-compliance',
       ...(origin && { originEvidence: 'former-origin' }),
       ...(delivery && { deliveryEvidence: 'former-delivery' }),
+      ...(packageContents && { contentsEvidence: 'former-contents' }),
     };
     const checks = [
       { check: 'seller_store', outcome: 'passed', evidenceRef: requestBody.sellerEvidence },
@@ -273,16 +279,17 @@ test('seller and admin HTTP routes save, review and publish one physical listing
       checks,
       ...(origin && { originEvidence: requestBody.originEvidence }),
       ...(delivery && { deliveryEvidence: requestBody.deliveryEvidence }),
+      ...(packageContents && { contentsEvidence: requestBody.contentsEvidence }),
     };
     const fingerprint = createHash('sha256').update(JSON.stringify([
       earlierDraft.id, submitted.revision, policyVersion, actorRef, requestBody.outcome, assessment,
     ])).digest('hex');
     const decision = await CatalogQcDecision.create({
       eventKey: `draft:${draft.id}:${submitted.revision}`, scope: 'draft', subjectId: draft._id,
-      revision: submitted.revision, outcome: 'approved', policyVersion, actorRef, fingerprint, origin, delivery, ...assessment,
+      revision: submitted.revision, outcome: 'approved', policyVersion, actorRef, fingerprint, origin, delivery, packageContents, ...assessment,
     });
     const listing = await CatalogListing.create({
-      ...newIdentity('LKL'), offerId: draft.offerId, version: 1, slug: draft.slug, origin, delivery,
+      ...newIdentity('LKL'), offerId: draft.offerId, version: 1, slug: draft.slug, origin, delivery, packageContents,
       approval: { source: 'pilot_qc', policyVersion, fingerprint, decisionId: decision._id },
     });
     draft.status = 'approved';
@@ -304,14 +311,32 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
-  const request = async (method, route, actor, body) => {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/catalog-pilot${route}`, {
+  const send = (method, route, actor, body) => {
+    const multipart = body instanceof FormData;
+    return fetch(`http://127.0.0.1:${server.address().port}/catalog-pilot${route}`, {
       method,
       signal: AbortSignal.timeout(10000),
-      headers: { 'Content-Type': 'application/json', ...(actor && { Authorization: `Bearer ${accessToken(actor)}` }) },
-      ...(body !== undefined && { body: JSON.stringify(body) }),
+      headers: { ...(!multipart && { 'Content-Type': 'application/json' }), ...(actor && { Authorization: `Bearer ${accessToken(actor)}` }) },
+      ...(body !== undefined && { body: multipart ? body : JSON.stringify(body) }),
     });
+  };
+  const request = async (...args) => {
+    const response = await send(...args);
     return { status: response.status, ...await response.json() };
+  };
+  const upload = (draft, actor, uploadKey, bytes = pngPhoto, mimeType = 'image/png') => {
+    const form = new FormData();
+    form.append('revision', String(draft.revision));
+    form.append('uploadKey', uploadKey);
+    form.append('photo', new Blob([bytes], { type: mimeType }), 'fixture-photo');
+    return request('POST', `/drafts/${draft.id}/photos`, actor, form);
+  };
+  const attachFixturePhoto = async (draft, actor, data) => {
+    const staged = await upload(draft, actor, 'default-fixture-photo');
+    assert.equal(staged.status, 200, JSON.stringify(staged));
+    const saved = await request('PUT', `/drafts/${draft.id}`, actor, { ...data, revision: draft.revision, photoIds: [staged.photo.id] });
+    assert.equal(saved.status, 200, JSON.stringify(saved));
+    return saved.draft;
   };
   const input = {
     clientRequestId: 'catalog-pilot-fixture-001',
@@ -343,7 +368,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     const replay = await request('POST', `/reviews/${draft.id}`, admin, requestBody);
     assert.equal(replay.status, 200, JSON.stringify(replay));
     assert.equal(replay.draft.llid, listing.publicId);
-    assert.equal(replay.draft.packageContents, undefined);
+    assert.deepEqual(replay.draft.photoIds, []);
     const decisions = await CatalogQcDecision.find({ subjectId: draft._id }).lean();
     assert.deepEqual(decisions.map(decision => decision.policyVersion), [policyVersion]);
   }
@@ -375,11 +400,48 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual((await request('GET', '/reviews', admin)).page.items, []);
   assert.equal((await request('GET', draftRoute, otherSeller)).status, 404);
   assert.equal((await request('GET', reviewRoute, seller)).status, 403);
+  assert.equal((await upload(initial, otherSeller, 'not-owner-fixture')).status, 404);
+  assert.equal((await upload(initial, seller, 'wrong-mime-fixture', pngPhoto, 'image/jpeg')).status, 400);
+  assert.equal((await upload(initial, seller, 'truncated-fixture', pngPhoto.subarray(0, -12))).status, 400);
+  assert.equal((await upload(initial, seller, 'oversize-fixture-1', Buffer.alloc(4 * 1024 * 1024 + 1))).status, 400);
+  const uploadKey = 'main-photo-fixture';
+  const retries = await Promise.all([upload(initial, seller, uploadKey), upload(initial, seller, uploadKey)]);
+  assert.ok(retries.every(result => result.status === 200), JSON.stringify(retries));
+  const firstPhoto = retries[0].photo.id;
+  assert.equal(retries[1].photo.id, firstPhoto);
+  assert.equal(await models.CatalogPhoto.countDocuments({ draftId: initial.id }), 1);
+  assert.equal((await upload(initial, seller, uploadKey, webpPhoto, 'image/webp')).status, 409);
+  const mockInsert = t.mock.method(models.CatalogPhoto.collection, 'insertOne', async () => { throw new Error('Fixture photo storage unavailable'); });
+  assert.equal((await upload(initial, seller, 'second-photo-fixture', webpPhoto, 'image/webp')).status, 500);
+  mockInsert.mock.restore();
+  assert.deepEqual((await request('GET', draftRoute, seller)).draft.photoIds, []);
+  const second = await upload(initial, seller, 'second-photo-fixture', webpPhoto, 'image/webp');
+  assert.equal(second.status, 200, JSON.stringify(second));
+  const secondPhoto = second.photo.id;
+  const stagedReplacement = await upload(initial, seller, 'fixture-jpeg-replacement', jpegPhoto, 'image/jpeg');
+  assert.equal(stagedReplacement.status, 200, JSON.stringify(stagedReplacement));
+  const replacementPhoto = stagedReplacement.photo.id;
+  const gallery = [firstPhoto, secondPhoto];
+  const otherDraft = (await request('POST', '/drafts', otherSeller, { ...input, clientRequestId: 'other-photo-draft' })).draft;
+  assert.equal((await request('PUT', `/drafts/${otherDraft.id}`, otherSeller, { ...input, revision: otherDraft.revision, photoIds: [firstPhoto] })).status, 409);
+  assert.equal((await request('GET', `${draftRoute}/photos/${firstPhoto}`, otherSeller)).status, 404);
+  assert.equal((await request('GET', `${reviewRoute}/photos/${firstPhoto}?revision=${initial.revision}`, admin)).status, 404);
+  const savedGallery = await request('PUT', draftRoute, seller, { ...input, revision: initial.revision, photoIds: gallery });
+  assert.equal(savedGallery.status, 200, JSON.stringify(savedGallery));
+  assert.deepEqual(savedGallery.draft.photoIds, gallery);
   const submit = (draft) => request('POST', `${draftRoute}/submit`, seller, { revision: draft.revision });
-  const submitted = (await submit(initial)).draft;
+  const submitted = (await submit(savedGallery.draft)).draft;
   assert.equal(submitted.status, 'submitted');
   assert.equal((await request('GET', '/reviews', admin)).page.items[0].id, initial.id);
-  assert.equal((await submit(initial)).draft.revision, submitted.revision);
+  assert.equal((await submit(savedGallery.draft)).draft.revision, submitted.revision);
+  assert.equal((await request('GET', `${reviewRoute}/photos/${firstPhoto}?revision=${submitted.revision}`, seller)).status, 403);
+  const image = await send('GET', `${reviewRoute}/photos/${firstPhoto}?revision=${submitted.revision}`, admin);
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get('cache-control'), 'private, no-store');
+  assert.equal(image.headers.get('content-type'), 'image/png');
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), pngPhoto);
+  assert.equal((await request('GET', `${reviewRoute}/photos/${firstPhoto}?revision=${savedGallery.draft.revision}`, admin)).status, 409);
+  assert.equal((await request('GET', `${reviewRoute}/photos/${replacementPhoto}?revision=${submitted.revision}`, admin)).status, 404);
   assert.equal((await request('PUT', draftRoute, seller, { ...input, revision: submitted.revision })).status, 409);
   assert.equal((await request('POST', reviewRoute, seller, { outcome: 'approved', revision: submitted.revision })).status, 403);
   assert.equal((await request('POST', reviewRoute, admin, { outcome: 'approved', revision: submitted.revision })).status, 400);
@@ -392,6 +454,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(rejected.llid, null);
   const changes = await Promise.all([18, 19].map(stock => request('PUT', draftRoute, seller, {
     ...input, stock, revision: rejected.revision, searchKeywords: undefined, origin: undefined, delivery: undefined, packageContents: undefined,
+    photoIds: [secondPhoto, replacementPhoto],
   })));
   assert.deepEqual(changes.map(change => change.status).sort(), [200, 409]);
   const edited = changes.find(result => result.status === 200).draft;
@@ -401,6 +464,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(edited.packageContents, initial.packageContents);
   assert.equal(edited.loid, initial.loid);
   const ready = (await submit(edited)).draft;
+  assert.equal((await request('GET', `${reviewRoute}/photos/${firstPhoto}?revision=${ready.revision}`, admin)).status, 404);
   const approval = {
     outcome: 'approved', revision: ready.revision, compliance: 'not_applicable',
     complianceEvidence: 'fixture-category-policy-1', qualityEvidence: 'fixture-review-5', sellerEvidence: 'fixture-seller-store',
@@ -455,6 +519,12 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(decisions[1].packageContents.toObject(), initial.packageContents);
   assert.equal(decisions[1].contentsEvidence, approval.contentsEvidence);
   assert.equal(published.contentsEvidence, undefined);
+  assert.deepEqual(decisions[0].photoIds.map(String), gallery);
+  assert.deepEqual(decisions[1].photoIds.map(String), [secondPhoto, replacementPhoto]);
+  assert.deepEqual(listing.photoIds.map(String), [secondPhoto, replacementPhoto]);
+  const retained = await send('GET', `${draftRoute}/photos/${firstPhoto}`, seller);
+  assert.equal(retained.status, 200);
+  assert.deepEqual(Buffer.from(await retained.arrayBuffer()), pngPhoto);
   assert.equal(storedDraft.decisions.length, 0);
   await assert.rejects(CatalogQcDecision.updateOne({ _id: decisions[0]._id }, { $set: { reason: 'overwrite' } }), /append-only/);
   await assert.rejects(CatalogQcDecision.deleteOne({ _id: decisions[0]._id }), /append-only/);
@@ -477,15 +547,18 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     await assert.rejects(db.command({ dropIndexes: audit.collectionName, index: 'eventKey_1' }), { code: 13 });
     await assert.rejects(audit.drop(), { code: 13 });
     await assert.rejects(db.createCollection('catalogUnexpectedFixtureCollection'), { code: 13 });
+    const photos = db.collection(models.CatalogPhoto.collection.name);
+    await assert.rejects(photos.deleteOne({ draftId: storedDraft._id }), { code: 13 });
     assert.equal((await audit.findOne({ _id: id })).reason, 'Clarify the package quantity.');
     t.diagnostic('Restricted runtime approved a listing and MongoDB denied seven unauthorized audit or DDL operations.');
   }
 
-  const lamp = (await request('POST', '/drafts', seller, {
+  const lampInput = {
     ...input, clientRequestId: 'catalog-pilot-hold-lamp', sellerSku: 'LAMP-HOLD-001',
     title: 'Plug-in ceramic wall lamp', category: 'Home decor', searchKeywords: [],
     description: 'Glazed ceramic wall lamp with a mains plug and wall mounting hardware.',
-  })).draft;
+  };
+  const lamp = await attachFixturePhoto((await request('POST', '/drafts', seller, lampInput)).draft, seller, lampInput);
   const lampDraftPath = `/drafts/${lamp.id}`;
   const lampReviewPath = `/reviews/${lamp.id}`;
   const submittedLamp = (await request('POST', `${lampDraftPath}/submit`, seller, { revision: lamp.revision })).draft;
@@ -563,9 +636,9 @@ test('seller and admin HTTP routes save, review and publish one physical listing
       const pending = await runWorkers(async index => {
         const actor = index % 2 ? seller : otherSeller;
         const key = `catalog-load-${concurrency}-${index}`;
-        const { draft } = await timedRequest('POST', '/drafts', actor, {
-          ...input, clientRequestId: key, sellerSku: key,
-        });
+        const loadInput = { ...input, clientRequestId: key, sellerSku: key };
+        const created = await timedRequest('POST', '/drafts', actor, loadInput);
+        const draft = await attachFixturePhoto(created.draft, actor, loadInput);
         const submittedResult = await timedRequest('POST', `/drafts/${draft.id}/submit`, actor, { revision: draft.revision });
         return submittedResult.draft;
       });
@@ -659,7 +732,8 @@ test('seller and admin HTTP routes save, review and publish one physical listing
         outcome: 'rejected', revision: held.draft.revision, reason: 'Confirm whether this offer will deliver within India only.',
       });
       const corrected = await request('PUT', draftPath, seller, { ...input, revision: changeRequest.draft.revision });
-      const resubmitted = await request('POST', `${draftPath}/submit`, seller, { revision: corrected.draft.revision });
+      const withPhoto = await attachFixturePhoto(corrected.draft, seller, input);
+      const resubmitted = await request('POST', `${draftPath}/submit`, seller, { revision: withPhoto.revision });
       const stale = await request('POST', reviewPath, admin, { ...approval, revision: submitted.revision });
       assert.equal(stale.status, 409);
       const cleared = await request('POST', reviewPath, admin, { ...approval, revision: resubmitted.draft.revision });
@@ -732,7 +806,9 @@ test('seller and admin HTTP routes save, review and publish one physical listing
         ...bundleInput, revision: changeRequest.draft.revision, packageContents: multipack,
         description: 'The revised offer contains three identical paper notebooks and no additional components.',
       });
-      const resubmitted = await request('POST', `${draftPath}/submit`, seller, { revision: corrected.draft.revision });
+      const revisedInput = { ...bundleInput, packageContents: multipack, description: corrected.draft.description };
+      const withPhoto = await attachFixturePhoto(corrected.draft, seller, revisedInput);
+      const resubmitted = await request('POST', `${draftPath}/submit`, seller, { revision: withPhoto.revision });
       const stale = await request('POST', reviewPath, admin, { ...approval, revision: submitted.revision });
       assert.equal(stale.status, 409);
       const approved = await request('POST', reviewPath, admin, { ...approval, revision: resubmitted.draft.revision });
@@ -746,6 +822,13 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     }
   }
   t.diagnostic('Unknown or out-of-scope bundle components blocked approval. A corrected notebook multipack was approved and its original hold stayed intact.');
+  const noPhoto = (await request('POST', '/drafts', seller, { ...input, clientRequestId: 'missing-photo-fixture' })).draft;
+  const noPhotoSubmitted = (await request('POST', `/drafts/${noPhoto.id}/submit`, seller, { revision: noPhoto.revision })).draft;
+  const noPhotoReview = await request('POST', `/reviews/${noPhoto.id}`, admin, { ...approval, revision: noPhotoSubmitted.revision });
+  assert.equal(noPhotoReview.status, 409);
+  assert.match(noPhotoReview.message, /attach a product photo/);
+  assert.equal(await CatalogQcDecision.countDocuments({ subjectId: noPhoto.id }), 0);
+  t.diagnostic('Photo upload retries, private access, stale revision rejection and preservation of the earlier photo snapshot passed.');
 });
 
 test('categories outside the approved rollout stay pending without a QC decision', {

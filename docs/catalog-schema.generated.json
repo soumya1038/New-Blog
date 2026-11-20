@@ -1,7 +1,7 @@
 {
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
-  "physicalPilotPolicyVersion": "physical-qc-v4",
+  "physicalPilotPolicyVersion": "physical-qc-v5",
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -330,6 +330,18 @@
               ]
             }
           },
+          "photoIds": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "objectId",
+                "null"
+              ]
+            }
+          },
           "origin": {
             "properties": {
               "countryCode": {
@@ -568,6 +580,18 @@
             "items": {
               "bsonType": [
                 "string",
+                "null"
+              ]
+            }
+          },
+          "photoIds": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "objectId",
                 "null"
               ]
             }
@@ -872,6 +896,18 @@
               "null"
             ]
           },
+          "photoIds": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "objectId",
+                "null"
+              ]
+            }
+          },
           "origin": {
             "properties": {
               "countryCode": {
@@ -1074,6 +1110,82 @@
             "createdAt": 1
           },
           {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogPhoto": {
+      "collection": "catalogphotos",
+      "bsonSchema": {
+        "required": [
+          "draftId",
+          "sellerId",
+          "uploadKey",
+          "mimeType",
+          "byteSize",
+          "sha256",
+          "bytes",
+          "_id"
+        ],
+        "properties": {
+          "draftId": {
+            "bsonType": "objectId"
+          },
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "uploadKey": {
+            "bsonType": "string"
+          },
+          "mimeType": {
+            "bsonType": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ]
+          },
+          "byteSize": {
+            "bsonType": "number"
+          },
+          "sha256": {
+            "bsonType": "string"
+          },
+          "bytes": {
+            "bsonType": "binData"
+          },
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "draftId": 1,
+            "uploadKey": 1
+          },
+          {
+            "unique": true,
             "background": true
           }
         ]

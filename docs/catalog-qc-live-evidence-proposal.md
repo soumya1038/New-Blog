@@ -35,7 +35,7 @@ For each decision, the walkthrough verified the reviewer, reviewed revision, tim
 
 ## Proposed pilot design
 
-The synthetic pilot now captures origin, imported-stock, dispatch country, delivery scope, and package contents declarations under `physical-qc-v4`. The admin-only preview shows the submitted revision's buyer-facing fields for comparison with evidence. [Catalog technical requirements](catalog-trd.md#private-reviewer-preview)
+The synthetic pilot captures origin, imported-stock, dispatch country, delivery scope, package contents, and the ordered gallery under `physical-qc-v5`. The admin-only preview shows the submitted revision's photos and buyer-facing fields for comparison with evidence. [Catalog technical requirements](catalog-trd.md#private-reviewer-preview)
 
 Capture these declarations on `CatalogDraft` for the seller's offer and submitted revision. A seller can save incomplete drafts and submit them for review. Missing or uncertain declarations keep the listing pending. Show why approval is blocked in the reviewer view and let the reviewer record a hold or request an actionable seller correction.
 
@@ -59,6 +59,39 @@ Capture these declarations on `CatalogDraft` for the seller's offer and submitte
 3. Imported stock already in India, an overseas dispatch location, and a locally made item offered for overseas delivery each remain pending. None receives a listing ID.
 4. An ordinary multipack can pass with verified contents. A notebook bundle with a toy stays pending even when the seller files it under stationery.
 5. A stale approval fails after a hold or resubmission. Retrying a decision does not duplicate it. A later approval preserves the prior review's facts and decision.
+
+## Proposed photo and evidence attachment design
+
+The synthetic photo checkpoint uses immutable records in the disposable MongoDB fixture and keeps the private-evidence and provider proposals for major review. [Synthetic photo contract](catalog-trd.md#synthetic-product-photos)
+
+### Existing storage
+
+- Legacy seller routes accept JPEG, PNG, and WebP photos up to 4 MiB each, with up to eight photos in the main gallery. The product controller verifies image signatures and uploads galleries and other product images to Cloudinary. `Product` stores delivery URLs and provider public IDs. A seller edit can replace the gallery and delete removed files, so those URLs cannot guarantee that the reviewed revision retains its photos. [Legacy product routes](../backend/routes/productRoutes.js), [product controller](../backend/controllers/productController.js), [legacy product model](../backend/models/Product.js)
+- The chat download route already shows a pattern for restricting access in the application before issuing short-lived Cloudinary access. The catalog pilot has its own seller and reviewer permissions and currently stores free-text evidence references. It has no catalog attachment record or photo source. [Chat file routes](../backend/routes/fileRoutes.js), [catalog draft service](../backend/services/catalogDraftService.js)
+
+### Attachment and access rules
+
+| Item | How it is attached | Who can access it |
+| --- | --- | --- |
+| **Product photos** | The seller uploads photos for an owned catalog draft. The server returns opaque attachment IDs. The seller saves an ordered gallery on the draft and that write advances the revision. Submission pins those photos. The reviewer preview uses the same ordered gallery. A new approval would require at least one verified photo. | The seller can view their own draft photos and authorized reviewers can view the submitted photos. Buyer access would require the approved Listing and a separate release step. |
+| **Private evidence** | The reviewer links an internal record by ID and version or a restricted attachment ID to the specific check and submitted revision. An unversioned record needs a preserved snapshot before it can serve as evidence. For seller eligibility, reference the verification result. Keep identity and bank documents in their authorized source system. | Authorized catalog reviewers access the contents through the application. Sellers receive any seller-facing correction reason. Buyer previews and Listings carry no private evidence metadata. |
+
+Use separate catalog attachment records with a server-generated ID, owner and draft binding, purpose, validation status, MIME type, and byte size. Record the SHA-256 digest of the verified stored bytes and the exact storage object and version. Attach only verified records for the selected draft and expected purpose. A replacement gets a new ID and requires review of the new revision. Copy the reviewed photo IDs and their order to the approved Listing. Keep verified evidence references and their reviewed versions or digests in the append-only QC decision.
+
+For a later Cloudinary integration, use a separate catalog path with `authenticated` delivery and server-generated IDs with overwrites disabled. Cloudinary's `authenticated` delivery restricts both original and transformed assets. Treat `asset_id` as object identity and use a version and content digest to identify the reviewed bytes. Keep provider storage identifiers in restricted attachment records. Keep credentials and signed URLs out of saved records and logs. For draft photos, authorize each read and issue short-lived access. For private documents, use an authorized application download with `Cache-Control: private, no-store` so the browser receives no provider URL. Confirm effective permissions on the selected provider environment before using real files. [Cloudinary delivery types](https://cloudinary.com/documentation/image_trans_flags_delivery_types#delivery_types), [Cloudinary upload and overwrite behavior](https://cloudinary.com/documentation/upload_images#avoiding_duplicate_uploads), [Cloudinary signed downloads](https://cloudinary.com/documentation/image_upload_api_reference#private_download_url)
+
+### Failures and retention
+
+- Keep uploads outside MongoDB transactions. Bind retries to the same seller, draft, upload key, and content digest. Only verified uploads can be attached. If a provider or validation failure leaves a photo unavailable, show the gap and keep the listing pending.
+- Save the gallery and revision together. Approval writes the Listing and audit decision in the existing transaction. A revision change or unavailable required attachment blocks approval. If temporary upload cleanup is added, attachment and cleanup must contend on the same record so deletion cannot race a new reference. Preserve photos and evidence pinned by a submitted revision or decision. Set the real-file retention and deletion policy before live use.
+- Start with synthetic JPEG, PNG, and WebP fixtures using the legacy gallery limits of eight photos and 4 MiB per photo. Store fixture bytes outside public static directories and use synthetic evidence references. Private document uploads and live provider verification belong to separate checkpoints.
+
+### Acceptance checks
+
+1. A seller can upload and reorder owned photos. An unrelated seller cannot attach or read them. A mismatched file type or incomplete upload cannot enter the gallery.
+2. A reviewer sees the selected revision's photos in order. Replacing or reordering a photo advances the draft revision. A stale approval fails and the prior decision still references its original photos.
+3. A new approval snapshots the gallery and private evidence references in their intended records. Retry creates one decision. Buyer preview data excludes provider keys, signed URLs for private documents, and private evidence references.
+4. A failed upload or storage outage leaves the draft recoverable. A cleanup retry can remove an unattached temporary upload while retaining every photo referenced by a submitted revision or decision.
 
 ## Before adopting this proposal
 

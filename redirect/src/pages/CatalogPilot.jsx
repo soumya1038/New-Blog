@@ -2,6 +2,7 @@ import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
 import CatalogListingPreview, { deliveryScopes, packageKinds } from '../components/CatalogListingPreview';
+import CatalogPhotoImage from '../components/CatalogPhotoImage';
 import api from '../services/api';
 import { SearchTagsField } from './AddProduct/components/FormPrimitives';
 import { inputCls } from './AddProduct/constants';
@@ -11,6 +12,7 @@ const emptyForm = {
   title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', stock: '', searchKeywords: '',
   originCountry: '', importedStock: '', dispatchCountry: '', deliveryScope: '',
   packageContents: { kind: '', components: [] },
+  photoIds: [],
 };
 const statusNames = { draft: 'Draft', submitted: 'Submitted', rejected: 'Needs changes', approved: 'Approved' };
 const reviewActions = { approved: 'Approve listing', rejected: 'Send back for changes', required: 'Record compliance hold' };
@@ -35,6 +37,7 @@ const toForm = (draft) => ({
   importedStock: draft.origin?.importedStock == null ? '' : String(draft.origin.importedStock),
   dispatchCountry: draft.delivery?.dispatchCountryCode || '',
   deliveryScope: draft.delivery?.scope || '',
+  photoIds: draft.photoIds || [],
   packageContents: {
     kind: draft.packageContents?.kind || '',
     components: (draft.packageContents?.components || []).map(component => ({
@@ -156,6 +159,7 @@ function Workspace({ review }) {
   const [notice, setNotice] = useState('');
   const pending = useRef(false);
   const requestId = useRef(null);
+  const pendingPhoto = useRef(null);
   const editable = !review && (!draft || ['draft', 'rejected'].includes(draft.status));
 
   const refresh = async (before, signal) => {
@@ -179,6 +183,7 @@ function Workspace({ review }) {
   }, []);
 
   const selectDraft = (selected) => {
+    pendingPhoto.current = null;
     setDraft(selected);
     setForm(selected ? toForm(selected) : emptyForm);
     setDirty(false);
@@ -224,6 +229,28 @@ function Workspace({ review }) {
     if (name === 'searchKeywords') setTagError('');
     setDirty(true);
   };
+
+  const uploadPhoto = (file) => {
+    if (file) pendingPhoto.current = { file, key: crypto.randomUUID() };
+    const upload = pendingPhoto.current;
+    if (!upload) return;
+    perform(async () => {
+      const payload = new FormData();
+      payload.append('revision', String(draft.revision));
+      payload.append('uploadKey', upload.key);
+      payload.append('photo', upload.file);
+      const { data } = await api.post(`${endpoint}/drafts/${draft.id}/photos`, payload);
+      update('photoIds', [...form.photoIds, data.photo.id]);
+      pendingPhoto.current = null;
+    });
+  };
+
+  const movePhoto = (index, offset) => {
+    const ordered = [...form.photoIds];
+    const [photo] = ordered.splice(index, 1);
+    ordered.splice(index + offset, 0, photo);
+    update('photoIds', ordered);
+  };
   const save = (event) => {
     event.preventDefault();
     perform(async () => {
@@ -233,6 +260,7 @@ function Workspace({ review }) {
         stock: Number(form.stock), searchKeywords: form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean),
         origin: { countryCode: form.originCountry.trim() || null, importedStock: form.importedStock ? form.importedStock === 'true' : null },
         delivery: { dispatchCountryCode: form.dispatchCountry.trim() || null, scope: form.deliveryScope || null },
+        photoIds: draft ? form.photoIds : undefined,
         packageContents: {
           kind: form.packageContents.kind || null,
           components: form.packageContents.kind === 'bundle' ? form.packageContents.components.map(component => ({
@@ -320,6 +348,7 @@ function Workspace({ review }) {
           {review && draft?.originApprovalBlock && <p className="text-sm">{draft.originApprovalBlock}</p>}
           {review && draft?.deliveryApprovalBlock && <p className="text-sm">{draft.deliveryApprovalBlock}</p>}
           {review && draft?.contentsApprovalBlock && <p className="text-sm">{draft.contentsApprovalBlock}</p>}
+          {review && draft?.photoApprovalBlock && <p className="text-sm">{draft.photoApprovalBlock}</p>}
           {draft && <button className={secondary} type="button" disabled={busy} onClick={() => open(draft.id)}>Reload listing</button>}
           {review && !draft && <p className="text-sm text-[var(--text-secondary)]">Select a submitted listing to review it.</p>}
           {review && draft?.status === 'submitted' && <CatalogListingPreview key={`preview-${draft.id}:${draft.revision}`} draft={draft} />}
@@ -363,6 +392,33 @@ function Workspace({ review }) {
                 </div>
                 <PackageContentsFields contents={form.packageContents} change={value => update('packageContents', value)}
                   componentLimit={page.bundleComponentLimit} />
+                {draft ? <div className="space-y-3">
+                  <label className="block space-y-1.5 text-sm font-medium">
+                    <span>Add product photo</span>
+                    <input className={`${inputCls} disabled:opacity-50`} type="file" accept="image/jpeg,image/png,image/webp"
+                      disabled={form.photoIds.length >= page.photoLimit} aria-describedby="catalog-photo-help" onChange={event => {
+                        const [file] = event.target.files;
+                        event.target.value = '';
+                        if (file) uploadPhoto(file);
+                      }} />
+                  </label>
+                  <p id="catalog-photo-help" className="text-xs text-[var(--text-secondary)]">Up to {page.photoLimit} JPG, PNG or WebP photos, 4 MiB each. Save the draft to attach them.</p>
+                  {pendingPhoto.current && !busy && <button className={secondary} type="button" onClick={() => uploadPhoto()}>Retry photo upload</button>}
+                  <ol className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {form.photoIds.map((photoId, index) => <li key={photoId} className="min-w-0 space-y-2">
+                      <CatalogPhotoImage path={`${endpoint}/drafts/${draft.id}/photos/${photoId}`} alt={`Draft photo ${index + 1}`} />
+                      <div className="flex flex-wrap gap-1">
+                        <button className={secondary} type="button" disabled={index === 0} aria-label={`Move photo ${index + 1} earlier`}
+                          onClick={() => movePhoto(index, -1)}>Earlier</button>
+                        <button className={secondary} type="button" disabled={index === form.photoIds.length - 1} aria-label={`Move photo ${index + 1} later`}
+                          onClick={() => movePhoto(index, 1)}>Later</button>
+                        <button className={secondary} type="button" aria-label={`Remove photo ${index + 1}`} onClick={() => {
+                          update('photoIds', form.photoIds.filter(id => id !== photoId));
+                        }}>Remove</button>
+                      </div>
+                    </li>)}
+                  </ol>
+                </div> : <p className="text-sm text-[var(--text-secondary)]">Save the draft to add product photos.</p>}
                 <SearchTagsField id="catalog-pilot-search-tags" value={form.searchKeywords}
                   onChange={value => update('searchKeywords', value)} error={tagError} />
               </fieldset>
@@ -399,9 +455,16 @@ function Workspace({ review }) {
               </div>}
             </dl>
           )}
+          {!review && !editable && Boolean(draft?.photoIds?.length) && (
+            <ul aria-label="Product photos" className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {draft.photoIds.map((id, index) => <li key={id} className="min-w-0">
+                <CatalogPhotoImage path={`${endpoint}/drafts/${draft.id}/photos/${id}`} alt={`Draft photo ${index + 1}`} />
+              </li>)}
+            </ul>
+          )}
           {review && draft?.status === 'submitted' && !draft.qcPolicyPending &&
             <ReviewForm key={`${draft.id}:${draft.revision}`} submit={transition} busy={busy}
-              canApprove={!draft.originApprovalBlock && !draft.deliveryApprovalBlock && !draft.contentsApprovalBlock} />}
+              canApprove={!draft.originApprovalBlock && !draft.deliveryApprovalBlock && !draft.contentsApprovalBlock && !draft.photoApprovalBlock} />}
         </section>
       </div>
     </div>

@@ -1,10 +1,11 @@
 const { createHash } = require('node:crypto');
 const { isObjectIdOrHexString } = require('mongoose');
-const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogListing, CatalogQcDecision } = require('../models/catalogFoundation');
+const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogListing, CatalogQcDecision, CatalogPhoto } = require('../models/catalogFoundation');
 const { newIdentity, createPhysicalCatalogRecords, runCatalogTransaction, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
+const { getImageSignatureValidationError } = require('../utils/imageSignatures');
 const {
-  PILOT_POLICY_VERSION, DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS,
+  PILOT_POLICY_VERSION, DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, MAX_CATALOG_PHOTO_BYTES,
   ROLLOUT_CATEGORIES, isRolloutCategory, isQcReference,
 } = require('../utils/catalogQcPolicy');
 
@@ -25,6 +26,25 @@ const validId = (id) => {
   return id;
 };
 const snapshotHash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const photoMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
+const pngEnd = Buffer.from('0000000049454e44ae426082', 'hex');
+
+const photoIdList = (values) => {
+  if (values === undefined) return undefined;
+  if (!Array.isArray(values) || values.length > MAX_CATALOG_PHOTOS || !values.every(value => typeof value === 'string' && isObjectIdOrHexString(value))) {
+    fail(400, `Select up to ${MAX_CATALOG_PHOTOS} valid photos.`);
+  }
+  const ids = values.map(value => value.toLowerCase());
+  if (new Set(ids).size !== ids.length) fail(400, 'Select each photo once.');
+  return ids;
+};
+
+const completePhoto = (bytes, mimeType) => {
+  // shortcut: checks file framing in the synthetic pilot, decode and sanitize before real uploads.
+  if (mimeType === 'image/jpeg') return bytes.length > 16 && bytes.readUInt16BE(bytes.length - 2) === 0xffd9;
+  if (mimeType === 'image/png') return bytes.length >= 45 && bytes.subarray(-pngEnd.length).equals(pngEnd);
+  return bytes.length > 20 && bytes.readUInt32LE(4) === bytes.length - 8;
+};
 
 const countryCode = (value, label) => {
   if (value == null) return null;
@@ -137,6 +157,54 @@ const loadDraft = async (id, sellerId, session = null) => {
   return draft;
 };
 
+const verifyGallery = async (draft, photoIds, session) => {
+  if (!photoIds.length) return;
+  const count = await CatalogPhoto.countDocuments({ _id: { $in: photoIds }, draftId: draft._id, sellerId: draft.sellerId })
+    .session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  if (count !== photoIds.length) fail(409, 'One or more photos are unavailable for this draft.');
+};
+
+const uploadPhoto = (sellerId, id, body, file) => {
+  const revision = integer(typeof body.revision === 'string' && /^\d+$/.test(body.revision) ? Number(body.revision) : undefined, 'Revision');
+  const uploadKey = text(body.uploadKey, 'Upload key', 16, 80);
+  if (!file?.buffer?.length || file.buffer.length > MAX_CATALOG_PHOTO_BYTES) fail(400, 'Choose one photo up to 4 MiB.');
+  const mimeType = file.mimetype;
+  if (!photoMimeTypes.includes(mimeType)) fail(400, 'Only JPG, PNG, and WebP photos are supported.');
+  const signatureError = getImageSignatureValidationError(file, photoMimeTypes);
+  if (signatureError) fail(400, signatureError);
+  if (!completePhoto(file.buffer, mimeType)) fail(400, 'The photo file is incomplete. Upload the original file.');
+  const sha256 = createHash('sha256').update(file.buffer).digest('hex');
+
+  return runCatalogTransaction(async (session) => {
+    const draft = await loadDraft(id, sellerId, session);
+    const existing = await CatalogPhoto.findOne({ draftId: draft._id, uploadKey }).select('+sha256').session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+    if (existing) {
+      if (existing.sha256 !== sha256) fail(409, 'This upload key was already used for a different photo.');
+      return { id: existing.id };
+    }
+    requireRevision(draft, revision);
+    if (!['draft', 'rejected'].includes(draft.status)) fail(409, 'Only editable drafts can receive new photos.');
+    const photo = await new CatalogPhoto({
+      draftId: draft._id, sellerId, uploadKey, mimeType, sha256, byteSize: file.buffer.length, bytes: file.buffer,
+    }).save({ session });
+    return { id: photo.id };
+  });
+};
+
+const readPhoto = (sellerId, draftId, photoId, reviewRevision) => runCatalogTransaction(async (session) => {
+  const draft = await loadDraft(draftId, sellerId, session);
+  validId(photoId);
+  if (sellerId === null) {
+    const revision = integer(typeof reviewRevision === 'string' && /^\d+$/.test(reviewRevision) ? Number(reviewRevision) : undefined, 'Revision');
+    requireRevision(draft, revision);
+    if (draft.status !== 'submitted' || !draft.photoIds?.some(id => String(id) === photoId.toLowerCase())) fail(404, 'Photo not found.');
+  }
+  const photo = await CatalogPhoto.findOne({ _id: photoId, draftId: draft._id, sellerId: draft.sellerId })
+    .select('+bytes').session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  if (!photo) fail(404, 'Photo not found.');
+  return photo;
+});
+
 const draftView = async (draft, session = null, reviewer = false) => {
   const product = await CatalogProduct.findById(draft.productId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const variant = await CatalogVariant.findById(draft.variantId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
@@ -165,6 +233,8 @@ const draftView = async (draft, session = null, reviewer = false) => {
     stock: offer.stock,
     sellerSku: offer.sellerSku,
     searchKeywords: draft.searchKeywords || [],
+    photoIds: (draft.photoIds || []).map(String),
+    photoApprovalBlock: reviewer && draft.status === 'submitted' && !draft.photoIds?.length ? 'The seller needs to attach a product photo.' : undefined,
     origin: draft.origin?.toObject(),
     originApprovalBlock: reviewer && draft.status === 'submitted' ? originApprovalBlock(draft.origin) : undefined,
     delivery: draft.delivery?.toObject(),
@@ -207,10 +277,15 @@ const requireRevision = (draft, expected) => {
 const editDraft = (sellerId, id, body) => {
   const revision = integer(body.revision, 'Revision');
   const input = draftInput(body);
+  const photoIds = photoIdList(body.photoIds);
   return runCatalogTransaction(async (session) => {
     const draft = await loadDraft(id, sellerId, session);
     requireRevision(draft, revision);
     if (!['draft', 'rejected'].includes(draft.status)) fail(409, 'Only drafts and rejected listings can be edited.');
+    if (photoIds !== undefined) {
+      await verifyGallery(draft, photoIds, session);
+      draft.photoIds = photoIds;
+    }
     const product = await CatalogProduct.updateOne({ _id: draft.productId }, { $set: input.product }, { session, runValidators: true });
     const offer = await CatalogOffer.updateOne({ _id: draft.offerId, sellerId }, { $set: input.offer }, { session, runValidators: true });
     if (product.matchedCount !== 1 || offer.matchedCount !== 1) throw new Error('Catalog draft reference is missing.');
@@ -233,6 +308,7 @@ const submitDraft = (sellerId, id, body) => {
     if (draft.status === 'submitted' && draft.revision === revision + 1) return draftView(draft, session);
     requireRevision(draft, revision);
     if (draft.status !== 'draft') fail(409, 'Only an editable draft can be submitted.');
+    await verifyGallery(draft, draft.photoIds || [], session);
     draft.status = 'submitted';
     await draft.save({ session });
     return draftView(draft, session);
@@ -297,6 +373,8 @@ const reviewDraft = (reviewerId, id, body) => {
       if (!decision.originEvidence) fail(400, 'Record the verified origin and import status reference before approval.');
       if (!decision.deliveryEvidence) fail(400, 'Record the verified dispatch and delivery scope reference before approval.');
       if (!decision.contentsEvidence) fail(400, 'Record the verified package contents reference before approval.');
+      if (!draft.photoIds?.length) fail(409, 'The seller needs to attach a product photo.');
+      await verifyGallery(draft, draft.photoIds, session);
     }
 
     const origin = draft.origin?.toObject() ?? { countryCode: null, importedStock: null };
@@ -305,13 +383,13 @@ const reviewDraft = (reviewerId, id, body) => {
     const fingerprint = snapshotHash([draft.id, revision, PILOT_POLICY_VERSION, actorRef, outcome, decision]);
     const audit = new CatalogQcDecision({
       eventKey: `draft:${draft.id}:${revision}`, scope: 'draft', subjectId: draft._id, revision,
-      policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents, ...decision,
+      policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents, photoIds: draft.photoIds || [], ...decision,
     });
     await audit.save({ session });
     if (outcome === 'approved') {
       const listing = new CatalogListing({
         ...newIdentity('LKL'), offerId: draft.offerId, version: 1, slug: draft.slug, searchKeywords: draft.searchKeywords,
-        origin, delivery, packageContents,
+        origin, delivery, packageContents, photoIds: draft.photoIds,
         approval: { source: 'pilot_qc', policyVersion: PILOT_POLICY_VERSION, fingerprint, decisionId: audit._id },
       });
       await listing.save({ session });
@@ -339,7 +417,8 @@ const listDrafts = async (sellerId, before) => {
     before: rows.length > pageSize ? String(rows[pageSize - 1]._id) : null,
     rolloutCategories: ROLLOUT_CATEGORIES,
     bundleComponentLimit: MAX_BUNDLE_COMPONENTS,
+    photoLimit: MAX_CATALOG_PHOTOS,
   };
 };
 
-module.exports = { createDraft, getDraft, editDraft, submitDraft, reviewDraft, listDrafts };
+module.exports = { createDraft, getDraft, editDraft, submitDraft, reviewDraft, listDrafts, uploadPhoto, readPhoto };

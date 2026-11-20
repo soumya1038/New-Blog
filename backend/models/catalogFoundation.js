@@ -76,6 +76,7 @@ const listing = new Schema({
   version: { type: Number, required: true, min: 1, immutable: true },
   slug: { type: String, required: true, immutable: true },
   searchKeywords: { type: [String], default: undefined, select: false, immutable: true },
+  photoIds: { type: [{ type: objectId, ref: 'CatalogPhoto' }], default: undefined, immutable: true },
   origin: { type: physicalOrigin, immutable: true },
   delivery: { type: physicalDelivery, immutable: true },
   packageContents: { type: physicalPackage, immutable: true },
@@ -98,6 +99,7 @@ const draft = new Schema({
   slug: { type: String, required: true, immutable: true },
   status: { type: String, enum: ['draft', 'submitted', 'rejected', 'approved'], default: 'draft', required: true },
   searchKeywords: { type: [String], default: undefined, select: false },
+  photoIds: { type: [{ type: objectId, ref: 'CatalogPhoto' }], default: undefined },
   origin: physicalOrigin,
   delivery: physicalDelivery,
   packageContents: physicalPackage,
@@ -130,6 +132,7 @@ const qcDecision = new Schema({
   outcome: { type: String, enum: ['approved', 'rejected', 'required'], required: true },
   reason: String,
   evidenceRef: String,
+  photoIds: { type: [{ type: objectId, ref: 'CatalogPhoto' }], default: undefined },
   origin: physicalOrigin,
   originEvidence: String,
   delivery: physicalDelivery,
@@ -150,6 +153,17 @@ qcDecision.pre(['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'fi
   'deleteOne', 'deleteMany', 'findOneAndDelete', 'bulkWrite'], denyQcMutation);
 qcDecision.pre('deleteOne', { document: true, query: false }, denyQcMutation);
 
+const photo = new Schema({
+  draftId: { type: objectId, ref: 'CatalogDraft', required: true, immutable: true },
+  sellerId: { type: objectId, ref: 'User', required: true, immutable: true },
+  uploadKey: { type: String, required: true, immutable: true, select: false },
+  mimeType: { type: String, enum: ['image/jpeg', 'image/png', 'image/webp'], required: true, immutable: true },
+  byteSize: { type: Number, min: 1, required: true, immutable: true },
+  sha256: { type: String, match: /^[a-f0-9]{64}$/, required: true, immutable: true, select: false },
+  bytes: { type: Buffer, required: true, immutable: true, select: false },
+}, options);
+photo.index({ draftId: 1, uploadKey: 1 }, { unique: true });
+
 module.exports = {
   CatalogProduct: model('CatalogProduct', product),
   CatalogVariant: model('CatalogVariant', variant),
@@ -158,4 +172,5 @@ module.exports = {
   CatalogListing: model('CatalogListing', listing),
   CatalogDraft: model('CatalogDraft', draft),
   CatalogQcDecision: model('CatalogQcDecision', qcDecision),
+  CatalogPhoto: model('CatalogPhoto', photo),
 };
