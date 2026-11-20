@@ -50,12 +50,12 @@ const withWorkingCopyStore = async (mode, callback) => {
   });
 };
 
-const saveProductWorkingCopy = (workingCopyId, payload) => {
+export const saveProductWorkingCopy = (workingCopyId, payload) => {
   if (!workingCopyId) return Promise.reject(new Error('Sign in before saving product info on this device.'));
   return withWorkingCopyStore('readwrite', (store) => { store.put({ id: workingCopyId, savedAt: Date.now(), ...payload }); });
 };
 
-const deleteProductWorkingCopy = (workingCopyId = LOCAL_WORKING_COPY_ID) => {
+export const deleteProductWorkingCopy = (workingCopyId = LOCAL_WORKING_COPY_ID) => {
   if (!workingCopyId) return Promise.resolve();
   return withWorkingCopyStore('readwrite', (store) => { store.delete(workingCopyId); }).catch(() => {});
 };
@@ -75,7 +75,7 @@ const cleanupExpiredProductWorkingCopies = () =>
     };
   }).catch(() => {});
 
-const loadProductWorkingCopy = (workingCopyId) =>
+export const loadProductWorkingCopy = (workingCopyId) =>
   new Promise((resolve) => {
     if (!workingCopyId) { resolve(null); return; }
     openWorkingCopyDb()

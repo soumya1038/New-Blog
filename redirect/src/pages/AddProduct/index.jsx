@@ -2,6 +2,7 @@ import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } 
 import { useNavigate, Link } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import api from '../../services/api';
+import CatalogPilotLink from '../../components/CatalogPilotLink';
 import { FaEye } from 'react-icons/fa';
 
 import { BADGE_OPTIONS } from './constants';
@@ -502,6 +503,8 @@ const AddProduct = () => {
             <Link to="/help/article/add-and-save-product" className="text-xs font-bold text-[var(--brand-primary)] no-underline whitespace-nowrap">How saving works</Link>
           </div>
         </div>
+
+        {process.env.NODE_ENV === 'development' && <CatalogPilotLink userId={user._id || user.id} label="Try the new Physical Add Product flow" />}
 
         {localSaveMessage && (
           <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 text-xs font-medium text-violet-700 dark:border-violet-800 dark:bg-violet-900/20 dark:text-violet-300">

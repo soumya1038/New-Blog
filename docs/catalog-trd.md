@@ -13,6 +13,8 @@ This checkpoint records the physical listing and QC contract used by the synthet
 
 ## Pilot origin, delivery and package declarations
 
+The development seller entry uses four steps for Product details, Offer and delivery, Photos and Search Tags, and Review. The open seller workspace keeps working edits local until **Save draft** on Review. **Save on this device** uses the separate one-hour working copy. Review submits the saved revision for QC after the seller checks the staged fields and gallery. The legacy Add Product entry links to this flow when the development pilot is available.
+
 `CatalogDraft.origin` is optional. Its `countryCode` holds two uppercase ASCII letters or `null`. `importedStock` holds a boolean or `null`. Missing declarations are unknown. An omitted `origin` on an older client's edit preserves the prior declaration. The pilot accepts incomplete drafts for review. Before creating a Listing, the reviewer must confirm origin and import status with `originEvidence`, and the approved revision must declare `IN` and `importedStock: false`. The server checks this within the same transaction that records the decision and issues the listing ID.
 
 `CatalogDraft.delivery` is optional. Its `dispatchCountryCode` holds two uppercase ASCII letters or `null`. Its `scope` is `domestic_only`, `includes_cross_border`, or `null`. Omitted delivery data on an edit preserves the prior declaration. A new approval requires dispatch from `IN`, `scope: 'domestic_only'`, and the reviewer-confirmed `deliveryEvidence` reference. Validate the declarations and evidence in the existing approval transaction.

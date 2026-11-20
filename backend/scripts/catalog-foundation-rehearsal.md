@@ -40,6 +40,8 @@ Four smoke tests passed with a disposable MongoDB 7.0 replica set. The run verif
 
 The pilot is available under `/api/catalog-pilot` with `CATALOG_PHYSICAL_PILOT_ENABLED=true`, `NODE_ENV=development` or `test`, and a MongoDB replica-set primary bound to `127.0.0.1` with the database name `lekhon_catalog_rehearsal`. It is disabled by default. The existing Add and Edit Product forms still use their legacy endpoints and share one manual Search Tags field.
 
+Open the Physical Add Product flow from the regular Add Product page when the pilot link is available. Progress through the four seller steps. Photos are staged locally until **Save draft** on Review. Save can retry staged uploads using the same upload keys. **Save on this device** keeps an independently scoped one-hour working copy. After the server draft is saved, **Submit for QC** submits that exact revision.
+
 In a development frontend, eligible users see a link on their dashboard when the server confirms pilot access. Sellers use `/seller/catalog-pilot` and admins use `/admin/catalog-pilot`. The seller view shows owned drafts and their latest status. The review queue shows only submitted listings. Each list is cursor-paginated in pages of 20.
 
 | Action | Endpoint | Request |
@@ -88,6 +90,8 @@ The HTTP fixture passed against a local MongoDB 7.0 replica set. It verified sel
 The browser rehearsal used the seller workspace and admin queue with synthetic accounts on an isolated local MongoDB 7.0 replica set. A seller saved and submitted a draft with multilingual Search Tags. The reviewer requested a change, the seller saw the reason and corrected the description, and approval after resubmission assigned one Listing ID and removed the item from the pending queue. The seller workspace fit a 390-pixel viewport without page-level horizontal overflow. The production frontend build and Search Tags component test also passed.
 
 On 21 November 2026, a Playwright Chromium rehearsal opened a corrected synthetic submission, selected all six evidence records, and approved it through the admin workspace. The approved preview loaded revision 5, showed the reviewed ₹119.99 price and both photos in order, and excluded internal review fields. The document width matched the 390-pixel mobile viewport. A separate seller browser session showed **Admin access required**. The disposable authenticated MongoDB 7.0.28 fixture verified that the new approval preserved the earlier rejection and recorded one approved decision. The fixture established test sessions directly and used the actual catalog routes. Account sign-in and unrelated app services were outside the rehearsal.
+
+A second Chromium rehearsal on 21 November 2026 followed the pilot link from Add New Product and completed the four seller steps at a 390-pixel viewport. The seller restored product details and two staged photos after reloading, and the database still held zero drafts before Save Draft. The form rejected a six-day return window and accepted 14 days. After Save Draft and Submit for QC, the database held one submitted revision with the two multilingual Search Tags, the 14-day return window and the selected photo order. All seven fixture checks passed. The rehearsal verified the camera input on desktop Chromium. On-device camera capture remains unverified.
 
 ## Before exposing the new catalog
 

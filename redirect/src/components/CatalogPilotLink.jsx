@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
 
-export default function CatalogPilotLink({ userId, review = false }) {
+export default function CatalogPilotLink({ userId, review = false, label }) {
   const [availableFor, setAvailableFor] = useState(null);
   useEffect(() => {
     if (process.env.NODE_ENV !== 'development' || !userId) return undefined;
@@ -19,7 +19,7 @@ export default function CatalogPilotLink({ userId, review = false }) {
       to={review ? '/admin/catalog-pilot' : '/seller/catalog-pilot'}
       className="inline-flex min-h-11 items-center px-3 text-sm font-semibold text-[var(--text-primary)] underline underline-offset-4"
     >
-      {review ? 'Catalog QC pilot' : 'Catalog listing pilot'}
+      {label || (review ? 'Catalog QC pilot' : 'Catalog listing pilot')}
     </Link>
   );
 }
