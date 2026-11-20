@@ -1,0 +1,734 @@
+{
+  "generatedBy": "node backend/scripts/generateCatalogSchema.js",
+  "policyVersion": "physical-qc-v1",
+  "physicalRolloutCategories": [
+    "Handmade and local goods",
+    "Books and stationery",
+    "Home decor"
+  ],
+  "models": {
+    "CatalogProduct": {
+      "collection": "catalogproducts",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "publicId",
+          "type",
+          "title",
+          "legacyCategory"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "publicId": {
+            "bsonType": "string"
+          },
+          "type": {
+            "bsonType": "string",
+            "enum": [
+              "physical"
+            ]
+          },
+          "title": {
+            "bsonType": "string"
+          },
+          "description": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "legacyCategory": {
+            "bsonType": "string"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "publicId": 1
+          },
+          {
+            "unique": true,
+            "background": true,
+            "_autoIndex": false
+          }
+        ]
+      ]
+    },
+    "CatalogVariant": {
+      "collection": "catalogvariants",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "publicId",
+          "productId",
+          "key"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "publicId": {
+            "bsonType": "string"
+          },
+          "productId": {
+            "bsonType": "string"
+          },
+          "key": {
+            "bsonType": "string"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "publicId": 1
+          },
+          {
+            "unique": true,
+            "background": true,
+            "_autoIndex": false
+          }
+        ],
+        [
+          {
+            "productId": 1,
+            "key": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogOffer": {
+      "collection": "catalogoffers",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "publicId",
+          "productId",
+          "variantId",
+          "sellerId",
+          "currency",
+          "sellingPricePaise",
+          "stock"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "publicId": {
+            "bsonType": "string"
+          },
+          "productId": {
+            "bsonType": "string"
+          },
+          "variantId": {
+            "bsonType": "string"
+          },
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "currency": {
+            "bsonType": "string",
+            "enum": [
+              "INR"
+            ]
+          },
+          "sellingPricePaise": {
+            "bsonType": "number"
+          },
+          "mrpPaise": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "stock": {
+            "bsonType": "number"
+          },
+          "sellerSku": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "publicId": 1
+          },
+          {
+            "unique": true,
+            "background": true,
+            "_autoIndex": false
+          }
+        ],
+        [
+          {
+            "sellerId": 1,
+            "productId": 1,
+            "variantId": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ]
+      ]
+    },
+    "LegacyCatalogLink": {
+      "collection": "legacycataloglinks",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "productId",
+          "variantId",
+          "offerId",
+          "sourceFingerprint"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "productId": {
+            "bsonType": "string"
+          },
+          "variantId": {
+            "bsonType": "string"
+          },
+          "offerId": {
+            "bsonType": "string"
+          },
+          "sourceFingerprint": {
+            "bsonType": "string"
+          },
+          "lastDecisionId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": []
+    },
+    "CatalogListing": {
+      "collection": "cataloglistings",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "publicId",
+          "offerId",
+          "version",
+          "slug"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "publicId": {
+            "bsonType": "string"
+          },
+          "offerId": {
+            "bsonType": "string"
+          },
+          "version": {
+            "bsonType": "number"
+          },
+          "slug": {
+            "bsonType": "string"
+          },
+          "searchKeywords": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "approval": {
+            "bsonType": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "source": {
+                "bsonType": "string",
+                "enum": [
+                  "legacy_active",
+                  "pilot_qc"
+                ]
+              },
+              "policyVersion": {
+                "bsonType": "string"
+              },
+              "fingerprint": {
+                "bsonType": "string"
+              },
+              "decisionId": {
+                "bsonType": [
+                  "objectId",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "source",
+              "policyVersion",
+              "fingerprint"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "publicId": 1
+          },
+          {
+            "unique": true,
+            "background": true,
+            "_autoIndex": false
+          }
+        ],
+        [
+          {
+            "offerId": 1,
+            "version": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogDraft": {
+      "collection": "catalogdrafts",
+      "bsonSchema": {
+        "required": [
+          "sellerId",
+          "clientRequestId",
+          "createFingerprint",
+          "productId",
+          "variantId",
+          "offerId",
+          "slug",
+          "status",
+          "_id"
+        ],
+        "properties": {
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "clientRequestId": {
+            "bsonType": "string"
+          },
+          "createFingerprint": {
+            "bsonType": "string"
+          },
+          "productId": {
+            "bsonType": "string"
+          },
+          "variantId": {
+            "bsonType": "string"
+          },
+          "offerId": {
+            "bsonType": "string"
+          },
+          "slug": {
+            "bsonType": "string"
+          },
+          "status": {
+            "bsonType": "string",
+            "enum": [
+              "draft",
+              "submitted",
+              "rejected",
+              "approved"
+            ]
+          },
+          "searchKeywords": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "listingId": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "lastDecisionId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "decisions": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "revision",
+                "reviewerId",
+                "at",
+                "outcome"
+              ],
+              "properties": {
+                "revision": {
+                  "bsonType": "number"
+                },
+                "reviewerId": {
+                  "bsonType": "objectId"
+                },
+                "at": {
+                  "bsonType": "date"
+                },
+                "outcome": {
+                  "bsonType": "string",
+                  "enum": [
+                    "approved",
+                    "rejected"
+                  ]
+                },
+                "reason": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "compliance": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "complianceEvidence": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "qualityEvidence": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            }
+          },
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "revision": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "sellerId": 1,
+            "clientRequestId": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ],
+        [
+          {
+            "sellerId": 1,
+            "_id": -1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "status": 1,
+            "_id": -1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogQcDecision": {
+      "collection": "catalogqcdecisions",
+      "bsonSchema": {
+        "required": [
+          "eventKey",
+          "scope",
+          "subjectId",
+          "policyVersion",
+          "actorRef",
+          "outcome",
+          "_id"
+        ],
+        "properties": {
+          "eventKey": {
+            "bsonType": "string"
+          },
+          "scope": {
+            "bsonType": "string",
+            "enum": [
+              "draft",
+              "legacy"
+            ]
+          },
+          "subjectId": {
+            "bsonType": "objectId"
+          },
+          "revision": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "fingerprint": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "policyVersion": {
+            "bsonType": "string"
+          },
+          "actorRef": {
+            "bsonType": "string"
+          },
+          "outcome": {
+            "bsonType": "string",
+            "enum": [
+              "approved",
+              "rejected",
+              "required"
+            ]
+          },
+          "reason": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "evidenceRef": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "checks": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "check",
+                "outcome",
+                "evidenceRef"
+              ],
+              "properties": {
+                "check": {
+                  "bsonType": "string",
+                  "enum": [
+                    "seller_store",
+                    "listing_accuracy",
+                    "product_identity",
+                    "category_compliance"
+                  ]
+                },
+                "outcome": {
+                  "bsonType": "string",
+                  "enum": [
+                    "passed",
+                    "not_applicable",
+                    "required"
+                  ]
+                },
+                "evidenceRef": {
+                  "bsonType": "string"
+                }
+              }
+            }
+          },
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "eventKey": 1
+          },
+          {
+            "unique": true,
+            "background": true,
+            "_autoIndex": false
+          }
+        ],
+        [
+          {
+            "scope": 1,
+            "subjectId": 1,
+            "createdAt": 1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    }
+  }
+}

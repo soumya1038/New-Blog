@@ -123,7 +123,11 @@ export function useProductWorkingCopy({ user, form, setForm, images, setImages, 
       const record = await loadProductWorkingCopy(workingCopyId);
       if (cancelled || !record?.form) return;
 
-      const restoredForm = { ...createDefaultForm(), ...record.form };
+      const { tags: legacyTags, ...savedForm } = record.form;
+      const restoredForm = { ...createDefaultForm(), ...savedForm };
+      if (!String(restoredForm.searchKeywords || '').trim() && typeof legacyTags === 'string') {
+        restoredForm.searchKeywords = legacyTags;
+      }
       restoredForm.aplusModules = rehydrateAplusModulePreviews(restoredForm.aplusModules);
       restoredForm.variantCombinations = (restoredForm.variantCombinations || []).map((combo) => ({
         ...combo,
@@ -138,7 +142,8 @@ export function useProductWorkingCopy({ user, form, setForm, images, setImages, 
       if (isBlobLike(record.digitalFile)) setDigitalFile(record.digitalFile);
 
       const completedSteps = record.completedSteps || getCompletedSteps(restoredForm, restoredImages, record.digitalFile);
-      const stepSignatures = record.stepSignatures || getStepSignatures(restoredForm, restoredImages, record.digitalFile);
+      const stepSignatures = (legacyTags === undefined && record.stepSignatures) ||
+        getStepSignatures(restoredForm, restoredImages, record.digitalFile);
       setSavedStepIds(new Set(completedSteps));
       setSavedStepSignatures(stepSignatures);
       setMessage('Restored saved info from this device.');

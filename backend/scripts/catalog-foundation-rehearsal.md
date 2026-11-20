@@ -1,0 +1,77 @@
+# Catalog foundation rehearsal
+
+The catalog is critical because checkout, payments, inventory and historical orders still depend on the legacy Product record. This checkpoint verifies a separate Product (LPIN), default Variant (LVID), seller Offer (LOID), versioned Listing (LLID) and a link from the existing MongoDB product ID. The new collections are private to the rehearsal and local pilot. Marketplace routes continue to read and write the legacy catalog.
+
+## Local scope and guarantees
+
+- The rehearsal accepts Physical drafts and active records with one category, no explicit variant options, an identifiable seller, INR prices and a nonnegative whole stock count. It reports ambiguous records for migration planning.
+- An existing active listing carries its approval over when a trusted assessment confirms that every new mandatory check is satisfied or inapplicable. Regulated-category compliance is an example. Missing, stale or unmet assessments hold back allocation of a new LLID. Drafts remain drafts. Production QC policy and evidence must come from the approved QC workflow. The fixture manifest below lets operators rehearse that decision without exposing a seller-controlled approval API.
+- The transaction creates the Product, Variant, Offer, legacy link and any eligible Listing together. Unique indexes enforce public ID uniqueness and one listing per offer and version. The legacy link prevents duplicate identity mappings. An eligible run against a previously mapped record can add the Listing without changing its earlier IDs. The Listing preserves the slug and private Search Tags and records the assessment policy version and fingerprint.
+- The rehearsal does not merge products across sellers. The link keeps legacy identity separate from the catalog identity so a reviewed merge can later point multiple legacy records to one shared Product.
+- Use a dedicated MongoDB replica-set fixture on loopback for writes. The read-only tool accepts an explicitly supplied connection and can run with a read-only database account. Use sanitized fixtures for rehearsal. It prints counts, timings and a resume cursor without dumping titles, tags, seller IDs or credentials.
+
+## Run the checks
+
+Set `CATALOG_REHEARSAL_MONGODB_URI` explicitly. For a local write rehearsal, use `mongodb://127.0.0.1:<port>/lekhon_catalog_rehearsal?directConnection=true`. The smoke test seeds its own fixtures and expects that database to be empty.
+
+```text
+node backend/scripts/rehearseCatalogFoundation.js --limit 100
+node backend/scripts/rehearseCatalogFoundation.js --limit 100 --after <nextAfter>
+node backend/scripts/rehearseCatalogFoundation.js --show-qc-candidates
+node backend/scripts/rehearseCatalogFoundation.js --execute --qc-assessments <file.json>
+node --test backend/scripts/smokeCatalogFoundation.js backend/scripts/smokeProductSearchTags.js
+```
+
+Each command scans one page in legacy ID order. Pass the returned `nextAfter` to continue. Stop issuing batches to pause. If a command fails before emitting a cursor, retry using its original cursor. Committed mappings remain stable and a failed record transaction aborts as a unit. A `source_changed` result means the fixture copy is stale and needs investigation before a cutover can be considered.
+
+Build the operator-authored JSON assessment using policy version `physical-qc-v1` and an `assessments` array. Each entry takes the `legacyId` and `fingerprint` from the read-only candidate report plus a stable `assessmentId`, `reviewerRef`, `evidenceRef` and an `outcome` of `clear` or `required`. Use `clear` only when the mandatory checks are satisfied or inapplicable. The fingerprint ties the assessment to the legacy ID, mapped fields, slug and last update time. Without assessments the runner can still map Product, Variant and Offer records.
+
+Use `publicationCounts` to check the current run. A previously allocated ID stays reserved when a later assessment is missing, stale or requires review. The existence of that rehearsal row alone cannot authorize publication.
+
+Four smoke tests passed with a disposable MongoDB 7.0 replica set. The run verified an approved carryover, a hold for unmet mandatory QC, no Listing for a draft, private Search Tag preservation, one LLID across concurrent retries and rollback when the Listing write failed. Production QC and cutover require staging verification.
+
+## New physical listing API pilot
+
+The pilot is available under `/api/catalog-pilot` with `CATALOG_PHYSICAL_PILOT_ENABLED=true`, `NODE_ENV=development` or `test`, and a MongoDB replica-set primary bound to `127.0.0.1` with the database name `lekhon_catalog_rehearsal`. It is disabled by default. The existing Add and Edit Product forms still use their legacy endpoints and share one manual Search Tags field.
+
+In a development frontend, eligible users see a link on their dashboard when the server confirms pilot access. Sellers use `/seller/catalog-pilot` and admins use `/admin/catalog-pilot`. The seller view shows owned drafts and their latest status. The review queue shows only submitted listings. Each list is cursor-paginated in pages of 20.
+
+| Action | Endpoint | Request |
+| --- | --- | --- |
+| Check pilot access | `GET /availability` | Seller or admin bearer token |
+| List seller's drafts | `GET /drafts` | Seller bearer token and optional `before` cursor |
+| Save new draft | `POST /drafts` | `clientRequestId`, `title`, `description`, `category`, `sellingPricePaise`, optional `mrpPaise`, `stock`, `sellerSku`, optional `searchKeywords` |
+| Read owned draft | `GET /drafts/:id` | Seller bearer token |
+| Edit owned draft | `PUT /drafts/:id` | Same listing fields and current `revision`. Omit `searchKeywords` to preserve them |
+| Submit owned draft | `POST /drafts/:id/submit` | Current `revision` |
+| List submitted drafts | `GET /reviews` | Admin bearer token and optional `before` cursor |
+| Read for QC | `GET /reviews/:id` | Admin bearer token |
+| Record QC decision | `POST /reviews/:id` | Current `revision` and `outcome`. Rejection requires `reason`. Approval requires `sellerEvidence`, `qualityEvidence`, `compliance` (`passed` or `not_applicable`), and `complianceEvidence` |
+
+The pilot uses existing seller and admin authorization and checks ownership on seller reads and writes. It stores QC evidence references with the review decision. Production reviewers still need the authoritative category rules, verification evidence and a review queue. The pilot supports one default variant and INR prices. An approved pilot Listing is stored privately and has no buyer-facing route.
+
+Draft writes use an idempotent create key per seller and revision checks for edits and decisions. A review on an obsolete revision returns a conflict. The Listing and approved revision commit together. For rollback of a pilot deployment, disable the gate and retain the private data for investigation. Production rollout additionally needs media, category and compliance integration, audit monitoring, and tests for network loss, database failover and peak inventory or checkout traffic.
+
+The HTTP fixture passed against a local MongoDB 7.0 replica set. It verified seller ownership, admin-only review, rejection with a reason, correction and resubmission, required QC outcomes, stale edits, rollback after a simulated approval write failure, and one Listing ID across two concurrent approval requests.
+
+The browser rehearsal used the seller workspace and admin queue with synthetic accounts on an isolated local MongoDB 7.0 replica set. A seller saved and submitted a draft with multilingual Search Tags. The reviewer requested a change, the seller saw the reason and corrected the description, and approval after resubmission assigned one Listing ID and removed the item from the pending queue. The seller workspace fit a 390-pixel viewport without page-level horizontal overflow. The production frontend build and Search Tags component test also passed.
+
+## Before exposing the new catalog
+
+1. Review category, variant, seller and price exceptions from a read-only inventory. Confirm mandatory QC checks and evidence, and how archived or deleted products retain links required for historical orders and downloads.
+2. Stage the migration of browse, seller edits, orders, checkout and inventory. Compare legacy and new reads, define how source edits reach both views during rollout, and rehearse returning all reads to the legacy catalog. Keep the seller and reviewer pilot separate from live marketplace paths until this passes.
+3. Establish staging catalog size, peak traffic and recovery targets. The current runner bounds each page to 251 records and executes one transaction at a time. Each imported record adds four documents and a qualifying publication adds one more, plus index entries. Benchmark batch throughput and disk growth alongside peak checkout and inventory writes before tuning concurrency. Track database CPU, connections, disk latency, transaction retries, mapping failures and checkout latency/error rate. Run interruption, timeout and restore drills on a replica set configured like staging.
+
+This checkpoint uses synthetic fixtures on a disposable local replica set. A separate release decision will define the environment and evidence for any later live migration.
+
+The [approved QC policy](../../docs/catalog-qc-policy.md) defines the first rollout categories and checks. Use synthetic fixtures for this checkpoint. Performance and load work is paused.
+
+One local run with a single-node MongoDB 7.0 replica set completed 24 synthetic listings per concurrency level. Each workload sent 75 requests, including queue reads. All 225 requests succeeded. Each workload verified pagination, private Search Tags and one distinct Listing ID per approved draft.
+
+| Concurrent requests | Requests per second | p50 | p95 |
+| --- | ---: | ---: | ---: |
+| 1 | 60.7 | 16.2 ms | 22.2 ms |
+| 4 | 100.5 | 39.1 ms | 53.1 ms |
+| 8 | 103.3 | 74.3 ms | 111.3 ms |
+
+Throughput flattened between four and eight concurrent requests while response latency rose. The run used loopback networking, a tiny synthetic catalog and a shared development machine. It did not isolate the bottleneck or exercise production limits, traffic, checkout dependencies or replica failover.

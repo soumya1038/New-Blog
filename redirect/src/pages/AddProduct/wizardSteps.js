@@ -29,7 +29,6 @@ export const FIELD_STEPS = {
   title: 'basic',
   description: 'basic',
   specifications: 'basic',
-  tags: 'basic',
 
   brand: 'attributes',
   manufacturer: 'attributes',

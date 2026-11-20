@@ -2,22 +2,42 @@ import React, { useState } from 'react';
 import { FaMagic, FaPlus, FaTimes } from 'react-icons/fa';
 import { inputCls } from '../constants';
 
-export const FieldError = ({ message }) => (
-  message ? <p className="mt-1.5 text-xs font-medium text-red-600 dark:text-red-400">{message}</p> : null
+export const FieldError = ({ id, message }) => (
+  message ? <p id={id} className="mt-1.5 text-xs font-medium text-red-600 dark:text-red-400">{message}</p> : null
 );
 
-export const InputField = ({ label, required, children, hint, action, error }) => (
+export const InputField = ({ id, label, required, children, hint, action, error }) => (
   <div>
     <div className="mb-1 flex items-center justify-between gap-3">
-      <label className="block text-sm font-medium text-[var(--text-secondary)]">
+      <label htmlFor={id} className="block text-sm font-medium text-[var(--text-secondary)]">
         {label} {required && <span className="text-red-500">*</span>}
       </label>
       {action}
     </div>
     {children}
-    <FieldError message={error} />
-    {hint && <p className="text-xs text-[var(--text-muted)] mt-1">{hint}</p>}
+    <FieldError id={id && `${id}-error`} message={error} />
+    {hint && <p id={id && `${id}-hint`} className="text-xs text-[var(--text-muted)] mt-1">{hint}</p>}
   </div>
+);
+
+export const SearchTagsField = ({ id, value, onChange, error }) => (
+  <InputField
+    id={id}
+    label="Search Tags"
+    hint="Separate alternate names and common spellings with commas. Use any language. Buyers cannot see these tags."
+    error={error}
+  >
+    <input
+      id={id}
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      placeholder="banana, কলা, केला"
+      aria-invalid={Boolean(error)}
+      aria-describedby={error ? `${id}-hint ${id}-error` : `${id}-hint`}
+      className={inputCls}
+      dir="auto"
+    />
+  </InputField>
 );
 
 export const AiButton = ({ onClick, loading, children }) => (

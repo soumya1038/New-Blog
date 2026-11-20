@@ -1,0 +1,16 @@
+# Catalog QC policy
+
+Policy version `physical-qc-v1`. The approved first physical rollout covers Handmade and local goods, Books and stationery, and Home decor. Other categories can be submitted and stay pending without a QC decision. Broad category labels and evidence examples do not grant exemptions. Approval in this checkpoint is limited to the isolated synthetic pilot.
+
+## Mandatory checks
+
+| Check | Applies to | Required evidence |
+| --- | --- | --- |
+| Seller and store eligibility | Every new listing | Reviewer reference to the marketplace's verified seller, store and payout-readiness records |
+| Listing accuracy and completeness | Every new listing | A quality review reference for the exact revision, covering required product details, attributes, images, pricing, stock and shipping as applicable |
+| Product identity | Offers attached to existing catalog products | Match brand, category and required attributes. A barcode checksum alone is insufficient. The pilot creates a new product per draft and records this check as inapplicable |
+| Category compliance | Requirements applicable to any primary or secondary category | A reviewer reference to checked evidence, or a documented basis for inapplicability. Specific evidence types and verification criteria still need approval before live use |
+
+Missing evidence, unresolved applicability and failed mandatory checks hold approval. Existing active listings can carry their approval forward when all new mandatory checks pass or are inapplicable. A newer hold supersedes an earlier clearance. Drafts and categories outside the rollout receive no new listing ID through carryover.
+
+Each accepted QC decision appends an audit event with its subject, revision or source fingerprint, policy version, actor, outcome and evidence or rejection reason. An exact retry returns the recorded result. Corrected listings or superseding carryover assessments produce new events. The latest pointer can advance while prior events remain intact. Failed validation and stale requests are not decisions, and failed transactions leave no partial decision. Live database permissions for the application should permit reading and inserting audit events only.

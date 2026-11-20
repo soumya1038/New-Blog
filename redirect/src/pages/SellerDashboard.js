@@ -3,6 +3,7 @@ import { Link, useNavigate }  from 'react-router-dom';
 import { AuthContext }        from '../context/AuthContext';
 import api                    from '../services/api';
 import StarRating             from '../components/StarRating';
+import CatalogPilotLink       from '../components/CatalogPilotLink';
 import { getSafeImageUrl }    from '../utils/safeMediaUrls';
 import {
   FaPlus, FaStore, FaBoxOpen, FaChartLine, FaTag, FaCog,
@@ -327,6 +328,7 @@ const SellerDashboard = () => {
             >
               <FaPlus size={11} /> Add Product
             </Link>
+            <CatalogPilotLink userId={user?._id || user?.id} />
           </div>
         </div>
       </div>

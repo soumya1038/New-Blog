@@ -7,7 +7,6 @@ export const createDefaultForm = () => ({
   description: '',
   specifications: [{ key: '', value: '' }],
   category: [],
-  tags: '',
 
   // attributes (Amazon-style item specifics)
   brand: '',
@@ -214,7 +213,6 @@ export const getStepSignatures = (form, images = [], digitalFile = null) => ({
     description: String(form.description || '').trim(),
     specifications: cleanSpecifications(form.specifications),
     category: form.category || [],
-    tags: String(form.tags || '').trim(),
   }),
   attributes: JSON.stringify({
     brand: String(form.brand || '').trim(),

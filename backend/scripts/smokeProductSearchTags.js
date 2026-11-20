@@ -1,0 +1,98 @@
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const mongoose = require('mongoose');
+const Product = require('../models/Product');
+const User = require('../models/User');
+const {
+  createProduct,
+  updateProduct,
+  getSellerProductById,
+  getProducts,
+} = require('../controllers/productController');
+
+const call = async (handler, request) => {
+  const response = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = JSON.parse(JSON.stringify(body)); return this; },
+  };
+  await handler({ body: {}, params: {}, query: {}, ...request }, response);
+  return response;
+};
+
+test('manual Search Tags round-trip through the listing handlers and stay private', async ({ mock }) => {
+  const sellerId = new mongoose.Types.ObjectId();
+  let stored;
+  const writes = [];
+  const matchingProduct = (filter, { projection } = {}) => {
+    if (!stored || Object.entries(filter).some(([key, value]) => String(stored[key]) !== String(value))) return null;
+    const product = { ...stored, searchKeywords: stored.searchKeywords?.slice() };
+    if (projection?.searchKeywords === 0) delete product.searchKeywords;
+    return product;
+  };
+
+  mock.method(Product.collection, 'insertOne', async (document) => {
+    writes.push('insert');
+    stored = document;
+    return { acknowledged: true, insertedId: document._id };
+  });
+  mock.method(Product.collection, 'findOne', async (filter, options) => matchingProduct(filter, options));
+  mock.method(Product.collection, 'updateOne', async (filter, update) => {
+    assert.ok(matchingProduct({ _id: filter._id }));
+    writes.push('update');
+    Object.assign(stored, update.$set);
+    stored.__v += update.$inc?.__v || 0;
+    return { acknowledged: true, matchedCount: 1, modifiedCount: 1 };
+  });
+  mock.method(Product.collection, 'find', (filter, options) => ({
+    toArray: async () => {
+      assert.equal(options.projection.searchKeywords, 0);
+      return [matchingProduct(filter, options)].filter(Boolean);
+    },
+  }));
+  mock.method(User.collection, 'find', () => ({ toArray: async () => [] }));
+  mock.method(Product.collection, 'countDocuments', async (filter) => Number(Boolean(matchingProduct(filter))));
+
+  const user = { _id: sellerId };
+  const body = { type: 'physical', title: 'Bananas', price: 100, tags: ['fruit'] };
+  for (const invalid of ['[', [123], null, ['क'.repeat(84)]]) {
+    const rejected = await call(createProduct, { user, body: { ...body, searchKeywords: invalid } });
+    assert.equal(rejected.statusCode, 400);
+    assert.equal(rejected.body.field, 'searchKeywords');
+  }
+  assert.deepEqual(writes, []);
+
+  const expected = ['কলা', 'केला', 'कोला', 'बनानियो', 'Café'];
+  const saved = await call(createProduct, {
+    user,
+    body: { ...body, searchKeywords: JSON.stringify([...expected, ' কলা ', 'CAFE\u0301', '']) },
+  });
+  assert.equal(saved.statusCode, 201);
+  assert.deepEqual(stored.searchKeywords, expected);
+  assert.deepEqual(saved.body.product.searchKeywords, expected);
+  assert.deepEqual(saved.body.product.tags, ['fruit']);
+  assert.equal(saved.body.product.status, 'draft');
+
+  const request = { user, params: { id: saved.body.product._id } };
+  const otherRequest = { ...request, user: { _id: new mongoose.Types.ObjectId() } };
+  assert.deepEqual((await call(getSellerProductById, request)).body.product.searchKeywords, expected);
+  assert.equal((await call(getSellerProductById, otherRequest)).statusCode, 404);
+  assert.equal((await call(updateProduct, { ...otherRequest, body: { searchKeywords: [] } })).statusCode, 404);
+
+  const published = await call(updateProduct, { ...request, body: { status: 'active' } });
+  assert.equal(published.statusCode, 200);
+  assert.deepEqual(published.body.product.searchKeywords, expected);
+  assert.deepEqual(published.body.product.tags, ['fruit']);
+  const publicResult = await call(getProducts, {});
+  assert.equal(publicResult.statusCode, 200);
+  assert.equal(publicResult.body.products.length, 1);
+  assert.equal(Object.hasOwn(publicResult.body.products[0], 'searchKeywords'), false);
+
+  const rejectedUpdate = await call(updateProduct, { ...request, body: { searchKeywords: ['ক'.repeat(84)] } });
+  assert.equal(rejectedUpdate.statusCode, 400);
+  assert.deepEqual(stored.searchKeywords, expected);
+  const cleared = await call(updateProduct, { ...request, body: { searchKeywords: [] } });
+  assert.equal(cleared.statusCode, 200);
+  assert.deepEqual(stored.searchKeywords, []);
+  assert.deepEqual(writes, ['insert', 'update', 'update']);
+});

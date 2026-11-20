@@ -65,6 +65,7 @@ const OrderSuccess = lazy(() => import('./pages/OrderSuccess'));
 const OrderDetail = lazy(() => import('./pages/OrderDetail'));
 const AddProduct = lazy(() => import('./pages/AddProduct'));
 const EditProduct = lazy(() => import('./pages/EditProduct'));
+const CatalogPilot = lazy(() => import('./pages/CatalogPilot'));
 const MyOrders = lazy(() => import('./pages/MyOrders'));
 const SellerEarnings = lazy(() => import('./pages/SellerEarnings'));
 const HelpCenter = lazy(() => import('./pages/HelpCenter'));
@@ -592,6 +593,7 @@ function AppContent() {
             <Route path="/notifications" element={<Notifications />} />
             <Route path="/drafts" element={<Drafts />} />
             <Route path="/admin" element={<AdminDashboard />} />
+            {process.env.NODE_ENV === 'development' && <Route path="/admin/catalog-pilot" element={<CatalogPilot review />} />}
             <Route path="/verify-email/:token" element={<VerifyEmail />} />
             <Route path="/chat" element={<ChatNew />} />
             <Route path="/join-group/:inviteCode" element={<JoinGroup />} />
@@ -624,6 +626,7 @@ function AppContent() {
             <Route path="/seller/earnings" element={<SellerEarnings />} />
             <Route path="/seller/add-product" element={<AddProduct />} />
             <Route path="/seller/edit-product/:id" element={<EditProduct />} />
+            {process.env.NODE_ENV === 'development' && <Route path="/seller/catalog-pilot" element={<CatalogPilot />} />}
             <Route path="/checkout" element={<Checkout />} />
             <Route path="/my-orders" element={<MyOrders />} />
             <Route path="/order/:id/success" element={<OrderSuccess />} />

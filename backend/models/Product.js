@@ -14,6 +14,7 @@ const productSchema = new mongoose.Schema({
   countryOfOrigin:{ type: String, default: '' },
   category:      [{ type: String }],
   tags:          [{ type: String }],
+  searchKeywords: { type: [String], default: undefined, select: false },
   images:        [{ type: String }],   // Cloudinary public URLs
   imagePublicIds:[{ type: String }],
   variantListings: [{

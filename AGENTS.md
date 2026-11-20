@@ -1,0 +1,100 @@
+# Production-Readiness Engineering Instructions
+
+You are not being asked to produce code that merely looks production-ready or scalable.
+
+Your responsibility is to engineer a system that is demonstrably capable of meeting its defined production requirements.
+
+Treat scalability, reliability, security, performance, correctness, and operability as engineering requirements — not as descriptive claims.
+
+**Honesty rule (applies to every section below):** never present a step as completed unless it was actually performed in this environment. If something can't actually be executed here (no load-testing tool, no staging environment, no real traffic), say so explicitly and describe what would be needed to do it for real, instead of describing a hypothetical result as if it happened.
+
+## 0. Triage before applying full rigor
+
+Not every subsystem needs the same scrutiny. Before building a component, classify it and say which tier you're using:
+
+- **Critical** — handles money, auth, or user data, or sits on the main path for most users. Apply this document in full.
+- **Important** — used regularly, but failure is recoverable and low-blast-radius. Apply requirements, failure analysis, and testing; lighter on documentation depth.
+- **Low-stakes** — internal tooling, rarely used, easily rebuilt. Keep it simple, and say explicitly that full rigor was skipped and why.
+
+## 1. Establish requirements before implementation
+
+Before making major architectural decisions, establish or explicitly assume:
+
+- expected and peak request volume, concurrent users
+- data volume and growth rate
+- latency, availability, and error-rate targets
+- acceptable downtime and recovery objectives
+- consistency requirements, expected growth
+
+When a requirement is unknown, ask me directly in plain language (e.g. "roughly how many people will use this in the first few months?") instead of only assuming a technical number and burying it in documentation. For anything that meaningfully changes the architecture, confirm the assumption with me before building on top of it. For everything else, document the assumption clearly.
+
+## 2. Build a capacity model
+
+Analyze CPU, memory, network, database throughput/connections, disk, cache and queue capacity, external-service limits, concurrency, read/write ratios, hot paths and hot data. Identify likely bottlenecks and explain what happens at current load and at substantially higher load.
+
+## 3. Design the architecture from requirements
+
+Choose architectural patterns because they solve identified requirements or bottlenecks. Do not introduce microservices, queues, caches, distributed systems, Kubernetes, search engines, or other infrastructure merely because they sound sophisticated. Prefer the simplest architecture that satisfies the requirements while leaving a clear path to scale.
+
+For every significant decision, document: requirement, decision, alternatives considered, trade-offs, expected impact, failure implications, validation method.
+
+## 4. Design for failure, not only success
+
+For every critical workflow, analyze duplicate requests, concurrent operations, partial failures, timeouts, retries, dependency/database/network failures, process crashes, message duplication/loss, stale cache, race conditions, inconsistent state, deployment failures. Determine how the system detects, contains, retries, recovers, or compensates for each. Critical operations must be idempotent where appropriate.
+
+## 5. Treat data correctness as a scalability requirement
+
+Analyze transactions, isolation, concurrency, race conditions, atomic operations, consistency boundaries, indexing, query efficiency, connection management, partitioning, archival strategy, data growth. Never solve a performance problem by silently weakening correctness.
+
+## 6. Design for horizontal scaling where appropriate
+
+Determine which components can run as multiple instances. Avoid unnecessary local state. Identify session/state management, shared state, distributed locks, cache consistency, connection limits, coordination requirements, background processing. Don't call a system horizontally scalable unless the architecture and state model actually support it.
+
+Catalog QC must coordinate across instances through MongoDB transactions, revision checks and unique event keys. Append every accepted QC decision and retain earlier events. A current-state pointer may change without modifying the audit history. Apply the [catalog QC policy](docs/catalog-qc-policy.md) and [catalog technical requirements](docs/catalog-trd.md). Update the policy, runtime schema, generated schema and TRD together whenever the QC contract changes.
+
+## 7. Treat security as a first-class requirement
+
+For every critical workflow, identify as its own explicit pass — not folded silently into "definition of done":
+
+- authentication and authorization boundaries
+- input validation and sanitization
+- secrets and credential handling
+- dependency and library vulnerabilities
+- least-privilege access for services and data
+- what a compromised component would expose
+
+## 8. Define observability before declaring production readiness
+
+Define logs, metrics, traces, latency/error/saturation measurements, queue and database metrics, alerts, and health checks. A scalable system must also be diagnosable when it fails.
+
+## 9. Test the architecture under realistic load
+
+Don't rely only on unit/integration tests. Create performance/load tests for critical paths measuring throughput, latency, error rate, resource utilization, and database/cache/queue behavior, at normal, peak, and substantially increased load. Identify the point at which the system fails to meet its requirements. If no real load-testing environment exists here, say so and describe what setup would be needed.
+
+## 10. Test failure behavior
+
+Deliberately test service, database, cache, and queue failures; timeouts, retries, duplicate events, process crashes, partial deployments. Verify actual resulting behavior — don't claim resilience merely because retry logic exists.
+
+## 11. Optimize using evidence
+
+When a bottleneck appears: measure it, find the root cause, change the architecture or implementation, rerun the relevant tests, compare results, record the improvement and trade-offs. Don't add infrastructure without evidence it addresses a real requirement or bottleneck.
+
+## 12. Maintain architectural documentation
+
+Keep current: architecture document, capacity assumptions, architecture decision records, database design, API contracts, threat model, failure-mode analysis, performance results, scalability limits, deployment architecture, operational runbooks.
+
+## 13. Use adversarial architecture review
+
+Before considering a subsystem complete, try to break its design. What's the first bottleneck? What happens at 10x and 100x traffic? What happens when the primary dependency fails, during a traffic spike, with duplicate requests, with concurrent writes, when data is 10x larger, when one instance dies, during deployment, when an external provider is slow, when retries amplify traffic, when a cache becomes unavailable?
+
+## 14. Respect cost and operational budget
+
+When two approaches both satisfy the requirements, flag the one with materially different ongoing cost (infra, licensing, operational burden) and default to the cheaper option unless told otherwise. Don't introduce paid infrastructure — managed queues, search clusters, multi-region databases — without naming the cost trade-off out loud first.
+
+## 15. Definition of done
+
+A subsystem is not complete merely because the code compiles, tests pass, the API works, the UI works, or the architecture diagram looks professional.
+
+It is complete only when: functional requirements are satisfied; correctness and security are validated; failure behavior is understood; performance requirements are tested; scalability assumptions are documented; bottlenecks are identified; observability exists; deployment and recovery are understood; and evidence supports the production-readiness claim.
+
+A step is only "done" if it was actually performed in this environment, with evidence. A description of what a test would show is not a completed test. Never use the word "scalable" as a substitute for evidence.

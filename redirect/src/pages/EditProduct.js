@@ -4,6 +4,7 @@ import { useTranslation }   from 'react-i18next';
 import { AuthContext }      from '../context/AuthContext';
 import api                  from '../services/api';
 import { getSafeImageUrl }  from '../utils/safeMediaUrls';
+import { SearchTagsField } from './AddProduct/components/FormPrimitives';
 import {
   FaUpload, FaTimes, FaImage, FaFilePdf,
   FaBoxOpen, FaCheckCircle, FaLink, FaWrench, FaSave,
@@ -45,12 +46,14 @@ const EditProduct = () => {
   const [loadingProduct, setLoadingProduct] = useState(true);
   const [saving,         setSaving]         = useState(false);
   const [error,          setError]          = useState('');
+  const [searchTagsError, setSearchTagsError] = useState('');
+  const [searchTagsEdited, setSearchTagsEdited] = useState(false);
   const [images,         setImages]         = useState([]); // { url, file?, preview? }
   const [newDigitalFile, setNewDigitalFile] = useState(null);
   const [currentFile,    setCurrentFile]    = useState(''); // existing filename
 
   const [form, setForm] = useState({
-    type: '', title: '', description: '', category: [], tags: '',
+    type: '', title: '', description: '', category: [], searchKeywords: '',
     price: '', compareAtPrice: '', currency: 'INR', isFree: false,
     seoTitle: '', seoDescription: '', status: 'draft', promoBanner: '',
     badges: [], faqs: [],
@@ -66,31 +69,21 @@ const EditProduct = () => {
   // ── Load existing product ──────────────────────────────────────────────────
   useEffect(() => {
     if (!id) return;
-    api.get(`/seller/products/${id}`)
-      .then(({ data }) => {
-        // Try seller-specific endpoint first, fallback to public slug endpoint
-        populateForm(data.product);
-      })
-      .catch(() => {
-        // Fallback: fetch by querying seller products list
-        api.get(`/marketplace/seller/products?limit=100`)
-          .then(({ data }) => {
-            const product = data.products?.find(p => p._id === id);
-            if (product) populateForm(product);
-            else navigate('/seller/dashboard');
-          })
-          .catch(() => navigate('/seller/dashboard'));
-      })
+    api.get(`/marketplace/seller/products/${id}`)
+      .then(({ data }) => populateForm(data.product))
+      .catch(() => navigate('/seller/dashboard'))
       .finally(() => setLoadingProduct(false));
   }, [id, navigate]);
 
   const populateForm = (p) => {
+    setSearchTagsEdited(false);
+    setSearchTagsError('');
     setForm({
       type:          p.type || '',
       title:         p.title || '',
       description:   p.description || '',
       category:      p.category || [],
-      tags:          (p.tags || []).join(', '),
+      searchKeywords: (p.searchKeywords || []).join(', '),
       price:         p.price?.toString() || '',
       compareAtPrice:p.compareAtPrice?.toString() || '',
       currency:      p.currency || 'INR',
@@ -167,7 +160,9 @@ const EditProduct = () => {
       fd.append('title',         form.title);
       fd.append('description',   form.description);
       fd.append('category',      JSON.stringify(form.category));
-      fd.append('tags',          JSON.stringify(form.tags.split(',').map(t => t.trim()).filter(Boolean)));
+      if (searchTagsEdited) {
+        fd.append('searchKeywords', JSON.stringify(form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean)));
+      }
       fd.append('price',         form.isFree ? '0' : form.price);
       fd.append('isFree',        form.isFree);
       fd.append('compareAtPrice',form.compareAtPrice || '');
@@ -217,7 +212,9 @@ const EditProduct = () => {
         state: { toast: publishStatus === 'active' ? 'Product updated & published!' : 'Changes saved.' },
       });
     } catch (e) {
-      setError(e.response?.data?.message || 'Failed to save. Please try again.');
+      const { field, message } = e.response?.data || {};
+      if (field === 'searchKeywords') setSearchTagsError(message);
+      setError(message || 'Failed to save. Please try again.');
     }
     setSaving(false);
   };
@@ -263,9 +260,16 @@ const EditProduct = () => {
               ))}
             </div>
           </InputField>
-          <InputField label="Tags" hint="Comma-separated">
-            <input value={form.tags} onChange={e => set('tags', e.target.value)} placeholder="writing, template, ebook" className={inputCls} />
-          </InputField>
+          <SearchTagsField
+            id="edit-product-search-tags"
+            value={form.searchKeywords}
+            onChange={(value) => {
+              set('searchKeywords', value);
+              setSearchTagsEdited(true);
+              setSearchTagsError('');
+            }}
+            error={searchTagsError}
+          />
         </div>
 
         {/* ── Images ───────────────────────────────────────────────────────── */}

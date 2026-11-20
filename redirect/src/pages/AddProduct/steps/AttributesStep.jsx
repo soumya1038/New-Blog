@@ -1,6 +1,6 @@
 import React from 'react';
 import { CONDITION_OPTIONS, COUNTRY_OPTIONS, IDENTIFIER_TYPES, MAX_BULLET_POINTS, WARRANTY_PRESETS, inputCls, sectionCls } from '../constants';
-import { AiButton, BulletListEditor, InputField, PresetSelect } from '../components/FormPrimitives';
+import { AiButton, BulletListEditor, InputField, PresetSelect, SearchTagsField } from '../components/FormPrimitives';
 
 const AttributesStep = ({ form, set, fieldErrors, aiLoading, runProductAi }) => {
   const identifierRequired = form.identifierType !== 'None';
@@ -56,14 +56,12 @@ const AttributesStep = ({ form, set, fieldErrors, aiLoading, runProductAi }) => 
         </InputField>
       </div>
 
-      <InputField
-        label="Search Keywords"
-        hint="Comma-separated backend search terms. Not shown to buyers — helps marketplace search find this listing."
-        action={<AiButton loading={aiLoading === 'tags'} onClick={() => runProductAi('tags')}>Suggest keywords</AiButton>}
+      <SearchTagsField
+        id="add-product-search-tags"
+        value={form.searchKeywords}
+        onChange={(value) => set('searchKeywords', value)}
         error={fieldErrors.searchKeywords}
-      >
-        <input value={form.searchKeywords} onChange={(event) => set('searchKeywords', event.target.value)} placeholder="gift for her, handmade, festive" className={inputCls} />
-      </InputField>
+      />
 
       <div className="grid sm:grid-cols-2 gap-4">
         <InputField label="Country of Origin" required>

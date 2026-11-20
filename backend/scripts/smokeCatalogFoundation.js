@@ -1,0 +1,439 @@
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { once } = require('node:events');
+const { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { test } = require('node:test');
+const mongoose = require('mongoose');
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const User = require('../models/User');
+const Product = require('../models/Product');
+const Cart = require('../models/Cart');
+const Order = require('../models/Order');
+const { createProduct, getSellerProductById } = require('../controllers/productController');
+const models = require('../models/catalogFoundation');
+const { planLegacyProduct, assessLegacyPublication, rehearseLegacyProduct } = require('../services/catalogFoundationService');
+const { POLICY_VERSION, ROLLOUT_CATEGORIES, isRolloutCategory } = require('../utils/catalogQcPolicy');
+
+const { CatalogProduct, CatalogVariant, CatalogOffer, LegacyCatalogLink, CatalogListing, CatalogQcDecision } = models;
+const assessmentRef = { assessmentId: 'fixture-assessment-1', reviewerRef: 'fixture-reviewer', evidenceRef: 'fixture-evidence' };
+const rehearsalUri = /^mongodb:\/\/127\.0\.0\.1:\d+\/lekhon_catalog_rehearsal\?directConnection=true$/;
+const fixture = {
+  sellerId: new mongoose.Types.ObjectId(),
+  type: 'physical',
+  title: 'Bananas',
+  slug: 'bananas',
+  category: ['Handmade and local goods'],
+  status: 'active',
+  price: 129.99,
+  compareAtPrice: 150,
+  currency: 'INR',
+  physical: { stock: 17, sku: 'BANANA' },
+  searchKeywords: ['কলা', 'केला'],
+};
+
+const callSellerHandler = async (handler, request) => {
+  const response = {
+    statusCode: 200,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = JSON.parse(JSON.stringify(body)); return this; },
+  };
+  await handler({ user: { _id: fixture.sellerId }, ...request }, response);
+  return response;
+};
+
+test('legacy products with ambiguous mappings are blocked before any writes', () => {
+  for (const [patch, expected] of [
+    [{ type: 'service' }, 'unsupported_type'],
+    [{ status: 'archived' }, 'unsupported_status'],
+    [{ category: 'A' }, 'category_mapping_required'],
+    [{ category: ['Grocery', 'Fruit'] }, 'category_mapping_required'],
+    [{ currency: 'USD' }, 'unsupported_currency'],
+    [{ price: 129.991 }, 'invalid_price'],
+    [{ compareAtPrice: 120 }, 'invalid_price'],
+    [{ physical: { stock: -1 } }, 'invalid_stock'],
+    [{ variantListings: [{ id: 'large' }] }, 'variant_mapping_required'],
+  ]) {
+    assert.equal(planLegacyProduct({ ...fixture, ...patch }).status, expected);
+  }
+  assert.equal(planLegacyProduct(null).status, 'source_missing');
+  assert.equal(planLegacyProduct(fixture).offer.sellingPricePaise, 12999);
+});
+
+test('carryover requires a matching mandatory-check assessment and active status', () => {
+  const plan = planLegacyProduct(fixture);
+  const clear = { ...assessmentRef, fingerprint: plan.publicationFingerprint, policyVersion: POLICY_VERSION, outcome: 'clear' };
+  assert.equal(assessLegacyPublication(fixture, plan), 'qc_assessment_required');
+  assert.equal(assessLegacyPublication(fixture, plan, clear), 'eligible_for_carryover');
+  assert.equal(assessLegacyPublication(fixture, plan, { ...clear, outcome: 'required' }), 'mandatory_qc_required');
+  assert.equal(assessLegacyPublication(fixture, plan, { ...clear, fingerprint: 'stale' }), 'qc_assessment_stale');
+  assert.equal(assessLegacyPublication({ ...fixture, status: 'draft' }, plan, clear), 'draft');
+  assert.equal(assessLegacyPublication(fixture, plan, { ...clear, policyVersion: 'obsolete' }), 'qc_assessment_stale');
+  const pending = { ...fixture, category: ['Grocery'] };
+  assert.equal(assessLegacyPublication(pending, planLegacyProduct(pending), clear), 'qc_policy_pending');
+});
+
+test('legacy Product and catalog models have distinct names and MongoDB collections', () => {
+  assert.equal(Product.modelName, 'Product');
+  assert.equal(Product.collection.name, 'products');
+  assert.equal(mongoose.model('Product'), Product);
+  assert.deepEqual(Object.values(models).map(model => model.modelName), [
+    'CatalogProduct', 'CatalogVariant', 'CatalogOffer', 'LegacyCatalogLink', 'CatalogListing', 'CatalogDraft', 'CatalogQcDecision',
+  ]);
+  assert.equal(new Set([Product, ...Object.values(models)].map(model => model.collection.name)).size, 8);
+});
+
+test('only the three approved physical categories are in rollout', () => {
+  assert.deepEqual(ROLLOUT_CATEGORIES, ['Handmade and local goods', 'Books and stationery', 'Home decor']);
+  assert.ok(ROLLOUT_CATEGORIES.every(category => isRolloutCategory(` ${category.toUpperCase()} `)));
+  assert.equal(isRolloutCategory('Home decor and electronics'), false);
+  assert.equal(isRolloutCategory('Technology'), false);
+});
+
+const uri = process.env.CATALOG_REHEARSAL_MONGODB_URI;
+test('catalog rehearsal preserves legacy references and commits or rolls back as a unit', {
+  skip: !uri && 'requires a dedicated empty loopback MongoDB replica set',
+}, async (t) => {
+  assert.match(uri, rehearsalUri);
+  await mongoose.connect(uri, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 });
+  t.after(() => mongoose.disconnect());
+  const topology = await mongoose.connection.db.admin().command({ hello: 1 });
+  assert.ok(topology.setName && topology.isWritablePrimary);
+  assert.equal((await mongoose.connection.db.listCollections().toArray()).length, 0, 'use an empty fixture database');
+  await Promise.all(Object.values(models).map(model => model.createIndexes()));
+
+  const created = await callSellerHandler(createProduct, {
+    body: { ...fixture, searchKeywords: JSON.stringify(fixture.searchKeywords) },
+  });
+  assert.equal(created.statusCode, 201);
+  assert.equal(created.body.product.slug, fixture.slug);
+  const published = await Product.findById(created.body.product._id);
+  const sellerDetail = await callSellerHandler(getSellerProductById, { params: { id: published.id } });
+  assert.equal(sellerDetail.statusCode, 200);
+  assert.deepEqual(sellerDetail.body.product.searchKeywords, fixture.searchKeywords);
+  const draft = await Product.create({
+    ...fixture, sellerId: new mongoose.Types.ObjectId(), slug: 'draft-bananas', status: 'draft',
+  });
+  const held = await Product.create({ ...fixture, slug: 'held-bananas' });
+  const unsupported = await Product.create({ ...fixture, slug: 'ambiguous-bananas', category: ['Fruit', 'Grocery'] });
+  const buyerId = new mongoose.Types.ObjectId();
+  const cartId = (await Cart.create({ userId: buyerId, items: [{ productId: published._id, qty: 1 }] }))._id;
+  const { insertedId: orderId } = await Order.collection.insertOne({
+    buyerId, items: [{ productId: published._id, qty: 1, sellerId: fixture.sellerId }],
+  });
+  const original = await Product.findById(published._id).select('+searchKeywords').lean();
+
+  const runCli = (...args) => JSON.parse(execFileSync(process.execPath, [
+    path.join(__dirname, 'rehearseCatalogFoundation.js'), ...args,
+  ], { encoding: 'utf8' }));
+  const firstPage = runCli('--limit', '1', '--show-qc-candidates');
+  assert.deepEqual(firstPage.counts, { eligible: 1 });
+  assert.equal(firstPage.mode, 'read-only');
+  assert.equal(firstPage.nextAfter, String(published._id));
+  assert.deepEqual(firstPage.publicationCounts, { qc_assessment_required: 1 });
+  const after = runCli('--after', firstPage.nextAfter, '--show-qc-candidates');
+  assert.deepEqual(after.counts, { eligible: 2, category_mapping_required: 1 });
+  assert.deepEqual(after.qcCandidates.map(item => item.legacyId), [held.id]);
+  const counts = () => Promise.all([CatalogProduct, CatalogVariant, CatalogOffer, LegacyCatalogLink, CatalogListing]
+    .map(model => model.countDocuments()));
+  assert.deepEqual(await counts(), [0, 0, 0, 0, 0]);
+
+  const clear = { ...firstPage.qcCandidates[0], ...assessmentRef, outcome: 'clear', policyVersion: POLICY_VERSION };
+  const failedInsert = t.mock.method(CatalogListing.collection, 'insertOne', async () => {
+    throw new Error('fixture failure after mapping writes');
+  });
+  await assert.rejects(rehearseLegacyProduct(published._id, clear), /fixture failure/);
+  failedInsert.mock.restore();
+  assert.deepEqual(await counts(), [0, 0, 0, 0, 0]);
+  assert.equal(await CatalogQcDecision.countDocuments(), 0);
+
+  const concurrent = await Promise.all([rehearseLegacyProduct(published._id, clear), rehearseLegacyProduct(published._id, clear)]);
+  assert.deepEqual(concurrent.map(result => result.status).sort(), ['already_imported', 'imported']);
+  assert.deepEqual(concurrent.map(result => result.publication).sort(), ['already_listed', 'listed']);
+  assert.deepEqual(await counts(), [1, 1, 1, 1, 1]);
+  const link = await LegacyCatalogLink.findById(published._id).lean();
+  const [product, variant, offer, listing] = await Promise.all([
+    CatalogProduct.findById(link.productId).lean(),
+    CatalogVariant.findById(link.variantId).lean(),
+    CatalogOffer.findById(link.offerId).lean(),
+    CatalogListing.findOne({ offerId: link.offerId }).select('+searchKeywords').lean(),
+  ]);
+  for (const [document, prefix] of [[product, 'LKP'], [variant, 'LKV'], [offer, 'LKO'], [listing, 'LKL']]) {
+    assert.match(document._id, /^[a-f0-9]{8}-[a-f0-9]{4}-7[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+    const [, first, second, check] = document.publicId.split('-');
+    const digits = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+    assert.match(document.publicId, new RegExp(`^${prefix}-[${digits}]{8}-[${digits}]{5}-[0-9]{2}$`));
+    assert.equal(Number(check), [...first + second].reduce((sum, char) => (sum * 32 + digits.indexOf(char)) % 97, 0));
+  }
+  assert.equal(variant.productId, product._id);
+  assert.equal(offer.variantId, variant._id);
+  assert.equal(offer.sellingPricePaise, 12999);
+  assert.equal(offer.mrpPaise, 15000);
+  assert.equal(offer.stock, 17);
+  assert.equal(String(offer.sellerId), String(fixture.sellerId));
+
+  assert.equal(listing.slug, fixture.slug);
+  assert.deepEqual(listing.searchKeywords, fixture.searchKeywords);
+  assert.equal(listing.approval.source, 'legacy_active');
+  assert.equal(listing.approval.policyVersion, clear.policyVersion);
+  assert.equal((await CatalogListing.findById(listing._id).lean()).searchKeywords, undefined);
+
+  const assessmentDir = mkdtempSync(path.join(tmpdir(), 'lekhon-qc-fixture-'));
+  const assessmentFile = path.join(assessmentDir, 'qc.json');
+  t.after(() => { unlinkSync(assessmentFile); rmdirSync(assessmentDir); });
+  writeFileSync(assessmentFile, JSON.stringify({
+    policyVersion: clear.policyVersion,
+    assessments: [clear, { ...after.qcCandidates[0], ...assessmentRef, outcome: 'required' }],
+  }));
+  const migrated = runCli('--execute', '--qc-assessments', assessmentFile);
+  assert.deepEqual(migrated.counts, { already_imported: 1, imported: 2, category_mapping_required: 1 });
+  assert.deepEqual(migrated.publicationCounts, { already_listed: 1, draft: 1, mandatory_qc_required: 1, mapping_blocked: 1 });
+  assert.deepEqual(await counts(), [3, 3, 3, 3, 1]);
+  assert.equal((await CatalogListing.findOne({ offerId: link.offerId })).publicId, listing.publicId);
+  await assert.rejects(rehearseLegacyProduct(published._id, { ...clear, outcome: 'required' }), /different details/);
+  const hold = { ...clear, assessmentId: 'fixture-assessment-2', outcome: 'required' };
+  assert.equal((await rehearseLegacyProduct(published._id, hold)).publication, 'mandatory_qc_required');
+  assert.equal((await rehearseLegacyProduct(published._id, clear)).publication, 'qc_assessment_superseded');
+  assert.equal((await CatalogListing.findOne({ offerId: link.offerId })).publicId, listing.publicId);
+  const legacyEvents = await CatalogQcDecision.find({ scope: 'legacy', subjectId: published._id }).sort({ _id: 1 }).lean();
+  assert.deepEqual(legacyEvents.map(event => event.outcome), ['approved', 'required']);
+  assert.equal(String(listing.approval.decisionId), String(legacyEvents[0]._id));
+  assert.notEqual((await LegacyCatalogLink.findById(draft._id)).productId, product._id);
+  assert.equal(await LegacyCatalogLink.findById(unsupported._id), null);
+  assert.deepEqual(await Product.findById(published._id).select('+searchKeywords').lean(), original);
+  assert.equal(String((await Cart.findById(cartId)).items[0].productId), String(published._id));
+  assert.equal(String((await Order.findById(orderId)).items[0].productId), String(published._id));
+
+  await Product.updateOne({ _id: published._id }, { $set: { 'physical.stock': 18 } });
+  assert.equal((await rehearseLegacyProduct(published._id)).status, 'source_changed');
+  assert.equal((await CatalogOffer.findById(offer._id)).stock, 17);
+  assert.equal((await LegacyCatalogLink.findById(published._id)).offerId, offer._id);
+});
+
+test('seller and admin HTTP routes save, review and publish one physical listing', {
+  skip: !uri && 'requires a dedicated empty loopback MongoDB replica set',
+}, async (t) => {
+  assert.match(uri, rehearsalUri);
+  await mongoose.connect(uri, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 });
+  t.after(() => mongoose.disconnect());
+  const pilotEnv = {
+    CATALOG_PHYSICAL_PILOT_ENABLED: 'false', NODE_ENV: 'test', JWT_SECRET: 'disposable-local-catalog-pilot-fixture-signing-key',
+  };
+  const previousEnv = Object.fromEntries(Object.keys(pilotEnv).map(key => [key, process.env[key]]));
+  Object.assign(process.env, pilotEnv);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previousEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const [seller, otherSeller, admin] = [true, true, false].map(isSeller => ({
+    _id: new mongoose.Types.ObjectId(), role: isSeller ? 'user' : 'admin', isSeller, isActive: true, authVersion: 0,
+  }));
+  await User.collection.insertMany([seller, otherSeller, admin]);
+  const accessToken = (user) => jwt.sign({ id: String(user._id), authVersion: 0, tokenType: 'access' }, process.env.JWT_SECRET);
+  const app = express();
+  app.use(express.json()).use('/catalog-pilot', require('../routes/catalogPilotRoutes'));
+  app.use((error, req, res, next) => res.status(500).json({ success: false, message: 'Test server error' }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const request = async (method, route, actor, body) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/catalog-pilot${route}`, {
+      method,
+      signal: AbortSignal.timeout(10000),
+      headers: { 'Content-Type': 'application/json', ...(actor && { Authorization: `Bearer ${accessToken(actor)}` }) },
+      ...(body !== undefined && { body: JSON.stringify(body) }),
+    });
+    return { status: response.status, ...await response.json() };
+  };
+  const input = {
+    clientRequestId: 'catalog-pilot-fixture-001',
+    title: 'Fresh yellow bananas',
+    description: 'A bunch of fresh bananas for baking, smoothies, or an afternoon snack.',
+    category: 'Handmade and local goods',
+    sellingPricePaise: 12999, mrpPaise: 14999, stock: 17, sellerSku: 'BANANA-001',
+    searchKeywords: ['কলা', 'केला', ' কলা '],
+  };
+  assert.equal((await request('POST', '/drafts', seller, input)).status, 404);
+  assert.equal((await request('GET', '/availability', seller)).status, 404);
+  process.env.CATALOG_PHYSICAL_PILOT_ENABLED = 'true';
+  assert.equal((await request('GET', '/availability', seller)).status, 200);
+  assert.equal((await request('POST', '/drafts', null, input)).status, 401);
+  const created = await request('POST', '/drafts', seller, input);
+  assert.equal(created.status, 200, JSON.stringify(created));
+  const initial = created.draft;
+  assert.equal(initial.status, 'draft');
+  assert.equal(initial.llid, null);
+  assert.deepEqual(initial.searchKeywords, ['কলা', 'केला']);
+  assert.equal((await request('POST', '/drafts', seller, input)).draft.id, initial.id);
+  assert.equal((await request('POST', '/drafts', seller, { ...input, stock: 18 })).status, 409);
+
+  const draftRoute = `/drafts/${initial.id}`;
+  const reviewRoute = `/reviews/${initial.id}`;
+  assert.deepEqual((await request('GET', '/drafts', seller)).page.items, [{
+    id: initial.id, title: input.title, status: 'draft',
+  }]);
+  assert.deepEqual((await request('GET', '/drafts', seller)).page.rolloutCategories, ROLLOUT_CATEGORIES);
+  assert.deepEqual((await request('GET', '/drafts', otherSeller)).page.items, []);
+  assert.equal((await request('GET', '/reviews', seller)).status, 403);
+  assert.deepEqual((await request('GET', '/reviews', admin)).page.items, []);
+  assert.equal((await request('GET', draftRoute, otherSeller)).status, 404);
+  assert.equal((await request('GET', reviewRoute, seller)).status, 403);
+  const submit = (draft) => request('POST', `${draftRoute}/submit`, seller, { revision: draft.revision });
+  const submitted = (await submit(initial)).draft;
+  assert.equal(submitted.status, 'submitted');
+  assert.equal((await request('GET', '/reviews', admin)).page.items[0].id, initial.id);
+  assert.equal((await submit(initial)).draft.revision, submitted.revision);
+  assert.equal((await request('PUT', draftRoute, seller, { ...input, revision: submitted.revision })).status, 409);
+  assert.equal((await request('POST', reviewRoute, seller, { outcome: 'approved', revision: submitted.revision })).status, 403);
+  assert.equal((await request('POST', reviewRoute, admin, { outcome: 'approved', revision: submitted.revision })).status, 400);
+
+  const rejected = (await request('POST', reviewRoute, admin, {
+    revision: submitted.revision, outcome: 'rejected', reason: 'Clarify the package quantity.',
+  })).draft;
+  assert.equal(rejected.status, 'rejected');
+  assert.equal(rejected.rejectionReason, 'Clarify the package quantity.');
+  assert.equal(rejected.llid, null);
+  const changes = await Promise.all([18, 19].map(stock => request('PUT', draftRoute, seller, {
+    ...input, stock, revision: rejected.revision, searchKeywords: undefined,
+  })));
+  assert.deepEqual(changes.map(change => change.status).sort(), [200, 409]);
+  const edited = changes.find(result => result.status === 200).draft;
+  assert.deepEqual(edited.searchKeywords, initial.searchKeywords);
+  assert.equal(edited.loid, initial.loid);
+  const ready = (await submit(edited)).draft;
+  const approval = {
+    outcome: 'approved', revision: ready.revision, compliance: 'not_applicable',
+    complianceEvidence: 'fixture-category-policy-1', qualityEvidence: 'fixture-review-5', sellerEvidence: 'fixture-seller-store',
+  };
+  assert.equal((await request('POST', reviewRoute, admin, { ...approval, revision: submitted.revision })).status, 409);
+  assert.equal((await request('POST', reviewRoute, admin, { ...approval, sellerEvidence: '' })).status, 400);
+  const listingCount = await CatalogListing.countDocuments();
+  const failingWrite = t.mock.method(models.CatalogDraft.collection, 'updateOne', async () => {
+    throw new Error('Fixture failure after writing listing');
+  });
+  assert.equal((await request('POST', reviewRoute, admin, approval)).status, 500);
+  failingWrite.mock.restore();
+  assert.equal(await CatalogListing.countDocuments(), listingCount);
+  assert.equal(await CatalogQcDecision.countDocuments({ scope: 'draft', subjectId: initial.id }), 1);
+  assert.equal((await request('GET', draftRoute, seller)).draft.status, 'submitted');
+
+  const approvals = await Promise.all([1, 2].map(() => request('POST', reviewRoute, admin, approval)));
+  assert.ok(approvals.every(result => result.status === 200), JSON.stringify(approvals));
+  const published = approvals[0].draft;
+  assert.equal(published.status, 'approved');
+  assert.match(published.llid, /^LKL-/);
+  assert.equal(approvals[1].draft.llid, published.llid);
+  assert.equal(await CatalogListing.countDocuments(), listingCount + 1);
+  assert.deepEqual((await request('GET', '/reviews', admin)).page.items, []);
+  const listing = await CatalogListing.findOne({ publicId: published.llid }).select('+searchKeywords').lean();
+  assert.deepEqual(listing.searchKeywords, ['কলা', 'केला']);
+  assert.equal(listing.approval.source, 'pilot_qc');
+  const storedDraft = await models.CatalogDraft.findById(initial.id);
+  const decisions = await CatalogQcDecision.find({ scope: 'draft', subjectId: initial.id }).sort({ revision: 1 });
+  assert.deepEqual(decisions.map(decision => decision.outcome), ['rejected', 'approved']);
+  assert.equal(decisions[0].reason, 'Clarify the package quantity.');
+  assert.deepEqual(decisions[1].checks.map(check => check.check), ['seller_store', 'listing_accuracy', 'product_identity', 'category_compliance']);
+  assert.equal(String(storedDraft.lastDecisionId), String(decisions[1]._id));
+  assert.equal(String(listing.approval.decisionId), String(decisions[1]._id));
+  assert.equal(listing.approval.policyVersion, POLICY_VERSION);
+  assert.equal(storedDraft.decisions.length, 0);
+  await assert.rejects(CatalogQcDecision.updateOne({ _id: decisions[0]._id }, { $set: { reason: 'overwrite' } }), /append-only/);
+  await assert.rejects(CatalogQcDecision.deleteOne({ _id: decisions[0]._id }), /append-only/);
+  await assert.rejects(CatalogQcDecision.bulkWrite([{ deleteOne: { filter: { _id: decisions[0]._id } } }]), /append-only/);
+  decisions[0].reason = 'overwrite';
+  await assert.rejects(decisions[0].save(), /append-only/);
+  assert.equal((await CatalogQcDecision.findById(decisions[0]._id)).reason, 'Clarify the package quantity.');
+  assert.equal((await request('POST', reviewRoute, admin, { ...approval, qualityEvidence: 'different-evidence' })).status, 409);
+
+  if (process.env.CATALOG_REHEARSAL_LOAD === 'true') {
+    const draftCount = 24;
+    for (const concurrency of [1, 4, 8]) {
+      const latencies = [];
+      const started = performance.now();
+      const timedRequest = async (...args) => {
+        const requestStarted = performance.now();
+        const response = await request(...args);
+        latencies.push(performance.now() - requestStarted);
+        assert.equal(response.status, 200, JSON.stringify(response));
+        return response;
+      };
+      const runWorkers = async (action) => {
+        const results = new Array(draftCount);
+        let nextIndex = 0;
+        await Promise.all(Array.from({ length: concurrency }, async () => {
+          while (nextIndex < draftCount) {
+            const index = nextIndex++;
+            results[index] = await action(index);
+          }
+        }));
+        return results;
+      };
+      const pending = await runWorkers(async index => {
+        const actor = index % 2 ? seller : otherSeller;
+        const key = `catalog-load-${concurrency}-${index}`;
+        const { draft } = await timedRequest('POST', '/drafts', actor, {
+          ...input, clientRequestId: key, sellerSku: key,
+        });
+        const submittedResult = await timedRequest('POST', `/drafts/${draft.id}/submit`, actor, { revision: draft.revision });
+        return submittedResult.draft;
+      });
+      const first = (await timedRequest('GET', '/reviews', admin)).page;
+      assert.equal(first.items.length, 20);
+      assert.ok(first.before);
+      const second = (await timedRequest('GET', `/reviews?before=${first.before}`, admin)).page;
+      assert.equal(second.items.length, draftCount - 20);
+      assert.equal(second.before, null);
+      const queued = [...first.items, ...second.items].map(row => row.id).sort();
+      assert.deepEqual(queued, pending.map(row => row.id).sort());
+      assert.ok([...first.items, ...second.items].every(row => !Object.hasOwn(row, 'searchKeywords')));
+
+      const publishedIds = await runWorkers(async index => {
+        const draft = pending[index];
+        const result = await timedRequest('POST', `/reviews/${draft.id}`, admin, { ...approval, revision: draft.revision });
+        assert.equal(result.draft.status, 'approved');
+        return result.draft.llid;
+      });
+      assert.ok(publishedIds.every(id => typeof id === 'string' && id.startsWith('LKL-')));
+      assert.equal(new Set(publishedIds).size, draftCount);
+      assert.deepEqual((await timedRequest('GET', '/reviews', admin)).page.items, []);
+      const elapsedSeconds = (performance.now() - started) / 1000;
+      latencies.sort((a, b) => a - b);
+      const percentile = fraction => Number(latencies[Math.ceil(latencies.length * fraction) - 1].toFixed(1));
+      t.diagnostic(JSON.stringify({
+        concurrency, drafts: draftCount, requests: latencies.length, errors: 0,
+        requestsPerSecond: Number((latencies.length / elapsedSeconds).toFixed(1)),
+        p50Ms: percentile(0.5), p95Ms: percentile(0.95),
+      }));
+    }
+  }
+});
+
+test('categories outside the approved rollout stay pending without a QC decision', {
+  skip: !uri && 'requires a dedicated empty loopback MongoDB replica set',
+}, async (t) => {
+  assert.match(uri, rehearsalUri);
+  await mongoose.connect(uri, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 });
+  t.after(() => mongoose.disconnect());
+  const { createDraft, submitDraft, reviewDraft } = require('../services/catalogDraftService');
+  const seller = new mongoose.Types.ObjectId();
+  const draft = await createDraft(seller, {
+    clientRequestId: 'pending-categories-1', title: 'Personal electronics bundle',
+    description: 'An example that should remain queued until its category policy is approved.',
+    category: 'Electronics', sellerSku: 'PENDING', sellingPricePaise: 100, stock: 1,
+  });
+  const submitted = await submitDraft(seller, draft.id, { revision: draft.revision });
+  assert.equal(submitted.qcPolicyPending, true);
+  await assert.rejects(reviewDraft(new mongoose.Types.ObjectId(), draft.id, {
+    outcome: 'approved', revision: submitted.revision, compliance: 'passed',
+    sellerEvidence: 'fixture-seller', complianceEvidence: 'fixture-compliance', qualityEvidence: 'fixture-quality',
+  }), { statusCode: 409 });
+  await assert.rejects(reviewDraft(new mongoose.Types.ObjectId(), draft.id, {
+    outcome: 'rejected', revision: submitted.revision, reason: 'Fixture decision for a pending category',
+  }), { statusCode: 409 });
+  assert.equal(await CatalogQcDecision.countDocuments({ scope: 'draft', subjectId: draft.id }), 0);
+  assert.equal((await models.CatalogDraft.findById(draft.id)).status, 'submitted');
+});

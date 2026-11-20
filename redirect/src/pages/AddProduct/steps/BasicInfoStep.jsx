@@ -119,14 +119,6 @@ const BasicInfoStep = ({ form, set, fieldErrors, clearFieldError, aiLoading, run
         </div>
       </InputField>
 
-      <InputField
-        label="Tags"
-        hint="Comma-separated, customer-facing tags. Use Search Keywords in the Attributes step for backend-only search terms."
-        action={<AiButton loading={aiLoading === 'tags'} onClick={() => runProductAi('tags')}>Generate tags</AiButton>}
-        error={fieldErrors.tags}
-      >
-        <input value={form.tags} onChange={(event) => set('tags', event.target.value)} placeholder="writing, template, ebook" className={inputCls} />
-      </InputField>
     </div>
   );
 };

@@ -1,0 +1,125 @@
+const { Schema, model } = require('mongoose');
+
+const options = { timestamps: true, autoCreate: false, autoIndex: false };
+const objectId = Schema.Types.ObjectId;
+const ref = (name) => ({ type: String, ref: name, required: true, immutable: true });
+const nonnegativeInteger = { type: Number, min: 0, validate: Number.isSafeInteger };
+const identity = () => ({
+  _id: { type: String, required: true },
+  publicId: { type: String, required: true, unique: true, immutable: true },
+});
+
+const product = new Schema({
+  ...identity(),
+  type: { type: String, enum: ['physical'], required: true },
+  title: { type: String, required: true },
+  description: String,
+  legacyCategory: { type: String, required: true },
+}, options);
+
+const variant = new Schema({
+  ...identity(),
+  productId: ref('CatalogProduct'),
+  key: { type: String, required: true, immutable: true },
+}, options);
+variant.index({ productId: 1, key: 1 }, { unique: true });
+
+const offer = new Schema({
+  ...identity(),
+  productId: ref('CatalogProduct'),
+  variantId: ref('CatalogVariant'),
+  sellerId: { type: objectId, ref: 'User', required: true, immutable: true },
+  currency: { type: String, enum: ['INR'], required: true },
+  sellingPricePaise: { ...nonnegativeInteger, required: true },
+  mrpPaise: { ...nonnegativeInteger, validate: value => value === null || Number.isSafeInteger(value), default: null },
+  stock: { ...nonnegativeInteger, required: true },
+  sellerSku: String,
+}, options);
+offer.index({ sellerId: 1, productId: 1, variantId: 1 }, { unique: true });
+
+const legacyLink = new Schema({
+  _id: { type: objectId, ref: 'Product', required: true },
+  productId: ref('CatalogProduct'),
+  variantId: ref('CatalogVariant'),
+  offerId: ref('CatalogOffer'),
+  sourceFingerprint: { type: String, required: true, immutable: true },
+  lastDecisionId: { type: objectId, ref: 'CatalogQcDecision' },
+}, options);
+
+const listing = new Schema({
+  ...identity(),
+  offerId: ref('CatalogOffer'),
+  version: { type: Number, required: true, min: 1, immutable: true },
+  slug: { type: String, required: true, immutable: true },
+  searchKeywords: { type: [String], default: undefined, select: false, immutable: true },
+  approval: {
+    source: { type: String, enum: ['legacy_active', 'pilot_qc'], required: true, immutable: true },
+    policyVersion: { type: String, required: true, immutable: true },
+    fingerprint: { type: String, required: true, immutable: true },
+    decisionId: { type: objectId, ref: 'CatalogQcDecision', immutable: true },
+  },
+}, options);
+listing.index({ offerId: 1, version: 1 }, { unique: true });
+
+const draft = new Schema({
+  sellerId: { type: objectId, ref: 'User', required: true, immutable: true },
+  clientRequestId: { type: String, required: true, immutable: true },
+  createFingerprint: { type: String, required: true, immutable: true, select: false },
+  productId: ref('CatalogProduct'),
+  variantId: ref('CatalogVariant'),
+  offerId: ref('CatalogOffer'),
+  slug: { type: String, required: true, immutable: true },
+  status: { type: String, enum: ['draft', 'submitted', 'rejected', 'approved'], default: 'draft', required: true },
+  searchKeywords: { type: [String], default: undefined, select: false },
+  listingId: { type: String, ref: 'CatalogListing' },
+  lastDecisionId: { type: objectId, ref: 'CatalogQcDecision' },
+  decisions: { type: [{
+    _id: false,
+    revision: { type: Number, required: true },
+    reviewerId: { type: objectId, required: true },
+    at: { type: Date, required: true },
+    outcome: { type: String, enum: ['approved', 'rejected'], required: true },
+    reason: String,
+    compliance: String,
+    complianceEvidence: String,
+    qualityEvidence: String,
+  }], immutable: true },
+}, { ...options, versionKey: 'revision', optimisticConcurrency: true });
+draft.index({ sellerId: 1, clientRequestId: 1 }, { unique: true });
+draft.index({ sellerId: 1, _id: -1 });
+draft.index({ status: 1, _id: -1 });
+
+const qcDecision = new Schema({
+  eventKey: { type: String, required: true, unique: true },
+  scope: { type: String, enum: ['draft', 'legacy'], required: true },
+  subjectId: { type: objectId, required: true },
+  revision: Number,
+  fingerprint: String,
+  policyVersion: { type: String, required: true },
+  actorRef: { type: String, required: true },
+  outcome: { type: String, enum: ['approved', 'rejected', 'required'], required: true },
+  reason: String,
+  evidenceRef: String,
+  checks: [{
+    _id: false,
+    check: { type: String, enum: ['seller_store', 'listing_accuracy', 'product_identity', 'category_compliance'], required: true },
+    outcome: { type: String, enum: ['passed', 'not_applicable', 'required'], required: true },
+    evidenceRef: { type: String, required: true },
+  }],
+}, { ...options, timestamps: { createdAt: true, updatedAt: false } });
+qcDecision.index({ scope: 1, subjectId: 1, createdAt: 1 });
+const denyQcMutation = () => { throw new Error('Catalog QC decisions are append-only.'); };
+qcDecision.pre('save', function () { if (!this.isNew) denyQcMutation(); });
+qcDecision.pre(['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'findOneAndReplace',
+  'deleteOne', 'deleteMany', 'findOneAndDelete', 'bulkWrite'], denyQcMutation);
+qcDecision.pre('deleteOne', { document: true, query: false }, denyQcMutation);
+
+module.exports = {
+  CatalogProduct: model('CatalogProduct', product),
+  CatalogVariant: model('CatalogVariant', variant),
+  CatalogOffer: model('CatalogOffer', offer),
+  LegacyCatalogLink: model('LegacyCatalogLink', legacyLink),
+  CatalogListing: model('CatalogListing', listing),
+  CatalogDraft: model('CatalogDraft', draft),
+  CatalogQcDecision: model('CatalogQcDecision', qcDecision),
+};

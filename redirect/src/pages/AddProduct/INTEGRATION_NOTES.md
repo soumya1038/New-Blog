@@ -188,10 +188,17 @@ switching), not a small patch. Let me know if you want that as the next
 piece of work — the "how it'll look" preview in the wizard shows variant
 options as static labels for now, not an interactive picker.
 
-## Still open from round 1 (unchanged)
+## Manual Search Tags
+
+Add Product and Edit Product save private `searchKeywords` on the seller's MongoDB product record. The API accepts a string array or the equivalent multipart JSON array and limits the total normalized term text to 250 UTF-8 bytes. An omitted field preserves stored tags on update. An empty array clears them. Legacy listings can leave the field absent. Device-local Save is independent of server Save Draft and Publish.
+
+Search Tags is the only tag field in the listing forms. Legacy public `tags` values stay available to existing consumers. Restoring an older device draft with only general tags puts those terms into Search Tags for the seller to review.
+
+Search indexing and query matching can consume the stored aliases in the Search & Discovery phase. Search Tags are entered manually.
+
+## Still open from round 1
 - Backend schema/migrations for the newer fields (brand, manufacturer,
-  model number, condition, identifiers, searchKeywords, variants) — this
-  pass is frontend only.
+  model number, condition, identifiers, variants).
 - `/ai/product-listing` needs a `bulletPoints` target returning
   `{ bulletPoints: [...] }`, or that one AI button just no-ops gracefully.
 - A+ module reordering is up/down buttons, not drag-and-drop, to avoid

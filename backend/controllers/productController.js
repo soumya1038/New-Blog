@@ -13,6 +13,7 @@ const {
 } = require('../utils/imageSignatures');
 const { getMediaFileSignatureValidationError } = require('../utils/mediaSignatures');
 const { normalizeHttpUrl } = require('../utils/safeUrls');
+const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
 const { logWarn, sendSafeServerError } = require('../utils/safeErrorLog');
 const { hasUserId } = require('../utils/userVisibility');
 const fs = require('fs');
@@ -60,6 +61,7 @@ const sendProductError = (res, error) => {
   return res.status(status).json({
     success: false,
     message: error?.message || 'Invalid product request',
+    ...(error?.field && { field: error.field }),
   });
 };
 
@@ -558,6 +560,7 @@ const sanitizePublicProduct = (product, { includeDigitalPreview = false } = {}) 
   delete obj.backgroundRemovalError;
   delete obj.backgroundRemovalSourceHash;
   delete obj.backgroundRemovedAt;
+  delete obj.searchKeywords;
   delete obj.__v;
   if (Array.isArray(obj.variantListings)) {
     obj.variantListings = obj.variantListings.map((variant) => {
@@ -639,6 +642,7 @@ const normalizeProductBody = (body = {}) => ({
   ...body,
   category: parseArrayField(body.category),
   tags: parseArrayField(body.tags),
+  searchKeywords: normalizeSearchKeywords(body.searchKeywords),
   specifications: parseArrayField(body.specifications),
   digital: parseObjectField(body.digital),
   physical: parseObjectField(body.physical),
@@ -1154,7 +1158,7 @@ exports.createProduct = async (req, res) => {
   try {
     const body = normalizeProductBody(req.body);
     const {
-      type, title, description, category, tags,
+      type, title, description, category, tags, searchKeywords,
       specifications, warranty, countryOfOrigin,
       price, compareAtPrice, currency, isFree,
       digital, physical, service, external,
@@ -1180,6 +1184,7 @@ exports.createProduct = async (req, res) => {
       countryOfOrigin:countryOfOrigin || '',
       category:       category       || [],
       tags:           tags           || [],
+      searchKeywords,
       price:          isFree ? 0 : parseFloat(price || 0),
       compareAtPrice: compareAtPrice ? parseFloat(compareAtPrice) : null,
       currency:       currency       || 'INR',
@@ -1253,11 +1258,11 @@ exports.createProduct = async (req, res) => {
     product.backgroundRemovalStatus = product.thumbnail ? 'pending' : 'skipped';
     await product.save();
     uploadedImagePublicIds = [];
-    let responseProduct = await Product.findById(product._id);
+    let responseProduct = await Product.findById(product._id).select('+searchKeywords');
 
     if (product.thumbnail) {
       await processProductThumbnail(product._id);
-      responseProduct = await Product.findById(product._id);
+      responseProduct = await Product.findById(product._id).select('+searchKeywords');
     }
 
     res.status(201).json({ success: true, product: responseProduct });
@@ -1274,7 +1279,7 @@ exports.updateProduct = async (req, res) => {
   let uploadedImagePublicIds = [];
   try {
     const product = await Product.findOne({ _id: req.params.id, sellerId: req.user._id })
-      .select('+digital.fileUrl +digital.filePublicId');
+      .select('+digital.fileUrl +digital.filePublicId +searchKeywords');
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
     const body = normalizeProductBody(req.body);
     const requestedPrice = body.price !== undefined ? Number(body.price) : null;
@@ -1291,7 +1296,7 @@ exports.updateProduct = async (req, res) => {
     }
 
     const allowed = [
-      'title', 'description', 'category', 'tags',
+      'title', 'description', 'category', 'tags', 'searchKeywords',
       'specifications', 'warranty', 'countryOfOrigin',
       'price', 'compareAtPrice', 'isFree', 'currency',
       'status', 'videoUrl', 'seoTitle', 'seoDescription', 'decoration',
@@ -1362,10 +1367,10 @@ exports.updateProduct = async (req, res) => {
       });
     }
 
-    let responseProduct = await Product.findById(product._id);
+    let responseProduct = await Product.findById(product._id).select('+searchKeywords');
     if (product.thumbnail && thumbnailChanged) {
       await processProductThumbnail(product._id);
-      responseProduct = await Product.findById(product._id);
+      responseProduct = await Product.findById(product._id).select('+searchKeywords');
     }
 
     res.json({ success: true, product: responseProduct });
@@ -1445,7 +1450,7 @@ exports.getSellerProductById = async (req, res) => {
     const product = await Product.findOne({
       _id: req.params.id,
       sellerId: req.user._id,
-    });
+    }).select('+searchKeywords');
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
     res.json({ success: true, product });
   } catch (error) {

@@ -254,7 +254,6 @@ const AddProduct = () => {
     description: form.description,
     specifications: cleanSpecifications(form.specifications),
     category: form.category,
-    tags: form.tags,
     brand: form.brand,
     condition: form.condition,
     countryOfOrigin: form.countryOfOrigin,
@@ -263,7 +262,7 @@ const AddProduct = () => {
   const runProductAi = async (target) => {
     const errorFieldByTarget = {
       description: 'description', specifications: 'specifications', warranty: 'warranty',
-      tags: 'tags', marketing: 'marketing', bulletPoints: 'bulletPoints',
+      marketing: 'marketing', bulletPoints: 'bulletPoints',
     };
     const errorField = errorFieldByTarget[target] || 'review';
 
@@ -287,10 +286,6 @@ const AddProduct = () => {
         const warranty = String(data.warranty || '').trim();
         if (warranty) set('warranty', warranty);
         else setFieldMessage('warranty', 'AI finished, but it did not return warranty text.');
-      }
-      if (target === 'tags') {
-        if (data.tags?.length) set('tags', data.tags.join(', '));
-        else setFieldMessage('tags', 'AI finished, but it did not return tags. Add a clearer title or category and try again.');
       }
       if (target === 'bulletPoints') {
         if (data.bulletPoints?.length) set('bulletPoints', data.bulletPoints);
@@ -331,7 +326,6 @@ const AddProduct = () => {
       fd.append('description', form.description);
       fd.append('specifications', JSON.stringify(cleanSpecifications(form.specifications)));
       fd.append('category', JSON.stringify(form.category));
-      fd.append('tags', JSON.stringify(form.tags.split(',').map((tag) => tag.trim()).filter(Boolean)));
 
       fd.append('brand', form.brand);
       fd.append('manufacturer', form.manufacturer);
@@ -423,7 +417,13 @@ const AddProduct = () => {
       await clearWorkingCopy();
       navigate('/seller/dashboard', { state: { toast: publishStatus === 'active' ? 'Product published!' : 'Draft saved.' } });
     } catch (err) {
-      setFieldMessage('review', err.response?.data?.message || 'Failed to save product. Please try again.');
+      const { field, message } = err.response?.data || {};
+      if (field === 'searchKeywords') {
+        setActiveStepId('attributes');
+        setFieldMessage('searchKeywords', message);
+      } else {
+        setFieldMessage('review', message || 'Failed to save product. Please try again.');
+      }
     } finally {
       setSaving(false);
       setUploadingFile(false);

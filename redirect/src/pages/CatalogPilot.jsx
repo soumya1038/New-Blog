@@ -1,0 +1,285 @@
+import React, { useContext, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { AuthContext } from '../context/AuthContext';
+import api from '../services/api';
+import { SearchTagsField } from './AddProduct/components/FormPrimitives';
+import { inputCls } from './AddProduct/constants';
+
+const endpoint = '/catalog-pilot';
+const emptyForm = { title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', stock: '', searchKeywords: '' };
+const statusNames = { draft: 'Draft', submitted: 'Submitted', rejected: 'Needs changes', approved: 'Approved' };
+const secondary = 'min-h-11 rounded-lg border border-[var(--border-color)] px-4 text-sm font-semibold disabled:opacity-50';
+const primary = 'min-h-11 rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50';
+const message = (error) => error.response?.data?.message || error.message || 'Something went wrong. Try again.';
+
+const rupeesToPaise = (value) => {
+  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
+  const amount = match && Number(match[1] + (match[2] || '').padEnd(2, '0'));
+  if (amount === null || !Number.isSafeInteger(amount)) throw new Error('Enter a rupee amount with up to two decimal places.');
+  return amount;
+};
+const displayRupees = (paise) => paise == null ? '' : `${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, '0')}`;
+const toForm = (draft) => ({
+  title: draft.title, description: draft.description, category: draft.category, sellerSku: draft.sellerSku,
+  price: displayRupees(draft.sellingPricePaise), mrp: displayRupees(draft.mrpPaise), stock: String(draft.stock),
+  searchKeywords: draft.searchKeywords.join(', '),
+});
+
+function ListingField({ label, name, multiline = false, ...props }) {
+  const Control = multiline ? 'textarea' : 'input';
+  return (
+    <label className="block space-y-1.5 text-sm font-medium">
+      <span>{label}</span>
+      <Control className={inputCls} name={name} {...props} />
+    </label>
+  );
+}
+
+function ReviewForm({ submit, busy }) {
+  const [outcome, setOutcome] = useState('approved');
+  return (
+    <form className="space-y-4 border-t border-[var(--border-color)] pt-4"
+      onSubmit={event => {
+        event.preventDefault();
+        submit(Object.fromEntries(new FormData(event.currentTarget)));
+      }}
+    >
+      <label className="block space-y-1.5 text-sm font-medium">
+        <span>Decision</span>
+        <select className={inputCls} name="outcome" value={outcome} onChange={event => setOutcome(event.target.value)}>
+          <option value="approved">Approve</option>
+          <option value="rejected">Request changes</option>
+        </select>
+      </label>
+      {outcome === 'approved' ? <>
+        <label className="block space-y-1.5 text-sm font-medium">
+          <span>Mandatory compliance outcome</span>
+          <select className={inputCls} name="compliance" required defaultValue="">
+            <option value="" disabled>Select an outcome</option>
+            <option value="passed">Passed</option>
+            <option value="not_applicable">No mandatory check applies</option>
+          </select>
+        </label>
+        <ListingField label="Seller and store eligibility evidence" name="sellerEvidence" required maxLength={200} />
+        <ListingField label="Compliance evidence or basis for exemption" name="complianceEvidence" required maxLength={200} />
+        <ListingField label="Listing quality review reference" name="qualityEvidence" required maxLength={200} />
+      </> : <ListingField label="What should the seller change?" name="reason" required maxLength={500} multiline rows={3} />}
+      <button className={primary} type="submit" disabled={busy}>{outcome === 'approved' ? 'Approve listing' : 'Send back for changes'}</button>
+    </form>
+  );
+}
+
+function Workspace({ review }) {
+  const collection = review ? '/reviews' : '/drafts';
+  const [page, setPage] = useState(null);
+  const [pageError, setPageError] = useState('');
+  const [draft, setDraft] = useState(null);
+  const [form, setForm] = useState(emptyForm);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [tagError, setTagError] = useState('');
+  const [notice, setNotice] = useState('');
+  const pending = useRef(false);
+  const requestId = useRef(null);
+  const editable = !review && (!draft || ['draft', 'rejected'].includes(draft.status));
+
+  const refresh = async (before, signal) => {
+    setPageError('');
+    try {
+      const { data } = await api.get(`${endpoint}${collection}`, {
+        params: before ? { before } : undefined, signal,
+      });
+      if (!signal?.aborted) setPage(data.page);
+    } catch (err) {
+      if (!signal?.aborted) setPageError(err.response?.status === 404 ? 'The catalog pilot is unavailable on this server.' : message(err));
+    }
+  };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    refresh(undefined, controller.signal);
+    return () => controller.abort();
+    // The workspace is keyed by role and user.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const selectDraft = (selected) => {
+    setDraft(selected);
+    setForm(selected ? toForm(selected) : emptyForm);
+    setDirty(false);
+    setTagError('');
+    if (selected) {
+      setPage(current => current && ({
+        ...current,
+        items: current.items.flatMap(item => {
+          if (item.id !== selected.id) return [item];
+          if (review && selected.status !== 'submitted') return [];
+          return [{ id: selected.id, title: selected.title, status: selected.status }];
+        }),
+      }));
+    }
+  };
+  const perform = async (action) => {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError('');
+    setTagError('');
+    setNotice('');
+    try { await action(); }
+    catch (err) {
+      if (err.response?.data?.field === 'searchKeywords') setTagError(message(err));
+      else setError(message(err));
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  };
+  const discardConfirmed = () => !dirty || window.confirm('Discard unsaved edits?');
+  const open = (id) => {
+    if (!discardConfirmed()) return;
+    perform(async () => {
+      const { data } = await api.get(`${endpoint}${collection}/${id}`);
+      requestId.current = null;
+      selectDraft(data.draft);
+    });
+  };
+  const update = (name, value) => {
+    setForm(current => ({ ...current, [name]: value }));
+    if (name === 'searchKeywords') setTagError('');
+    setDirty(true);
+  };
+  const save = (event) => {
+    event.preventDefault();
+    perform(async () => {
+      const payload = {
+        title: form.title, description: form.description, category: form.category, sellerSku: form.sellerSku,
+        sellingPricePaise: rupeesToPaise(form.price), mrpPaise: form.mrp.trim() ? rupeesToPaise(form.mrp) : null,
+        stock: Number(form.stock), searchKeywords: form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean),
+      };
+      if (!draft) requestId.current ||= crypto.randomUUID();
+      const { data } = draft
+        ? await api.put(`${endpoint}/drafts/${draft.id}`, { ...payload, revision: draft.revision })
+        : await api.post(`${endpoint}/drafts`, { ...payload, clientRequestId: requestId.current });
+      requestId.current = null;
+      selectDraft(data.draft);
+      setNotice('Draft saved.');
+      await refresh();
+    });
+  };
+  const transition = (decision) => perform(async () => {
+    const path = review ? `/reviews/${draft.id}` : `/drafts/${draft.id}/submit`;
+    const { data } = await api.post(`${endpoint}${path}`, { ...decision, revision: draft.revision });
+    selectDraft(data.draft);
+    setNotice(review ? 'Decision recorded.' : 'Draft submitted for review.');
+    await refresh();
+  });
+  const field = (name, label, props = {}) => (
+    <ListingField name={name} label={label} value={form[name]} onChange={event => update(name, event.target.value)} {...props} />
+  );
+
+  return (
+    <div className="mx-auto min-h-screen max-w-6xl px-4 py-6 text-[var(--text-primary)] sm:px-6 sm:py-10">
+      <Link className="text-sm underline underline-offset-4" to={review ? '/admin' : '/seller/dashboard'}>
+        {review ? 'Back to admin dashboard' : 'Back to seller dashboard'}
+      </Link>
+      <header className="mb-6 mt-5 border-b border-[var(--border-color)] pb-5">
+        <h1 className="text-3xl font-semibold">{review ? 'Catalog review pilot' : 'Physical listing pilot'}</h1>
+        <p className="mt-2 max-w-xl text-sm text-[var(--text-secondary)]">Local catalog testing. Pilot listings are visible only to their seller and reviewers.</p>
+      </header>
+      <div className="grid items-start gap-7 lg:grid-cols-[minmax(220px,0.8fr)_minmax(0,2fr)]">
+        <aside aria-label={review ? 'Submitted listing queue' : 'Your drafts'} className="min-w-0">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">{review ? 'Awaiting review' : 'Your drafts'}</h2>
+            <button className={secondary} type="button" disabled={busy} onClick={() => perform(() => refresh())}>Refresh list</button>
+          </div>
+          {pageError && <p role="alert" className="my-2 text-sm text-red-600 dark:text-red-400">{pageError}</p>}
+          {!page && !pageError && <p role="status" className="text-sm">Loading…</p>}
+          {page?.items.length === 0 && <p className="py-4 text-sm text-[var(--text-secondary)]">{review ? 'No submitted listings.' : 'No pilot drafts yet.'}</p>}
+          <ul className="divide-y divide-[var(--border-color)] border-y border-[var(--border-color)]">
+            {page?.items.map(item => (
+              <li key={item.id}>
+                <button type="button" disabled={busy} aria-pressed={draft?.id === item.id} onClick={() => open(item.id)}
+                  className="min-h-11 w-full py-3 text-left hover:bg-[var(--bg-secondary)] aria-pressed:font-bold">
+                  <span className="block break-words text-sm">{item.title}</span>
+                  <span className="text-xs text-[var(--text-secondary)]">{statusNames[item.status]}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {page?.before && <button className={`${secondary} mt-3`} type="button" disabled={busy}
+            onClick={() => perform(() => refresh(page.before))}>Older listings</button>}
+        </aside>
+        <section aria-label="Listing details" className="min-w-0 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h2 className="text-xl font-semibold">{draft?.title || (review ? 'Listing details' : 'New draft')}</h2>
+              {draft && <p className="mt-1 text-sm text-[var(--text-secondary)]">{statusNames[draft.status]} · Revision {draft.revision}</p>}
+            </div>
+            {!review && draft && <button className={secondary} type="button" disabled={busy} onClick={() => {
+              if (!discardConfirmed()) return;
+              requestId.current = null;
+              selectDraft(null);
+              setNotice('');
+              setError('');
+            }}>New draft</button>}
+          </div>
+          {notice && <p role="status" className="text-sm text-[var(--text-secondary)]">{notice}</p>}
+          {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
+          {draft?.rejectionReason && <p className="border-l-2 border-amber-600 pl-3 text-sm"><strong>Changes requested.</strong> {draft.rejectionReason}</p>}
+          {draft?.llid && <p className="break-all text-sm"><strong>Listing ID</strong> {draft.llid}</p>}
+          {draft?.qcPolicyPending && <p className="text-sm">Category pending QC policy approval.</p>}
+          {draft && <button className={secondary} type="button" disabled={busy} onClick={() => open(draft.id)}>Reload listing</button>}
+          {review && !draft && <p className="text-sm text-[var(--text-secondary)]">Select a submitted listing to review it.</p>}
+          {editable && page && (
+            <form className="space-y-4" onSubmit={save}>
+              <fieldset disabled={busy} className="space-y-4">
+                {field('title', 'Title', { required: true, minLength: 10, maxLength: 200 })}
+                {field('description', 'Description', { required: true, minLength: 50, maxLength: 6000, multiline: true, rows: 4 })}
+                <div className="grid gap-4 sm:grid-cols-2">
+                  {field('category', 'Category', { required: true, maxLength: 80, list: 'catalog-qc-categories' })}
+                  <datalist id="catalog-qc-categories">
+                    {page.rolloutCategories?.map(category => <option key={category} value={category} />)}
+                  </datalist>
+                  {field('sellerSku', 'Seller SKU', { required: true, maxLength: 80 })}
+                  {field('price', 'Selling price (₹)', { required: true, inputMode: 'decimal' })}
+                  {field('mrp', 'MRP (₹)', { inputMode: 'decimal' })}
+                  {field('stock', 'Stock quantity', { required: true, type: 'number', min: 0, step: 1 })}
+                </div>
+                <SearchTagsField id="catalog-pilot-search-tags" value={form.searchKeywords}
+                  onChange={value => update('searchKeywords', value)} error={tagError} />
+              </fieldset>
+              <div className="flex flex-wrap gap-2">
+                <button className={primary} type="submit" disabled={busy}>Save draft</button>
+                {draft?.status === 'draft' && <button className={secondary} type="button" disabled={busy || dirty} onClick={() => transition()}>Submit for QC</button>}
+              </div>
+              {dirty && draft && <p className="text-xs text-[var(--text-secondary)]">Save your changes before submitting.</p>}
+            </form>
+          )}
+          {draft && !editable && (
+            <dl className="space-y-3">
+              {[
+                ['Description', draft.description], ['Category', draft.category], ['Seller SKU', draft.sellerSku],
+                ['Selling price', `₹${displayRupees(draft.sellingPricePaise)}`], ['MRP', draft.mrpPaise == null ? '—' : `₹${displayRupees(draft.mrpPaise)}`],
+                ['Stock quantity', draft.stock], ['Search Tags', draft.searchKeywords.join(', ') || '—'],
+              ].map(([label, value]) => <div key={label}><dt className="text-sm font-medium">{label}</dt>
+                <dd className="break-words whitespace-pre-wrap text-sm text-[var(--text-secondary)]">{value}</dd></div>)}
+            </dl>
+          )}
+          {review && draft?.status === 'submitted' && !draft.qcPolicyPending &&
+            <ReviewForm key={`${draft.id}:${draft.revision}`} submit={transition} busy={busy} />}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+export default function CatalogPilot({ review = false }) {
+  const { user, loading } = useContext(AuthContext);
+  if (loading) return <p className="p-6" role="status">Loading catalog…</p>;
+  if (!(review ? user?.role === 'admin' : user?.isSeller)) {
+    return <p className="p-6">{review ? 'Admin access required.' : 'Seller access required.'}</p>;
+  }
+  return <Workspace key={user._id || user.id} review={review} />;
+}
