@@ -1,0 +1,35 @@
+# Catalog QC evidence checklist
+
+Approved for the synthetic physical pilot. The [catalog QC policy](catalog-qc-policy.md) sets the four checks and rollout categories. Specific regulatory evidence types, issuers and exemptions still require approval before they can clear a live listing.
+
+## Checks for every listing
+
+| Check | Accept | Keep pending when |
+| --- | --- | --- |
+| Seller and store eligibility | Internal references showing the seller is verified, the store is eligible, the offer belongs to that seller and payout readiness has been confirmed. | Any required status is missing, failed or cannot be confirmed for that seller and store. |
+| Listing accuracy and completeness | The exact submitted revision and a reviewer decision covering the title, description, images, attributes, price, stock and shipping information required by the policy. The listed item and included contents must agree across the evidence. | Details are missing, conflicting or describe a different item or variant. |
+| Product identity | For an offer attached to an existing product, a reference to the catalog record and the matching brand, category and required attributes. Check the identifier against the product when available. Record the check as inapplicable when creating a genuinely new catalog product. | An existing-product match is uncertain. A barcode checksum, similar title or similar photo alone cannot clear the match. |
+| Category compliance | An approved rule for the exact item and every assigned category. For an applicable requirement, record the verified evidence reference. For an inapplicable requirement, record the rule and the reason it does not apply. | The rule is absent or ambiguous, or evidence is missing, expired, unverifiable or does not cover the actual item, model or seller where the rule requires it. |
+
+Keep evidence references in the decision log. Store underlying documents in the authorized system with access limited to the reviewers who need them. Do not put raw identity documents, bank details or credentials in the log.
+
+## Evidence by subcategory
+
+| Approved subcategory | Evidence for listing accuracy | When to check classification before approval |
+| --- | --- | --- |
+| Handmade and local goods | Photos of the actual item or a clearly identified sample for made-to-order items. Record materials, dimensions and what is included. For a handmade or local-origin claim, record who made it, where it was made and what supports the claim, such as a maker record or an attributable production record. | The item also appears to fit a food, cosmetic, children's, electrical or other category with possible additional requirements. The handmade or local label cannot clear those checks. |
+| Books and stationery | For books, use cover and edition information such as language, format and condition. If an ISBN is supplied, check it against that edition. For stationery, use item or packaging photos plus dimensions, material and pack contents as applicable. Substantiate any special safety or material claims. | The product includes components or claims that may fall under another rule, such as a children's activity set, chemicals or an electrical component. Review the full bundle. |
+| Home decor | Use photos of the actual item or specified variant. Record dimensions, materials, included fittings and any relevant mounting or care instructions. Check that the images match the variant and that any excluded accessories are clear. | The item has features that may put it under another rule, such as electrical components, open flames, food contact or load-bearing mounting. Confirm the rule for that use. |
+
+Use these examples to identify which category rules the reviewer needs to verify.
+
+## Decision handling
+
+- **Approve:** All applicable checks passed or have a recorded basis for inapplicability. Tie the decision to the listing revision and policy version.
+- **Request changes:** Tell the seller what they can correct or provide. Keep the listing unpublished until the corrected revision is reviewed.
+- **Keep pending:** Use this when the category is outside the rollout, policy applicability is unresolved, or evidence needs verification. A reviewer must not select “not applicable” simply because the rules or documents are missing.
+- **Carry over an existing active listing:** Verify any new mandatory checks against the source listing. Carry over approval only when those checks are clear. Preserve the old decision and record any later hold as a new event.
+
+For every QC decision, append the listing or legacy record reference, revision or fingerprint, policy version, reviewer, timestamp, outcome and evidence references or reason. Preserve every earlier event when recording a later decision.
+
+Listings that may fall under another regulated category stay pending until the applicable rules and acceptable evidence are defined.

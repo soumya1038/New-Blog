@@ -2,7 +2,7 @@ const { parseArgs } = require('node:util');
 const { readFileSync, statSync } = require('node:fs');
 const mongoose = require('mongoose');
 const Product = require('../models/Product');
-const models = require('../models/catalogFoundation');
+const { isCatalogRehearsalUri, requireReplicaSetPrimary, requireCatalogIndexes } = require('../utils/catalogStorage');
 const { isQcReference } = require('../utils/catalogQcPolicy');
 const { LEGACY_FIELDS, QUERY_TIMEOUT_MS, planLegacyProduct, assessLegacyPublication, rehearseLegacyProduct } = require('../services/catalogFoundationService');
 
@@ -57,15 +57,14 @@ const run = async () => {
   const assessments = loadAssessments(values['qc-assessments']);
   const uri = process.env.CATALOG_REHEARSAL_MONGODB_URI;
   if (!uri) throw new Error('CATALOG_REHEARSAL_MONGODB_URI is required');
-  if (values.execute && !/^mongodb:\/\/127\.0\.0\.1:\d+\/lekhon_catalog_rehearsal\?directConnection=true$/.test(uri)) {
+  if (values.execute && !isCatalogRehearsalUri(uri)) {
     throw new Error('--execute requires the dedicated loopback rehearsal URI with directConnection=true');
   }
 
   await mongoose.connect(uri, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 });
   if (values.execute) {
-    const topology = await mongoose.connection.db.admin().command({ hello: 1 });
-    if (!topology.setName || !topology.isWritablePrimary) throw new Error('--execute requires a replica-set primary');
-    await Promise.all(Object.values(models).map(model => model.createIndexes()));
+    await requireReplicaSetPrimary(mongoose.connection.db);
+    await requireCatalogIndexes(mongoose.connection.db);
   }
 
   const filter = values.after ? { _id: { $gt: new mongoose.Types.ObjectId(values.after) } } : {};

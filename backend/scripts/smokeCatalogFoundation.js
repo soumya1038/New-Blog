@@ -16,10 +16,11 @@ const { createProduct, getSellerProductById } = require('../controllers/productC
 const models = require('../models/catalogFoundation');
 const { planLegacyProduct, assessLegacyPublication, rehearseLegacyProduct } = require('../services/catalogFoundationService');
 const { POLICY_VERSION, ROLLOUT_CATEGORIES, isRolloutCategory } = require('../utils/catalogQcPolicy');
+const { isCatalogRehearsalUri } = require('../utils/catalogStorage');
 
 const { CatalogProduct, CatalogVariant, CatalogOffer, LegacyCatalogLink, CatalogListing, CatalogQcDecision } = models;
 const assessmentRef = { assessmentId: 'fixture-assessment-1', reviewerRef: 'fixture-reviewer', evidenceRef: 'fixture-evidence' };
-const rehearsalUri = /^mongodb:\/\/127\.0\.0\.1:\d+\/lekhon_catalog_rehearsal\?directConnection=true$/;
+const connectOptions = { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 };
 const fixture = {
   sellerId: new mongoose.Types.ObjectId(),
   type: 'physical',
@@ -93,16 +94,24 @@ test('only the three approved physical categories are in rollout', () => {
 });
 
 const uri = process.env.CATALOG_REHEARSAL_MONGODB_URI;
+const setupCli = (setupUri) => execFileSync(process.execPath, [path.join(__dirname, 'provisionCatalogStorage.js')], {
+  encoding: 'utf8', env: { ...process.env, CATALOG_PILOT_SETUP_MONGODB_URI: setupUri },
+});
 test('catalog rehearsal preserves legacy references and commits or rolls back as a unit', {
   skip: !uri && 'requires a dedicated empty loopback MongoDB replica set',
 }, async (t) => {
-  assert.match(uri, rehearsalUri);
-  await mongoose.connect(uri, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 });
+  assert.ok(isCatalogRehearsalUri(uri));
+  await mongoose.connect(uri, connectOptions);
   t.after(() => mongoose.disconnect());
   const topology = await mongoose.connection.db.admin().command({ hello: 1 });
   assert.ok(topology.setName && topology.isWritablePrimary);
   assert.equal((await mongoose.connection.db.listCollections().toArray()).length, 0, 'use an empty fixture database');
-  await Promise.all(Object.values(models).map(model => model.createIndexes()));
+  const setupUri = process.env.CATALOG_PILOT_SETUP_MONGODB_URI || uri;
+  assert.ok(isCatalogRehearsalUri(setupUri) && new URL(setupUri).host === new URL(uri).host);
+  const setupResult = setupCli(setupUri).trim();
+  assert.equal(setupResult, 'Catalog storage is ready (7 collections).');
+  assert.equal(setupCli(setupUri).trim(), setupResult);
+  t.diagnostic(setupResult);
 
   const created = await callSellerHandler(createProduct, {
     body: { ...fixture, searchKeywords: JSON.stringify(fixture.searchKeywords) },
@@ -215,8 +224,8 @@ test('catalog rehearsal preserves legacy references and commits or rolls back as
 test('seller and admin HTTP routes save, review and publish one physical listing', {
   skip: !uri && 'requires a dedicated empty loopback MongoDB replica set',
 }, async (t) => {
-  assert.match(uri, rehearsalUri);
-  await mongoose.connect(uri, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 });
+  assert.ok(isCatalogRehearsalUri(uri));
+  await mongoose.connect(uri, connectOptions);
   t.after(() => mongoose.disconnect());
   const pilotEnv = {
     CATALOG_PHYSICAL_PILOT_ENABLED: 'false', NODE_ENV: 'test', JWT_SECRET: 'disposable-local-catalog-pilot-fixture-signing-key',
@@ -233,6 +242,12 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     _id: new mongoose.Types.ObjectId(), role: isSeller ? 'user' : 'admin', isSeller, isActive: true, authVersion: 0,
   }));
   await User.collection.insertMany([seller, otherSeller, admin]);
+  const runtimeUri = process.env.CATALOG_PILOT_RUNTIME_MONGODB_URI;
+  if (runtimeUri) {
+    assert.ok(isCatalogRehearsalUri(runtimeUri) && new URL(runtimeUri).host === new URL(uri).host);
+    await mongoose.disconnect();
+    await mongoose.connect(runtimeUri, connectOptions);
+  }
   const accessToken = (user) => jwt.sign({ id: String(user._id), authVersion: 0, tokenType: 'access' }, process.env.JWT_SECRET);
   const app = express();
   app.use(express.json()).use('/catalog-pilot', require('../routes/catalogPilotRoutes'));
@@ -251,15 +266,22 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   };
   const input = {
     clientRequestId: 'catalog-pilot-fixture-001',
-    title: 'Fresh yellow bananas',
-    description: 'A bunch of fresh bananas for baking, smoothies, or an afternoon snack.',
+    title: 'Handmade banana-shaped bookmark',
+    description: 'A banana-shaped bookmark made of folded yellow card.',
     category: 'Handmade and local goods',
-    sellingPricePaise: 12999, mrpPaise: 14999, stock: 17, sellerSku: 'BANANA-001',
-    searchKeywords: ['কলা', 'केला', ' কলা '],
+    sellingPricePaise: 12999, mrpPaise: 14999, stock: 17, sellerSku: 'BOOKMARK-001',
+    searchKeywords: ['বুকমার্ক', 'बुकमार्क', ' বুকমার্ক '],
   };
   assert.equal((await request('POST', '/drafts', seller, input)).status, 404);
   assert.equal((await request('GET', '/availability', seller)).status, 404);
   process.env.CATALOG_PHYSICAL_PILOT_ENABLED = 'true';
+  const db = mongoose.connection.db;
+  const collection = db.collection.bind(db);
+  const missingUniqueIndex = t.mock.method(db, 'collection', name => name === CatalogQcDecision.collection.name ? {
+    listIndexes: () => ({ toArray: async () => [{ key: { _id: 1 } }, { key: { eventKey: 1 } }] }),
+  } : collection(name));
+  assert.equal((await request('POST', '/drafts', seller, input)).status, 503);
+  missingUniqueIndex.mock.restore();
   assert.equal((await request('GET', '/availability', seller)).status, 200);
   assert.equal((await request('POST', '/drafts', null, input)).status, 401);
   const created = await request('POST', '/drafts', seller, input);
@@ -267,7 +289,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const initial = created.draft;
   assert.equal(initial.status, 'draft');
   assert.equal(initial.llid, null);
-  assert.deepEqual(initial.searchKeywords, ['কলা', 'केला']);
+  assert.deepEqual(initial.searchKeywords, ['বুকমার্ক', 'बुकमार्क']);
   assert.equal((await request('POST', '/drafts', seller, input)).draft.id, initial.id);
   assert.equal((await request('POST', '/drafts', seller, { ...input, stock: 18 })).status, 409);
 
@@ -311,6 +333,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   };
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, revision: submitted.revision })).status, 409);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, sellerEvidence: '' })).status, 400);
+  assert.equal((await request('POST', reviewRoute, admin, { ...approval, complianceEvidence: '' })).status, 400);
   const listingCount = await CatalogListing.countDocuments();
   const failingWrite = t.mock.method(models.CatalogDraft.collection, 'updateOne', async () => {
     throw new Error('Fixture failure after writing listing');
@@ -330,7 +353,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(await CatalogListing.countDocuments(), listingCount + 1);
   assert.deepEqual((await request('GET', '/reviews', admin)).page.items, []);
   const listing = await CatalogListing.findOne({ publicId: published.llid }).select('+searchKeywords').lean();
-  assert.deepEqual(listing.searchKeywords, ['কলা', 'केला']);
+  assert.deepEqual(listing.searchKeywords, ['বুকমার্ক', 'बुकमार्क']);
   assert.equal(listing.approval.source, 'pilot_qc');
   const storedDraft = await models.CatalogDraft.findById(initial.id);
   const decisions = await CatalogQcDecision.find({ scope: 'draft', subjectId: initial.id }).sort({ revision: 1 });
@@ -348,6 +371,20 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   await assert.rejects(decisions[0].save(), /append-only/);
   assert.equal((await CatalogQcDecision.findById(decisions[0]._id)).reason, 'Clarify the package quantity.');
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, qualityEvidence: 'different-evidence' })).status, 409);
+
+  if (runtimeUri) {
+    const audit = db.collection(CatalogQcDecision.collection.name);
+    const id = decisions[0]._id;
+    await assert.rejects(audit.updateOne({ _id: id }, { $set: { reason: 'overwrite' } }), { code: 13 });
+    await assert.rejects(audit.replaceOne({ _id: id }, { reason: 'overwrite' }), { code: 13 });
+    await assert.rejects(audit.deleteOne({ _id: id }), { code: 13 });
+    await assert.rejects(audit.createIndex({ reason: 1 }), { code: 13 });
+    await assert.rejects(db.command({ dropIndexes: audit.collectionName, index: 'eventKey_1' }), { code: 13 });
+    await assert.rejects(audit.drop(), { code: 13 });
+    await assert.rejects(db.createCollection('catalogUnexpectedFixtureCollection'), { code: 13 });
+    assert.equal((await audit.findOne({ _id: id })).reason, 'Clarify the package quantity.');
+    t.diagnostic('Restricted runtime approved a listing and MongoDB denied seven unauthorized audit or DDL operations.');
+  }
 
   if (process.env.CATALOG_REHEARSAL_LOAD === 'true') {
     const draftCount = 24;
@@ -415,8 +452,8 @@ test('seller and admin HTTP routes save, review and publish one physical listing
 test('categories outside the approved rollout stay pending without a QC decision', {
   skip: !uri && 'requires a dedicated empty loopback MongoDB replica set',
 }, async (t) => {
-  assert.match(uri, rehearsalUri);
-  await mongoose.connect(uri, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 });
+  assert.ok(isCatalogRehearsalUri(uri));
+  await mongoose.connect(uri, connectOptions);
   t.after(() => mongoose.disconnect());
   const { createDraft, submitDraft, reviewDraft } = require('../services/catalogDraftService');
   const seller = new mongoose.Types.ObjectId();

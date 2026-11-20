@@ -7,8 +7,14 @@ This checkpoint records the physical listing and QC contract used by the synthet
 - The legacy Mongoose model is `Product` in `products`. The foundation registers distinct model and collection names, including `CatalogProduct` in `catalogproducts`. `LegacyCatalogLink` explicitly references the legacy `Product`.
 - The physical pilot creates a Product (LPIN), a default Variant (LVID), a seller Offer (LOID) and an owned draft. Rejection leaves the listing unpublished. Approval of the submitted revision writes one versioned Listing (LLID) and its decision atomically. Search Tags remain manual and private.
 - A unique decision event key prevents retry duplicates. Draft keys use the reviewed revision. Legacy assessments use a stable operator-supplied ID and source fingerprint. Both are bound to the QC policy version. Later decisions append records and move the current pointer. Old events and issued IDs are retained.
-- The authenticated seller can edit and submit owned drafts. The authenticated admin is responsible for checking the evidence and cannot approve their own draft. Model middleware rejects decision updates, replacements and deletes. Production must enforce the same boundary with database privileges because a privileged database client can bypass application middleware.
+- The authenticated seller can edit and submit owned drafts. The authenticated admin applies the [approved evidence checklist](catalog-qc-evidence-checklist.md) and cannot approve their own draft. The pilot records reviewer references. It relies on the reviewer to verify the underlying evidence and resolve category applicability.
 - Approval is limited to the three policy categories. Listing approval is private to the pilot. This checkpoint leaves buyer reads, checkout, payments, inventory accounting and cutover outside its scope.
+
+## Database setup and runtime access
+
+An operator provisions catalog collections and indexes on the synthetic replica set before enabling the pilot. The application checks index definitions and replica-set readiness with read-only commands and returns `503` when storage verification fails. Each process caches successful verification for its database connection. Restart the pilot after operator-managed index changes so each process rechecks the database. Retry setup after a partial failure. The script creates missing storage and preserves existing records and indexes.
+
+Use the collection-specific `catalogPilotSetup` and `catalogPilotRuntime` roles from the [rehearsal runbook](../backend/scripts/catalog-foundation-rehearsal.md#catalog-storage-and-database-roles). Runtime may find and insert QC decisions and list their indexes. Database privileges and model middleware both block audit updates and deletes under that role. MongoDB privileges are additive, so a broader inherited role would bypass the database boundary. The local role is scoped to the test database and the pilot workflow. Any live rollout must verify the application's effective permissions separately.
 
 ## Future product types
 
