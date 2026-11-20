@@ -87,6 +87,8 @@ The HTTP fixture passed against a local MongoDB 7.0 replica set. It verified sel
 
 The browser rehearsal used the seller workspace and admin queue with synthetic accounts on an isolated local MongoDB 7.0 replica set. A seller saved and submitted a draft with multilingual Search Tags. The reviewer requested a change, the seller saw the reason and corrected the description, and approval after resubmission assigned one Listing ID and removed the item from the pending queue. The seller workspace fit a 390-pixel viewport without page-level horizontal overflow. The production frontend build and Search Tags component test also passed.
 
+On 21 November 2026, a Playwright Chromium rehearsal opened a corrected synthetic submission, selected all six evidence records, and approved it through the admin workspace. The approved preview loaded revision 5, showed the reviewed ₹119.99 price and both photos in order, and excluded internal review fields. The document width matched the 390-pixel mobile viewport. A separate seller browser session showed **Admin access required**. The disposable authenticated MongoDB 7.0.28 fixture verified that the new approval preserved the earlier rejection and recorded one approved decision. The fixture established test sessions directly and used the actual catalog routes. Account sign-in and unrelated app services were outside the rehearsal.
+
 ## Before exposing the new catalog
 
 1. Review category, variant, seller and price exceptions from a read-only inventory. Confirm mandatory QC checks and evidence, and how archived or deleted products retain links required for historical orders and downloads.
