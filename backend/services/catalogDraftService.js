@@ -3,7 +3,10 @@ const { isObjectIdOrHexString } = require('mongoose');
 const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogListing, CatalogQcDecision } = require('../models/catalogFoundation');
 const { newIdentity, createPhysicalCatalogRecords, runCatalogTransaction, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
-const { PILOT_POLICY_VERSION, DELIVERY_SCOPES, ROLLOUT_CATEGORIES, isRolloutCategory, isQcReference } = require('../utils/catalogQcPolicy');
+const {
+  PILOT_POLICY_VERSION, DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS,
+  ROLLOUT_CATEGORIES, isRolloutCategory, isQcReference,
+} = require('../utils/catalogQcPolicy');
 
 const fail = (statusCode, message) => { throw Object.assign(new Error(message), { statusCode }); };
 const text = (value, label, min, max) => {
@@ -45,6 +48,34 @@ const draftDelivery = (delivery) => {
   return { dispatchCountryCode: countryCode(delivery.dispatchCountryCode, 'dispatch country'), scope: delivery.scope ?? null };
 };
 
+const draftPackageContents = (contents) => {
+  if (contents === undefined) return undefined;
+  if (!contents || typeof contents !== 'object' || Array.isArray(contents)) fail(400, 'Enter valid package contents.');
+  const { kind = null, components = [] } = contents;
+  if (kind !== null && !PACKAGE_KINDS.includes(kind)) fail(400, 'Select a valid package type.');
+  if (!Array.isArray(components)) fail(400, 'Enter a list of bundle components.');
+  if (components.length > MAX_BUNDLE_COMPONENTS) {
+    fail(400, `A bundle can have up to ${MAX_BUNDLE_COMPONENTS} distinct components.`);
+  }
+  if (kind !== 'bundle' && components.length) fail(400, 'Select bundle to list multiple components.');
+
+  return {
+    kind,
+    components: components.map((component, index) => {
+      const label = `Component ${index + 1}`;
+      if (!component || typeof component !== 'object' || Array.isArray(component)) fail(400, `Enter valid details for ${label.toLowerCase()}.`);
+      const { name, category, quantity } = component;
+      if (quantity != null && (!Number.isSafeInteger(quantity) || quantity < 1)) fail(400, `${label} quantity must be a positive whole number.`);
+      return {
+        name: name == null ? null : text(name, `${label} name`, 1, 120),
+        category: category == null ? null : text(category, `${label} category`, 1, 80),
+        quantity: quantity ?? null,
+        ...draftOrigin(component),
+      };
+    }),
+  };
+};
+
 const originApprovalBlock = (origin) => {
   if (!origin?.countryCode) return 'The seller needs to declare the country of origin.';
   if (origin.countryCode !== 'IN') return 'Listings made outside India stay pending in this pilot.';
@@ -58,6 +89,20 @@ const deliveryApprovalBlock = (delivery) => {
   if (delivery.dispatchCountryCode !== 'IN') return 'Listings dispatched from outside India stay pending in this pilot.';
   if (delivery.scope === 'includes_cross_border') return 'Listings offered for overseas delivery stay pending in this pilot.';
   if (delivery.scope !== 'domestic_only') return 'The seller needs to confirm India-only delivery.';
+  return null;
+};
+
+const contentsApprovalBlock = (contents) => {
+  if (contents?.kind === 'single') return contents.components?.length ? 'Review the package type and declared components.' : null;
+  if (contents?.kind !== 'bundle') return 'The seller needs to declare the package type.';
+  if (!contents.components?.length) return 'The seller needs to list the bundle components.';
+  for (const [index, component] of contents.components.entries()) {
+    const label = `Component ${index + 1}`;
+    if (!component.name || !Number.isSafeInteger(component.quantity) || component.quantity < 1) return `${label} needs a name and quantity.`;
+    if (!isRolloutCategory(component.category)) return `${label} needs a category within the approved rollout.`;
+    const blocked = originApprovalBlock(component);
+    if (blocked) return `Review component ${index + 1}. ${blocked}`;
+  }
   return null;
 };
 
@@ -80,6 +125,7 @@ const draftInput = (body) => {
     searchKeywords: normalizeSearchKeywords(body.searchKeywords),
     origin: draftOrigin(body.origin),
     delivery: draftDelivery(body.delivery),
+    packageContents: draftPackageContents(body.packageContents),
   };
 };
 
@@ -123,6 +169,8 @@ const draftView = async (draft, session = null, reviewer = false) => {
     originApprovalBlock: reviewer && draft.status === 'submitted' ? originApprovalBlock(draft.origin) : undefined,
     delivery: draft.delivery?.toObject(),
     deliveryApprovalBlock: reviewer && draft.status === 'submitted' ? deliveryApprovalBlock(draft.delivery) : undefined,
+    packageContents: draft.packageContents?.toObject(),
+    contentsApprovalBlock: reviewer && draft.status === 'submitted' ? contentsApprovalBlock(draft.packageContents) : undefined,
     rejectionReason: draft.status === 'rejected' ? decision?.reason || draft.decisions.at(-1)?.reason : undefined,
     complianceHoldReason: reviewer && decision?.outcome === 'required' ? decision.reason : undefined,
     qcPolicyPending: !isRolloutCategory(product.legacyCategory),
@@ -145,7 +193,7 @@ const createDraft = (sellerId, body) => {
     const draft = new CatalogDraft({
       sellerId, clientRequestId, createFingerprint, productId: product._id, variantId: variant._id, offerId: offer._id,
       slug: `${titleSlug || 'product'}-${product.publicId.toLowerCase()}`, searchKeywords: input.searchKeywords, origin: input.origin,
-      delivery: input.delivery,
+      delivery: input.delivery, packageContents: input.packageContents,
     });
     await draft.save({ session });
     return draftView(draft, session);
@@ -170,6 +218,7 @@ const editDraft = (sellerId, id, body) => {
     if (input.searchKeywords !== undefined) draft.searchKeywords = input.searchKeywords;
     if (input.origin !== undefined) draft.origin = input.origin;
     if (input.delivery !== undefined) draft.delivery = input.delivery;
+    if (input.packageContents !== undefined) draft.packageContents = input.packageContents;
     // Draft revision must advance even if the edit only changed the associated Product or Offer.
     draft.increment();
     await draft.save({ session });
@@ -216,6 +265,10 @@ const reviewDraft = (reviewerId, id, body) => {
       if (!isQcReference(body.deliveryEvidence)) fail(400, 'Enter a valid verified dispatch and delivery scope reference.');
       decision.deliveryEvidence = body.deliveryEvidence.trim();
     }
+    if (body.contentsEvidence !== undefined) {
+      if (!isQcReference(body.contentsEvidence)) fail(400, 'Enter a valid verified package contents reference.');
+      decision.contentsEvidence = body.contentsEvidence.trim();
+    }
   } else fail(400, 'Review outcome must be approved, rejected or required.');
 
   const nextStatus = outcome === 'required' ? 'submitted' : outcome;
@@ -239,24 +292,27 @@ const reviewDraft = (reviewerId, id, body) => {
     if (!isRolloutCategory(product.legacyCategory)) fail(409, 'This category is pending QC policy approval.');
 
     if (outcome === 'approved') {
-      const blocked = originApprovalBlock(draft.origin) || deliveryApprovalBlock(draft.delivery);
+      const blocked = originApprovalBlock(draft.origin) || deliveryApprovalBlock(draft.delivery) || contentsApprovalBlock(draft.packageContents);
       if (blocked) fail(409, blocked);
       if (!decision.originEvidence) fail(400, 'Record the verified origin and import status reference before approval.');
       if (!decision.deliveryEvidence) fail(400, 'Record the verified dispatch and delivery scope reference before approval.');
+      if (!decision.contentsEvidence) fail(400, 'Record the verified package contents reference before approval.');
     }
 
     const origin = draft.origin?.toObject() ?? { countryCode: null, importedStock: null };
     const delivery = draft.delivery?.toObject() ?? { dispatchCountryCode: null, scope: null };
+    const packageContents = draft.packageContents?.toObject() ?? { kind: null, components: [] };
     const fingerprint = snapshotHash([draft.id, revision, PILOT_POLICY_VERSION, actorRef, outcome, decision]);
     const audit = new CatalogQcDecision({
       eventKey: `draft:${draft.id}:${revision}`, scope: 'draft', subjectId: draft._id, revision,
-      policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, ...decision,
+      policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents, ...decision,
     });
     await audit.save({ session });
     if (outcome === 'approved') {
       const listing = new CatalogListing({
         ...newIdentity('LKL'), offerId: draft.offerId, version: 1, slug: draft.slug, searchKeywords: draft.searchKeywords,
-        origin, delivery, approval: { source: 'pilot_qc', policyVersion: PILOT_POLICY_VERSION, fingerprint, decisionId: audit._id },
+        origin, delivery, packageContents,
+        approval: { source: 'pilot_qc', policyVersion: PILOT_POLICY_VERSION, fingerprint, decisionId: audit._id },
       });
       await listing.save({ session });
       draft.listingId = listing._id;
@@ -282,6 +338,7 @@ const listDrafts = async (sellerId, before) => {
     items: rows.slice(0, pageSize).map(row => ({ id: String(row._id), title: row.productId?.title || 'Missing product', status: row.status })),
     before: rows.length > pageSize ? String(rows[pageSize - 1]._id) : null,
     rolloutCategories: ROLLOUT_CATEGORIES,
+    bundleComponentLimit: MAX_BUNDLE_COMPONENTS,
   };
 };
 

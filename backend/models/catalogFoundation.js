@@ -1,5 +1,5 @@
 const { Schema, model } = require('mongoose');
-const { DELIVERY_SCOPES } = require('../utils/catalogQcPolicy');
+const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS } = require('../utils/catalogQcPolicy');
 
 const options = { timestamps: true, autoCreate: false, autoIndex: false };
 const objectId = Schema.Types.ObjectId;
@@ -16,6 +16,21 @@ const physicalOrigin = new Schema({
 const physicalDelivery = new Schema({
   dispatchCountryCode: { type: String, match: /^[A-Z]{2}$/ },
   scope: { type: String, enum: [...DELIVERY_SCOPES, null] },
+}, { _id: false });
+const bundleComponent = new Schema({
+  name: { type: String, maxlength: 120 },
+  category: { type: String, maxlength: 80 },
+  quantity: { type: Number, min: 1, validate: value => value === null || Number.isSafeInteger(value) },
+  countryCode: { type: String, match: /^[A-Z]{2}$/ },
+  importedStock: Boolean,
+}, { _id: false });
+const physicalPackage = new Schema({
+  kind: { type: String, enum: [...PACKAGE_KINDS, null] },
+  components: {
+    type: [bundleComponent],
+    default: undefined,
+    validate: components => components.length <= MAX_BUNDLE_COMPONENTS,
+  },
 }, { _id: false });
 
 const product = new Schema({
@@ -63,6 +78,7 @@ const listing = new Schema({
   searchKeywords: { type: [String], default: undefined, select: false, immutable: true },
   origin: { type: physicalOrigin, immutable: true },
   delivery: { type: physicalDelivery, immutable: true },
+  packageContents: { type: physicalPackage, immutable: true },
   approval: {
     source: { type: String, enum: ['legacy_active', 'pilot_qc'], required: true, immutable: true },
     policyVersion: { type: String, required: true, immutable: true },
@@ -84,6 +100,7 @@ const draft = new Schema({
   searchKeywords: { type: [String], default: undefined, select: false },
   origin: physicalOrigin,
   delivery: physicalDelivery,
+  packageContents: physicalPackage,
   listingId: { type: String, ref: 'CatalogListing' },
   lastDecisionId: { type: objectId, ref: 'CatalogQcDecision' },
   decisions: { type: [{
@@ -117,6 +134,8 @@ const qcDecision = new Schema({
   originEvidence: String,
   delivery: physicalDelivery,
   deliveryEvidence: String,
+  packageContents: physicalPackage,
+  contentsEvidence: String,
   checks: [{
     _id: false,
     check: { type: String, enum: ['seller_store', 'listing_accuracy', 'product_identity', 'category_compliance'], required: true },

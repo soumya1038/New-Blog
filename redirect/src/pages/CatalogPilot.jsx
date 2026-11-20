@@ -9,10 +9,13 @@ const endpoint = '/catalog-pilot';
 const emptyForm = {
   title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', stock: '', searchKeywords: '',
   originCountry: '', importedStock: '', dispatchCountry: '', deliveryScope: '',
+  packageContents: { kind: '', components: [] },
 };
 const statusNames = { draft: 'Draft', submitted: 'Submitted', rejected: 'Needs changes', approved: 'Approved' };
 const reviewActions = { approved: 'Approve listing', rejected: 'Send back for changes', required: 'Record compliance hold' };
 const deliveryScopes = { domestic_only: 'India only', includes_cross_border: 'Includes overseas delivery' };
+const packageKinds = { single: 'Single item', bundle: 'Bundle or multipack' };
+const emptyComponent = { name: '', category: '', quantity: '', countryCode: '', importedStock: '' };
 const secondary = 'min-h-11 rounded-lg border border-[var(--border-color)] px-4 text-sm font-semibold disabled:opacity-50';
 const primary = 'min-h-11 rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50';
 const message = (error) => error.response?.data?.message || error.message || 'Something went wrong. Try again.';
@@ -24,6 +27,7 @@ const rupeesToPaise = (value) => {
   return amount;
 };
 const displayRupees = (paise) => paise == null ? '' : `${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, '0')}`;
+const importLabel = (importedStock) => importedStock == null ? 'Unknown' : importedStock ? 'Yes' : 'No';
 const toForm = (draft) => ({
   title: draft.title, description: draft.description, category: draft.category, sellerSku: draft.sellerSku,
   price: displayRupees(draft.sellingPricePaise), mrp: displayRupees(draft.mrpPaise), stock: String(draft.stock),
@@ -32,6 +36,14 @@ const toForm = (draft) => ({
   importedStock: draft.origin?.importedStock == null ? '' : String(draft.origin.importedStock),
   dispatchCountry: draft.delivery?.dispatchCountryCode || '',
   deliveryScope: draft.delivery?.scope || '',
+  packageContents: {
+    kind: draft.packageContents?.kind || '',
+    components: (draft.packageContents?.components || []).map(component => ({
+      name: component.name || '', category: component.category || '', countryCode: component.countryCode || '',
+      quantity: component.quantity == null ? '' : String(component.quantity),
+      importedStock: component.importedStock == null ? '' : String(component.importedStock),
+    })),
+  },
 });
 
 function ListingField({ label, name, multiline = false, ...props }) {
@@ -41,6 +53,55 @@ function ListingField({ label, name, multiline = false, ...props }) {
       <span>{label}</span>
       <Control className={inputCls} name={name} {...props} />
     </label>
+  );
+}
+
+function PackageContentsFields({ contents, change, componentLimit }) {
+  const changeComponent = (index, field, value) => change({
+    ...contents,
+    components: contents.components.map((component, currentIndex) =>
+      currentIndex === index ? { ...component, [field]: value } : component),
+  });
+  return (
+    <div className="space-y-3">
+      <label className="block space-y-1.5 text-sm font-medium">
+        <span>Package type</span>
+        <select className={inputCls} value={contents.kind} onChange={event => change({ ...contents, kind: event.target.value })}>
+          <option value="">Unknown</option>
+          {Object.entries(packageKinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      {contents.kind === 'bundle' && <>
+        <p className="text-sm text-[var(--text-secondary)]">List each distinct item in the package. For a multipack, enter the quantity on one row.</p>
+        {contents.components.map((component, index) => {
+          const field = (name, label, props = {}) => <ListingField label={label} value={component[name]}
+            onChange={event => changeComponent(index, name, event.target.value)} {...props} />;
+          return (
+            <fieldset key={index} className="space-y-3 rounded-lg border border-[var(--border-color)] px-3 pb-3">
+              <legend className="px-1 text-sm font-medium">Component {index + 1}</legend>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {field('name', 'Component name', { maxLength: 120 })}
+                {field('category', 'Component category', { maxLength: 80, list: 'catalog-qc-categories' })}
+                {field('quantity', 'Component quantity', { type: 'number', min: 1, step: 1 })}
+                {field('countryCode', 'Component origin code', { maxLength: 2, pattern: '[A-Za-z]{2}' })}
+                <label className="block space-y-1.5 text-sm font-medium">
+                  <span>Was this component imported into India?</span>
+                  <select className={inputCls} value={component.importedStock}
+                    onChange={event => changeComponent(index, 'importedStock', event.target.value)}>
+                    <option value="">Unknown</option><option value="false">No</option><option value="true">Yes</option>
+                  </select>
+                </label>
+              </div>
+              <button className={secondary} type="button" onClick={() => change({
+                ...contents, components: contents.components.filter((_, currentIndex) => currentIndex !== index),
+              })}>Remove component {index + 1}</button>
+            </fieldset>
+          );
+        })}
+        <button className={secondary} type="button" disabled={contents.components.length >= componentLimit}
+          onClick={() => change({ ...contents, components: [...contents.components, emptyComponent] })}>Add component</button>
+      </>}
+    </div>
   );
 }
 
@@ -74,6 +135,7 @@ function ReviewForm({ submit, busy, canApprove }) {
         <ListingField label="Compliance evidence or basis for exemption" name="complianceEvidence" required maxLength={200} />
         <ListingField label="Verified origin and import status reference" name="originEvidence" required maxLength={200} />
         <ListingField label="Verified dispatch and delivery scope reference" name="deliveryEvidence" required maxLength={200} />
+        <ListingField label="Verified package contents reference" name="contentsEvidence" required maxLength={200} />
         <ListingField label="Listing quality review reference" name="qualityEvidence" required maxLength={200} />
       </> : <ListingField key={outcome} label={outcome === 'required' ? 'Compliance hold reason' : 'What should the seller change?'}
         name="reason" required maxLength={500} multiline rows={3} />}
@@ -172,6 +234,16 @@ function Workspace({ review }) {
         stock: Number(form.stock), searchKeywords: form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean),
         origin: { countryCode: form.originCountry.trim() || null, importedStock: form.importedStock ? form.importedStock === 'true' : null },
         delivery: { dispatchCountryCode: form.dispatchCountry.trim() || null, scope: form.deliveryScope || null },
+        packageContents: {
+          kind: form.packageContents.kind || null,
+          components: form.packageContents.kind === 'bundle' ? form.packageContents.components.map(component => ({
+            name: component.name.trim() || null,
+            category: component.category.trim() || null,
+            quantity: component.quantity ? Number(component.quantity) : null,
+            countryCode: component.countryCode.trim() || null,
+            importedStock: component.importedStock ? component.importedStock === 'true' : null,
+          })) : [],
+        },
       };
       if (!draft) requestId.current ||= crypto.randomUUID();
       const { data } = draft
@@ -248,6 +320,7 @@ function Workspace({ review }) {
           {draft?.qcPolicyPending && <p className="text-sm">Category pending QC policy approval.</p>}
           {review && draft?.originApprovalBlock && <p className="text-sm">{draft.originApprovalBlock}</p>}
           {review && draft?.deliveryApprovalBlock && <p className="text-sm">{draft.deliveryApprovalBlock}</p>}
+          {review && draft?.contentsApprovalBlock && <p className="text-sm">{draft.contentsApprovalBlock}</p>}
           {draft && <button className={secondary} type="button" disabled={busy} onClick={() => open(draft.id)}>Reload listing</button>}
           {review && !draft && <p className="text-sm text-[var(--text-secondary)]">Select a submitted listing to review it.</p>}
           {editable && page && (
@@ -288,6 +361,8 @@ function Workspace({ review }) {
                     </select>
                   </label>
                 </div>
+                <PackageContentsFields contents={form.packageContents} change={value => update('packageContents', value)}
+                  componentLimit={page.bundleComponentLimit} />
                 <SearchTagsField id="catalog-pilot-search-tags" value={form.searchKeywords}
                   onChange={value => update('searchKeywords', value)} error={tagError} />
               </fieldset>
@@ -305,16 +380,28 @@ function Workspace({ review }) {
                 ['Selling price', `₹${displayRupees(draft.sellingPricePaise)}`], ['MRP', draft.mrpPaise == null ? '—' : `₹${displayRupees(draft.mrpPaise)}`],
                 ['Stock quantity', draft.stock], ['Search Tags', draft.searchKeywords.join(', ') || '—'],
                 ['Country of origin code', draft.origin?.countryCode || 'Unknown'],
-                ['Imported stock', draft.origin?.importedStock == null ? 'Unknown' : (draft.origin.importedStock ? 'Yes' : 'No')],
+                ['Imported stock', importLabel(draft.origin?.importedStock)],
                 ['Dispatch country code', draft.delivery?.dispatchCountryCode || 'Unknown'],
                 ['Delivery scope', deliveryScopes[draft.delivery?.scope] || 'Unknown'],
+                ['Package type', packageKinds[draft.packageContents?.kind] || 'Unknown'],
               ].map(([label, value]) => <div key={label}><dt className="text-sm font-medium">{label}</dt>
                 <dd className="break-words whitespace-pre-wrap text-sm text-[var(--text-secondary)]">{value}</dd></div>)}
+              {draft.packageContents?.kind === 'bundle' && Boolean(draft.packageContents.components?.length) && <div>
+                <dt className="text-sm font-medium">Bundle contents</dt>
+                <dd>
+                  <ul className="list-disc space-y-1 pl-5 text-sm text-[var(--text-secondary)]">
+                    {draft.packageContents.components.map((component, index) => <li key={index} className="break-words">
+                      {component.name || 'Unnamed component'} · {component.category || 'Unknown category'} · Qty {component.quantity ?? 'unknown'}
+                      {' · Origin '}{component.countryCode || 'unknown'}{' · Imported '}{importLabel(component.importedStock)}
+                    </li>)}
+                  </ul>
+                </dd>
+              </div>}
             </dl>
           )}
           {review && draft?.status === 'submitted' && !draft.qcPolicyPending &&
             <ReviewForm key={`${draft.id}:${draft.revision}`} submit={transition} busy={busy}
-              canApprove={!draft.originApprovalBlock && !draft.deliveryApprovalBlock} />}
+              canApprove={!draft.originApprovalBlock && !draft.deliveryApprovalBlock && !draft.contentsApprovalBlock} />}
         </section>
       </div>
     </div>

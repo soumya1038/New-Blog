@@ -16,7 +16,7 @@ const Order = require('../models/Order');
 const { createProduct, getSellerProductById } = require('../controllers/productController');
 const models = require('../models/catalogFoundation');
 const { planLegacyProduct, assessLegacyPublication, rehearseLegacyProduct, newIdentity } = require('../services/catalogFoundationService');
-const { POLICY_VERSION, PILOT_POLICY_VERSION, ROLLOUT_CATEGORIES, isRolloutCategory } = require('../utils/catalogQcPolicy');
+const { POLICY_VERSION, PILOT_POLICY_VERSION, MAX_BUNDLE_COMPONENTS, ROLLOUT_CATEGORIES, isRolloutCategory } = require('../utils/catalogQcPolicy');
 const { isCatalogRehearsalUri } = require('../utils/catalogStorage');
 
 const { CatalogProduct, CatalogVariant, CatalogOffer, LegacyCatalogLink, CatalogListing, CatalogQcDecision } = models;
@@ -246,17 +246,20 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   await User.collection.insertMany([seller, otherSeller, admin, nextAdmin, formerPilotSeller]);
   const { createDraft, submitDraft } = require('../services/catalogDraftService');
   const earlierApprovals = [];
-  for (const policyVersion of [POLICY_VERSION, 'physical-qc-v2']) {
+  for (const policyVersion of [POLICY_VERSION, 'physical-qc-v2', 'physical-qc-v3']) {
     const origin = policyVersion === POLICY_VERSION ? undefined : { countryCode: 'IN', importedStock: false };
+    const delivery = policyVersion === 'physical-qc-v3' ? { dispatchCountryCode: 'IN', scope: 'domestic_only' } : undefined;
     const earlierDraft = await createDraft(formerPilotSeller._id, {
       clientRequestId: `former-pilot-approval-${policyVersion}`, title: 'Earlier paper ornament', category: 'Handmade and local goods',
-      description: 'This older synthetic approval predates the delivery declaration fields.', sellingPricePaise: 100, sellerSku: 'FORMER', stock: 1, origin,
+      description: 'This older synthetic approval predates the package contents declaration.',
+      sellingPricePaise: 100, sellerSku: 'FORMER', stock: 1, origin, delivery,
     });
     const submitted = await submitDraft(formerPilotSeller._id, earlierDraft.id, { revision: earlierDraft.revision });
     const requestBody = {
       outcome: 'approved', revision: submitted.revision, compliance: 'not_applicable',
       sellerEvidence: 'former-seller', qualityEvidence: 'former-quality', complianceEvidence: 'former-compliance',
       ...(origin && { originEvidence: 'former-origin' }),
+      ...(delivery && { deliveryEvidence: 'former-delivery' }),
     };
     const checks = [
       { check: 'seller_store', outcome: 'passed', evidenceRef: requestBody.sellerEvidence },
@@ -266,16 +269,20 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     ];
     const draft = await models.CatalogDraft.findById(earlierDraft.id);
     const actorRef = String(admin._id);
-    const assessment = { checks, ...(origin && { originEvidence: requestBody.originEvidence }) };
+    const assessment = {
+      checks,
+      ...(origin && { originEvidence: requestBody.originEvidence }),
+      ...(delivery && { deliveryEvidence: requestBody.deliveryEvidence }),
+    };
     const fingerprint = createHash('sha256').update(JSON.stringify([
       earlierDraft.id, submitted.revision, policyVersion, actorRef, requestBody.outcome, assessment,
     ])).digest('hex');
     const decision = await CatalogQcDecision.create({
       eventKey: `draft:${draft.id}:${submitted.revision}`, scope: 'draft', subjectId: draft._id,
-      revision: submitted.revision, outcome: 'approved', policyVersion, actorRef, fingerprint, origin, ...assessment,
+      revision: submitted.revision, outcome: 'approved', policyVersion, actorRef, fingerprint, origin, delivery, ...assessment,
     });
     const listing = await CatalogListing.create({
-      ...newIdentity('LKL'), offerId: draft.offerId, version: 1, slug: draft.slug, origin,
+      ...newIdentity('LKL'), offerId: draft.offerId, version: 1, slug: draft.slug, origin, delivery,
       approval: { source: 'pilot_qc', policyVersion, fingerprint, decisionId: decision._id },
     });
     draft.status = 'approved';
@@ -314,6 +321,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     sellingPricePaise: 12999, mrpPaise: 14999, stock: 17, sellerSku: 'BOOKMARK-001',
     origin: { countryCode: ' in ', importedStock: false },
     delivery: { dispatchCountryCode: ' in ', scope: 'domestic_only' },
+    packageContents: { kind: 'single', components: [] },
     searchKeywords: ['বুকমার্ক', 'बुकमार्क', ' বুকমার্ক '],
   };
   assert.equal((await request('POST', '/drafts', seller, input)).status, 404);
@@ -335,7 +343,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     const replay = await request('POST', `/reviews/${draft.id}`, admin, requestBody);
     assert.equal(replay.status, 200, JSON.stringify(replay));
     assert.equal(replay.draft.llid, listing.publicId);
-    assert.equal(replay.draft.delivery, undefined);
+    assert.equal(replay.draft.packageContents, undefined);
     const decisions = await CatalogQcDecision.find({ subjectId: draft._id }).lean();
     assert.deepEqual(decisions.map(decision => decision.policyVersion), [policyVersion]);
   }
@@ -349,6 +357,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(initial.llid, null);
   assert.deepEqual(initial.origin, { countryCode: 'IN', importedStock: false });
   assert.deepEqual(initial.delivery, { dispatchCountryCode: 'IN', scope: 'domestic_only' });
+  assert.deepEqual(initial.packageContents, input.packageContents);
   assert.deepEqual(initial.searchKeywords, ['বুকমার্ক', 'बुकमार्क']);
   assert.equal((await request('POST', '/drafts', seller, input)).draft.id, initial.id);
   assert.equal((await request('POST', '/drafts', seller, { ...input, stock: 18 })).status, 409);
@@ -382,13 +391,14 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(rejected.rejectionReason, 'Clarify the package quantity.');
   assert.equal(rejected.llid, null);
   const changes = await Promise.all([18, 19].map(stock => request('PUT', draftRoute, seller, {
-    ...input, stock, revision: rejected.revision, searchKeywords: undefined, origin: undefined, delivery: undefined,
+    ...input, stock, revision: rejected.revision, searchKeywords: undefined, origin: undefined, delivery: undefined, packageContents: undefined,
   })));
   assert.deepEqual(changes.map(change => change.status).sort(), [200, 409]);
   const edited = changes.find(result => result.status === 200).draft;
   assert.deepEqual(edited.searchKeywords, initial.searchKeywords);
   assert.deepEqual(edited.origin, initial.origin);
   assert.deepEqual(edited.delivery, initial.delivery);
+  assert.deepEqual(edited.packageContents, initial.packageContents);
   assert.equal(edited.loid, initial.loid);
   const ready = (await submit(edited)).draft;
   const approval = {
@@ -396,12 +406,14 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     complianceEvidence: 'fixture-category-policy-1', qualityEvidence: 'fixture-review-5', sellerEvidence: 'fixture-seller-store',
     originEvidence: 'fixture-maker-batch-lookup',
     deliveryEvidence: 'fixture-dispatch-destination-lookup',
+    contentsEvidence: 'fixture-package-photo',
   };
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, revision: submitted.revision })).status, 409);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, sellerEvidence: '' })).status, 400);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, complianceEvidence: '' })).status, 400);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, originEvidence: undefined })).status, 400);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, deliveryEvidence: undefined })).status, 400);
+  assert.equal((await request('POST', reviewRoute, admin, { ...approval, contentsEvidence: undefined })).status, 400);
   const listingCount = await CatalogListing.countDocuments();
   const failingWrite = t.mock.method(models.CatalogDraft.collection, 'updateOne', async () => {
     throw new Error('Fixture failure after writing listing');
@@ -439,6 +451,10 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(decisions[1].delivery.toObject(), initial.delivery);
   assert.equal(decisions[1].deliveryEvidence, approval.deliveryEvidence);
   assert.equal(published.deliveryEvidence, undefined);
+  assert.deepEqual(listing.packageContents, initial.packageContents);
+  assert.deepEqual(decisions[1].packageContents.toObject(), initial.packageContents);
+  assert.equal(decisions[1].contentsEvidence, approval.contentsEvidence);
+  assert.equal(published.contentsEvidence, undefined);
   assert.equal(storedDraft.decisions.length, 0);
   await assert.rejects(CatalogQcDecision.updateOne({ _id: decisions[0]._id }, { $set: { reason: 'overwrite' } }), /append-only/);
   await assert.rejects(CatalogQcDecision.deleteOne({ _id: decisions[0]._id }), /append-only/);
@@ -449,6 +465,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, qualityEvidence: 'different-evidence' })).status, 409);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, originEvidence: 'different-origin-evidence' })).status, 409);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, deliveryEvidence: 'different-delivery-evidence' })).status, 409);
+  assert.equal((await request('POST', reviewRoute, admin, { ...approval, contentsEvidence: 'different-contents-evidence' })).status, 409);
 
   if (runtimeUri) {
     const audit = db.collection(CatalogQcDecision.collection.name);
@@ -655,6 +672,80 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     }
   }
   t.diagnostic('Missing delivery facts, foreign dispatch and overseas delivery blocked approval. The revised offer retained its earlier delivery hold.');
+
+  const notebook = { name: 'Paper notebook', category: 'Books and stationery', quantity: 3, countryCode: 'IN', importedStock: false };
+  const toy = { name: 'Spinning toy', category: 'Toys', quantity: 1, countryCode: 'IN', importedStock: false };
+  const multipack = { kind: 'bundle', components: [notebook] };
+  const mixed = { kind: 'bundle', components: [notebook, toy] };
+  assert.equal((await request('GET', '/drafts', seller)).page.bundleComponentLimit, MAX_BUNDLE_COMPONENTS);
+  for (const packageContents of [
+    { kind: 'single', components: [notebook] }, { kind: 'bundle', components: [null] },
+    { kind: 'bundle', components: [{ ...notebook, quantity: 0 }] },
+    { kind: 'bundle', components: [{ ...notebook, quantity: 1.5 }] },
+    { kind: 'bundle', components: [{ ...notebook, importedStock: 'false' }] },
+    { kind: 'bundle', components: [{ ...notebook, countryCode: 'ın' }] },
+    { kind: 'bundle', components: Array(MAX_BUNDLE_COMPONENTS + 1).fill(notebook) },
+  ]) assert.equal((await request('POST', '/drafts', seller, { ...input, packageContents })).status, 400);
+
+  const blockedPackages = [
+    { key: 'before-package-fields', packageContents: undefined, reason: /declare the package type/ },
+    { key: 'empty-bundle', packageContents: { kind: 'bundle', components: [] }, reason: /list the bundle components/ },
+    { key: 'missing-quantity', packageContents: { kind: 'bundle', components: [{ ...notebook, quantity: null }] }, reason: /needs a name and quantity/ },
+    { key: 'unknown-category', packageContents: { kind: 'bundle', components: [{ ...notebook, category: null }] }, reason: /category within the approved rollout/ },
+    { key: 'mixed-toy-bundle', packageContents: mixed, reason: /Component 2 needs a category within the approved rollout/ },
+    { key: 'unknown-component-origin', packageContents: { kind: 'bundle', components: [{ ...notebook, countryCode: null }] }, reason: /declare the country of origin/ },
+    { key: 'imported-component', packageContents: { kind: 'bundle', components: [{ ...notebook, importedStock: true }] }, reason: /Imported stock stays pending/ },
+  ];
+  for (const { key, packageContents, reason } of blockedPackages) {
+    const bundleInput = {
+      ...input, clientRequestId: `package-fixture-${key}`, packageContents, category: 'Books and stationery',
+      title: 'Synthetic stationery bundle', description: 'A synthetic package of stationery with the contents declared by the seller for review.',
+    };
+    const createdBundle = await request('POST', '/drafts', seller, bundleInput);
+    assert.equal(createdBundle.status, 200, JSON.stringify(createdBundle));
+    const draftPath = `/drafts/${createdBundle.draft.id}`;
+    const reviewPath = `/reviews/${createdBundle.draft.id}`;
+    const { draft: submitted } = await request('POST', `${draftPath}/submit`, seller, { revision: createdBundle.draft.revision });
+    const { draft: detail } = await request('GET', reviewPath, admin);
+    assert.deepEqual(detail.packageContents, packageContents);
+    assert.match(detail.contentsApprovalBlock, reason);
+    const blocked = await request('POST', reviewPath, admin, { ...approval, revision: submitted.revision });
+    assert.equal(blocked.status, 409, JSON.stringify(blocked));
+    assert.match(blocked.message, reason);
+    const filter = { subjectId: submitted.id };
+    assert.equal(await CatalogQcDecision.countDocuments(filter), 0);
+    const hold = { outcome: 'required', revision: submitted.revision, reason: blocked.message };
+    const held = await request('POST', reviewPath, admin, hold);
+    assert.equal(held.status, 200, JSON.stringify(held));
+    assert.equal(held.draft.status, 'submitted');
+    assert.equal(held.draft.llid, null);
+    const holdEvent = await CatalogQcDecision.findOne(filter).lean();
+    assert.deepEqual(holdEvent.packageContents, packageContents ?? { kind: null, components: [] });
+
+    if (key === 'mixed-toy-bundle') {
+      assert.equal((await request('POST', reviewPath, admin, hold)).status, 200);
+      assert.equal(await CatalogQcDecision.countDocuments(filter), 1);
+      const changeRequest = await request('POST', reviewPath, admin, {
+        outcome: 'rejected', revision: held.draft.revision, reason: 'Submit the notebook pack when the offered package contains only notebooks.',
+      });
+      const corrected = await request('PUT', draftPath, seller, {
+        ...bundleInput, revision: changeRequest.draft.revision, packageContents: multipack,
+        description: 'The revised offer contains three identical paper notebooks and no additional components.',
+      });
+      const resubmitted = await request('POST', `${draftPath}/submit`, seller, { revision: corrected.draft.revision });
+      const stale = await request('POST', reviewPath, admin, { ...approval, revision: submitted.revision });
+      assert.equal(stale.status, 409);
+      const approved = await request('POST', reviewPath, admin, { ...approval, revision: resubmitted.draft.revision });
+      assert.equal(approved.status, 200, JSON.stringify(approved));
+      const listing = await CatalogListing.findOne({ publicId: approved.draft.llid }).lean();
+      assert.deepEqual(listing.packageContents, multipack);
+      const decisions = await CatalogQcDecision.find(filter).sort({ revision: 1 }).lean();
+      assert.deepEqual(decisions.map(decision => decision.outcome), ['required', 'rejected', 'approved']);
+      assert.deepEqual(decisions[0], holdEvent);
+      assert.deepEqual(decisions[2].packageContents, multipack);
+    }
+  }
+  t.diagnostic('Unknown or out-of-scope bundle components blocked approval. A corrected notebook multipack was approved and its original hold stayed intact.');
 });
 
 test('categories outside the approved rollout stay pending without a QC decision', {

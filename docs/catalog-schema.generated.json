@@ -1,7 +1,7 @@
 {
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
-  "physicalPilotPolicyVersion": "physical-qc-v3",
+  "physicalPilotPolicyVersion": "physical-qc-v4",
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -376,6 +376,70 @@
               "null"
             ]
           },
+          "packageContents": {
+            "properties": {
+              "kind": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "single",
+                  "bundle",
+                  null,
+                  null
+                ]
+              },
+              "components": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "name": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "category": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "quantity": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "countryCode": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "importedStock": {
+                      "bsonType": [
+                        "bool",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
           "approval": {
             "bsonType": [
               "object",
@@ -547,6 +611,70 @@
                   null,
                   null
                 ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
+          "packageContents": {
+            "properties": {
+              "kind": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "single",
+                  "bundle",
+                  null,
+                  null
+                ]
+              },
+              "components": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "name": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "category": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "quantity": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "countryCode": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "importedStock": {
+                      "bsonType": [
+                        "bool",
+                        "null"
+                      ]
+                    }
+                  }
+                }
               }
             },
             "bsonType": [
@@ -797,6 +925,76 @@
             ]
           },
           "deliveryEvidence": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "packageContents": {
+            "properties": {
+              "kind": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "single",
+                  "bundle",
+                  null,
+                  null
+                ]
+              },
+              "components": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "name": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "category": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "quantity": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "countryCode": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "importedStock": {
+                      "bsonType": [
+                        "bool",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
+          "contentsEvidence": {
             "bsonType": [
               "string",
               "null"

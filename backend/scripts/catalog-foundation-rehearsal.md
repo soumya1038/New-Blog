@@ -46,15 +46,15 @@ In a development frontend, eligible users see a link on their dashboard when the
 | --- | --- | --- |
 | Check pilot access | `GET /availability` | Seller or admin bearer token |
 | List seller's drafts | `GET /drafts` | Seller bearer token and optional `before` cursor |
-| Save new draft | `POST /drafts` | `clientRequestId`, `title`, `description`, `category`, `sellingPricePaise`, optional `mrpPaise`, `stock`, `sellerSku`, optional `searchKeywords`, optional `origin` with `countryCode` and `importedStock`, optional `delivery` with `dispatchCountryCode` and `scope` |
+| Save new draft | `POST /drafts` | `clientRequestId`, `title`, `description`, `category`, `sellingPricePaise`, optional `mrpPaise`, `stock`, `sellerSku`, optional `searchKeywords`, optional `origin` with `countryCode` and `importedStock`, optional `delivery` with `dispatchCountryCode` and `scope`, optional `packageContents` with `kind` and `components` |
 | Read owned draft | `GET /drafts/:id` | Seller bearer token |
-| Edit owned draft | `PUT /drafts/:id` | Same listing fields and current `revision`. Omit `searchKeywords`, `origin` or `delivery` to preserve their stored values |
+| Edit owned draft | `PUT /drafts/:id` | Same listing fields and current `revision`. Omit `searchKeywords`, `origin`, `delivery` or `packageContents` to preserve their stored values |
 | Submit owned draft | `POST /drafts/:id/submit` | Current `revision` |
 | List submitted drafts | `GET /reviews` | Admin bearer token and optional `before` cursor |
 | Read for QC | `GET /reviews/:id` | Admin bearer token |
-| Record QC decision | `POST /reviews/:id` | Current `revision` and `outcome`. A compliance hold (`required`) or rejection (`rejected`) requires `reason`. New approval (`approved`) requires `sellerEvidence`, `qualityEvidence`, `compliance` (`passed` or `not_applicable`), `complianceEvidence`, `originEvidence`, and `deliveryEvidence` |
+| Record QC decision | `POST /reviews/:id` | Current `revision` and `outcome`. A compliance hold (`required`) or rejection (`rejected`) requires `reason`. New approval (`approved`) requires `sellerEvidence`, `qualityEvidence`, `compliance` (`passed` or `not_applicable`), `complianceEvidence`, `originEvidence`, `deliveryEvidence`, and `contentsEvidence` |
 
-For approval, the seller's `origin` must declare `countryCode: 'IN'` and `importedStock: false`. The seller's `delivery` must declare `dispatchCountryCode: 'IN'` and `scope: 'domestic_only'`. Unknown fulfillment, foreign dispatch or overseas coverage blocks approval. Admin detail responses include `originApprovalBlock` and `deliveryApprovalBlock` when a declaration blocks approval. New pilot decisions record both reviewed declarations under `physical-qc-v3`.
+For approval, the seller's `origin` must declare `countryCode: 'IN'` and `importedStock: false`. The seller's `delivery` must declare `dispatchCountryCode: 'IN'` and `scope: 'domestic_only'`. The `packageContents.kind` must be `single` or `bundle`. A bundle needs at least one component and supports up to 20. Each component requires `name`, `category`, `quantity`, `countryCode: 'IN'`, and `importedStock: false` to clear QC. An unknown or out-of-scope component blocks the whole bundle. Admin detail responses show the declaration blocks as `originApprovalBlock`, `deliveryApprovalBlock` and `contentsApprovalBlock`. New decisions record the reviewed declarations under `physical-qc-v4`.
 
 Recording a hold keeps the listing in the queue and advances its revision. Admin detail and review responses expose the current reason as `complianceHoldReason`. Seller views show the listing as submitted. After verifying evidence, approve the latest revision to keep both events in the audit history.
 

@@ -15,6 +15,8 @@ For new pilot approvals, verify the seller's declared origin and whether the off
 
 For delivery, compare the declared dispatch country and destination coverage with the synthetic fulfillment record for the offer. Record the verified reference when the stock dispatches from India and delivery is limited to India. Keep the listing pending when the declaration or evidence is unresolved, dispatch is overseas, or the offer includes overseas delivery.
 
+For package contents, compare each component and its quantity with the pack photos or specifications. Match each component's category, origin, and import status to the evidence. A bundle with a toy or another out-of-scope component stays pending even when the primary listing category is eligible. An ordinary multipack uses one component row with its quantity. Record the verified contents reference for either package type.
+
 Keep evidence references in the decision log. Store underlying documents in the authorized system with access limited to the reviewers who need them. Do not put raw identity documents, bank details or credentials in the log.
 
 ## Evidence by subcategory
