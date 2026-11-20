@@ -32,6 +32,8 @@ Status values:
 | D-019 | Copyright notice, takedown, counter-notice, and repeat-infringer process | Copyright policy and moderation operations | Legal + safety | Open |
 | D-020 | Emergency, harassment, impersonation, and illegal-content escalation | Safety Center and Community Guidelines | Safety + legal | Open |
 
+For D-008, the first physical rollout defaults to seller-paid return shipping and handling on eligible returns. The return window, eligibility details, and any buyer-paid exceptions are still open. The returns policy remains in draft.
+
 ## 2. Important Non-Blocking Decisions
 
 | ID | Decision | Owner | Status |
