@@ -1,6 +1,6 @@
 # Catalog QC policy
 
-Policy version `physical-qc-v1`. The approved first physical rollout covers Handmade and local goods, Books and stationery, and Home decor. Other categories can be submitted and stay pending without a QC decision. Broad category labels and evidence examples do not grant exemptions. Approval in this checkpoint is limited to the isolated synthetic pilot.
+New draft decisions use `physical-qc-v2`. Earlier decisions retain the policy version recorded at review. The synthetic legacy carryover rehearsal uses `physical-qc-v1`. The approved first physical rollout covers Handmade and local goods, Books and stationery, and Home decor. Other categories can be submitted and stay pending without a QC decision. Broad category labels and evidence examples do not grant exemptions. Approval in this checkpoint is limited to the isolated synthetic pilot.
 
 Reviewers use the [approved evidence checklist](catalog-qc-evidence-checklist.md) for each subcategory. Keep a listing pending whenever another potentially regulated category could apply and its rules or accepted evidence are unresolved.
 
@@ -16,5 +16,7 @@ Reviewers use the [approved evidence checklist](catalog-qc-evidence-checklist.md
 Missing evidence, unresolved applicability and failed mandatory checks hold approval. Existing active listings can carry their approval forward when all new mandatory checks pass or are inapplicable. A newer hold supersedes an earlier clearance. Drafts and categories outside the rollout receive no new listing ID through carryover.
 
 For a submitted pilot listing in the approved categories, reviewers can record a compliance hold with a reason. The hold keeps the listing unpublished and in the review queue. The reason is visible to reviewers. Once they verify the required evidence, they can approve the current revision and preserve the original hold in the audit history.
+
+For a new pilot approval, the seller declares India as the finished item's origin and confirms that the offered stock was not imported. The reviewer provides an origin and import-status evidence reference after checking those facts. Missing origin, uncertain import status, origin outside India, and imported stock keep the listing pending. An India dispatch address or an India default in the legacy form cannot clear origin QC.
 
 Each QC decision appends an audit event with its subject, revision or source fingerprint, policy version, actor, outcome and evidence or rejection reason. An exact retry returns the recorded result. Corrected listings or superseding carryover assessments produce new events. The latest pointer can advance while prior events remain intact. Failed validation and stale requests are not decisions, and failed transactions leave no partial decision. The application database role can read and append audit events and read index metadata. A separate setup role provisions collections and indexes.

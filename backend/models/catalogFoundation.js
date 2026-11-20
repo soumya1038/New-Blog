@@ -8,6 +8,10 @@ const identity = () => ({
   _id: { type: String, required: true },
   publicId: { type: String, required: true, unique: true, immutable: true },
 });
+const physicalOrigin = new Schema({
+  countryCode: { type: String, match: /^[A-Z]{2}$/ },
+  importedStock: Boolean,
+}, { _id: false });
 
 const product = new Schema({
   ...identity(),
@@ -52,6 +56,7 @@ const listing = new Schema({
   version: { type: Number, required: true, min: 1, immutable: true },
   slug: { type: String, required: true, immutable: true },
   searchKeywords: { type: [String], default: undefined, select: false, immutable: true },
+  origin: { type: physicalOrigin, immutable: true },
   approval: {
     source: { type: String, enum: ['legacy_active', 'pilot_qc'], required: true, immutable: true },
     policyVersion: { type: String, required: true, immutable: true },
@@ -71,6 +76,7 @@ const draft = new Schema({
   slug: { type: String, required: true, immutable: true },
   status: { type: String, enum: ['draft', 'submitted', 'rejected', 'approved'], default: 'draft', required: true },
   searchKeywords: { type: [String], default: undefined, select: false },
+  origin: physicalOrigin,
   listingId: { type: String, ref: 'CatalogListing' },
   lastDecisionId: { type: objectId, ref: 'CatalogQcDecision' },
   decisions: { type: [{
@@ -100,6 +106,8 @@ const qcDecision = new Schema({
   outcome: { type: String, enum: ['approved', 'rejected', 'required'], required: true },
   reason: String,
   evidenceRef: String,
+  origin: physicalOrigin,
+  originEvidence: String,
   checks: [{
     _id: false,
     check: { type: String, enum: ['seller_store', 'listing_accuracy', 'product_identity', 'category_compliance'], required: true },

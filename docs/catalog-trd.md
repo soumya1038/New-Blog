@@ -11,6 +11,12 @@ This checkpoint records the physical listing and QC contract used by the synthet
 - The authenticated seller can edit and submit owned drafts. The authenticated admin applies the [approved evidence checklist](catalog-qc-evidence-checklist.md) and cannot approve their own draft. The pilot records reviewer references. It relies on the reviewer to verify the underlying evidence and resolve category applicability.
 - Approval is limited to the three policy categories. Listing approval is private to the pilot. This checkpoint leaves buyer reads, checkout, payments, inventory accounting and cutover outside its scope.
 
+## Pilot origin declarations
+
+`CatalogDraft.origin` is optional. Its `countryCode` holds two uppercase ASCII letters or `null`. `importedStock` holds a boolean or `null`. Missing declarations are unknown. An omitted `origin` on an older client's edit preserves the prior declaration. The pilot accepts incomplete drafts for review. Before creating a Listing, the reviewer must confirm origin and import status with `originEvidence`, and the approved revision must declare `IN` and `importedStock: false`. The server checks this within the same transaction that records the decision and issues the listing ID.
+
+New draft decisions use `physical-qc-v2` and append the reviewed origin snapshot. Approval also copies the snapshot into the immutable Listing version. The evidence reference stays in the QC log. An exact retry of the latest recorded decision uses its recorded policy version, including a prior `physical-qc-v1` approval without origin evidence. The legacy Add Product defaults are outside the pilot declaration path. Delivery scope and bundle contents have their own implementation checkpoints.
+
 ## Database setup and runtime access
 
 An operator provisions catalog collections and indexes on the synthetic replica set before enabling the pilot. The application checks index definitions and replica-set readiness with read-only commands and returns `503` when storage verification fails. Each process caches successful verification for its database connection. Restart the pilot after operator-managed index changes so each process rechecks the database. Retry setup after a partial failure. The script creates missing storage and preserves existing records and indexes.

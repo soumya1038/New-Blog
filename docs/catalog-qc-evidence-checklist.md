@@ -11,6 +11,8 @@ Approved for the synthetic physical pilot. The [catalog QC policy](catalog-qc-po
 | Product identity | For an offer attached to an existing product, a reference to the catalog record and the matching brand, category and required attributes. Check the identifier against the product when available. Record the check as inapplicable when creating a genuinely new catalog product. | An existing-product match is uncertain. A barcode checksum, similar title or similar photo alone cannot clear the match. |
 | Category compliance | An approved rule for the exact item and every assigned category. For an applicable requirement, record the verified evidence reference. For an inapplicable requirement, record the rule and the reason it does not apply. | The rule is absent or ambiguous, or evidence is missing, expired, unverifiable or does not cover the actual item, model or seller where the rule requires it. |
 
+For new pilot approvals, verify the seller's declared origin and whether the offered stock was imported. Use synthetic maker, supplier or provenance records that match the exact item or batch. Record the verified reference and keep the listing pending when the declaration is missing, the origin is outside India, the stock was imported, or the evidence is unresolved.
+
 Keep evidence references in the decision log. Store underlying documents in the authorized system with access limited to the reviewers who need them. Do not put raw identity documents, bank details or credentials in the log.
 
 ## Evidence by subcategory

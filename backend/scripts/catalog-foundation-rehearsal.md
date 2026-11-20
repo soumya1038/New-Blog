@@ -46,13 +46,15 @@ In a development frontend, eligible users see a link on their dashboard when the
 | --- | --- | --- |
 | Check pilot access | `GET /availability` | Seller or admin bearer token |
 | List seller's drafts | `GET /drafts` | Seller bearer token and optional `before` cursor |
-| Save new draft | `POST /drafts` | `clientRequestId`, `title`, `description`, `category`, `sellingPricePaise`, optional `mrpPaise`, `stock`, `sellerSku`, optional `searchKeywords` |
+| Save new draft | `POST /drafts` | `clientRequestId`, `title`, `description`, `category`, `sellingPricePaise`, optional `mrpPaise`, `stock`, `sellerSku`, optional `searchKeywords`, optional `origin` with `countryCode` and `importedStock` |
 | Read owned draft | `GET /drafts/:id` | Seller bearer token |
-| Edit owned draft | `PUT /drafts/:id` | Same listing fields and current `revision`. Omit `searchKeywords` to preserve them |
+| Edit owned draft | `PUT /drafts/:id` | Same listing fields and current `revision`. Omit `searchKeywords` or `origin` to preserve their stored values |
 | Submit owned draft | `POST /drafts/:id/submit` | Current `revision` |
 | List submitted drafts | `GET /reviews` | Admin bearer token and optional `before` cursor |
 | Read for QC | `GET /reviews/:id` | Admin bearer token |
-| Record QC decision | `POST /reviews/:id` | Current `revision` and `outcome`. A compliance hold (`required`) or rejection (`rejected`) requires `reason`. Approval (`approved`) requires `sellerEvidence`, `qualityEvidence`, `compliance` (`passed` or `not_applicable`), and `complianceEvidence` |
+| Record QC decision | `POST /reviews/:id` | Current `revision` and `outcome`. A compliance hold (`required`) or rejection (`rejected`) requires `reason`. New approval (`approved`) requires `sellerEvidence`, `qualityEvidence`, `compliance` (`passed` or `not_applicable`), `complianceEvidence`, and `originEvidence` |
+
+For approval, the seller's `origin` must declare `countryCode: 'IN'` and `importedStock: false`. A draft with unknown, non-Indian or imported origin facts remains submitted. Admin detail responses include `originApprovalBlock` when approval is blocked by those facts. New pilot decisions record the reviewed origin under `physical-qc-v2`.
 
 Recording a hold keeps the listing in the queue and advances its revision. Admin detail and review responses expose the current reason as `complianceHoldReason`. Seller views show the listing as submitted. After verifying evidence, approve the latest revision to keep both events in the audit history.
 

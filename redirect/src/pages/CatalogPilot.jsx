@@ -6,7 +6,10 @@ import { SearchTagsField } from './AddProduct/components/FormPrimitives';
 import { inputCls } from './AddProduct/constants';
 
 const endpoint = '/catalog-pilot';
-const emptyForm = { title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', stock: '', searchKeywords: '' };
+const emptyForm = {
+  title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', stock: '', searchKeywords: '',
+  originCountry: '', importedStock: '',
+};
 const statusNames = { draft: 'Draft', submitted: 'Submitted', rejected: 'Needs changes', approved: 'Approved' };
 const reviewActions = { approved: 'Approve listing', rejected: 'Send back for changes', required: 'Record compliance hold' };
 const secondary = 'min-h-11 rounded-lg border border-[var(--border-color)] px-4 text-sm font-semibold disabled:opacity-50';
@@ -24,6 +27,8 @@ const toForm = (draft) => ({
   title: draft.title, description: draft.description, category: draft.category, sellerSku: draft.sellerSku,
   price: displayRupees(draft.sellingPricePaise), mrp: displayRupees(draft.mrpPaise), stock: String(draft.stock),
   searchKeywords: draft.searchKeywords.join(', '),
+  originCountry: draft.origin?.countryCode || '',
+  importedStock: draft.origin?.importedStock == null ? '' : String(draft.origin.importedStock),
 });
 
 function ListingField({ label, name, multiline = false, ...props }) {
@@ -36,8 +41,8 @@ function ListingField({ label, name, multiline = false, ...props }) {
   );
 }
 
-function ReviewForm({ submit, busy }) {
-  const [outcome, setOutcome] = useState('approved');
+function ReviewForm({ submit, busy, canApprove }) {
+  const [outcome, setOutcome] = useState(canApprove ? 'approved' : 'required');
   return (
     <form className="space-y-4 border-t border-[var(--border-color)] pt-4"
       onSubmit={event => {
@@ -48,7 +53,7 @@ function ReviewForm({ submit, busy }) {
       <label className="block space-y-1.5 text-sm font-medium">
         <span>Decision</span>
         <select className={inputCls} name="outcome" value={outcome} onChange={event => setOutcome(event.target.value)}>
-          <option value="approved">Approve</option>
+          {canApprove && <option value="approved">Approve</option>}
           <option value="rejected">Request changes</option>
           <option value="required">Compliance hold</option>
         </select>
@@ -64,6 +69,7 @@ function ReviewForm({ submit, busy }) {
         </label>
         <ListingField label="Seller and store eligibility evidence" name="sellerEvidence" required maxLength={200} />
         <ListingField label="Compliance evidence or basis for exemption" name="complianceEvidence" required maxLength={200} />
+        <ListingField label="Verified origin and import status reference" name="originEvidence" required maxLength={200} />
         <ListingField label="Listing quality review reference" name="qualityEvidence" required maxLength={200} />
       </> : <ListingField key={outcome} label={outcome === 'required' ? 'Compliance hold reason' : 'What should the seller change?'}
         name="reason" required maxLength={500} multiline rows={3} />}
@@ -160,6 +166,7 @@ function Workspace({ review }) {
         title: form.title, description: form.description, category: form.category, sellerSku: form.sellerSku,
         sellingPricePaise: rupeesToPaise(form.price), mrpPaise: form.mrp.trim() ? rupeesToPaise(form.mrp) : null,
         stock: Number(form.stock), searchKeywords: form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean),
+        origin: { countryCode: form.originCountry.trim() || null, importedStock: form.importedStock ? form.importedStock === 'true' : null },
       };
       if (!draft) requestId.current ||= crypto.randomUUID();
       const { data } = draft
@@ -234,6 +241,7 @@ function Workspace({ review }) {
           {review && draft?.complianceHoldReason && <p className="border-l-2 border-amber-600 pl-3 text-sm"><strong>Compliance hold.</strong> {draft.complianceHoldReason}</p>}
           {draft?.llid && <p className="break-all text-sm"><strong>Listing ID</strong> {draft.llid}</p>}
           {draft?.qcPolicyPending && <p className="text-sm">Category pending QC policy approval.</p>}
+          {review && draft?.originApprovalBlock && <p className="text-sm">{draft.originApprovalBlock}</p>}
           {draft && <button className={secondary} type="button" disabled={busy} onClick={() => open(draft.id)}>Reload listing</button>}
           {review && !draft && <p className="text-sm text-[var(--text-secondary)]">Select a submitted listing to review it.</p>}
           {editable && page && (
@@ -250,6 +258,18 @@ function Workspace({ review }) {
                   {field('price', 'Selling price (₹)', { required: true, inputMode: 'decimal' })}
                   {field('mrp', 'MRP (₹)', { inputMode: 'decimal' })}
                   {field('stock', 'Stock quantity', { required: true, type: 'number', min: 0, step: 1 })}
+                  <div>
+                    {field('originCountry', 'Country of origin code', { maxLength: 2, pattern: '[A-Za-z]{2}', 'aria-describedby': 'catalog-origin-help' })}
+                    <p id="catalog-origin-help" className="mt-1 text-xs text-[var(--text-secondary)]">Use two letters, such as IN for India.</p>
+                  </div>
+                  <label className="block space-y-1.5 text-sm font-medium">
+                    <span>Was the offered stock imported into India?</span>
+                    <select className={inputCls} value={form.importedStock} onChange={event => update('importedStock', event.target.value)}>
+                      <option value="">Unknown</option>
+                      <option value="false">No</option>
+                      <option value="true">Yes</option>
+                    </select>
+                  </label>
                 </div>
                 <SearchTagsField id="catalog-pilot-search-tags" value={form.searchKeywords}
                   onChange={value => update('searchKeywords', value)} error={tagError} />
@@ -267,12 +287,14 @@ function Workspace({ review }) {
                 ['Description', draft.description], ['Category', draft.category], ['Seller SKU', draft.sellerSku],
                 ['Selling price', `₹${displayRupees(draft.sellingPricePaise)}`], ['MRP', draft.mrpPaise == null ? '—' : `₹${displayRupees(draft.mrpPaise)}`],
                 ['Stock quantity', draft.stock], ['Search Tags', draft.searchKeywords.join(', ') || '—'],
+                ['Country of origin code', draft.origin?.countryCode || 'Unknown'],
+                ['Imported stock', draft.origin?.importedStock == null ? 'Unknown' : (draft.origin.importedStock ? 'Yes' : 'No')],
               ].map(([label, value]) => <div key={label}><dt className="text-sm font-medium">{label}</dt>
                 <dd className="break-words whitespace-pre-wrap text-sm text-[var(--text-secondary)]">{value}</dd></div>)}
             </dl>
           )}
           {review && draft?.status === 'submitted' && !draft.qcPolicyPending &&
-            <ReviewForm key={`${draft.id}:${draft.revision}`} submit={transition} busy={busy} />}
+            <ReviewForm key={`${draft.id}:${draft.revision}`} submit={transition} busy={busy} canApprove={!draft.originApprovalBlock} />}
         </section>
       </div>
     </div>

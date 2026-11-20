@@ -1,6 +1,7 @@
 {
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
+  "physicalPilotPolicyVersion": "physical-qc-v2",
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -329,6 +330,26 @@
               ]
             }
           },
+          "origin": {
+            "properties": {
+              "countryCode": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "importedStock": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
           "approval": {
             "bsonType": [
               "object",
@@ -460,6 +481,26 @@
                 "null"
               ]
             }
+          },
+          "origin": {
+            "properties": {
+              "countryCode": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "importedStock": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
           },
           "listingId": {
             "bsonType": [
@@ -646,6 +687,32 @@
             ]
           },
           "evidenceRef": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "origin": {
+            "properties": {
+              "countryCode": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "importedStock": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
+          "originEvidence": {
             "bsonType": [
               "string",
               "null"

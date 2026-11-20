@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const { once } = require('node:events');
 const { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -14,8 +15,8 @@ const Cart = require('../models/Cart');
 const Order = require('../models/Order');
 const { createProduct, getSellerProductById } = require('../controllers/productController');
 const models = require('../models/catalogFoundation');
-const { planLegacyProduct, assessLegacyPublication, rehearseLegacyProduct } = require('../services/catalogFoundationService');
-const { POLICY_VERSION, ROLLOUT_CATEGORIES, isRolloutCategory } = require('../utils/catalogQcPolicy');
+const { planLegacyProduct, assessLegacyPublication, rehearseLegacyProduct, newIdentity } = require('../services/catalogFoundationService');
+const { POLICY_VERSION, PILOT_POLICY_VERSION, ROLLOUT_CATEGORIES, isRolloutCategory } = require('../utils/catalogQcPolicy');
 const { isCatalogRehearsalUri } = require('../utils/catalogStorage');
 
 const { CatalogProduct, CatalogVariant, CatalogOffer, LegacyCatalogLink, CatalogListing, CatalogQcDecision } = models;
@@ -27,6 +28,7 @@ const fixture = {
   title: 'Bananas',
   slug: 'bananas',
   category: ['Handmade and local goods'],
+  countryOfOrigin: 'India',
   status: 'active',
   price: 129.99,
   compareAtPrice: 150,
@@ -238,10 +240,43 @@ test('seller and admin HTTP routes save, review and publish one physical listing
       else process.env[key] = value;
     }
   });
-  const [seller, otherSeller, admin, nextAdmin] = [true, true, false, false].map(isSeller => ({
+  const [seller, otherSeller, admin, nextAdmin, formerPilotSeller] = [true, true, false, false, true].map(isSeller => ({
     _id: new mongoose.Types.ObjectId(), role: isSeller ? 'user' : 'admin', isSeller, isActive: true, authVersion: 0,
   }));
-  await User.collection.insertMany([seller, otherSeller, admin, nextAdmin]);
+  await User.collection.insertMany([seller, otherSeller, admin, nextAdmin, formerPilotSeller]);
+  const { createDraft, submitDraft } = require('../services/catalogDraftService');
+  const earlierDraft = await createDraft(formerPilotSeller._id, {
+    clientRequestId: 'former-pilot-approval', title: 'Earlier paper ornament', category: 'Handmade and local goods',
+    description: 'This older synthetic approval predates the origin declaration fields.', sellingPricePaise: 100, sellerSku: 'FORMER', stock: 1,
+  });
+  const earlierSubmission = await submitDraft(formerPilotSeller._id, earlierDraft.id, { revision: earlierDraft.revision });
+  const earlierReview = {
+    outcome: 'approved', revision: earlierSubmission.revision, compliance: 'not_applicable',
+    sellerEvidence: 'former-seller', qualityEvidence: 'former-quality', complianceEvidence: 'former-compliance',
+  };
+  const checks = [
+    { check: 'seller_store', outcome: 'passed', evidenceRef: earlierReview.sellerEvidence },
+    { check: 'listing_accuracy', outcome: 'passed', evidenceRef: earlierReview.qualityEvidence },
+    { check: 'product_identity', outcome: 'not_applicable', evidenceRef: 'new_catalog_product' },
+    { check: 'category_compliance', outcome: 'not_applicable', evidenceRef: earlierReview.complianceEvidence },
+  ];
+  const formerDraft = await models.CatalogDraft.findById(earlierDraft.id);
+  const actorRef = String(admin._id);
+  const fingerprint = createHash('sha256').update(JSON.stringify([
+    earlierDraft.id, earlierReview.revision, POLICY_VERSION, actorRef, earlierReview.outcome, { checks },
+  ])).digest('hex');
+  const earlierDecision = await CatalogQcDecision.create({
+    eventKey: `draft:${earlierDraft.id}:${earlierReview.revision}`, scope: 'draft', subjectId: formerDraft._id,
+    revision: earlierReview.revision, outcome: 'approved', policyVersion: POLICY_VERSION, actorRef, fingerprint, checks,
+  });
+  const earlierListing = await CatalogListing.create({
+    ...newIdentity('LKL'), offerId: formerDraft.offerId, version: 1, slug: formerDraft.slug,
+    approval: { source: 'pilot_qc', policyVersion: POLICY_VERSION, fingerprint, decisionId: earlierDecision._id },
+  });
+  formerDraft.status = 'approved';
+  formerDraft.listingId = earlierListing._id;
+  formerDraft.lastDecisionId = earlierDecision._id;
+  await formerDraft.save();
   const runtimeUri = process.env.CATALOG_PILOT_RUNTIME_MONGODB_URI;
   if (runtimeUri) {
     assert.ok(isCatalogRehearsalUri(runtimeUri) && new URL(runtimeUri).host === new URL(uri).host);
@@ -270,6 +305,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     description: 'A banana-shaped bookmark made of folded yellow card.',
     category: 'Handmade and local goods',
     sellingPricePaise: 12999, mrpPaise: 14999, stock: 17, sellerSku: 'BOOKMARK-001',
+    origin: { countryCode: ' in ', importedStock: false },
     searchKeywords: ['বুকমার্ক', 'बुकमार्क', ' বুকমার্ক '],
   };
   assert.equal((await request('POST', '/drafts', seller, input)).status, 404);
@@ -284,14 +320,24 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   missingUniqueIndex.mock.restore();
   assert.equal((await request('GET', '/availability', seller)).status, 200);
   assert.equal((await request('POST', '/drafts', null, input)).status, 401);
+  for (const origin of [{ countryCode: 'India' }, { countryCode: 'ın' }, { importedStock: 'false' }]) {
+    assert.equal((await request('POST', '/drafts', seller, { ...input, origin })).status, 400);
+  }
+  const earlierReplay = await request('POST', `/reviews/${earlierDraft.id}`, admin, earlierReview);
+  assert.equal(earlierReplay.status, 200, JSON.stringify(earlierReplay));
+  assert.equal(earlierReplay.draft.llid, earlierListing.publicId);
+  assert.equal(earlierReplay.draft.origin, undefined);
+  assert.equal(await CatalogQcDecision.countDocuments({ subjectId: formerDraft._id }), 1);
   const created = await request('POST', '/drafts', seller, input);
   assert.equal(created.status, 200, JSON.stringify(created));
   const initial = created.draft;
   assert.equal(initial.status, 'draft');
   assert.equal(initial.llid, null);
+  assert.deepEqual(initial.origin, { countryCode: 'IN', importedStock: false });
   assert.deepEqual(initial.searchKeywords, ['বুকমার্ক', 'बुकमार्क']);
   assert.equal((await request('POST', '/drafts', seller, input)).draft.id, initial.id);
   assert.equal((await request('POST', '/drafts', seller, { ...input, stock: 18 })).status, 409);
+  assert.equal((await request('POST', '/drafts', seller, { ...input, origin: { countryCode: 'IN', importedStock: true } })).status, 409);
 
   const draftRoute = `/drafts/${initial.id}`;
   const reviewRoute = `/reviews/${initial.id}`;
@@ -320,20 +366,23 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(rejected.rejectionReason, 'Clarify the package quantity.');
   assert.equal(rejected.llid, null);
   const changes = await Promise.all([18, 19].map(stock => request('PUT', draftRoute, seller, {
-    ...input, stock, revision: rejected.revision, searchKeywords: undefined,
+    ...input, stock, revision: rejected.revision, searchKeywords: undefined, origin: undefined,
   })));
   assert.deepEqual(changes.map(change => change.status).sort(), [200, 409]);
   const edited = changes.find(result => result.status === 200).draft;
   assert.deepEqual(edited.searchKeywords, initial.searchKeywords);
+  assert.deepEqual(edited.origin, initial.origin);
   assert.equal(edited.loid, initial.loid);
   const ready = (await submit(edited)).draft;
   const approval = {
     outcome: 'approved', revision: ready.revision, compliance: 'not_applicable',
     complianceEvidence: 'fixture-category-policy-1', qualityEvidence: 'fixture-review-5', sellerEvidence: 'fixture-seller-store',
+    originEvidence: 'fixture-maker-batch-lookup',
   };
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, revision: submitted.revision })).status, 409);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, sellerEvidence: '' })).status, 400);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, complianceEvidence: '' })).status, 400);
+  assert.equal((await request('POST', reviewRoute, admin, { ...approval, originEvidence: undefined })).status, 400);
   const listingCount = await CatalogListing.countDocuments();
   const failingWrite = t.mock.method(models.CatalogDraft.collection, 'updateOne', async () => {
     throw new Error('Fixture failure after writing listing');
@@ -362,7 +411,11 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(decisions[1].checks.map(check => check.check), ['seller_store', 'listing_accuracy', 'product_identity', 'category_compliance']);
   assert.equal(String(storedDraft.lastDecisionId), String(decisions[1]._id));
   assert.equal(String(listing.approval.decisionId), String(decisions[1]._id));
-  assert.equal(listing.approval.policyVersion, POLICY_VERSION);
+  assert.equal(listing.approval.policyVersion, PILOT_POLICY_VERSION);
+  assert.deepEqual(listing.origin, initial.origin);
+  assert.deepEqual(decisions[1].origin.toObject(), initial.origin);
+  assert.equal(decisions[1].originEvidence, approval.originEvidence);
+  assert.equal(published.originEvidence, undefined);
   assert.equal(storedDraft.decisions.length, 0);
   await assert.rejects(CatalogQcDecision.updateOne({ _id: decisions[0]._id }, { $set: { reason: 'overwrite' } }), /append-only/);
   await assert.rejects(CatalogQcDecision.deleteOne({ _id: decisions[0]._id }), /append-only/);
@@ -371,6 +424,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   await assert.rejects(decisions[0].save(), /append-only/);
   assert.equal((await CatalogQcDecision.findById(decisions[0]._id)).reason, 'Clarify the package quantity.');
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, qualityEvidence: 'different-evidence' })).status, 409);
+  assert.equal((await request('POST', reviewRoute, admin, { ...approval, originEvidence: 'different-origin-evidence' })).status, 409);
 
   if (runtimeUri) {
     const audit = db.collection(CatalogQcDecision.collection.name);
@@ -418,7 +472,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const recordedHold = await lampEvents();
   assert.equal(recordedHold.length, 1);
   assert.equal(recordedHold[0].revision, submittedLamp.revision);
-  assert.equal(recordedHold[0].policyVersion, POLICY_VERSION);
+  assert.equal(recordedHold[0].policyVersion, PILOT_POLICY_VERSION);
   assert.equal(recordedHold[0].actorRef, String(admin._id));
   assert.equal(recordedHold[0].outcome, 'required');
   assert.equal(recordedHold[0].reason, hold.reason);
@@ -503,6 +557,34 @@ test('seller and admin HTTP routes save, review and publish one physical listing
       }));
     }
   }
+
+  const blockedOrigins = [
+    { key: 'before-origin-fields', origin: undefined, reason: /declare the country of origin/ },
+    { key: 'unknown-import-status', origin: { countryCode: 'IN', importedStock: null }, reason: /declare whether the stock was imported/ },
+    { key: 'made-outside-india', origin: { countryCode: 'BD', importedStock: false }, reason: /made outside India/ },
+    { key: 'imported-stock', origin: { countryCode: 'IN', importedStock: true }, reason: /stock already in India/ },
+  ];
+  for (const { key, origin, reason } of blockedOrigins) {
+    const response = await request('POST', '/drafts', seller, { ...input, clientRequestId: `origin-fixture-${key}`, origin });
+    assert.equal(response.status, 200, JSON.stringify(response));
+    const pendingOrigin = response.draft;
+    const { draft: submittedOrigin } = await request('POST', `/drafts/${pendingOrigin.id}/submit`, seller, { revision: pendingOrigin.revision });
+    const path = `/reviews/${pendingOrigin.id}`;
+    const detail = (await request('GET', path, admin)).draft;
+    assert.deepEqual(detail.origin, origin);
+    assert.match(detail.originApprovalBlock, reason);
+    const blocked = await request('POST', path, admin, { ...approval, revision: submittedOrigin.revision });
+    assert.equal(blocked.status, 409, JSON.stringify(blocked));
+    assert.match(blocked.message, reason);
+    assert.equal(await CatalogQcDecision.countDocuments({ subjectId: pendingOrigin.id }), 0);
+    const held = await request('POST', path, admin, { outcome: 'required', revision: submittedOrigin.revision, reason: blocked.message });
+    assert.equal(held.status, 200, JSON.stringify(held));
+    assert.equal(held.draft.status, 'submitted');
+    assert.equal(held.draft.llid, null);
+    const event = await CatalogQcDecision.findOne({ subjectId: pendingOrigin.id }).lean();
+    assert.deepEqual(event.origin, origin ?? { countryCode: null, importedStock: null });
+  }
+  t.diagnostic('Unknown origin, unknown import status, foreign origin and imported stock stayed pending. An earlier approval replayed unchanged.');
 });
 
 test('categories outside the approved rollout stay pending without a QC decision', {
