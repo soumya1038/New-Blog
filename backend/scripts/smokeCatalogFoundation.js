@@ -432,6 +432,11 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal((await request('POST', '/drafts', seller, input)).status, 404);
   assert.equal((await request('GET', '/availability', seller)).status, 404);
   process.env.CATALOG_PHYSICAL_PILOT_ENABLED = 'true';
+  process.env.NODE_ENV = 'production';
+  assert.equal((await request('GET', '/availability', seller)).status, 404);
+  assert.equal((await request('POST', '/drafts', seller, input)).status, 404);
+  assert.equal((await request('POST', `/reviews/${earlierApprovals[0].draft.id}`, admin, earlierApprovals[0].requestBody)).status, 404);
+  process.env.NODE_ENV = 'test';
   const db = mongoose.connection.db;
   const collection = db.collection.bind(db);
   const missingUniqueIndex = t.mock.method(db, 'collection', name => name === CatalogQcDecision.collection.name ? {
@@ -757,6 +762,13 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const lampDraftPath = `/drafts/${lamp.id}`;
   const lampReviewPath = `/reviews/${lamp.id}`;
   const submittedLamp = (await request('POST', `${lampDraftPath}/submit`, seller, { revision: lamp.revision })).draft;
+  const formerCompliance = {
+    _id: new mongoose.Types.ObjectId(), draftId: new mongoose.Types.ObjectId(lamp.id), revision: submittedLamp.revision,
+    kind: 'category_compliance', sourceSystem: 'synthetic_fixture', sourceRecordId: 'former-lamp-category',
+    sourceVersion: 'r1', label: 'Earlier synthetic category reference',
+  };
+  await registry.insertOne(formerCompliance);
+  assert.ok(!(await request('GET', lampReviewPath, admin)).draft.evidenceOptions.some(option => option.kind === 'category_compliance'));
   const hold = { outcome: 'required', revision: submittedLamp.revision, reason: 'Electrical compliance evidence is awaiting verification.' };
   const reviewLamp = (decision, reviewer = admin) => request('POST', lampReviewPath, reviewer, decision);
   const lampEvents = () => CatalogQcDecision.find({ scope: 'draft', subjectId: lamp.id }).sort({ revision: 1 }).lean();
@@ -803,6 +815,8 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal((await request('GET', lampReviewPath, nextAdmin)).draft.complianceHoldReason, hold.reason);
 
   const lampApproval = await approvalFor(heldLamp, 'passed');
+  assert.notEqual(lampApproval.complianceEvidence, String(formerCompliance._id));
+  assert.equal((await reviewLamp({ ...lampApproval, complianceEvidence: String(formerCompliance._id) }, nextAdmin)).status, 409);
   assert.equal((await reviewLamp({ ...lampApproval, revision: submittedLamp.revision }, nextAdmin)).status, 409);
   assert.equal((await reviewLamp({ ...lampApproval, compliance: 'not_applicable' }, nextAdmin)).status, 409);
   const lampEvidenceId = new mongoose.Types.ObjectId(lampApproval.complianceEvidence);
@@ -827,7 +841,9 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(finalLampEvents[0], recordedHold[0]);
   assert.equal(finalLampEvents[1].actorRef, String(nextAdmin._id));
   assert.equal(finalLampEvents[1].linkedEvidence[2].categoryCompliance.checks[0].evidenceRef, lampCheck.evidenceRef);
+  assert.deepEqual(await registry.findOne({ _id: formerCompliance._id }), formerCompliance);
   assert.deepEqual((await request('GET', '/reviews', nextAdmin)).page.items, []);
+  t.diagnostic('Production rejects the pilot even when enabled. A fresh review can replace an older reference without changing its record or hold.');
   t.diagnostic('Compliance hold survived retries and later approval with its original audit record intact.');
 
   if (process.env.CATALOG_REHEARSAL_LOAD === 'true') {
