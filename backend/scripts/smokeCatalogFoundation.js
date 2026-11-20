@@ -20,6 +20,9 @@ const { POLICY_VERSION, PILOT_POLICY_VERSION, MAX_BUNDLE_COMPONENTS, ROLLOUT_CAT
 const { isCatalogRehearsalUri } = require('../utils/catalogStorage');
 const registerSellerEligibilityFixture = require('./catalogSellerEligibilityFixture');
 const registerListingAccuracyFixture = require('./catalogListingAccuracyFixture');
+const registerCategoryComplianceFixture = require('./catalogCategoryComplianceFixture');
+const { listingAccuracySnapshot, listingAccuracyVersion } = require('../utils/catalogListingAccuracy');
+const { FIXTURE_RULE_VERSION, complianceCategories, fixtureRuleFor, categoryComplianceVersion } = require('../utils/catalogCategoryCompliance');
 
 const { CatalogProduct, CatalogVariant, CatalogOffer, LegacyCatalogLink, CatalogListing, CatalogQcDecision } = models;
 const assessmentRef = { assessmentId: 'fixture-assessment-1', reviewerRef: 'fixture-reviewer', evidenceRef: 'fixture-evidence' };
@@ -252,11 +255,11 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   await User.collection.insertMany([seller, otherSeller, admin, nextAdmin, formerPilotSeller]);
   const { createDraft, submitDraft } = require('../services/catalogDraftService');
   const earlierApprovals = [];
-  for (const policyVersion of [POLICY_VERSION, 'physical-qc-v2', 'physical-qc-v3', 'physical-qc-v4', 'physical-qc-v5', 'physical-qc-v6']) {
-    const usesRegistry = policyVersion === 'physical-qc-v6';
+  for (const policyVersion of [POLICY_VERSION, 'physical-qc-v2', 'physical-qc-v3', 'physical-qc-v4', 'physical-qc-v5', 'physical-qc-v6', 'physical-qc-v7']) {
+    const usesRegistry = ['physical-qc-v6', 'physical-qc-v7'].includes(policyVersion);
     const origin = policyVersion === POLICY_VERSION ? undefined : { countryCode: 'IN', importedStock: false };
     const delivery = ![POLICY_VERSION, 'physical-qc-v2'].includes(policyVersion) ? { dispatchCountryCode: 'IN', scope: 'domestic_only' } : undefined;
-    const packageContents = ['physical-qc-v4', 'physical-qc-v5', 'physical-qc-v6'].includes(policyVersion) ? { kind: 'single', components: [] } : undefined;
+    const packageContents = (usesRegistry || ['physical-qc-v4', 'physical-qc-v5'].includes(policyVersion)) ? { kind: 'single', components: [] } : undefined;
     const earlierDraft = await createDraft(formerPilotSeller._id, {
       clientRequestId: `former-pilot-approval-${policyVersion}`, title: 'Earlier paper ornament', category: 'Handmade and local goods',
       description: 'This older synthetic approval predates the package contents declaration.',
@@ -302,6 +305,11 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     const linkedEvidence = usesRegistry ? Object.entries(EVIDENCE_FIELDS).map(([field, kind]) => ({
       kind, referenceId: requestBody[field], sourceSystem: 'synthetic_fixture', sourceRecordId: `former-${kind}`, sourceVersion: 'r1',
     })) : undefined;
+    if (policyVersion === 'physical-qc-v7') {
+      const quality = linkedEvidence.find(record => record.kind === 'listing_accuracy');
+      quality.listingAccuracy = listingAccuracySnapshot({ ...submitted, photoIds });
+      quality.sourceVersion = listingAccuracyVersion(draft.id, submitted.revision, quality.listingAccuracy);
+    }
     const decision = await CatalogQcDecision.create({
       eventKey: `draft:${draft.id}:${submitted.revision}`, scope: 'draft', subjectId: draft._id,
       revision: submitted.revision, outcome: 'approved', policyVersion, actorRef, fingerprint, origin, delivery, packageContents, photoIds, linkedEvidence, ...assessment,
@@ -344,11 +352,17 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     });
     return { draft, offer, account, checkedAt, ...sellerSources.get(String(draft.sellerId)) };
   };
+  const credentialExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const fixtureComplianceChecks = (draft, outcome) => complianceCategories(draft).map((category, index) => ({
+    category, ruleId: fixtureRuleFor(category), ruleVersion: FIXTURE_RULE_VERSION, outcome,
+    ...(outcome === 'passed' ? { evidenceRef: `fixture-credential-${draft.id}-${index}`, validUntil: credentialExpiry } :
+      { rationale: 'The reviewer marked this synthetic rule inapplicable for the submitted item.' }),
+  }));
   const approvalFor = async (draft, compliance = 'not_applicable', overrides = {}) => {
     const fields = {};
     const draftId = new mongoose.Types.ObjectId(draft.id);
     for (const [field, kind] of Object.entries(EVIDENCE_FIELDS)) {
-      if (kind === 'seller_store' || kind === 'listing_accuracy') continue;
+      if (['seller_store', 'listing_accuracy', 'category_compliance'].includes(kind)) continue;
       const record = await registry.findOneAndUpdate({ draftId, revision: draft.revision, kind }, { $setOnInsert: {
         sourceSystem: 'synthetic_fixture', sourceRecordId: `fixture-${kind}-${draft.id}`, sourceVersion: `r${draft.revision}`,
         label: `Verified fixture ${kind}`,
@@ -361,8 +375,12 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     if (inputs.draft.status === 'submitted') {
       const review = await request('GET', `/reviews/${draft.id}`, admin);
       assert.equal(review.status, 200);
-      const quality = review.draft.revision === draft.revision && await registerListingAccuracyFixture(registry, review.draft);
-      if (quality) fields.qualityEvidence = String(quality._id);
+      if (review.draft.revision === draft.revision) {
+        const quality = await registerListingAccuracyFixture(registry, review.draft);
+        if (quality) fields.qualityEvidence = String(quality._id);
+        const complianceRef = await registerCategoryComplianceFixture(registry, review.draft, fixtureComplianceChecks(review.draft, compliance));
+        if (complianceRef) fields.complianceEvidence = String(complianceRef._id);
+      }
     }
     return { outcome: 'approved', revision: draft.revision, compliance, ...fields };
   };
@@ -572,7 +590,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const approval = await approvalFor(ready);
   const options = (await request('GET', reviewRoute, admin)).draft.evidenceOptions;
   assert.equal(options.length, 6);
-  assert.ok(options.filter(option => !['seller_store', 'listing_accuracy'].includes(option.kind)).every(option => option.sourceVersion === `r${ready.revision}`));
+  assert.ok(options.filter(option => ['origin', 'delivery', 'package_contents'].includes(option.kind)).every(option => option.sourceVersion === `r${ready.revision}`));
   const qualityId = new mongoose.Types.ObjectId(approval.qualityEvidence);
   const qualityEvidence = await registry.findOne({ _id: qualityId });
   assert.equal(qualityEvidence.listingAccuracy.title, 'Folded banana-shaped bookmark');
@@ -600,8 +618,10 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, sellerEvidence: String(new mongoose.Types.ObjectId()) })).status, 409);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, sellerEvidence: approval.qualityEvidence })).status, 409);
   const otherEvidence = await approvalFor(otherDraft);
-  assert.equal((await request('POST', reviewRoute, admin, { ...approval, complianceEvidence: otherEvidence.complianceEvidence })).status, 409);
+  assert.equal((await request('POST', reviewRoute, admin, { ...approval, originEvidence: otherEvidence.originEvidence })).status, 409);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, qualityEvidence: earlierEvidence.qualityEvidence })).status, 409);
+  assert.equal((await request('POST', reviewRoute, admin, { ...approval, complianceEvidence: earlierEvidence.complianceEvidence })).status, 409);
+  assert.equal((await request('POST', reviewRoute, admin, { ...approval, compliance: 'passed' })).status, 409);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, revision: submitted.revision })).status, 409);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, sellerEvidence: '' })).status, 400);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, complianceEvidence: '' })).status, 400);
@@ -609,6 +629,13 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, deliveryEvidence: undefined })).status, 400);
   assert.equal((await request('POST', reviewRoute, admin, { ...approval, contentsEvidence: undefined })).status, 400);
   const listingCount = await CatalogListing.countDocuments();
+  const complianceId = new mongoose.Types.ObjectId(approval.complianceEvidence);
+  const complianceEvidence = await registry.findOne({ _id: complianceId });
+  assert.ok(complianceEvidence.categoryCompliance.checks[0].rationale);
+  assert.equal(options.find(option => option.kind === 'category_compliance').categoryCompliance, undefined);
+  await registry.updateOne({ _id: complianceId }, { $unset: { categoryCompliance: '' } });
+  assert.equal((await request('POST', reviewRoute, admin, approval)).status, 409);
+  await registry.updateOne({ _id: complianceId }, { $set: { categoryCompliance: complianceEvidence.categoryCompliance } });
   // Simulate a v6 registration, a corrupt snapshot, and a changed source without going through the normal revision check.
   await registry.updateOne({ _id: qualityId }, { $unset: { listingAccuracy: '' } });
   assert.equal((await request('POST', reviewRoute, admin, approval)).status, 409);
@@ -669,13 +696,17 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   })), Object.entries(EVIDENCE_FIELDS).map(([field, kind]) => ({
     id: approval[field], kind, sourceSystem: 'synthetic_fixture',
     sourceRecordId: kind === 'seller_store' ? String(eligibility.application._id) : `fixture-${kind}-${ready.id}`,
-    sourceVersion: ({ seller_store: sellerEvidence.sourceVersion, listing_accuracy: qualityEvidence.sourceVersion })[kind] || `r${ready.revision}`,
+    sourceVersion: ({
+      seller_store: sellerEvidence.sourceVersion, listing_accuracy: qualityEvidence.sourceVersion, category_compliance: complianceEvidence.sourceVersion,
+    })[kind] || `r${ready.revision}`,
   })));
   assert.deepEqual(decisions[1].linkedEvidence[0].sellerEligibility.toObject(), sellerEvidence.sellerEligibility);
   assert.equal(decisions[1].linkedEvidence[1].sellerEligibility, undefined);
   assert.deepEqual(decisions[1].linkedEvidence[1].listingAccuracy.toObject(), qualityEvidence.listingAccuracy);
   assert.equal(listing.listingAccuracy, undefined);
   assert.equal(published.listingAccuracy, undefined);
+  assert.deepEqual(decisions[1].linkedEvidence[2].categoryCompliance.toObject(), complianceEvidence.categoryCompliance);
+  assert.equal(listing.categoryCompliance, undefined);
   t.diagnostic('Listing accuracy rejects earlier revisions, records without snapshots, altered snapshots and stale prices. The approval retains the reviewed fields.');
   t.diagnostic('Seller eligibility requires matching ownership and verified sources. QC retains only version references and the redacted result.');
   assert.deepEqual(decisions[0].photoIds.map(String), gallery);
@@ -731,6 +762,16 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const lampEvents = () => CatalogQcDecision.find({ scope: 'draft', subjectId: lamp.id }).sort({ revision: 1 }).lean();
   assert.equal((await reviewLamp(hold, seller)).status, 403);
   assert.equal((await reviewLamp({ ...hold, reason: ' ' })).status, 400);
+  const [lampCheck] = fixtureComplianceChecks(submittedLamp, 'passed');
+  for (const changedCheck of [
+    { outcome: 'required' }, { ruleVersion: 'unapproved-version' }, { ruleId: 'fixture-books-stationery' },
+    { evidenceRef: undefined }, { validUntil: new Date(0) },
+  ]) {
+    assert.equal(await registerCategoryComplianceFixture(registry, submittedLamp, [{ ...lampCheck, ...changedCheck }]), null);
+  }
+  assert.equal(await registerCategoryComplianceFixture(registry, submittedLamp, [{
+    ...fixtureComplianceChecks(submittedLamp, 'not_applicable')[0], rationale: ' ',
+  }]), null);
 
   const failHoldWrite = t.mock.method(models.CatalogDraft.collection, 'updateOne', async () => {
     throw new Error('Fixture failure after appending the hold');
@@ -763,6 +804,20 @@ test('seller and admin HTTP routes save, review and publish one physical listing
 
   const lampApproval = await approvalFor(heldLamp, 'passed');
   assert.equal((await reviewLamp({ ...lampApproval, revision: submittedLamp.revision }, nextAdmin)).status, 409);
+  assert.equal((await reviewLamp({ ...lampApproval, compliance: 'not_applicable' }, nextAdmin)).status, 409);
+  const lampEvidenceId = new mongoose.Types.ObjectId(lampApproval.complianceEvidence);
+  const lampEvidence = await registry.findOne({ _id: lampEvidenceId });
+  const expiredCompliance = {
+    ...lampEvidence.categoryCompliance, checks: [{ ...lampEvidence.categoryCompliance.checks[0], validUntil: new Date(0) }],
+  };
+  await registry.updateOne({ _id: lampEvidenceId }, { $set: {
+    categoryCompliance: expiredCompliance, sourceVersion: categoryComplianceVersion(expiredCompliance),
+  } });
+  assert.equal((await reviewLamp(lampApproval, nextAdmin)).status, 409);
+  assert.equal((await request('GET', lampReviewPath, nextAdmin)).draft.llid, null);
+  await registry.updateOne({ _id: lampEvidenceId }, { $set: {
+    categoryCompliance: lampEvidence.categoryCompliance, sourceVersion: lampEvidence.sourceVersion,
+  } });
   const releasedLamp = (await reviewLamp(lampApproval, nextAdmin)).draft;
   assert.equal(releasedLamp.status, 'approved');
   assert.match(releasedLamp.llid, /^LKL-/);
@@ -771,6 +826,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(finalLampEvents.map(event => event.outcome), ['required', 'approved']);
   assert.deepEqual(finalLampEvents[0], recordedHold[0]);
   assert.equal(finalLampEvents[1].actorRef, String(nextAdmin._id));
+  assert.equal(finalLampEvents[1].linkedEvidence[2].categoryCompliance.checks[0].evidenceRef, lampCheck.evidenceRef);
   assert.deepEqual((await request('GET', '/reviews', nextAdmin)).page.items, []);
   t.diagnostic('Compliance hold survived retries and later approval with its original audit record intact.');
 
@@ -975,6 +1031,10 @@ test('seller and admin HTTP routes save, review and publish one physical listing
       const resubmitted = await request('POST', `${draftPath}/submit`, seller, { revision: withPhoto.revision });
       const stale = await request('POST', reviewPath, admin, { ...approval, revision: submitted.revision });
       assert.equal(stale.status, 409);
+      const [listingCheck, notebookCheck] = fixtureComplianceChecks(resubmitted.draft, 'not_applicable');
+      assert.ok(notebookCheck);
+      assert.equal(await registerCategoryComplianceFixture(registry, resubmitted.draft, [listingCheck]), null);
+      assert.equal(await registerCategoryComplianceFixture(registry, resubmitted.draft, [listingCheck, { ...notebookCheck, category: 'Home decor' }]), null);
       const approved = await request('POST', reviewPath, admin, await approvalFor(resubmitted.draft));
       assert.equal(approved.status, 200, JSON.stringify(approved));
       const listing = await CatalogListing.findOne({ publicId: approved.draft.llid }).lean();
@@ -983,9 +1043,11 @@ test('seller and admin HTTP routes save, review and publish one physical listing
       assert.deepEqual(decisions.map(decision => decision.outcome), ['required', 'rejected', 'approved']);
       assert.deepEqual(decisions[0], holdEvent);
       assert.deepEqual(decisions[2].packageContents, multipack);
+      assert.deepEqual(decisions[2].linkedEvidence[2].categoryCompliance.checks, [listingCheck, notebookCheck]);
     }
   }
   t.diagnostic('Unknown or out-of-scope bundle components blocked approval. A corrected notebook multipack was approved and its original hold stayed intact.');
+  t.diagnostic('Category compliance requires the current rule and every component check. Missing, expired or contradictory evidence blocks approval.');
   const noPhoto = (await request('POST', '/drafts', seller, { ...input, clientRequestId: 'missing-photo-fixture' })).draft;
   const noPhotoSubmitted = (await request('POST', `/drafts/${noPhoto.id}/submit`, seller, { revision: noPhoto.revision })).draft;
   const noPhotoReview = await request('POST', `/reviews/${noPhoto.id}`, admin, { ...approval, revision: noPhotoSubmitted.revision });

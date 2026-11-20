@@ -5,6 +5,7 @@ const { newIdentity, createPhysicalCatalogRecords, runCatalogTransaction, QUERY_
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
 const { getImageSignatureValidationError } = require('../utils/imageSignatures');
 const { listingAccuracyVersion } = require('../utils/catalogListingAccuracy');
+const { categoryComplianceOutcome, categoryComplianceVersion } = require('../utils/catalogCategoryCompliance');
 const {
   PILOT_POLICY_VERSION, DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, MAX_CATALOG_PHOTO_BYTES,
   ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, isRolloutCategory, isQcReference,
@@ -208,12 +209,21 @@ const readPhoto = (sellerId, draftId, photoId, reviewRevision) => runCatalogTran
 
 const readEvidence = async (draft, fields, session) => {
   const records = await CatalogEvidenceReference.find({ draftId: draft._id, revision: draft.revision, sourceSystem: 'synthetic_fixture' })
-    .select('kind sourceSystem sourceRecordId sourceVersion label sellerEligibility listingAccuracy')
+    .select('kind sourceSystem sourceRecordId sourceVersion label sellerEligibility listingAccuracy categoryCompliance')
     .lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
-  return records.filter(({ kind, sourceVersion, listingAccuracy }) => kind !== 'listing_accuracy' || (
-    listingAccuracy && sourceVersion === listingAccuracyVersion(draft.id, draft.revision, listingAccuracy) &&
-    sourceVersion === listingAccuracyVersion(draft.id, draft.revision, fields)
-  ));
+  const listingVersion = listingAccuracyVersion(draft.id, draft.revision, fields);
+  const now = new Date();
+  return records.filter(({ kind, sourceVersion, listingAccuracy, categoryCompliance }) => {
+    if (kind === 'listing_accuracy') {
+      return listingAccuracy && sourceVersion === listingVersion &&
+        sourceVersion === listingAccuracyVersion(draft.id, draft.revision, listingAccuracy);
+    }
+    if (kind === 'category_compliance') {
+      return categoryCompliance?.listingVersion === listingVersion && categoryComplianceOutcome(fields, categoryCompliance.checks, now) &&
+        sourceVersion === categoryComplianceVersion(categoryCompliance);
+    }
+    return true;
+  });
 };
 
 const linkEvidence = async (draft, fields, body, session) => {
@@ -225,8 +235,14 @@ const linkEvidence = async (draft, fields, body, session) => {
     if (!record || String(record._id) !== id.toLowerCase()) {
       fail(409, 'An evidence selection does not match this check and submitted revision. Reload the review and select it again.');
     }
-    const { _id: referenceId, sourceSystem, sourceRecordId, sourceVersion, sellerEligibility, listingAccuracy } = record;
-    return { kind, referenceId, sourceSystem, sourceRecordId, sourceVersion, sellerEligibility, listingAccuracy };
+    if (kind === 'category_compliance') {
+      const hasApplicableRule = record.categoryCompliance.checks.some(check => check.outcome === 'passed');
+      if (body.compliance !== (hasApplicableRule ? 'passed' : 'not_applicable')) {
+        fail(409, 'The submitted compliance outcome must match the verified category evidence.');
+      }
+    }
+    const { _id: referenceId, sourceSystem, sourceRecordId, sourceVersion, sellerEligibility, listingAccuracy, categoryCompliance } = record;
+    return { kind, referenceId, sourceSystem, sourceRecordId, sourceVersion, sellerEligibility, listingAccuracy, categoryCompliance };
   });
 };
 

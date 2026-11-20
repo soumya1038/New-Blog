@@ -147,6 +147,18 @@ const listingAccuracy = new Schema({
   packageContents: physicalPackage,
   photoIds: { type: [objectId], default: undefined },
 }, { _id: false });
+const categoryCompliance = new Schema({
+  listingVersion: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
+  checks: { type: [new Schema({
+    category: { type: String, required: true, maxlength: 80 },
+    ruleId: { type: String, required: true },
+    ruleVersion: { type: String, required: true },
+    outcome: { type: String, required: true, enum: ['passed', 'not_applicable'] },
+    rationale: { type: String, maxlength: 500 },
+    evidenceRef: { type: String, match: /^[A-Za-z0-9_.:-]{1,120}$/ },
+    validUntil: Date,
+  }, { _id: false })], required: true, default: undefined },
+}, { _id: false });
 const evidenceSource = {
   kind: { type: String, required: true, enum: Object.values(EVIDENCE_FIELDS), immutable: true },
   sourceSystem: { type: String, required: true, enum: ['synthetic_fixture'], immutable: true },
@@ -154,6 +166,7 @@ const evidenceSource = {
   sourceVersion: { type: String, required: true, match: /^[A-Za-z0-9_.:-]{1,80}$/, immutable: true },
   sellerEligibility: { type: sellerEligibility, immutable: true },
   listingAccuracy: { type: listingAccuracy, immutable: true },
+  categoryCompliance: { type: categoryCompliance, immutable: true },
 };
 const qcDecision = new Schema({
   eventKey: { type: String, required: true, unique: true },

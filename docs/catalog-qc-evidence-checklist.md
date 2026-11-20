@@ -21,6 +21,8 @@ Open the submitted gallery in **Preview buyer listing** and compare the photos w
 
 Select registered evidence references for the submitted revision. The pilot registers one existing source record per evidence slot and copies its source version into the decision log. Reviewers use the authorized source system for the underlying records. Keep raw identity documents, bank details, credentials, and evidence files in their authorized source systems.
 
+For the synthetic category compliance record, check the primary listing and each component in package order, even when categories repeat. Select the overall outcome supported by that registration. Keep approval pending if a rule version changed, a check is unresolved, or its fixture credential has expired.
+
 ## Evidence by subcategory
 
 | Approved subcategory | Evidence for listing accuracy | When to check classification before approval |

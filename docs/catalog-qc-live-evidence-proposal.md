@@ -116,6 +116,10 @@ The fixture writer accepts a changed result on a fresh submitted revision. The r
 
 The synthetic listing accuracy writer registers the snapshot seen on the submitted admin review response and pins it to the exact draft and revision. Approval compares the digest against the saved snapshot and the current listing fields. It preserves the checked snapshot in the QC audit. Before connecting live sources, confirm the reviewer workflow for comparing the listing against actual product evidence and preserving that evidence version. [Listing accuracy fixture writer](../backend/scripts/catalogListingAccuracyFixture.js)
 
+### Category compliance rehearsal
+
+The synthetic writer binds explicitly reviewed rule results to the submitted listing digest. Every listing and bundle component needs a result. The pilot validates the fixture rule version, the documented rationale or unexpired verified evidence, and the reviewer’s overall outcome. Confirm rule owners, live applicability and exemption criteria, accepted issuers, and revocation before connecting real sources. [Category compliance fixture writer](../backend/scripts/catalogCategoryComplianceFixture.js)
+
 ## Before adopting this proposal
 
 - Verify that delivery restrictions are enforced at ordering time before the live rollout.
