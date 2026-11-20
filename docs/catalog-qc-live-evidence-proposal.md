@@ -112,6 +112,10 @@ The synthetic seller eligibility writer uses the application ID, attempt number,
 
 The fixture writer accepts a changed result on a fresh submitted revision. The runtime has read-only access to the registry. Before approving any live source, agree how to invalidate a registration when underlying eligibility changes before the reviewer acts. Verify access restrictions, history retention, and that changed or missing source evidence keeps the listing pending.
 
+### Listing accuracy rehearsal
+
+The synthetic listing accuracy writer registers the snapshot seen on the submitted admin review response and pins it to the exact draft and revision. Approval compares the digest against the saved snapshot and the current listing fields. It preserves the checked snapshot in the QC audit. Before connecting live sources, confirm the reviewer workflow for comparing the listing against actual product evidence and preserving that evidence version. [Listing accuracy fixture writer](../backend/scripts/catalogListingAccuracyFixture.js)
+
 ## Before adopting this proposal
 
 - Verify that delivery restrictions are enforced at ordering time before the live rollout.

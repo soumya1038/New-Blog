@@ -4,6 +4,7 @@ const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogListi
 const { newIdentity, createPhysicalCatalogRecords, runCatalogTransaction, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
 const { getImageSignatureValidationError } = require('../utils/imageSignatures');
+const { listingAccuracyVersion } = require('../utils/catalogListingAccuracy');
 const {
   PILOT_POLICY_VERSION, DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, MAX_CATALOG_PHOTO_BYTES,
   ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, isRolloutCategory, isQcReference,
@@ -205,11 +206,18 @@ const readPhoto = (sellerId, draftId, photoId, reviewRevision) => runCatalogTran
   return photo;
 });
 
-const readEvidence = (draft, session) => CatalogEvidenceReference.find({ draftId: draft._id, revision: draft.revision, sourceSystem: 'synthetic_fixture' })
-  .select('kind sourceSystem sourceRecordId sourceVersion label sellerEligibility').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+const readEvidence = async (draft, fields, session) => {
+  const records = await CatalogEvidenceReference.find({ draftId: draft._id, revision: draft.revision, sourceSystem: 'synthetic_fixture' })
+    .select('kind sourceSystem sourceRecordId sourceVersion label sellerEligibility listingAccuracy')
+    .lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  return records.filter(({ kind, sourceVersion, listingAccuracy }) => kind !== 'listing_accuracy' || (
+    listingAccuracy && sourceVersion === listingAccuracyVersion(draft.id, draft.revision, listingAccuracy) &&
+    sourceVersion === listingAccuracyVersion(draft.id, draft.revision, fields)
+  ));
+};
 
-const linkEvidence = async (draft, body, session) => {
-  const evidence = new Map((await readEvidence(draft, session)).map(record => [record.kind, record]));
+const linkEvidence = async (draft, fields, body, session) => {
+  const evidence = new Map((await readEvidence(draft, fields, session)).map(record => [record.kind, record]));
   return Object.entries(EVIDENCE_FIELDS).map(([field, kind]) => {
     const id = typeof body[field] === 'string' ? body[field].trim() : '';
     if (!isObjectIdOrHexString(id)) fail(400, 'Select a registered record for every evidence field.');
@@ -217,10 +225,24 @@ const linkEvidence = async (draft, body, session) => {
     if (!record || String(record._id) !== id.toLowerCase()) {
       fail(409, 'An evidence selection does not match this check and submitted revision. Reload the review and select it again.');
     }
-    const { _id: referenceId, sourceSystem, sourceRecordId, sourceVersion, sellerEligibility } = record;
-    return { kind, referenceId, sourceSystem, sourceRecordId, sourceVersion, sellerEligibility };
+    const { _id: referenceId, sourceSystem, sourceRecordId, sourceVersion, sellerEligibility, listingAccuracy } = record;
+    return { kind, referenceId, sourceSystem, sourceRecordId, sourceVersion, sellerEligibility, listingAccuracy };
   });
 };
+
+const listingFields = (draft, product, offer) => ({
+  title: product.title,
+  description: product.description,
+  category: product.legacyCategory,
+  sellingPricePaise: offer.sellingPricePaise,
+  mrpPaise: offer.mrpPaise,
+  stock: offer.stock,
+  sellerSku: offer.sellerSku,
+  photoIds: (draft.photoIds || []).map(String),
+  origin: draft.origin?.toObject(),
+  delivery: draft.delivery?.toObject(),
+  packageContents: draft.packageContents?.toObject(),
+});
 
 const draftView = async (draft, session = null, reviewer = false) => {
   const product = await CatalogProduct.findById(draft.productId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
@@ -233,8 +255,9 @@ const draftView = async (draft, session = null, reviewer = false) => {
   const decision = draft.lastDecisionId && (draft.status === 'rejected' || (reviewer && draft.status === 'submitted'))
     ? await CatalogQcDecision.findById(draft.lastDecisionId).select('outcome reason').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS)
     : null;
+  const fields = listingFields(draft, product, offer);
   const evidenceOptions = reviewer && draft.status === 'submitted'
-    ? (await readEvidence(draft, session)).map(({ _id, kind, label, sourceRecordId, sourceVersion }) => ({
+    ? (await readEvidence(draft, fields, session)).map(({ _id, kind, label, sourceRecordId, sourceVersion }) => ({
       id: String(_id), kind, label, sourceRecordId, sourceVersion,
     })) : undefined;
   return {
@@ -246,21 +269,11 @@ const draftView = async (draft, session = null, reviewer = false) => {
     lvid: variant.publicId,
     loid: offer.publicId,
     llid: listing?.publicId || null,
-    title: product.title,
-    description: product.description,
-    category: product.legacyCategory,
-    sellingPricePaise: offer.sellingPricePaise,
-    mrpPaise: offer.mrpPaise,
-    stock: offer.stock,
-    sellerSku: offer.sellerSku,
+    ...fields,
     searchKeywords: draft.searchKeywords || [],
-    photoIds: (draft.photoIds || []).map(String),
     photoApprovalBlock: reviewer && draft.status === 'submitted' && !draft.photoIds?.length ? 'The seller needs to attach a product photo.' : undefined,
-    origin: draft.origin?.toObject(),
     originApprovalBlock: reviewer && draft.status === 'submitted' ? originApprovalBlock(draft.origin) : undefined,
-    delivery: draft.delivery?.toObject(),
     deliveryApprovalBlock: reviewer && draft.status === 'submitted' ? deliveryApprovalBlock(draft.delivery) : undefined,
-    packageContents: draft.packageContents?.toObject(),
     contentsApprovalBlock: reviewer && draft.status === 'submitted' ? contentsApprovalBlock(draft.packageContents) : undefined,
     rejectionReason: draft.status === 'rejected' ? decision?.reason || draft.decisions.at(-1)?.reason : undefined,
     complianceHoldReason: reviewer && decision?.outcome === 'required' ? decision.reason : undefined,
@@ -385,7 +398,7 @@ const reviewDraft = (reviewerId, id, body) => {
     }
     requireRevision(draft, revision);
     if (draft.status !== 'submitted') fail(409, 'Only a submitted draft can be reviewed.');
-    const product = await CatalogProduct.findById(draft.productId).select('legacyCategory').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
+    const product = await CatalogProduct.findById(draft.productId).select('title description legacyCategory').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
     if (!product) throw new Error('Catalog draft reference is missing.');
     if (!isRolloutCategory(product.legacyCategory)) fail(409, 'This category is pending QC policy approval.');
 
@@ -398,7 +411,10 @@ const reviewDraft = (reviewerId, id, body) => {
       if (!decision.contentsEvidence) fail(400, 'Record the verified package contents reference before approval.');
       if (!draft.photoIds?.length) fail(409, 'The seller needs to attach a product photo.');
       await verifyGallery(draft, draft.photoIds, session);
-      linkedEvidence = await linkEvidence(draft, body, session);
+      const offer = await CatalogOffer.findOne({ _id: draft.offerId, sellerId: draft.sellerId })
+        .select('sellingPricePaise mrpPaise stock sellerSku').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
+      if (!offer) throw new Error('Catalog draft offer is missing.');
+      linkedEvidence = await linkEvidence(draft, listingFields(draft, product, offer), body, session);
     }
 
     const origin = draft.origin?.toObject() ?? { countryCode: null, importedStock: null };

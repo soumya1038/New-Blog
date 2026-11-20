@@ -5,6 +5,7 @@ const options = { timestamps: true, autoCreate: false, autoIndex: false };
 const objectId = Schema.Types.ObjectId;
 const ref = (name) => ({ type: String, ref: name, required: true, immutable: true });
 const nonnegativeInteger = { type: Number, min: 0, validate: Number.isSafeInteger };
+const optionalPaise = { ...nonnegativeInteger, validate: value => value === null || Number.isSafeInteger(value), default: null };
 const identity = () => ({
   _id: { type: String, required: true },
   publicId: { type: String, required: true, unique: true, immutable: true },
@@ -55,7 +56,7 @@ const offer = new Schema({
   sellerId: { type: objectId, ref: 'User', required: true, immutable: true },
   currency: { type: String, enum: ['INR'], required: true },
   sellingPricePaise: { ...nonnegativeInteger, required: true },
-  mrpPaise: { ...nonnegativeInteger, validate: value => value === null || Number.isSafeInteger(value), default: null },
+  mrpPaise: optionalPaise,
   stock: { ...nonnegativeInteger, required: true },
   sellerSku: String,
 }, options);
@@ -133,12 +134,26 @@ const sellerEligibility = new Schema({
   store: { type: eligibilitySource, required: true },
   payout: { type: eligibilitySource, required: true },
 }, { _id: false });
+const listingAccuracy = new Schema({
+  title: { type: String, required: true, maxlength: 200 },
+  description: { type: String, required: true, maxlength: 6000 },
+  category: { type: String, required: true, maxlength: 80 },
+  sellingPricePaise: { ...nonnegativeInteger, required: true },
+  mrpPaise: optionalPaise,
+  stock: { ...nonnegativeInteger, required: true },
+  sellerSku: { type: String, required: true, maxlength: 80 },
+  origin: physicalOrigin,
+  delivery: physicalDelivery,
+  packageContents: physicalPackage,
+  photoIds: { type: [objectId], default: undefined },
+}, { _id: false });
 const evidenceSource = {
   kind: { type: String, required: true, enum: Object.values(EVIDENCE_FIELDS), immutable: true },
   sourceSystem: { type: String, required: true, enum: ['synthetic_fixture'], immutable: true },
   sourceRecordId: { type: String, required: true, match: /^[A-Za-z0-9_.:-]{1,120}$/, immutable: true },
   sourceVersion: { type: String, required: true, match: /^[A-Za-z0-9_.:-]{1,80}$/, immutable: true },
   sellerEligibility: { type: sellerEligibility, immutable: true },
+  listingAccuracy: { type: listingAccuracy, immutable: true },
 };
 const qcDecision = new Schema({
   eventKey: { type: String, required: true, unique: true },
