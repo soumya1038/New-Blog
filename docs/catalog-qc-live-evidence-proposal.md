@@ -120,6 +120,10 @@ The synthetic listing accuracy writer registers the snapshot seen on the submitt
 
 The synthetic writer binds explicitly reviewed rule results to the submitted listing digest. Every listing and bundle component needs a result. The pilot validates the fixture rule version, the documented rationale or unexpired verified evidence, and the reviewer’s overall outcome. Confirm rule owners, live applicability and exemption criteria, accepted issuers, and revocation before connecting real sources. [Category compliance fixture writer](../backend/scripts/catalogCategoryComplianceFixture.js)
 
+### Origin and import-status rehearsal
+
+The synthetic writer registers a verified maker, supplier or batch record for the exact submitted listing. It preserves the source ID and version and the verified origin and import facts. Approval compares those facts with the current declaration and listing digest. Live provenance still requires an agreed source owner and a workflow for verifying the actual item or batch. [Origin fixture writer](../backend/scripts/catalogOriginFixture.js)
+
 ## Before adopting this proposal
 
 - Verify that delivery restrictions are enforced at ordering time before the live rollout.

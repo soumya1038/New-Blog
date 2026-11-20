@@ -1,5 +1,6 @@
 const { Schema, model } = require('mongoose');
 const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, EVIDENCE_FIELDS } = require('../utils/catalogQcPolicy');
+const { ORIGIN_SOURCE_TYPES } = require('../utils/catalogOriginVerification');
 
 const options = { timestamps: true, autoCreate: false, autoIndex: false };
 const objectId = Schema.Types.ObjectId;
@@ -159,6 +160,13 @@ const categoryCompliance = new Schema({
     validUntil: Date,
   }, { _id: false })], required: true, default: undefined },
 }, { _id: false });
+const originVerification = new Schema({
+  listingVersion: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
+  sourceType: { type: String, required: true, enum: ORIGIN_SOURCE_TYPES },
+  countryCode: { type: String, required: true, enum: ['IN'] },
+  importedStock: { type: Boolean, required: true, validate: value => value === false },
+  verifiedAt: { type: Date, required: true },
+}, { _id: false });
 const evidenceSource = {
   kind: { type: String, required: true, enum: Object.values(EVIDENCE_FIELDS), immutable: true },
   sourceSystem: { type: String, required: true, enum: ['synthetic_fixture'], immutable: true },
@@ -167,6 +175,7 @@ const evidenceSource = {
   sellerEligibility: { type: sellerEligibility, immutable: true },
   listingAccuracy: { type: listingAccuracy, immutable: true },
   categoryCompliance: { type: categoryCompliance, immutable: true },
+  originVerification: { type: originVerification, immutable: true },
 };
 const qcDecision = new Schema({
   eventKey: { type: String, required: true, unique: true },

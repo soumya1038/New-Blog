@@ -1,6 +1,6 @@
 # Catalog QC policy
 
-New draft decisions use `physical-qc-v8`. Earlier decisions retain the policy version recorded at review. The synthetic legacy carryover rehearsal uses `physical-qc-v1`. The approved first physical rollout covers Handmade and local goods, Books and stationery, and Home decor. Other categories can be submitted and stay pending without a QC decision. Broad category labels and evidence examples do not grant exemptions. Approval in this checkpoint is limited to the isolated synthetic pilot.
+New draft decisions use `physical-qc-v9`. Earlier decisions retain the policy version recorded at review. The synthetic legacy carryover rehearsal uses `physical-qc-v1`. The approved first physical rollout covers Handmade and local goods, Books and stationery, and Home decor. Other categories can be submitted and stay pending without a QC decision. Broad category labels and evidence examples do not grant exemptions. Approval in this checkpoint is limited to the isolated synthetic pilot.
 
 Reviewers use the [approved evidence checklist](catalog-qc-evidence-checklist.md) for each subcategory. Keep a listing pending whenever another potentially regulated category could apply and its rules or accepted evidence are unresolved.
 
@@ -17,7 +17,7 @@ Missing evidence, unresolved applicability and failed mandatory checks hold appr
 
 For a submitted pilot listing in the approved categories, reviewers can record a compliance hold with a reason. The hold keeps the listing unpublished and in the review queue. The reason is visible to reviewers. Once they verify the required evidence, they can approve the current revision and preserve the original hold in the audit history.
 
-For a new pilot approval, the seller declares India as the finished item's origin and confirms that the offered stock was not imported. The reviewer provides an origin and import-status evidence reference after checking those facts. Missing origin, uncertain import status, origin outside India, and imported stock keep the listing pending. An India dispatch address or an India default in the legacy form cannot clear origin QC.
+For a new pilot approval, the seller declares India as the finished item's origin and confirms that the offered stock was not imported. The reviewer compares those facts with a verified, dated synthetic maker, supplier or batch record for the exact offered item or lot. Its registered source version must match the current submitted revision and agree with both declarations. Missing or conflicting provenance, uncertain import status, foreign origin, and imported stock keep the listing pending. An India dispatch address or an India default in the legacy form cannot clear origin QC.
 
 For delivery, the seller declares dispatch from India and coverage limited to India. The reviewer verifies both against the fulfillment record and supplies its reference. Unknown fulfillment details, dispatch outside India, and any overseas delivery option keep the listing pending. A legacy India shipping-zone default cannot clear delivery QC.
 

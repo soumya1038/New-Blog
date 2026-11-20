@@ -1,5 +1,5 @@
 const POLICY_VERSION = 'physical-qc-v1';
-const PILOT_POLICY_VERSION = 'physical-qc-v8';
+const PILOT_POLICY_VERSION = 'physical-qc-v9';
 const EVIDENCE_FIELDS = Object.freeze({
   sellerEvidence: 'seller_store', qualityEvidence: 'listing_accuracy', complianceEvidence: 'category_compliance',
   originEvidence: 'origin', deliveryEvidence: 'delivery', contentsEvidence: 'package_contents',

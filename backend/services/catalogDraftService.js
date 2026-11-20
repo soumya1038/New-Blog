@@ -6,6 +6,7 @@ const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
 const { getImageSignatureValidationError } = require('../utils/imageSignatures');
 const { listingAccuracyVersion } = require('../utils/catalogListingAccuracy');
 const { categoryComplianceOutcome, categoryComplianceVersion } = require('../utils/catalogCategoryCompliance');
+const { matchesVerifiedOrigin } = require('../utils/catalogOriginVerification');
 const {
   PILOT_POLICY_VERSION, DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, MAX_CATALOG_PHOTO_BYTES,
   ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, isRolloutCategory, isQcReference,
@@ -209,11 +210,11 @@ const readPhoto = (sellerId, draftId, photoId, reviewRevision) => runCatalogTran
 
 const readEvidence = async (draft, fields, session) => {
   const records = await CatalogEvidenceReference.find({ draftId: draft._id, revision: draft.revision, sourceSystem: 'synthetic_fixture' })
-    .select('kind sourceSystem sourceRecordId sourceVersion label sellerEligibility listingAccuracy categoryCompliance')
+    .select('kind sourceSystem sourceRecordId sourceVersion label sellerEligibility listingAccuracy categoryCompliance originVerification')
     .lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
   const listingVersion = listingAccuracyVersion(draft.id, draft.revision, fields);
   const now = new Date();
-  return records.filter(({ kind, sourceVersion, listingAccuracy, categoryCompliance }) => {
+  return records.filter(({ kind, sourceVersion, listingAccuracy, categoryCompliance, originVerification }) => {
     if (kind === 'listing_accuracy') {
       return listingAccuracy && sourceVersion === listingVersion &&
         sourceVersion === listingAccuracyVersion(draft.id, draft.revision, listingAccuracy);
@@ -222,6 +223,7 @@ const readEvidence = async (draft, fields, session) => {
       return categoryCompliance?.listingVersion === listingVersion && categoryComplianceOutcome(fields, categoryCompliance.checks, now) &&
         sourceVersion === categoryComplianceVersion(categoryCompliance);
     }
+    if (kind === 'origin') return matchesVerifiedOrigin(fields.origin, listingVersion, originVerification, now);
     return true;
   });
 };
@@ -241,8 +243,8 @@ const linkEvidence = async (draft, fields, body, session) => {
         fail(409, 'The submitted compliance outcome must match the verified category evidence.');
       }
     }
-    const { _id: referenceId, sourceSystem, sourceRecordId, sourceVersion, sellerEligibility, listingAccuracy, categoryCompliance } = record;
-    return { kind, referenceId, sourceSystem, sourceRecordId, sourceVersion, sellerEligibility, listingAccuracy, categoryCompliance };
+    const { _id: referenceId, label, ...verifiedSource } = record;
+    return { referenceId, ...verifiedSource };
   });
 };
 
