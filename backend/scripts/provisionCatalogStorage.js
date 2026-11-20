@@ -11,6 +11,7 @@ const run = async () => {
     const editable = [models.CatalogProduct, models.CatalogOffer, models.CatalogDraft];
     const privileges = catalogModels.map(model => {
       if (model === models.LegacyCatalogLink) return privilege(model, ['listIndexes']);
+      if (model === models.CatalogEvidenceReference) return privilege(model, ['find', 'listIndexes']);
       const actions = ['find', 'insert', 'listIndexes'];
       if (editable.includes(model)) actions.push('update');
       return privilege(model, actions);

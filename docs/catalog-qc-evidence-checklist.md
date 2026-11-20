@@ -19,7 +19,7 @@ For package contents, compare each component and its quantity with the pack phot
 
 Open the submitted gallery in **Preview buyer listing** and compare the photos with the item, format, and contents in the evidence. Keep the listing pending if an attached photo is unavailable or the gallery does not show the offered item accurately.
 
-Keep evidence references in the decision log. Store underlying documents in the authorized system with access limited to the reviewers who need them. Do not put raw identity documents, bank details or credentials in the log.
+Select registered evidence references for the submitted revision. The pilot registers one existing source record per evidence slot and copies its source version into the decision log. Reviewers use the authorized source system for the underlying records. Keep raw identity documents, bank details, credentials, and evidence files in their authorized source systems.
 
 ## Evidence by subcategory
 

@@ -1,12 +1,12 @@
 const { createHash } = require('node:crypto');
 const { isObjectIdOrHexString } = require('mongoose');
-const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogListing, CatalogQcDecision, CatalogPhoto } = require('../models/catalogFoundation');
+const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogListing, CatalogQcDecision, CatalogPhoto, CatalogEvidenceReference } = require('../models/catalogFoundation');
 const { newIdentity, createPhysicalCatalogRecords, runCatalogTransaction, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
 const { getImageSignatureValidationError } = require('../utils/imageSignatures');
 const {
   PILOT_POLICY_VERSION, DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, MAX_CATALOG_PHOTO_BYTES,
-  ROLLOUT_CATEGORIES, isRolloutCategory, isQcReference,
+  ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, isRolloutCategory, isQcReference,
 } = require('../utils/catalogQcPolicy');
 
 const fail = (statusCode, message) => { throw Object.assign(new Error(message), { statusCode }); };
@@ -205,6 +205,23 @@ const readPhoto = (sellerId, draftId, photoId, reviewRevision) => runCatalogTran
   return photo;
 });
 
+const readEvidence = (draft, session) => CatalogEvidenceReference.find({ draftId: draft._id, revision: draft.revision, sourceSystem: 'synthetic_fixture' })
+  .select('kind sourceSystem sourceRecordId sourceVersion label').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+
+const linkEvidence = async (draft, body, session) => {
+  const evidence = new Map((await readEvidence(draft, session)).map(record => [record.kind, record]));
+  return Object.entries(EVIDENCE_FIELDS).map(([field, kind]) => {
+    const id = typeof body[field] === 'string' ? body[field].trim() : '';
+    if (!isObjectIdOrHexString(id)) fail(400, 'Select a registered record for every evidence field.');
+    const record = evidence.get(kind);
+    if (!record || String(record._id) !== id.toLowerCase()) {
+      fail(409, 'An evidence selection does not match this check and submitted revision. Reload the review and select it again.');
+    }
+    const { _id: referenceId, sourceSystem, sourceRecordId, sourceVersion } = record;
+    return { kind, referenceId, sourceSystem, sourceRecordId, sourceVersion };
+  });
+};
+
 const draftView = async (draft, session = null, reviewer = false) => {
   const product = await CatalogProduct.findById(draft.productId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const variant = await CatalogVariant.findById(draft.variantId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
@@ -216,6 +233,10 @@ const draftView = async (draft, session = null, reviewer = false) => {
   const decision = draft.lastDecisionId && (draft.status === 'rejected' || (reviewer && draft.status === 'submitted'))
     ? await CatalogQcDecision.findById(draft.lastDecisionId).select('outcome reason').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS)
     : null;
+  const evidenceOptions = reviewer && draft.status === 'submitted'
+    ? (await readEvidence(draft, session)).map(({ _id, kind, label, sourceRecordId, sourceVersion }) => ({
+      id: String(_id), kind, label, sourceRecordId, sourceVersion,
+    })) : undefined;
   return {
     id: draft.id,
     revision: draft.revision,
@@ -243,6 +264,7 @@ const draftView = async (draft, session = null, reviewer = false) => {
     contentsApprovalBlock: reviewer && draft.status === 'submitted' ? contentsApprovalBlock(draft.packageContents) : undefined,
     rejectionReason: draft.status === 'rejected' ? decision?.reason || draft.decisions.at(-1)?.reason : undefined,
     complianceHoldReason: reviewer && decision?.outcome === 'required' ? decision.reason : undefined,
+    evidenceOptions,
     qcPolicyPending: !isRolloutCategory(product.legacyCategory),
   };
 };
@@ -367,6 +389,7 @@ const reviewDraft = (reviewerId, id, body) => {
     if (!product) throw new Error('Catalog draft reference is missing.');
     if (!isRolloutCategory(product.legacyCategory)) fail(409, 'This category is pending QC policy approval.');
 
+    let linkedEvidence;
     if (outcome === 'approved') {
       const blocked = originApprovalBlock(draft.origin) || deliveryApprovalBlock(draft.delivery) || contentsApprovalBlock(draft.packageContents);
       if (blocked) fail(409, blocked);
@@ -375,6 +398,7 @@ const reviewDraft = (reviewerId, id, body) => {
       if (!decision.contentsEvidence) fail(400, 'Record the verified package contents reference before approval.');
       if (!draft.photoIds?.length) fail(409, 'The seller needs to attach a product photo.');
       await verifyGallery(draft, draft.photoIds, session);
+      linkedEvidence = await linkEvidence(draft, body, session);
     }
 
     const origin = draft.origin?.toObject() ?? { countryCode: null, importedStock: null };
@@ -383,7 +407,7 @@ const reviewDraft = (reviewerId, id, body) => {
     const fingerprint = snapshotHash([draft.id, revision, PILOT_POLICY_VERSION, actorRef, outcome, decision]);
     const audit = new CatalogQcDecision({
       eventKey: `draft:${draft.id}:${revision}`, scope: 'draft', subjectId: draft._id, revision,
-      policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents, photoIds: draft.photoIds || [], ...decision,
+      policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents, photoIds: draft.photoIds || [], linkedEvidence, ...decision,
     });
     await audit.save({ session });
     if (outcome === 'approved') {

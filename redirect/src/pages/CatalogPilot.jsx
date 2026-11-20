@@ -16,6 +16,14 @@ const emptyForm = {
 };
 const statusNames = { draft: 'Draft', submitted: 'Submitted', rejected: 'Needs changes', approved: 'Approved' };
 const reviewActions = { approved: 'Approve listing', rejected: 'Send back for changes', required: 'Record compliance hold' };
+const evidenceFields = [
+  { name: 'sellerEvidence', kind: 'seller_store', label: 'Seller and store eligibility evidence' },
+  { name: 'qualityEvidence', kind: 'listing_accuracy', label: 'Listing quality review reference' },
+  { name: 'complianceEvidence', kind: 'category_compliance', label: 'Compliance evidence or basis for exemption' },
+  { name: 'originEvidence', kind: 'origin', label: 'Verified origin and import status reference' },
+  { name: 'deliveryEvidence', kind: 'delivery', label: 'Verified dispatch and delivery scope reference' },
+  { name: 'contentsEvidence', kind: 'package_contents', label: 'Verified package contents reference' },
+];
 const emptyComponent = { name: '', category: '', quantity: '', countryCode: '', importedStock: '' };
 const secondary = 'min-h-11 rounded-lg border border-[var(--border-color)] px-4 text-sm font-semibold disabled:opacity-50';
 const primary = 'min-h-11 rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50';
@@ -107,8 +115,9 @@ function PackageContentsFields({ contents, change, componentLimit }) {
   );
 }
 
-function ReviewForm({ submit, busy, canApprove }) {
-  const [outcome, setOutcome] = useState(canApprove ? 'approved' : 'required');
+function ReviewForm({ submit, busy, canApprove, evidenceOptions }) {
+  const [selection, setOutcome] = useState(canApprove ? 'approved' : 'required');
+  const outcome = selection === 'approved' && !canApprove ? 'required' : selection;
   return (
     <form className="space-y-4 border-t border-[var(--border-color)] pt-4"
       onSubmit={event => {
@@ -133,12 +142,17 @@ function ReviewForm({ submit, busy, canApprove }) {
             <option value="not_applicable">No mandatory check applies</option>
           </select>
         </label>
-        <ListingField label="Seller and store eligibility evidence" name="sellerEvidence" required maxLength={200} />
-        <ListingField label="Compliance evidence or basis for exemption" name="complianceEvidence" required maxLength={200} />
-        <ListingField label="Verified origin and import status reference" name="originEvidence" required maxLength={200} />
-        <ListingField label="Verified dispatch and delivery scope reference" name="deliveryEvidence" required maxLength={200} />
-        <ListingField label="Verified package contents reference" name="contentsEvidence" required maxLength={200} />
-        <ListingField label="Listing quality review reference" name="qualityEvidence" required maxLength={200} />
+        {evidenceFields.map(({ name, kind, label }) => (
+          <label key={name} className="block space-y-1.5 text-sm font-medium">
+            <span>{label}</span>
+            <select name={name} required className={inputCls} defaultValue="">
+              <option value="" disabled>Select a registered record</option>
+              {evidenceOptions.filter(record => record.kind === kind).map(record => (
+                <option key={record.id} value={record.id}>{record.label} · {record.sourceRecordId} · {record.sourceVersion}</option>
+              ))}
+            </select>
+          </label>
+        ))}
       </> : <ListingField key={outcome} label={outcome === 'required' ? 'Compliance hold reason' : 'What should the seller change?'}
         name="reason" required maxLength={500} multiline rows={3} />}
       <button className={primary} type="submit" disabled={busy}>{reviewActions[outcome]}</button>
@@ -161,6 +175,9 @@ function Workspace({ review }) {
   const requestId = useRef(null);
   const pendingPhoto = useRef(null);
   const editable = !review && (!draft || ['draft', 'rejected'].includes(draft.status));
+  const evidenceOptions = draft?.evidenceOptions || [];
+  const hasEvidence = evidenceFields.every(({ kind }) => evidenceOptions.some(record => record.kind === kind));
+  const declarationsReady = draft && !draft.originApprovalBlock && !draft.deliveryApprovalBlock && !draft.contentsApprovalBlock && !draft.photoApprovalBlock;
 
   const refresh = async (before, signal) => {
     setPageError('');
@@ -462,9 +479,11 @@ function Workspace({ review }) {
               </li>)}
             </ul>
           )}
-          {review && draft?.status === 'submitted' && !draft.qcPolicyPending &&
+          {review && draft?.status === 'submitted' && !draft.qcPolicyPending && <>
+            {declarationsReady && !hasEvidence && <p className="text-sm">Registered evidence is missing for this revision.</p>}
             <ReviewForm key={`${draft.id}:${draft.revision}`} submit={transition} busy={busy}
-              canApprove={!draft.originApprovalBlock && !draft.deliveryApprovalBlock && !draft.contentsApprovalBlock && !draft.photoApprovalBlock} />}
+              canApprove={declarationsReady && hasEvidence} evidenceOptions={evidenceOptions} />
+          </>}
         </section>
       </div>
     </div>

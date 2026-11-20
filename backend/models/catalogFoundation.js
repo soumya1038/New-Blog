@@ -1,5 +1,5 @@
 const { Schema, model } = require('mongoose');
-const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS } = require('../utils/catalogQcPolicy');
+const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, EVIDENCE_FIELDS } = require('../utils/catalogQcPolicy');
 
 const options = { timestamps: true, autoCreate: false, autoIndex: false };
 const objectId = Schema.Types.ObjectId;
@@ -121,6 +121,12 @@ draft.index({ sellerId: 1, clientRequestId: 1 }, { unique: true });
 draft.index({ sellerId: 1, _id: -1 });
 draft.index({ status: 1, _id: -1 });
 
+const evidenceSource = {
+  kind: { type: String, required: true, enum: Object.values(EVIDENCE_FIELDS), immutable: true },
+  sourceSystem: { type: String, required: true, enum: ['synthetic_fixture'], immutable: true },
+  sourceRecordId: { type: String, required: true, match: /^[A-Za-z0-9_.:-]{1,120}$/, immutable: true },
+  sourceVersion: { type: String, required: true, match: /^[A-Za-z0-9_.:-]{1,80}$/, immutable: true },
+};
 const qcDecision = new Schema({
   eventKey: { type: String, required: true, unique: true },
   scope: { type: String, enum: ['draft', 'legacy'], required: true },
@@ -139,6 +145,10 @@ const qcDecision = new Schema({
   deliveryEvidence: String,
   packageContents: physicalPackage,
   contentsEvidence: String,
+  linkedEvidence: { type: [new Schema({
+    ...evidenceSource,
+    referenceId: { type: objectId, ref: 'CatalogEvidenceReference', required: true },
+  }, { _id: false })], default: undefined },
   checks: [{
     _id: false,
     check: { type: String, enum: ['seller_store', 'listing_accuracy', 'product_identity', 'category_compliance'], required: true },
@@ -164,6 +174,14 @@ const photo = new Schema({
 }, options);
 photo.index({ draftId: 1, uploadKey: 1 }, { unique: true });
 
+const evidenceReference = new Schema({
+  ...evidenceSource,
+  draftId: { type: objectId, ref: 'CatalogDraft', required: true, immutable: true },
+  revision: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
+  label: { type: String, required: true, trim: true, maxlength: 120, immutable: true },
+}, options);
+evidenceReference.index({ draftId: 1, revision: 1, kind: 1 }, { unique: true });
+
 module.exports = {
   CatalogProduct: model('CatalogProduct', product),
   CatalogVariant: model('CatalogVariant', variant),
@@ -173,4 +191,5 @@ module.exports = {
   CatalogDraft: model('CatalogDraft', draft),
   CatalogQcDecision: model('CatalogQcDecision', qcDecision),
   CatalogPhoto: model('CatalogPhoto', photo),
+  CatalogEvidenceReference: model('CatalogEvidenceReference', evidenceReference),
 };

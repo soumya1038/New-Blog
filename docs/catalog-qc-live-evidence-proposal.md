@@ -35,7 +35,7 @@ For each decision, the walkthrough verified the reviewer, reviewed revision, tim
 
 ## Proposed pilot design
 
-The synthetic pilot captures origin, imported-stock, dispatch country, delivery scope, package contents, and the ordered gallery under `physical-qc-v5`. The admin-only preview shows the submitted revision's photos and buyer-facing fields for comparison with evidence. [Catalog technical requirements](catalog-trd.md#private-reviewer-preview)
+The synthetic pilot captures origin, imported-stock, dispatch country, delivery scope, package contents, and the ordered gallery under `physical-qc-v6`. The admin-only preview shows the submitted revision's photos and buyer-facing fields for comparison with evidence. [Catalog technical requirements](catalog-trd.md#private-reviewer-preview)
 
 Capture these declarations on `CatalogDraft` for the seller's offer and submitted revision. A seller can save incomplete drafts and submit them for review. Missing or uncertain declarations keep the listing pending. Show why approval is blocked in the reviewer view and let the reviewer record a hold or request an actionable seller correction.
 
@@ -62,7 +62,7 @@ Capture these declarations on `CatalogDraft` for the seller's offer and submitte
 
 ## Proposed photo and evidence attachment design
 
-The synthetic photo checkpoint uses immutable records in the disposable MongoDB fixture and keeps the private-evidence and provider proposals for major review. [Synthetic photo contract](catalog-trd.md#synthetic-product-photos)
+The synthetic photo checkpoint uses immutable records in the disposable MongoDB fixture. The reference-only evidence checkpoint binds existing synthetic source records to the reviewed revision and stores no documents. Live source and provider integration require separate review. [Synthetic photo contract](catalog-trd.md#synthetic-product-photos), [registered private evidence](catalog-trd.md#registered-private-evidence)
 
 ### Existing storage
 
@@ -84,7 +84,7 @@ For a later Cloudinary integration, use a separate catalog path with `authentica
 
 - Keep uploads outside MongoDB transactions. Bind retries to the same seller, draft, upload key, and content digest. Only verified uploads can be attached. If a provider or validation failure leaves a photo unavailable, show the gap and keep the listing pending.
 - Save the gallery and revision together. Approval writes the Listing and audit decision in the existing transaction. A revision change or unavailable required attachment blocks approval. If temporary upload cleanup is added, attachment and cleanup must contend on the same record so deletion cannot race a new reference. Preserve photos and evidence pinned by a submitted revision or decision. Set the real-file retention and deletion policy before live use.
-- Start with synthetic JPEG, PNG, and WebP fixtures using the legacy gallery limits of eight photos and 4 MiB per photo. Store fixture bytes outside public static directories and use synthetic evidence references. Private document uploads and live provider verification belong to separate checkpoints.
+- The pilot uses synthetic JPEG, PNG, and WebP fixtures with the legacy gallery limits of eight photos and 4 MiB per photo. Keep evidence in source systems and register versioned references. Live provider verification belongs to a separate checkpoint.
 
 ### Acceptance checks
 

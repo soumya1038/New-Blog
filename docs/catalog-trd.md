@@ -19,7 +19,7 @@ This checkpoint records the physical listing and QC contract used by the synthet
 
 `CatalogDraft.packageContents` is optional. Its `kind` is `single`, `bundle`, or `null`. A bundle holds up to 20 distinct components. Each component stores its name, category, positive whole quantity, origin country code, and imported-stock answer. Unknown facts can be saved. A new approval requires a declared package type, complete and eligible components for a bundle, and a reviewer-confirmed `contentsEvidence` reference. An omitted `packageContents` on edit preserves the stored declaration.
 
-New draft decisions use `physical-qc-v5` and append the reviewed origin, delivery, contents, and gallery snapshots. Approval also copies them into the immutable Listing version. Evidence references stay in the QC log. An exact retry of the latest recorded decision uses its recorded policy version, including earlier `physical-qc-v1` through `physical-qc-v4` approvals without photo IDs. Legacy Add Product defaults are outside the pilot declaration path. The pilot gate controls listing approval. Enforcing delivery destinations at order time requires a separate checkpoint.
+New draft decisions use `physical-qc-v6` and append the reviewed origin, delivery, contents, and gallery snapshots. Approval also copies them into the immutable Listing version. Evidence references stay in the QC log. An exact retry of the latest recorded decision uses its recorded policy version, including earlier `physical-qc-v1` through `physical-qc-v5` approvals recorded before evidence registration. Legacy Add Product defaults are outside the pilot declaration path. The pilot gate controls listing approval. Enforcing delivery destinations at order time requires a separate checkpoint.
 
 ## Synthetic product photos
 
@@ -30,6 +30,14 @@ Uploads stage an immutable photo for an owned editable draft. A repeat of the sa
 ## Private reviewer preview
 
 In the admin pilot, **Preview buyer listing** shows the submitted revision returned by the existing admin-only review endpoint. The preview opens inline and closes when the reviewer switches listings or the revision changes. It displays the ordered gallery, title, description, category, price, declared origin, dispatch country, delivery area, and package contents. The gallery uses a private read bound to the submitted revision. Missing disclosures are visible. Internal IDs, seller SKUs, Search Tags, evidence references, and hold reasons stay outside the preview. The preview is read-only. Review decisions continue to use the current revision, and seller or buyer routes do not serve the preview.
+
+## Registered private evidence
+
+`CatalogEvidenceReference` stores one source record per draft, revision, and evidence slot. The registry stores a display label, source system, opaque source record ID, and source version. It supports synthetic fixture records exclusively in this pilot. The application runtime can read registrations. A separate trusted fixture writer inserts them. There is no evidence upload route or binary storage in this registry.
+
+The existing admin review response returns only the registered references for the current submitted revision. New approvals select all six reference IDs. The review transaction checks each ID against its draft, revision and evidence slot, then copies the source identities and versions into the append-only decision. These snapshots stay out of seller responses, the Listing, and the buyer preview. A new revision needs its own registrations, including after a hold. Earlier approvals can replay without registering evidence retroactively.
+
+`SellerApplication` contains verification outcomes and attempt history that may support a future seller eligibility integration. Live use requires a trusted mapping to the reviewed source version for each slot. Store no underlying identity documents or financial details in the catalog registry. [Seller application model](../backend/models/SellerApplication.js)
 
 ## Database setup and runtime access
 

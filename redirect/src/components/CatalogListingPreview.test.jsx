@@ -15,6 +15,7 @@ const draft = {
   searchKeywords: ['private-search-tag'],
   complianceHoldReason: 'private-hold-reason',
   contentsEvidence: 'private-evidence-reference',
+  evidenceOptions: [{ sourceRecordId: 'private-source-id', sourceVersion: 'private-source-version' }],
 };
 
 test('shows submitted buyer disclosures and excludes internal review fields', () => {
@@ -34,7 +35,8 @@ test('shows submitted buyer disclosures and excludes internal review fields', ()
     'Bundle or multipack', 'Ruled notebook', 'Quantity 3',
   ]) expect(markup).toContain(value);
   for (const value of [
-    draft.id, draft.sellerSku, draft.searchKeywords[0], draft.complianceHoldReason, draft.contentsEvidence, 'Imported stock',
+    draft.id, draft.sellerSku, draft.searchKeywords[0], draft.complianceHoldReason, draft.contentsEvidence,
+    draft.evidenceOptions[0].sourceRecordId, draft.evidenceOptions[0].sourceVersion, 'Imported stock',
   ]) expect(markup).not.toContain(value);
 });
 

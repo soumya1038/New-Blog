@@ -1,7 +1,7 @@
 {
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
-  "physicalPilotPolicyVersion": "physical-qc-v5",
+  "physicalPilotPolicyVersion": "physical-qc-v6",
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -1036,6 +1036,53 @@
               "null"
             ]
           },
+          "linkedEvidence": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "kind",
+                "sourceSystem",
+                "sourceRecordId",
+                "sourceVersion",
+                "referenceId"
+              ],
+              "properties": {
+                "kind": {
+                  "bsonType": "string",
+                  "enum": [
+                    "seller_store",
+                    "listing_accuracy",
+                    "category_compliance",
+                    "origin",
+                    "delivery",
+                    "package_contents"
+                  ]
+                },
+                "sourceSystem": {
+                  "bsonType": "string",
+                  "enum": [
+                    "synthetic_fixture"
+                  ]
+                },
+                "sourceRecordId": {
+                  "bsonType": "string"
+                },
+                "sourceVersion": {
+                  "bsonType": "string"
+                },
+                "referenceId": {
+                  "bsonType": "objectId"
+                }
+              }
+            }
+          },
           "checks": {
             "bsonType": [
               "array",
@@ -1183,6 +1230,89 @@
           {
             "draftId": 1,
             "uploadKey": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogEvidenceReference": {
+      "collection": "catalogevidencereferences",
+      "bsonSchema": {
+        "required": [
+          "kind",
+          "sourceSystem",
+          "sourceRecordId",
+          "sourceVersion",
+          "draftId",
+          "revision",
+          "label",
+          "_id"
+        ],
+        "properties": {
+          "kind": {
+            "bsonType": "string",
+            "enum": [
+              "seller_store",
+              "listing_accuracy",
+              "category_compliance",
+              "origin",
+              "delivery",
+              "package_contents"
+            ]
+          },
+          "sourceSystem": {
+            "bsonType": "string",
+            "enum": [
+              "synthetic_fixture"
+            ]
+          },
+          "sourceRecordId": {
+            "bsonType": "string"
+          },
+          "sourceVersion": {
+            "bsonType": "string"
+          },
+          "draftId": {
+            "bsonType": "objectId"
+          },
+          "revision": {
+            "bsonType": "number"
+          },
+          "label": {
+            "bsonType": "string"
+          },
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "draftId": 1,
+            "revision": 1,
+            "kind": 1
           },
           {
             "unique": true,
