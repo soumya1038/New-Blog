@@ -58,6 +58,8 @@ For approval, the seller's `origin` must declare `countryCode: 'IN'` and `import
 
 Recording a hold keeps the listing in the queue and advances its revision. Admin detail and review responses expose the current reason as `complianceHoldReason`. Seller views show the listing as submitted. After verifying evidence, approve the latest revision to keep both events in the audit history.
 
+In the admin pilot, open **Preview buyer listing** on the submitted revision to check which origin, delivery, and package information the buyer would see. The private preview uses the existing review response. Verify internal review notes and evidence in the reviewer workspace.
+
 The pilot uses existing seller and admin authorization and checks ownership on seller reads and writes. It stores QC evidence references with the review decision. Production reviewers still need the authoritative category rules, verification evidence and a review queue. The pilot supports one default variant and INR prices. An approved pilot Listing is stored privately and has no buyer-facing route.
 
 Draft writes use an idempotent create key per seller and revision checks for edits and decisions. A review on an obsolete revision returns a conflict. The Listing and approved revision commit together. For rollback of a pilot deployment, disable the gate and retain the private data for investigation. Production rollout additionally needs media, category and compliance integration, audit monitoring, and tests for network loss, database failover and peak inventory or checkout traffic.

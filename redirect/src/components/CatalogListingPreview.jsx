@@ -1,0 +1,62 @@
+import React from 'react';
+
+export const deliveryScopes = { domestic_only: 'India only', includes_cross_border: 'Includes overseas delivery' };
+export const packageKinds = { single: 'Single item', bundle: 'Bundle or multipack' };
+
+const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+const regions = new Intl.DisplayNames(['en-IN'], { type: 'region' });
+const missing = 'Not provided';
+const country = code => /^[A-Z]{2}$/.test(code ?? '') ? regions.of(code) : missing;
+
+export default function CatalogListingPreview({ draft }) {
+  const { title, description, category, revision, sellingPricePaise, mrpPaise, origin, delivery, packageContents } = draft;
+  const details = [
+    ['Country of origin', country(origin?.countryCode)],
+    ['Dispatch country', country(delivery?.dispatchCountryCode)],
+    ['Delivery area', deliveryScopes[delivery?.scope] || missing],
+    ['Package type', packageKinds[packageContents?.kind] || missing],
+  ];
+
+  return (
+    <details className="min-w-0 rounded-xl border border-[var(--border-color)]">
+      <summary className="min-h-11 cursor-pointer rounded-xl px-4 py-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2">
+        Preview buyer listing
+      </summary>
+      <div className="space-y-3 border-t border-[var(--border-color)] p-3 sm:p-4">
+        <p className="text-sm text-[var(--text-secondary)]">Private preview · Submitted revision {revision}</p>
+        <article aria-label="Buyer listing preview" className="min-w-0 space-y-5 rounded-lg bg-[var(--bg-secondary)] p-4 sm:p-6">
+          <header className="space-y-2">
+            <p className="break-words text-sm text-[var(--text-secondary)]">{category}</p>
+            <h3 className="break-words text-xl font-semibold leading-tight sm:text-2xl">{title}</h3>
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <p className="text-lg font-semibold">{currency.format(sellingPricePaise / 100)}</p>
+              {mrpPaise != null && <p className="text-sm text-[var(--text-secondary)]">MRP {currency.format(mrpPaise / 100)}</p>}
+            </div>
+          </header>
+          <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{description}</p>
+          <dl className="grid gap-3 border-t border-[var(--border-color)] pt-4 sm:grid-cols-2">
+            {details.map(([label, value]) => (
+              <div key={label}>
+                <dt className="text-sm font-medium">{label}</dt>
+                <dd className="break-words text-sm text-[var(--text-secondary)]">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          {packageContents?.kind === 'bundle' && <section className="space-y-2 border-t border-[var(--border-color)] pt-4">
+            <h4 className="text-sm font-semibold">What’s included</h4>
+            {packageContents.components?.length ? (
+              <ul className="divide-y divide-[var(--border-color)]">
+                {packageContents.components.map((component, index) => (
+                  <li key={index} className="break-words py-2 text-sm">
+                    <p className="font-medium">{component.name || 'Unnamed item'}</p>
+                    <p className="text-[var(--text-secondary)]">Quantity {component.quantity ?? 'unknown'} · Origin {country(component.countryCode)}</p>
+                  </li>
+                ))}
+              </ul>
+            ) : <p className="text-sm text-[var(--text-secondary)]">{missing}</p>}
+          </section>}
+        </article>
+      </div>
+    </details>
+  );
+}

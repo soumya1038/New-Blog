@@ -1,6 +1,7 @@
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
+import CatalogListingPreview, { deliveryScopes, packageKinds } from '../components/CatalogListingPreview';
 import api from '../services/api';
 import { SearchTagsField } from './AddProduct/components/FormPrimitives';
 import { inputCls } from './AddProduct/constants';
@@ -13,8 +14,6 @@ const emptyForm = {
 };
 const statusNames = { draft: 'Draft', submitted: 'Submitted', rejected: 'Needs changes', approved: 'Approved' };
 const reviewActions = { approved: 'Approve listing', rejected: 'Send back for changes', required: 'Record compliance hold' };
-const deliveryScopes = { domestic_only: 'India only', includes_cross_border: 'Includes overseas delivery' };
-const packageKinds = { single: 'Single item', bundle: 'Bundle or multipack' };
 const emptyComponent = { name: '', category: '', quantity: '', countryCode: '', importedStock: '' };
 const secondary = 'min-h-11 rounded-lg border border-[var(--border-color)] px-4 text-sm font-semibold disabled:opacity-50';
 const primary = 'min-h-11 rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50';
@@ -323,6 +322,7 @@ function Workspace({ review }) {
           {review && draft?.contentsApprovalBlock && <p className="text-sm">{draft.contentsApprovalBlock}</p>}
           {draft && <button className={secondary} type="button" disabled={busy} onClick={() => open(draft.id)}>Reload listing</button>}
           {review && !draft && <p className="text-sm text-[var(--text-secondary)]">Select a submitted listing to review it.</p>}
+          {review && draft?.status === 'submitted' && <CatalogListingPreview key={`preview-${draft.id}:${draft.revision}`} draft={draft} />}
           {editable && page && (
             <form className="space-y-4" onSubmit={save}>
               <fieldset disabled={busy} className="space-y-4">

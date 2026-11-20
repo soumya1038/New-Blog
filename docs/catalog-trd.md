@@ -21,6 +21,10 @@ This checkpoint records the physical listing and QC contract used by the synthet
 
 New draft decisions use `physical-qc-v4` and append the reviewed origin, delivery, and contents snapshots. Approval also copies them into the immutable Listing version. Evidence references stay in the QC log. An exact retry of the latest recorded decision uses its recorded policy version, including earlier `physical-qc-v1` through `physical-qc-v3` approvals without package declarations. Legacy Add Product defaults are outside the pilot declaration path. The pilot gate controls listing approval. Enforcing delivery destinations at order time requires a separate checkpoint.
 
+## Private reviewer preview
+
+In the admin pilot, **Preview buyer listing** shows the submitted revision returned by the existing admin-only review endpoint. The preview opens inline and closes when the reviewer switches listings or the revision changes. It displays the title, description, category, price, declared origin, dispatch country, delivery area, and package contents. Missing disclosures are visible. Internal IDs, seller SKUs, Search Tags, evidence references, and hold reasons stay outside the preview. The preview is read-only. Review decisions continue to use the current revision, and seller or buyer routes do not serve the preview. Photos and other launch disclosures still need a separate source and verification step.
+
 ## Database setup and runtime access
 
 An operator provisions catalog collections and indexes on the synthetic replica set before enabling the pilot. The application checks index definitions and replica-set readiness with read-only commands and returns `503` when storage verification fails. Each process caches successful verification for its database connection. Restart the pilot after operator-managed index changes so each process rechecks the database. Retry setup after a partial failure. The script creates missing storage and preserves existing records and indexes.

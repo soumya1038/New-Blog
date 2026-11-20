@@ -35,7 +35,7 @@ For each decision, the walkthrough verified the reviewer, reviewed revision, tim
 
 ## Proposed pilot design
 
-The synthetic pilot now captures origin, imported-stock, dispatch country, delivery scope, and package contents declarations under `physical-qc-v4`. [Catalog technical requirements](catalog-trd.md#pilot-origin-delivery-and-package-declarations)
+The synthetic pilot now captures origin, imported-stock, dispatch country, delivery scope, and package contents declarations under `physical-qc-v4`. The admin-only preview shows the submitted revision's buyer-facing fields for comparison with evidence. [Catalog technical requirements](catalog-trd.md#private-reviewer-preview)
 
 Capture these declarations on `CatalogDraft` for the seller's offer and submitted revision. A seller can save incomplete drafts and submit them for review. Missing or uncertain declarations keep the listing pending. Show why approval is blocked in the reviewer view and let the reviewer record a hold or request an actionable seller correction.
 
