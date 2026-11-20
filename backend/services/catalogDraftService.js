@@ -6,7 +6,7 @@ const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
 const { getImageSignatureValidationError } = require('../utils/imageSignatures');
 const { listingAccuracyVersion } = require('../utils/catalogListingAccuracy');
 const { categoryComplianceOutcome, categoryComplianceVersion } = require('../utils/catalogCategoryCompliance');
-const { matchesVerifiedOrigin, matchesVerifiedDelivery } = require('../utils/catalogPhysicalVerification');
+const { matchesVerifiedOrigin, matchesVerifiedDelivery, matchesVerifiedContents } = require('../utils/catalogPhysicalVerification');
 const {
   PILOT_POLICY_VERSION, DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, MAX_CATALOG_PHOTO_BYTES,
   ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, isRolloutCategory, isQcReference,
@@ -210,11 +210,11 @@ const readPhoto = (sellerId, draftId, photoId, reviewRevision) => runCatalogTran
 
 const readEvidence = async (draft, fields, session) => {
   const records = await CatalogEvidenceReference.find({ draftId: draft._id, revision: draft.revision, sourceSystem: 'synthetic_fixture' })
-    .select('kind sourceSystem sourceRecordId sourceVersion label sellerEligibility listingAccuracy categoryCompliance originVerification deliveryVerification')
+    .select('kind sourceSystem sourceRecordId sourceVersion label sellerEligibility listingAccuracy categoryCompliance originVerification deliveryVerification contentsVerification')
     .lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
   const listingVersion = listingAccuracyVersion(draft.id, draft.revision, fields);
   const now = new Date();
-  return records.filter(({ kind, sourceVersion, listingAccuracy, categoryCompliance, originVerification, deliveryVerification }) => {
+  return records.filter(({ kind, sourceVersion, sellerEligibility, listingAccuracy, categoryCompliance, originVerification, deliveryVerification, contentsVerification }) => {
     if (kind === 'listing_accuracy') {
       return listingAccuracy && sourceVersion === listingVersion &&
         sourceVersion === listingAccuracyVersion(draft.id, draft.revision, listingAccuracy);
@@ -225,7 +225,8 @@ const readEvidence = async (draft, fields, session) => {
     }
     if (kind === 'origin') return matchesVerifiedOrigin(fields, listingVersion, originVerification, now);
     if (kind === 'delivery') return matchesVerifiedDelivery(fields, listingVersion, deliveryVerification, now);
-    return true;
+    if (kind === 'package_contents') return matchesVerifiedContents(fields, listingVersion, contentsVerification, now);
+    return kind === 'seller_store' && sellerEligibility?.result === 'verified';
   });
 };
 

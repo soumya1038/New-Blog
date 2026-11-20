@@ -128,6 +128,10 @@ The synthetic writer registers a verified maker, supplier or batch record for th
 
 The synthetic fulfillment configuration pins the dispatch country and explicit destination countries for the submitted offer. The pilot approves this slot only when dispatch and the sole configured destination are India and the listing agrees. Live fulfillment configuration and order-time destination enforcement still require verification. [Delivery fixture writer](../backend/scripts/catalogPhysicalEvidenceFixture.js)
 
+### Package contents rehearsal
+
+The synthetic writer registers a verified pack specification or a result based on identified photos from the submitted gallery. The approval checks the exact package type, components and their declared facts against the verification, and pins the source version in the QC audit. Live use still requires reviewers to verify what the actual pack and photos show. [Package contents fixture writer](../backend/scripts/catalogPhysicalEvidenceFixture.js)
+
 ## Before adopting this proposal
 
 - Verify that delivery restrictions are enforced at ordering time before the live rollout.

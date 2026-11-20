@@ -1,7 +1,7 @@
 const { isObjectIdOrHexString } = require('mongoose');
 const { CatalogEvidenceReference } = require('../models/catalogFoundation');
 const { listingAccuracyVersion } = require('../utils/catalogListingAccuracy');
-const { matchesVerifiedOrigin, matchesVerifiedDelivery } = require('../utils/catalogPhysicalVerification');
+const { matchesVerifiedOrigin, matchesVerifiedDelivery, matchesVerifiedContents } = require('../utils/catalogPhysicalVerification');
 
 async function registerPhysicalFixture(registry, reviewedDraft, source, { kind, field, label, verification, matches }) {
   const { id, revision, status } = reviewedDraft;
@@ -42,4 +42,12 @@ const registerDeliveryFixture = (registry, draft, source) => {
   });
 };
 
-module.exports = { registerOriginFixture, registerDeliveryFixture };
+const registerContentsFixture = (registry, draft, source) => {
+  const { listingVersion, sourceType, packageContents, photoIds, verifiedAt } = source ?? {};
+  return registerPhysicalFixture(registry, draft, source, {
+    kind: 'package_contents', field: 'contentsVerification', label: 'Verified synthetic package contents',
+    verification: { listingVersion, sourceType, packageContents, photoIds, verifiedAt }, matches: matchesVerifiedContents,
+  });
+};
+
+module.exports = { registerOriginFixture, registerDeliveryFixture, registerContentsFixture };

@@ -1,6 +1,6 @@
 const { Schema, model } = require('mongoose');
 const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, EVIDENCE_FIELDS } = require('../utils/catalogQcPolicy');
-const { ORIGIN_SOURCE_TYPES } = require('../utils/catalogPhysicalVerification');
+const { ORIGIN_SOURCE_TYPES, CONTENTS_SOURCE_TYPES } = require('../utils/catalogPhysicalVerification');
 
 const options = { timestamps: true, autoCreate: false, autoIndex: false };
 const objectId = Schema.Types.ObjectId;
@@ -174,6 +174,13 @@ const deliveryVerification = new Schema({
   destinationCountries: { type: [{ type: String, enum: ['IN'] }], required: true, validate: values => values.length === 1 },
   verifiedAt: { type: Date, required: true },
 }, { _id: false });
+const contentsVerification = new Schema({
+  listingVersion: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
+  sourceType: { type: String, required: true, enum: CONTENTS_SOURCE_TYPES },
+  packageContents: { type: physicalPackage, required: true },
+  photoIds: { type: [{ type: objectId, ref: 'CatalogPhoto' }], default: undefined },
+  verifiedAt: { type: Date, required: true },
+}, { _id: false });
 const evidenceSource = {
   kind: { type: String, required: true, enum: Object.values(EVIDENCE_FIELDS), immutable: true },
   sourceSystem: { type: String, required: true, enum: ['synthetic_fixture'], immutable: true },
@@ -184,6 +191,7 @@ const evidenceSource = {
   categoryCompliance: { type: categoryCompliance, immutable: true },
   originVerification: { type: originVerification, immutable: true },
   deliveryVerification: { type: deliveryVerification, immutable: true },
+  contentsVerification: { type: contentsVerification, immutable: true },
 };
 const qcDecision = new Schema({
   eventKey: { type: String, required: true, unique: true },
