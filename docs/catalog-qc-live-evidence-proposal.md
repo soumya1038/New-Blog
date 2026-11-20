@@ -2,6 +2,8 @@
 
 **Status** — Live readiness reviewed on 20 November 2026. The synthetic pilot covers the six evidence slots. The planned first live rollout covers sellers and buyers in India with domestic delivery. Imports and cross-border fulfillment stay pending in this rollout. Live use remains blocked on policy adoption, authoritative sources, and verification of the buyer and ordering paths. [Pilot evidence checklist](catalog-qc-evidence-checklist.md)
 
+**Launch timing** — The date for making the new catalog available to real sellers and buyers is undecided. The date determines the final rules and disclosures to verify before release. Local catalog development and synthetic verification can continue in the meantime.
+
 ## Evidence for the first rollout
 
 | Subcategory | Proposed first live scope | Accept for the submitted revision | Keep pending |
@@ -138,6 +140,11 @@ The synthetic writer registers a verified pack specification or a result based o
 - The 2026 e-commerce amendment takes effect on **1 January 2027**. Review the updated seller and product disclosures against the intended launch date. If the platform announces a price reduction, the amendment requires the reduced price and the lowest price offered during the preceding 30 days. Verify the price history before using a reduction display governed by this rule. [2026 Gazette amendment](https://consumeraffairs.gov.in/public/upload/files/E%20Commerce%20Amendment%20Rules%202026_1789128659.pdf)
 - Determine whether each item and pack is covered by the Packaged Commodities Rules, including the online declarations under rule 6(10) where applicable. Use the underlying Gazette amendments and document any exemption that applies to the actual pack. Some registration certificates under amended rule 27 remain valid until cancelled, so checks for those records need current status even without an expiry date. [Packaged Commodities Rules and amendments](https://consumeraffairs.gov.in/index.php/pages/legal-metrology-act), [2026 Third Amendment](https://consumeraffairs.gov.in/public/upload/files/PCR_3rd_29May2026_1780376045.pdf)
 - Classify products by their actual materials, use, claims, and components. Check any applicable Quality Control Order and its effective date for the exact item. Keep an item pending when its classification or credential is unresolved. [BIS compulsory certification register](https://www.bis.gov.in/product-certification/products-under-compulsory-certification/?lang=en)
+
+## Buyer and ordering path review
+
+- The public product page fetches the active legacy `Product` by slug. It displays seller store information, origin and warranty when supplied, a general return-policy message, and the selected variant or product price and compare-at price. The pilot serves reviewed fields and gallery only through its private routes. A live buyer projection still needs to serve the approved catalog version and the applicable disclosures. [Public product page](../redirect/src/pages/ProductDetail.js), [public product handler](../backend/controllers/productController.js), [pilot routes](../backend/routes/catalogPilotRoutes.js)
+- The public delivery estimate accepts an Indian-format pincode and calculates availability from stock. The inspected order-creation path reads active legacy products and carries the sanitized shipping address into the order. No lookup of the pilot's per-offer delivery evidence was found in that path. Test destinations inside and outside the intended configuration before relying on order-time enforcement. [Delivery estimate](../backend/controllers/productController.js), [order creation](../backend/controllers/paymentController.js)
 
 ## Before adopting this proposal
 
