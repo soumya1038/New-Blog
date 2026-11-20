@@ -121,11 +121,24 @@ draft.index({ sellerId: 1, clientRequestId: 1 }, { unique: true });
 draft.index({ sellerId: 1, _id: -1 });
 draft.index({ status: 1, _id: -1 });
 
+const eligibilitySource = new Schema({
+  sourceRecordId: { type: objectId, required: true },
+  sourceVersion: { type: String, required: true, match: /^[A-Za-z0-9_.:-]{1,80}$/ },
+}, { _id: false });
+const sellerEligibility = new Schema({
+  result: { type: String, enum: ['verified'], required: true },
+  applicationAttempt: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+  applicationReviewedAt: { type: Date, required: true },
+  accountCheckedAt: { type: Date, required: true },
+  store: { type: eligibilitySource, required: true },
+  payout: { type: eligibilitySource, required: true },
+}, { _id: false });
 const evidenceSource = {
   kind: { type: String, required: true, enum: Object.values(EVIDENCE_FIELDS), immutable: true },
   sourceSystem: { type: String, required: true, enum: ['synthetic_fixture'], immutable: true },
   sourceRecordId: { type: String, required: true, match: /^[A-Za-z0-9_.:-]{1,120}$/, immutable: true },
   sourceVersion: { type: String, required: true, match: /^[A-Za-z0-9_.:-]{1,80}$/, immutable: true },
+  sellerEligibility: { type: sellerEligibility, immutable: true },
 };
 const qcDecision = new Schema({
   eventKey: { type: String, required: true, unique: true },

@@ -206,7 +206,7 @@ const readPhoto = (sellerId, draftId, photoId, reviewRevision) => runCatalogTran
 });
 
 const readEvidence = (draft, session) => CatalogEvidenceReference.find({ draftId: draft._id, revision: draft.revision, sourceSystem: 'synthetic_fixture' })
-  .select('kind sourceSystem sourceRecordId sourceVersion label').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  .select('kind sourceSystem sourceRecordId sourceVersion label sellerEligibility').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
 
 const linkEvidence = async (draft, body, session) => {
   const evidence = new Map((await readEvidence(draft, session)).map(record => [record.kind, record]));
@@ -217,8 +217,8 @@ const linkEvidence = async (draft, body, session) => {
     if (!record || String(record._id) !== id.toLowerCase()) {
       fail(409, 'An evidence selection does not match this check and submitted revision. Reload the review and select it again.');
     }
-    const { _id: referenceId, sourceSystem, sourceRecordId, sourceVersion } = record;
-    return { kind, referenceId, sourceSystem, sourceRecordId, sourceVersion };
+    const { _id: referenceId, sourceSystem, sourceRecordId, sourceVersion, sellerEligibility } = record;
+    return { kind, referenceId, sourceSystem, sourceRecordId, sourceVersion, sellerEligibility };
   });
 };
 
