@@ -9,7 +9,7 @@ import { inputCls } from './AddProduct/constants';
 
 const endpoint = '/catalog-pilot';
 const emptyForm = {
-  title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', stock: '', searchKeywords: '',
+  title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', stock: '', returnWindowDays: '', searchKeywords: '',
   originCountry: '', importedStock: '', dispatchCountry: '', deliveryScope: '',
   packageContents: { kind: '', components: [] },
   photoIds: [],
@@ -40,6 +40,7 @@ const importLabel = (importedStock) => importedStock == null ? 'Unknown' : impor
 const toForm = (draft) => ({
   title: draft.title, description: draft.description, category: draft.category, sellerSku: draft.sellerSku,
   price: displayRupees(draft.sellingPricePaise), mrp: displayRupees(draft.mrpPaise), stock: String(draft.stock),
+  returnWindowDays: draft.returnWindowDays == null ? '' : String(draft.returnWindowDays),
   searchKeywords: draft.searchKeywords.join(', '),
   originCountry: draft.origin?.countryCode || '',
   importedStock: draft.origin?.importedStock == null ? '' : String(draft.origin.importedStock),
@@ -274,6 +275,7 @@ function Workspace({ review }) {
       const payload = {
         title: form.title, description: form.description, category: form.category, sellerSku: form.sellerSku,
         sellingPricePaise: rupeesToPaise(form.price), mrpPaise: form.mrp.trim() ? rupeesToPaise(form.mrp) : null,
+        returnWindowDays: form.returnWindowDays === '' ? undefined : Number(form.returnWindowDays),
         stock: Number(form.stock), searchKeywords: form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean),
         origin: { countryCode: form.originCountry.trim() || null, importedStock: form.importedStock ? form.importedStock === 'true' : null },
         delivery: { dispatchCountryCode: form.dispatchCountry.trim() || null, scope: form.deliveryScope || null },
@@ -384,6 +386,10 @@ function Workspace({ review }) {
                   {field('price', 'Selling price (₹)', { required: true, inputMode: 'decimal' })}
                   {field('mrp', 'MRP (₹)', { inputMode: 'decimal' })}
                   {field('stock', 'Stock quantity', { required: true, type: 'number', min: 0, step: 1 })}
+                  {field('returnWindowDays', 'Return window (days after delivery)', {
+                    type: 'number', min: page.minimumReturnWindowDays, placeholder: page.minimumReturnWindowDays,
+                    step: 1, required: Boolean(draft),
+                  })}
                   <div>
                     {field('originCountry', 'Country of origin code', { maxLength: 2, pattern: '[A-Za-z]{2}', 'aria-describedby': 'catalog-origin-help' })}
                     <p id="catalog-origin-help" className="mt-1 text-xs text-[var(--text-secondary)]">Use two letters, such as IN for India.</p>
@@ -452,6 +458,7 @@ function Workspace({ review }) {
               {[
                 ['Description', draft.description], ['Category', draft.category], ['Seller SKU', draft.sellerSku],
                 ['Selling price', `₹${displayRupees(draft.sellingPricePaise)}`], ['MRP', draft.mrpPaise == null ? '—' : `₹${displayRupees(draft.mrpPaise)}`],
+                ['Offer return window', draft.returnWindowDays == null ? '—' : `${draft.returnWindowDays} days after delivery`],
                 ['Stock quantity', draft.stock], ['Search Tags', draft.searchKeywords.join(', ') || '—'],
                 ['Country of origin code', draft.origin?.countryCode || 'Unknown'],
                 ['Imported stock', importLabel(draft.origin?.importedStock)],

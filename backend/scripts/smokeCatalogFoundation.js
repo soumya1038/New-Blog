@@ -256,7 +256,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   await User.collection.insertMany([seller, otherSeller, admin, nextAdmin, formerPilotSeller]);
   const { createDraft, submitDraft } = require('../services/catalogDraftService');
   const earlierApprovals = [];
-  for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
+  for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
     const policyVersion = `physical-qc-v${version}`;
     const usesRegistry = version >= 6;
     const origin = policyVersion === POLICY_VERSION ? undefined : { countryCode: 'IN', importedStock: false };
@@ -309,8 +309,9 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     })) : undefined;
     if (version >= 7) {
       const quality = linkedEvidence.find(record => record.kind === 'listing_accuracy');
-      quality.listingAccuracy = listingAccuracySnapshot({ ...submitted, photoIds });
-      quality.sourceVersion = listingAccuracyVersion(draft.id, submitted.revision, quality.listingAccuracy);
+      const { returnWindowDays, ...historicalSnapshot } = listingAccuracySnapshot({ ...submitted, photoIds });
+      quality.listingAccuracy = historicalSnapshot;
+      quality.sourceVersion = createHash('sha256').update(JSON.stringify([draft.id, submitted.revision, historicalSnapshot])).digest('hex');
     }
     if (version >= 8) {
       const categoryEvidence = linkedEvidence.find(record => record.kind === 'category_compliance');
@@ -333,6 +334,12 @@ test('seller and admin HTTP routes save, review and publish one physical listing
       linkedEvidence.find(record => record.kind === 'delivery').deliveryVerification = {
         listingVersion: linkedEvidence.find(record => record.kind === 'listing_accuracy').sourceVersion,
         sourceType: 'fulfillment_config', dispatchCountryCode: 'IN', destinationCountries: ['IN'], verifiedAt: new Date('2025-01-01'),
+      };
+    }
+    if (version >= 11) {
+      linkedEvidence.find(record => record.kind === 'package_contents').contentsVerification = {
+        listingVersion: linkedEvidence.find(record => record.kind === 'listing_accuracy').sourceVersion,
+        sourceType: 'pack_specification', packageContents, verifiedAt: new Date('2025-01-01'),
       };
     }
     const decision = await CatalogQcDecision.create({
@@ -501,7 +508,10 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     const preview = await request('GET', `/reviews/${draft.id}/approved-preview`, admin);
     const reviewed = decisions[0].linkedEvidence?.some(record => record.listingAccuracy);
     assert.equal(preview.status, reviewed ? 200 : 404);
-    if (reviewed) assert.equal(preview.preview.revision, requestBody.revision);
+    if (reviewed) {
+      assert.equal(preview.preview.revision, requestBody.revision);
+      assert.equal(preview.preview.returnWindowDays, undefined);
+    }
   }
   for (const delivery of [[], { dispatchCountryCode: 'India' }, { dispatchCountryCode: 'ın' }, { scope: 'worldwide' }]) {
     assert.equal((await request('POST', '/drafts', seller, { ...input, delivery })).status, 400);
@@ -511,11 +521,17 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const initial = created.draft;
   assert.equal(initial.status, 'draft');
   assert.equal(initial.llid, null);
+  assert.equal(initial.returnWindowDays, 7);
   assert.deepEqual(initial.origin, { countryCode: 'IN', importedStock: false });
   assert.deepEqual(initial.delivery, { dispatchCountryCode: 'IN', scope: 'domestic_only' });
   assert.deepEqual(initial.packageContents, input.packageContents);
   assert.deepEqual(initial.searchKeywords, ['বুকমার্ক', 'बुकमार्क']);
   assert.equal((await request('POST', '/drafts', seller, input)).draft.id, initial.id);
+  assert.equal((await request('POST', '/drafts', seller, { ...input, returnWindowDays: 7 })).draft.id, initial.id);
+  assert.equal((await request('POST', '/drafts', seller, { ...input, returnWindowDays: 14 })).status, 409);
+  for (const returnWindowDays of [6, 7.5, '14', null]) {
+    assert.equal((await request('POST', '/drafts', seller, { ...input, returnWindowDays })).status, 400);
+  }
   assert.equal((await request('POST', '/drafts', seller, { ...input, stock: 18 })).status, 409);
   assert.equal((await request('POST', '/drafts', seller, { ...input, origin: { countryCode: 'IN', importedStock: true } })).status, 409);
   assert.equal((await request('POST', '/drafts', seller, { ...input, delivery: { ...input.delivery, scope: 'includes_cross_border' } })).status, 409);
@@ -526,6 +542,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     id: initial.id, title: input.title, status: 'draft',
   }]);
   assert.deepEqual((await request('GET', '/drafts', seller)).page.rolloutCategories, ROLLOUT_CATEGORIES);
+  assert.equal((await request('GET', '/drafts', seller)).page.minimumReturnWindowDays, 7);
   assert.deepEqual((await request('GET', '/drafts', otherSeller)).page.items, []);
   assert.equal((await request('GET', '/reviews', seller)).status, 403);
   assert.deepEqual((await request('GET', '/reviews', admin)).page.items, []);
@@ -557,9 +574,11 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal((await request('PUT', `/drafts/${otherDraft.id}`, otherSeller, { ...input, revision: otherDraft.revision, photoIds: [firstPhoto] })).status, 409);
   assert.equal((await request('GET', `${draftRoute}/photos/${firstPhoto}`, otherSeller)).status, 404);
   assert.equal((await request('GET', `${reviewRoute}/photos/${firstPhoto}?revision=${initial.revision}`, admin)).status, 404);
-  const savedGallery = await request('PUT', draftRoute, seller, { ...input, revision: initial.revision, photoIds: gallery });
+  assert.equal((await request('PUT', draftRoute, seller, { ...input, revision: initial.revision, returnWindowDays: 6 })).status, 400);
+  const savedGallery = await request('PUT', draftRoute, seller, { ...input, revision: initial.revision, photoIds: gallery, returnWindowDays: 14 });
   assert.equal(savedGallery.status, 200, JSON.stringify(savedGallery));
   assert.deepEqual(savedGallery.draft.photoIds, gallery);
+  assert.equal(savedGallery.draft.returnWindowDays, 14);
   const submit = (draft) => request('POST', `${draftRoute}/submit`, seller, { revision: draft.revision });
   const submitted = (await submit(savedGallery.draft)).draft;
   const approvedPreviewPath = `${reviewRoute}/approved-preview`;
@@ -613,6 +632,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(edited.packageContents, initial.packageContents);
   assert.equal(edited.loid, initial.loid);
   const ready = (await submit(edited)).draft;
+  assert.equal(ready.returnWindowDays, 14);
   assert.equal((await request('GET', `${reviewRoute}/photos/${firstPhoto}?revision=${ready.revision}`, admin)).status, 404);
   assert.deepEqual((await request('GET', reviewRoute, admin)).draft.evidenceOptions, []);
   const provenance = fixtureOriginSource(ready);
@@ -678,6 +698,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const qualityEvidence = await registry.findOne({ _id: qualityId });
   assert.equal(qualityEvidence.listingAccuracy.title, 'Folded banana-shaped bookmark');
   assert.equal(qualityEvidence.listingAccuracy.sellingPricePaise, 11999);
+  assert.equal(qualityEvidence.listingAccuracy.returnWindowDays, 14);
   assert.deepEqual(qualityEvidence.listingAccuracy.photoIds.map(String), [secondPhoto, replacementPhoto]);
   assert.notEqual(qualityEvidence.sourceVersion, firstQualityEvidence.sourceVersion);
   assert.deepEqual(await registry.findOne({ _id: firstQualityEvidenceId }), firstQualityEvidence);
@@ -782,6 +803,9 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.ok(!(await request('GET', reviewRoute, admin)).draft.evidenceOptions.some(option => option.kind === 'listing_accuracy'));
   assert.equal(await CatalogListing.countDocuments(), listingCount);
   await storedOffers.updateOne({ _id: eligibility.offer._id }, { $set: { sellingPricePaise: 11999 } });
+  await storedOffers.updateOne({ _id: eligibility.offer._id }, { $set: { returnWindowDays: 7 } });
+  assert.equal((await request('POST', reviewRoute, admin, approval)).status, 409);
+  await storedOffers.updateOne({ _id: eligibility.offer._id }, { $set: { returnWindowDays: 14 } });
   const failingWrite = t.mock.method(models.CatalogDraft.collection, 'updateOne', async () => {
     throw new Error('Fixture failure after writing listing');
   });
@@ -816,7 +840,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const { preview } = await previewResponse.json();
   assert.deepEqual(preview, {
     revision: ready.revision, title: 'Folded banana-shaped bookmark', description: ready.description, category: ready.category,
-    sellingPricePaise: 11999, mrpPaise: ready.mrpPaise, photoIds: [secondPhoto, replacementPhoto],
+    sellingPricePaise: 11999, mrpPaise: ready.mrpPaise, returnWindowDays: 14, photoIds: [secondPhoto, replacementPhoto],
     origin: { countryCode: 'IN' }, delivery: ready.delivery, packageContents: { kind: 'single', components: [] },
   });
   for (const path of [approvedPreviewPath, `${approvedPreviewPath}/photos/${secondPhoto}`]) {
@@ -831,11 +855,12 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(Buffer.from(await previewPhoto.arrayBuffer()), webpPhoto);
   const storedProducts = fixtureWriter.db().collection(CatalogProduct.collection.name);
   await storedProducts.updateOne({ _id: storedDraft.productId }, { $set: { title: 'Synthetic title edited after review' } });
-  await storedOffers.updateOne({ _id: storedDraft.offerId }, { $set: { sellingPricePaise: 500 } });
+  await storedOffers.updateOne({ _id: storedDraft.offerId }, { $set: { sellingPricePaise: 500, returnWindowDays: 21 } });
   assert.deepEqual((await request('GET', approvedPreviewPath, admin)).preview, preview);
   await storedProducts.updateOne({ _id: storedDraft.productId }, { $set: { title: preview.title } });
-  await storedOffers.updateOne({ _id: storedDraft.offerId }, { $set: { sellingPricePaise: preview.sellingPricePaise } });
+  await storedOffers.updateOne({ _id: storedDraft.offerId }, { $set: { sellingPricePaise: preview.sellingPricePaise, returnWindowDays: 14 } });
   t.diagnostic('The admin-only approved preview used frozen listing fields and gallery photos, and excluded private evidence.');
+  t.diagnostic('The return window defaults to seven days, rejects shorter values and preserves seller-selected terms on the approved revision.');
   assert.deepEqual(listing.origin, initial.origin);
   assert.deepEqual(decisions[1].origin.toObject(), initial.origin);
   assert.equal(decisions[1].originEvidence, approval.originEvidence);

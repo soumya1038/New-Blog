@@ -9,7 +9,7 @@ const { categoryComplianceOutcome, categoryComplianceVersion } = require('../uti
 const { matchesVerifiedOrigin, matchesVerifiedDelivery, matchesVerifiedContents } = require('../utils/catalogPhysicalVerification');
 const {
   PILOT_POLICY_VERSION, DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, MAX_CATALOG_PHOTO_BYTES,
-  ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, isRolloutCategory, isQcReference,
+  ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS, isRolloutCategory, isQcReference,
 } = require('../utils/catalogQcPolicy');
 
 const fail = (statusCode, message) => { throw Object.assign(new Error(message), { statusCode }); };
@@ -133,6 +133,10 @@ const draftInput = (body) => {
   const sellingPricePaise = integer(body.sellingPricePaise, 'Selling price in paise');
   const mrpPaise = body.mrpPaise == null ? null : integer(body.mrpPaise, 'MRP in paise');
   if (mrpPaise !== null && mrpPaise < sellingPricePaise) fail(400, 'MRP cannot be below the selling price.');
+  const { returnWindowDays } = body;
+  if (returnWindowDays !== undefined && (!Number.isSafeInteger(returnWindowDays) || returnWindowDays < MIN_RETURN_WINDOW_DAYS)) {
+    fail(400, `Enter a return window of at least ${MIN_RETURN_WINDOW_DAYS} whole days.`);
+  }
   return {
     product: {
       type: 'physical',
@@ -144,6 +148,7 @@ const draftInput = (body) => {
       currency: 'INR', sellingPricePaise, mrpPaise,
       stock: integer(body.stock, 'Stock'),
       sellerSku: text(body.sellerSku, 'Seller SKU', 1, 80),
+      ...(returnWindowDays !== undefined && { returnWindowDays }),
     },
     searchKeywords: normalizeSearchKeywords(body.searchKeywords),
     origin: draftOrigin(body.origin),
@@ -231,9 +236,9 @@ const approvedPreview = async (draft, session) => {
   if (photoIds.length !== snapshot.photoIds?.length || !photoIds.every((id, index) => id === String(snapshot.photoIds[index]))) {
     fail(404, 'Approved preview is unavailable.');
   }
-  const { title, description, category, sellingPricePaise, mrpPaise, origin, delivery, packageContents } = snapshot;
+  const { title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery, packageContents } = snapshot;
   return {
-    revision: decision.revision, title, description, category, sellingPricePaise, mrpPaise, photoIds,
+    revision: decision.revision, title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, photoIds,
     origin: { countryCode: origin?.countryCode },
     delivery: { dispatchCountryCode: delivery?.dispatchCountryCode, scope: delivery?.scope },
     packageContents: {
@@ -303,6 +308,7 @@ const listingFields = (draft, product, offer) => ({
   mrpPaise: offer.mrpPaise,
   stock: offer.stock,
   sellerSku: offer.sellerSku,
+  returnWindowDays: offer.returnWindowDays ?? MIN_RETURN_WINDOW_DAYS,
   photoIds: (draft.photoIds || []).map(String),
   origin: draft.origin?.toObject(),
   delivery: draft.delivery?.toObject(),
@@ -350,7 +356,9 @@ const draftView = async (draft, session = null, reviewer = false) => {
 const createDraft = (sellerId, body) => {
   const input = draftInput(body);
   const clientRequestId = text(body.clientRequestId, 'Client request ID', 16, 80);
-  const createFingerprint = snapshotHash(input);
+  const { returnWindowDays, ...offerFields } = input.offer;
+  // An explicit default can retry a request made before the field existed.
+  const createFingerprint = snapshotHash(returnWindowDays === MIN_RETURN_WINDOW_DAYS ? { ...input, offer: offerFields } : input);
   return runCatalogTransaction(async (session) => {
     const existing = await CatalogDraft.findOne({ sellerId, clientRequestId }).select('+searchKeywords +createFingerprint')
       .session(session).maxTimeMS(QUERY_TIMEOUT_MS);
@@ -358,7 +366,9 @@ const createDraft = (sellerId, body) => {
       if (existing.createFingerprint !== createFingerprint) fail(409, 'That request ID was used for a different draft.');
       return draftView(existing, session);
     }
-    const { product, variant, offer } = await createPhysicalCatalogRecords(input.product, { ...input.offer, sellerId }, session);
+    const { product, variant, offer } = await createPhysicalCatalogRecords(input.product, {
+      ...offerFields, returnWindowDays: returnWindowDays ?? MIN_RETURN_WINDOW_DAYS, sellerId,
+    }, session);
     const titleSlug = input.product.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 160).replace(/^-|-$/g, '');
     const draft = new CatalogDraft({
       sellerId, clientRequestId, createFingerprint, productId: product._id, variantId: variant._id, offerId: offer._id,
@@ -477,7 +487,7 @@ const reviewDraft = (reviewerId, id, body) => {
       if (!draft.photoIds?.length) fail(409, 'The seller needs to attach a product photo.');
       await verifyGallery(draft, draft.photoIds, session);
       const offer = await CatalogOffer.findOne({ _id: draft.offerId, sellerId: draft.sellerId })
-        .select('sellingPricePaise mrpPaise stock sellerSku').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
+        .select('sellingPricePaise mrpPaise stock sellerSku returnWindowDays').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
       if (!offer) throw new Error('Catalog draft offer is missing.');
       linkedEvidence = await linkEvidence(draft, listingFields(draft, product, offer), body, session);
     }
@@ -523,6 +533,7 @@ const listDrafts = async (sellerId, before) => {
     rolloutCategories: ROLLOUT_CATEGORIES,
     bundleComponentLimit: MAX_BUNDLE_COMPONENTS,
     photoLimit: MAX_CATALOG_PHOTOS,
+    minimumReturnWindowDays: MIN_RETURN_WINDOW_DAYS,
   };
 };
 

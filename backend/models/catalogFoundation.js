@@ -1,5 +1,5 @@
 const { Schema, model } = require('mongoose');
-const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, EVIDENCE_FIELDS } = require('../utils/catalogQcPolicy');
+const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 const { ORIGIN_SOURCE_TYPES, CONTENTS_SOURCE_TYPES } = require('../utils/catalogPhysicalVerification');
 
 const options = { timestamps: true, autoCreate: false, autoIndex: false };
@@ -7,6 +7,7 @@ const objectId = Schema.Types.ObjectId;
 const ref = (name) => ({ type: String, ref: name, required: true, immutable: true });
 const nonnegativeInteger = { type: Number, min: 0, validate: Number.isSafeInteger };
 const optionalPaise = { ...nonnegativeInteger, validate: value => value === null || Number.isSafeInteger(value), default: null };
+const returnWindowDays = { ...nonnegativeInteger, min: MIN_RETURN_WINDOW_DAYS };
 const identity = () => ({
   _id: { type: String, required: true },
   publicId: { type: String, required: true, unique: true, immutable: true },
@@ -60,6 +61,7 @@ const offer = new Schema({
   mrpPaise: optionalPaise,
   stock: { ...nonnegativeInteger, required: true },
   sellerSku: String,
+  returnWindowDays,
 }, options);
 offer.index({ sellerId: 1, productId: 1, variantId: 1 }, { unique: true });
 
@@ -143,6 +145,7 @@ const listingAccuracy = new Schema({
   mrpPaise: optionalPaise,
   stock: { ...nonnegativeInteger, required: true },
   sellerSku: { type: String, required: true, maxlength: 80 },
+  returnWindowDays,
   origin: physicalOrigin,
   delivery: physicalDelivery,
   packageContents: physicalPackage,

@@ -8,8 +8,9 @@ const packageContentsSnapshot = ({ kind, components }) => ({
 });
 
 const listingAccuracySnapshot = ({ title, description, category, sellingPricePaise, mrpPaise, stock, sellerSku,
-  origin, delivery, packageContents, photoIds }) => ({
+  returnWindowDays, origin, delivery, packageContents, photoIds }) => ({
   title, description, category, sellingPricePaise, mrpPaise: mrpPaise ?? null, stock, sellerSku,
+  returnWindowDays,
   origin: origin && { countryCode: origin.countryCode, importedStock: origin.importedStock },
   delivery: delivery && { dispatchCountryCode: delivery.dispatchCountryCode, scope: delivery.scope },
   packageContents: packageContents && packageContentsSnapshot(packageContents),

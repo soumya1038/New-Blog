@@ -27,12 +27,13 @@ export default function CatalogListingPreview({ draft, approved = false }) {
   }, [approved, open, previewPath]);
 
   const listing = approved ? approvedResult?.listing : draft;
-  const { title, description, category, revision, sellingPricePaise, mrpPaise, origin, delivery, packageContents, photoIds } = listing || {};
+  const { title, description, category, revision, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery, packageContents, photoIds } = listing || {};
   const details = [
     ['Country of origin', country(origin?.countryCode)],
     ['Dispatch country', country(delivery?.dispatchCountryCode)],
     ['Delivery area', deliveryScopes[delivery?.scope] || missing],
     ['Package type', packageKinds[packageContents?.kind] || missing],
+    ...(returnWindowDays == null ? [] : [['Return window', `${returnWindowDays} days after delivery`]]),
   ];
 
   return (

@@ -1,7 +1,7 @@
 {
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
-  "physicalPilotPolicyVersion": "physical-qc-v11",
+  "physicalPilotPolicyVersion": "physical-qc-v12",
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -191,6 +191,12 @@
           "sellerSku": {
             "bsonType": [
               "string",
+              "null"
+            ]
+          },
+          "returnWindowDays": {
+            "bsonType": [
+              "number",
               "null"
             ]
           },
@@ -1172,6 +1178,12 @@
                     "sellerSku": {
                       "bsonType": "string"
                     },
+                    "returnWindowDays": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
                     "origin": {
                       "properties": {
                         "countryCode": {
@@ -1838,6 +1850,12 @@
               },
               "sellerSku": {
                 "bsonType": "string"
+              },
+              "returnWindowDays": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
               },
               "origin": {
                 "properties": {
