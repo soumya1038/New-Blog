@@ -32,7 +32,9 @@ Status values:
 | D-019 | Copyright notice, takedown, counter-notice, and repeat-infringer process | Copyright policy and moderation operations | Legal + safety | Open |
 | D-020 | Emergency, harassment, impersonation, and illegal-content escalation | Safety Center and Community Guidelines | Safety + legal | Open |
 
-For D-008, the first physical rollout defaults to seller-paid return shipping and handling on eligible returns. The default and minimum window are seven days after delivery. Sellers can choose a longer window for each offer. Eligibility details and any buyer-paid exceptions are still open. The returns policy remains in draft.
+For D-008, the first physical rollout defaults to seller-paid return shipping and handling on eligible returns. The default and minimum window are seven days after delivery. Sellers can choose a longer window for each offer.
+
+The buyer profile design specifies the return reasons, reason- and category-based photo requirements, free pickup or reimbursed self-shipping, refund and exchange options, seller approval, and an appeal path. The 48-hour automatic-approval setting is proposed. Confirm the first rollout’s category-specific eligibility and evidence settings and any buyer-paid exceptions when adopting the draft policy. [Buyer profile design §9 and §20](../Next%20Plans%20for%20Modify%20and%20New%20Implementation/lekhon-buyer-profile-design.md)
 
 ## 2. Important Non-Blocking Decisions
 
