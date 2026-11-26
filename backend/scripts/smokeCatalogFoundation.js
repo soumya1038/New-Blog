@@ -18,6 +18,7 @@ const models = require('../models/catalogFoundation');
 const { planLegacyProduct, assessLegacyPublication, rehearseLegacyProduct, newIdentity } = require('../services/catalogFoundationService');
 const { POLICY_VERSION, PILOT_POLICY_VERSION, MAX_BUNDLE_COMPONENTS, ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, isRolloutCategory } = require('../utils/catalogQcPolicy');
 const { isCatalogRehearsalUri } = require('../utils/catalogStorage');
+const { buildCatalogVariantOptions } = require('../utils/catalogVariantOptions');
 const registerSellerEligibilityFixture = require('./catalogSellerEligibilityFixture');
 const registerListingAccuracyFixture = require('./catalogListingAccuracyFixture');
 const registerCategoryComplianceFixture = require('./catalogCategoryComplianceFixture');
@@ -102,6 +103,39 @@ test('only the three approved physical categories are in rollout', () => {
   assert.ok(ROLLOUT_CATEGORIES.every(category => isRolloutCategory(` ${category.toUpperCase()} `)));
   assert.equal(isRolloutCategory('Home decor and electronics'), false);
   assert.equal(isRolloutCategory('Technology'), false);
+});
+
+test('variant option rules preserve the default and key explicit combinations independently of display order', () => {
+  assert.deepEqual(buildCatalogVariantOptions('Other'), [{ key: 'default', options: {} }]);
+  const original = buildCatalogVariantOptions(' home decor ', [
+    { key: 'size', values: ['Small', 'Large'] }, { key: 'color', values: [' Cafe\u0301 ', 'নীল'] },
+  ]);
+  const reordered = buildCatalogVariantOptions('Home decor', [
+    { key: 'color', values: ['নীল', 'CAFÉ'] }, { key: 'size', values: ['large', 'small'] },
+  ]);
+  assert.equal(original.length, 4);
+  assert.equal(new Set(original.map(row => row.key)).size, 4);
+  assert.deepEqual(original[0].options, { size: 'Small', color: 'Café' });
+  assert.deepEqual(original.map(row => row.key).sort(), reordered.map(row => row.key).sort());
+  assert.deepEqual(buildCatalogVariantOptions('Books and stationery', [{ key: 'packQuantity', values: [2, 5] }])
+    .map(row => row.options), [{ packQuantity: 2 }, { packQuantity: 5 }]);
+});
+
+test('variant option rules reject invalid combinations before expanding the matrix', () => {
+  const sizes = { key: 'size', values: Array.from({ length: 6 }, (_, index) => String(index)) };
+  const colors = count => ({ key: 'color', values: Array.from({ length: count }, (_, index) => String(index)) });
+  assert.equal(buildCatalogVariantOptions('Handmade and local goods', [sizes, colors(4)]).length, 24);
+  for (const [category, axes] of [
+    ['Home decor', null], ['Home decor', [sizes, sizes]], ['Home decor', [sizes, colors(5)]],
+    ['Home decor', [{ key: 'color', values: ['Red', ' red '] }]],
+    ['Home decor', [{ key: 'size', values: ['x'.repeat(49)] }]],
+    ['Home decor', [{ key: 'color', values: ['red\n'] }]],
+    ['Books and stationery', [{ key: 'packQuantity', values: [0] }]],
+    ['Books and stationery', [{ key: 'packQuantity', values: ['2'] }]],
+    ['Other', [sizes]],
+  ]) {
+    assert.throws(() => buildCatalogVariantOptions(category, axes), { statusCode: 400 });
+  }
 });
 
 const uri = process.env.CATALOG_REHEARSAL_MONGODB_URI;
@@ -522,6 +556,9 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const initial = created.draft;
   assert.equal(initial.status, 'draft');
   assert.equal(initial.llid, null);
+  const defaultVariant = await CatalogVariant.findOne({ publicId: initial.lvid }).lean();
+  assert.equal(defaultVariant.key, 'default');
+  assert.equal((await CatalogOffer.findOne({ publicId: initial.loid }).lean()).variantId, defaultVariant._id);
   assert.equal(initial.returnWindowDays, 7);
   assert.deepEqual(initial.origin, { countryCode: 'IN', importedStock: false });
   assert.deepEqual(initial.delivery, { dispatchCountryCode: 'IN', scope: 'domestic_only' });
@@ -542,7 +579,11 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual((await request('GET', '/drafts', seller)).page.items, [{
     id: initial.id, title: input.title, status: 'draft',
   }]);
-  assert.deepEqual((await request('GET', '/drafts', seller)).page.rolloutCategories, ROLLOUT_CATEGORIES);
+  const sellerPage = (await request('GET', '/drafts', seller)).page;
+  assert.deepEqual(sellerPage.rolloutCategories, ROLLOUT_CATEGORIES);
+  assert.deepEqual(Object.keys(sellerPage.variantOptions.categories), ROLLOUT_CATEGORIES.map(category => category.toLowerCase()));
+  assert.deepEqual(sellerPage.variantOptions.categories['books and stationery'].map(({ key }) => key), ['packQuantity']);
+  assert.equal(sellerPage.variantOptions.maxCombinations, 24);
   assert.equal((await request('GET', '/drafts', seller)).page.minimumReturnWindowDays, 7);
   assert.deepEqual((await request('GET', '/drafts', otherSeller)).page.items, []);
   assert.equal((await request('GET', '/reviews', seller)).status, 403);

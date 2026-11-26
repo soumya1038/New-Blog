@@ -6,6 +6,7 @@ const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
 const { getImageSignatureValidationError } = require('../utils/imageSignatures');
 const { listingAccuracyVersion } = require('../utils/catalogListingAccuracy');
 const { categoryAttributeTemplates, categorySpecifications, validateCategoryAttributes } = require('../utils/catalogCategoryAttributes');
+const { categoryVariantOptions, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
 const { categoryComplianceOutcome, categoryComplianceVersion } = require('../utils/catalogCategoryCompliance');
 const { matchesVerifiedOrigin, matchesVerifiedDelivery, matchesVerifiedContents } = require('../utils/catalogPhysicalVerification');
 const {
@@ -551,6 +552,10 @@ const listDrafts = async (sellerId, before) => {
     before: rows.length > pageSize ? String(rows[pageSize - 1]._id) : null,
     rolloutCategories: ROLLOUT_CATEGORIES,
     categoryAttributeTemplates,
+    ...(sellerId && { variantOptions: {
+      categories: categoryVariantOptions, maxAxes: MAX_VARIANT_AXES,
+      maxCombinations: MAX_VARIANT_COMBINATIONS, maxOptionLength: MAX_OPTION_LENGTH,
+    } }),
     bundleComponentLimit: MAX_BUNDLE_COMPONENTS,
     photoLimit: MAX_CATALOG_PHOTOS,
     minimumReturnWindowDays: MIN_RETURN_WINDOW_DAYS,

@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const Product = require('../models/Product');
 const { CatalogProduct, CatalogVariant, CatalogOffer, LegacyCatalogLink, CatalogListing, CatalogQcDecision } = require('../models/catalogFoundation');
 const { POLICY_VERSION, isRolloutCategory, isQcReference } = require('../utils/catalogQcPolicy');
+const { DEFAULT_VARIANT_KEY } = require('../utils/catalogVariantOptions');
 
 const LEGACY_FIELDS = '_id sellerId type title description category currency price compareAtPrice isFree physical.stock physical.sku physical.variants variantListings.id status slug updatedAt +searchKeywords';
 const QUERY_TIMEOUT_MS = 5000;
@@ -153,7 +154,7 @@ const rehearseLegacyProduct = (legacyId, assessment) => runCatalogTransaction(as
 
 const createPhysicalCatalogRecords = async (productFields, offerFields, session) => {
   const product = new CatalogProduct({ ...newIdentity('LKP'), ...productFields });
-  const variant = new CatalogVariant({ ...newIdentity('LKV'), productId: product._id, key: 'default' });
+  const variant = new CatalogVariant({ ...newIdentity('LKV'), productId: product._id, key: DEFAULT_VARIANT_KEY });
   const offer = new CatalogOffer({
     ...newIdentity('LKO'), ...offerFields, productId: product._id, variantId: variant._id,
   });
