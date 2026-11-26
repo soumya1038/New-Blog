@@ -42,6 +42,14 @@ The pilot is available under `/api/catalog-pilot` with `CATALOG_PHYSICAL_PILOT_E
 
 The pilot uses the backend process's `MONGODB_URI`. With the regular storefront database attached, the pilot API returns `404` and the regular Add New Product page hides the pilot link even if the frontend includes the new wizard. Turning on the feature flag alone does not change the database. Run the pilot in a separate development backend against the dedicated rehearsal database while testing beside the regular storefront. A `503` means the pilot route is enabled but the storage checks failed. Check the backend log for the replica-set, index, or SKU readiness error.
 
+### Run a separate browser preview
+
+From the repository root, run `node backend/scripts/startCatalogPilotPreview.js` with `mongod` on your path, or add `--mongod <path>` to point to a local server executable. The preview binds to `127.0.0.1:60954` by default. Use `--port` if that port is in use. It builds the development frontend, provisions an authenticated temporary MongoDB replica set, and runs the real catalog API with SKU enforcement enabled. It prints separate synthetic seller and reviewer entry links. Open the two roles in separate tabs. Approvals still require registered synthetic evidence.
+
+The preview does not load the storefront database configuration. It uses its own setup and restricted runtime accounts. Use `Ctrl+C` to stop a preview you started in a terminal. The temporary catalog is discarded on graceful shutdown. To pick up source changes, restart the preview and reload the browser.
+
+The preview launcher was verified beside the running storefront. The synthetic seller saved a draft and saw it after reloading. The reviewer signed in from another tab and reached the review queue. The preview API returned `401` without a seller session and rejected an unexpected Host header with `403`. The storefront continued to return `200` on Add New Product.
+
 Open the Physical Add Product flow from the regular Add Product page when the pilot link is available. Progress through the four seller steps. Photos are staged locally until **Save draft** on Review. Save can retry staged uploads using the same upload keys. **Save on this device** keeps an independently scoped one-hour working copy. After the server draft is saved, **Submit for QC** submits that exact revision.
 
 In a development frontend, eligible users see a link on their dashboard when the server confirms pilot access. Sellers use `/seller/catalog-pilot` and admins use `/admin/catalog-pilot`. The seller view shows owned drafts and their latest status. The review queue shows only submitted listings. Each list is cursor-paginated in pages of 20.
