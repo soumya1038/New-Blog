@@ -259,7 +259,11 @@ function Workspace({ review, userId }) {
       });
       if (!signal?.aborted) setPage(data.page);
     } catch (err) {
-      if (!signal?.aborted) setPageError(err.response?.status === 404 ? 'The catalog pilot is unavailable on this server.' : message(err));
+      if (signal?.aborted) return;
+      const status = err.response?.status;
+      if (status === 404) setPageError('The catalog pilot requires a development backend connected to the dedicated rehearsal database.');
+      else if (status === 503) setPageError('The catalog pilot backend is reachable, but rehearsal storage is not ready. Check the backend log for the failed check.');
+      else setPageError(message(err));
     }
   };
 
