@@ -91,7 +91,7 @@ In the admin pilot, open **Preview buyer listing** on the submitted revision to 
 
 After approval, open **Preview approved listing** in the same review workspace. It uses the saved approval fields and approved gallery, so changing the working Product or Offer does not change this preview. Older approvals without saved listing-accuracy snapshots have no approved preview. Earlier snapshots that lack a return window omit it from the preview.
 
-The pilot uses existing seller and admin authorization and checks ownership on seller reads and writes. It stores QC evidence references with the review decision. Production reviewers still need the authoritative category rules, verification evidence and a review queue. The pilot supports one default variant and INR prices. An approved pilot Listing is stored privately and has no buyer-facing route.
+The pilot uses existing seller and admin authorization and checks ownership on seller reads and writes. It stores QC evidence references with the review decision. Production reviewers still need the authoritative category rules, verification evidence and a review queue. The pilot supports an implicit default variant or a group of enabled physical variants, with INR prices. Approved pilot Listings stay private.
 
 Draft writes use an idempotent create key per seller and revision checks for edits and decisions. A review on an obsolete revision returns a conflict. The Listing and approved revision commit together. For rollback of a pilot deployment, disable the gate and retain the private data for investigation. Production rollout additionally needs media, category and compliance integration, audit monitoring, and tests for network loss, database failover and peak inventory or checkout traffic.
 
@@ -126,6 +126,12 @@ The reservation smoke test passed on an authenticated synthetic replica set with
 The signed-in local storefront displayed Add New Product, but the physical catalog pilot reported that it was unavailable. The configured application connection did not target the dedicated rehearsal database. A separate in-app browser test on a temporary pilot rejected a case-equivalent duplicate SKU, displayed the conflict, and saved the draft after the seller entered a unique SKU. The fixture held exactly two drafts and two offer reservations, including the original. The rejected save created no records. The reservation and catalog regression suites also passed again on isolated replicas.
 
 ## Before exposing the new catalog
+
+### Physical pilot review
+
+The seller review covers the four-step physical form, the distinction between device recovery and **Save draft**, one manual **Search Tags** field, independent terms for enabled variant offers, and submission of the saved revision. The reviewer review covers grouped QC, the fixed revision in the buyer preview, and the Listing IDs issued together. The browser and database rehearsals above provide the functional evidence. Seller and reviewer acceptance of the workflow remains a separate checkpoint.
+
+The full listing specification calls for two media images, while this pilot's QC policy accepts one. Resolve that difference before exposing the form. Production approvals also need authoritative seller and category evidence and production image storage. Preserve existing product URLs and references and verify buyer read parity before proposing a switch. The private preview is available for workflow feedback while these decisions remain open.
 
 1. Review category, variant, seller and price exceptions from a read-only inventory. Confirm mandatory QC checks and evidence, and how archived or deleted products retain links required for historical orders and downloads.
 2. Stage the migration of browse, seller edits, orders, checkout and inventory. Compare legacy and new reads, define how source edits reach both views during rollout, and rehearse returning all reads to the legacy catalog. Keep the seller and reviewer pilot separate from live marketplace paths until this passes.
