@@ -19,6 +19,7 @@ const { planLegacyProduct, assessLegacyPublication, rehearseLegacyProduct, newId
 const { POLICY_VERSION, PILOT_POLICY_VERSION, MAX_BUNDLE_COMPONENTS, ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, isRolloutCategory } = require('../utils/catalogQcPolicy');
 const { isCatalogRehearsalUri } = require('../utils/catalogStorage');
 const { buildCatalogVariantOptions } = require('../utils/catalogVariantOptions');
+const { summarizeSellerSkus } = require('./auditCatalogSellerSkus');
 const registerSellerEligibilityFixture = require('./catalogSellerEligibilityFixture');
 const registerListingAccuracyFixture = require('./catalogListingAccuracyFixture');
 const registerCategoryComplianceFixture = require('./catalogCategoryComplianceFixture');
@@ -139,6 +140,27 @@ test('variant option rules reject invalid combinations before expanding the matr
 });
 
 const uri = process.env.CATALOG_REHEARSAL_MONGODB_URI;
+test('SKU audit separates sellers, mapped copies and detached offers', () => {
+  const seller = new mongoose.Types.ObjectId();
+  const otherSeller = new mongoose.Types.ObjectId();
+  const result = summarizeSellerSkus({
+    products: [
+      { _id: 'legacy-copy', sellerId: seller, physical: { sku: ' Café ' } },
+      { _id: 'variant-parent', sellerId: seller, physical: { sku: 'BOX' }, variantListings: [{ sku: 'BOX' }, {}] },
+      { _id: 'other-seller', sellerId: otherSeller, physical: { sku: 'CAFÉ' } },
+    ],
+    offers: [
+      { _id: 'mapped', sellerId: seller, sellerSku: 'CAFE\u0301' },
+      { _id: 'detached', sellerId: seller, sellerSku: 'box' },
+    ],
+    links: [{ _id: 'legacy-copy', offerId: 'mapped' }], drafts: [],
+  });
+  assert.equal(result.matchingCopies, 1);
+  assert.equal(result.legacyVariantParentsWithSku, 1);
+  assert.equal(result.missingSku, 1);
+  assert.equal(result.duplicateGroups, 1);
+  assert.equal(result.duplicateGroupsRequiringDetachedOffer, 1);
+});
 const setupCli = (setupUri) => execFileSync(process.execPath, [path.join(__dirname, 'provisionCatalogStorage.js')], {
   encoding: 'utf8', env: { ...process.env, CATALOG_PILOT_SETUP_MONGODB_URI: setupUri },
 });

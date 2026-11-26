@@ -99,6 +99,12 @@ A Chromium rehearsal at 390 pixels verified that two enabled color offers and a 
 
 A separate seller-to-reviewer Chromium rehearsal at 390 pixels verified that approval was unavailable before registration of the six synthetic evidence records. After registration, the reviewer approved both offers. The submitted and approved previews showed the same two prices, one out-of-stock option and the reviewed photo. The disabled option and private SKUs were absent. Both views fit the viewport. MongoDB held two Listings linked to one QC decision, and the seller saw both Listing IDs after opening the approved draft. The seller could not open the admin route. The reviewer queue shows submitted drafts only, so refreshing the reviewer page after approval clears the approved selection. The isolated fixture used synthetic sessions and omitted Socket.IO.
 
+## Seller SKU audit
+
+Set `CATALOG_SKU_AUDIT_MONGODB_URI` to an account with the `read` role on the dedicated loopback replica-set database and run `node backend/scripts/auditCatalogSellerSkus.js`. The command reads one snapshot and prints counts. It fails without a valid dedicated connection and returns no partial counts when the fixed audit limit is exceeded. The command does not provision a role or change catalog data.
+
+The authenticated synthetic fixture returned 13 SKU entries across seven physical products and five pilot offers. It found two seller-specific collision groups, one of which depended on a detached offer. It counted one mapped copy once and flagged one mismatched mapping and one missing endpoint. The fixture's read-only MongoDB account rejected a write. These counts describe the synthetic fixture.
+
 ## Before exposing the new catalog
 
 1. Review category, variant, seller and price exceptions from a read-only inventory. Confirm mandatory QC checks and evidence, and how archived or deleted products retain links required for historical orders and downloads.

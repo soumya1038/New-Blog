@@ -87,6 +87,12 @@ QC approves one submitted revision for the complete enabled set. The listing acc
 
 The grouped transaction keeps shared evidence and product fields under one revision. Per-variant approval could publish some options sooner but would require independent evidence, states and shared-field update rules. Work grows with up to 24 enabled offers and at most 21 category targets per offer including bundle components. Approval writes at most 24 Listings and one audit event. The gallery retains the eight-photo cap. Deploy matching pilot frontend, API and fixture evidence code together. Pause pilot writes before rolling back across this version and keep the grouped drafts and audit records for recovery. Live capacity, buyer availability, checkout, payments, stock reservation, migration and cutover are outside this checkpoint.
 
+## Seller SKU collision audit
+
+The read-only audit compares SKUs within each seller after trimming, Unicode NFC normalization and lowercasing. It reads physical legacy products and pilot offers in one database snapshot. Legacy products with variant listing rows contribute the variant SKUs. The audit counts their parent SKUs separately because the parent value can mirror a variant. A one-to-one legacy mapping with the same seller and normalized SKU counts as a single offer. Ambiguous links, mismatches and missing endpoints remain visible in the counts. A detached pilot offer is referenced by neither the current draft selection nor a legacy link. The report shows how many collision groups depend on detached offers, so the uniqueness decision can distinguish those from conflicts among attached records.
+
+The audit does not change storage or enforce a uniqueness policy. It returns counts without exposing SKUs or seller IDs and fails rather than returning a partial result above 10,000 records per source or 10,000 SKU entries in total. The fixture verified the detection rules. Real listing counts require a separate read-only run against an authorized catalog snapshot. A future constraint must account for existing collisions and make the decision explicit about when a detached offer releases its SKU. [Run the audit](../backend/scripts/catalog-foundation-rehearsal.md#seller-sku-audit)
+
 ## Verification
 
 Regenerate the schema with `node backend/scripts/generateCatalogSchema.js` and verify it with `node backend/scripts/generateCatalogSchema.js --check`. Run the catalog smoke suite with synthetic fixtures on an isolated loopback replica set. Live cutover requires a separate checkpoint.
