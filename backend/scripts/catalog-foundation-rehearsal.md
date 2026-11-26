@@ -113,6 +113,8 @@ When the dry run is clear, run `node backend/scripts/reserveCatalogSellerSkus.js
 
 The reservation smoke test passed on an authenticated synthetic replica set with separate setup and restricted runtime accounts. It verified that an existing collision blocks backfill, rerunning a successful backfill writes zero keys, and the pilot returns `503` before readiness. It also verified concurrent saves for the same seller, the same SKU across two sellers, rollback when a grouped offer conflicts, a retained SKU while an offer is disabled, and release after an explicit rename. The catalog and Search Tags regression suite passed 11 tests on a separate fixture.
 
+The signed-in local storefront displayed Add New Product, but the physical catalog pilot reported that it was unavailable. The configured application connection did not target the dedicated rehearsal database. A separate in-app browser test on a temporary pilot rejected a case-equivalent duplicate SKU, displayed the conflict, and saved the draft after the seller entered a unique SKU. The fixture held exactly two drafts and two offer reservations, including the original. The rejected save created no records. The reservation and catalog regression suites also passed again on isolated replicas.
+
 ## Before exposing the new catalog
 
 1. Review category, variant, seller and price exceptions from a read-only inventory. Confirm mandatory QC checks and evidence, and how archived or deleted products retain links required for historical orders and downloads.
