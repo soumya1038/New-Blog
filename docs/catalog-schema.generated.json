@@ -1,7 +1,7 @@
 {
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
-  "physicalPilotPolicyVersion": "physical-qc-v12",
+  "physicalPilotPolicyVersion": "physical-qc-v13",
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -42,6 +42,62 @@
           },
           "legacyCategory": {
             "bsonType": "string"
+          },
+          "categoryAttributes": {
+            "properties": {
+              "material": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "isbn": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "author": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "publisher": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "edition": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "language": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pageCount": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "roomType": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
           },
           "createdAt": {
             "bsonType": [
@@ -902,6 +958,62 @@
               "null"
             ]
           },
+          "categoryAttributes": {
+            "properties": {
+              "material": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "isbn": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "author": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "publisher": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "edition": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "language": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pageCount": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "roomType": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
           "photoIds": {
             "bsonType": [
               "array",
@@ -1162,6 +1274,62 @@
                     },
                     "category": {
                       "bsonType": "string"
+                    },
+                    "categoryAttributes": {
+                      "properties": {
+                        "material": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "isbn": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "author": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "publisher": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "edition": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "language": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "pageCount": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "roomType": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "bsonType": [
+                        "object",
+                        "null"
+                      ]
                     },
                     "sellingPricePaise": {
                       "bsonType": "number"
@@ -1835,6 +2003,62 @@
               },
               "category": {
                 "bsonType": "string"
+              },
+              "categoryAttributes": {
+                "properties": {
+                  "material": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "isbn": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "author": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "publisher": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "edition": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "language": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "pageCount": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "roomType": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "bsonType": [
+                  "object",
+                  "null"
+                ]
               },
               "sellingPricePaise": {
                 "bsonType": "number"

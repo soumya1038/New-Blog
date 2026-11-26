@@ -256,7 +256,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   await User.collection.insertMany([seller, otherSeller, admin, nextAdmin, formerPilotSeller]);
   const { createDraft, submitDraft } = require('../services/catalogDraftService');
   const earlierApprovals = [];
-  for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
+  for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
     const policyVersion = `physical-qc-v${version}`;
     const usesRegistry = version >= 6;
     const origin = policyVersion === POLICY_VERSION ? undefined : { countryCode: 'IN', importedStock: false };
@@ -309,9 +309,9 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     })) : undefined;
     if (version >= 7) {
       const quality = linkedEvidence.find(record => record.kind === 'listing_accuracy');
-      const { returnWindowDays, ...historicalSnapshot } = listingAccuracySnapshot({ ...submitted, photoIds });
-      quality.listingAccuracy = historicalSnapshot;
-      quality.sourceVersion = createHash('sha256').update(JSON.stringify([draft.id, submitted.revision, historicalSnapshot])).digest('hex');
+      const snapshotFields = { ...submitted, photoIds, returnWindowDays: version >= 12 ? 7 : undefined };
+      quality.listingAccuracy = listingAccuracySnapshot(snapshotFields);
+      quality.sourceVersion = createHash('sha256').update(JSON.stringify([draft.id, submitted.revision, quality.listingAccuracy])).digest('hex');
     }
     if (version >= 8) {
       const categoryEvidence = linkedEvidence.find(record => record.kind === 'category_compliance');
@@ -510,7 +510,8 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     assert.equal(preview.status, reviewed ? 200 : 404);
     if (reviewed) {
       assert.equal(preview.preview.revision, requestBody.revision);
-      assert.equal(preview.preview.returnWindowDays, undefined);
+      assert.equal(preview.preview.returnWindowDays, policyVersion === 'physical-qc-v12' ? 7 : undefined);
+      assert.equal(preview.preview.specifications, undefined);
     }
   }
   for (const delivery of [[], { dispatchCountryCode: 'India' }, { dispatchCountryCode: 'ın' }, { scope: 'worldwide' }]) {
@@ -570,12 +571,36 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(stagedReplacement.status, 200, JSON.stringify(stagedReplacement));
   const replacementPhoto = stagedReplacement.photo.id;
   const gallery = [firstPhoto, secondPhoto];
-  const otherDraft = (await request('POST', '/drafts', otherSeller, { ...input, clientRequestId: 'other-photo-draft' })).draft;
+  const bookInput = { ...input, category: 'Books and stationery', clientRequestId: 'other-photo-draft' };
+  for (const categoryAttributes of [[], null, { material: 'Paper' }, { pageCount: '128' }, { pageCount: 0 },
+    { pageCount: 100001 }, { author: 'a'.repeat(121) }, { author: 'Example\nName' }, JSON.parse('{"__proto__":"Paper"}')]) {
+    assert.equal((await request('POST', '/drafts', otherSeller, { ...bookInput, categoryAttributes })).status, 400);
+  }
+  assert.equal((await request('POST', '/drafts', otherSeller, {
+    ...bookInput, category: 'Other', categoryAttributes: { author: 'Example author' },
+  })).status, 400);
+  const book = (await request('POST', '/drafts', otherSeller, {
+    ...bookInput, categoryAttributes: { author: '  Example author  ', pageCount: 128 },
+  })).draft;
+  assert.deepEqual(book.categoryAttributes, { author: 'Example author', pageCount: 128 });
+  assert.equal((await request('POST', '/drafts', otherSeller, {
+    ...bookInput, categoryAttributes: { pageCount: 128, author: 'Example author' },
+  })).draft.id, book.id);
+  const bookEdited = (await request('PUT', `/drafts/${book.id}`, otherSeller, {
+    ...bookInput, category: 'books and stationery', revision: book.revision,
+  })).draft;
+  assert.deepEqual(bookEdited.categoryAttributes, book.categoryAttributes);
+  const otherDraft = (await request('PUT', `/drafts/${book.id}`, otherSeller, {
+    ...input, revision: bookEdited.revision,
+  })).draft;
+  assert.equal(otherDraft.categoryAttributes, undefined);
   assert.equal((await request('PUT', `/drafts/${otherDraft.id}`, otherSeller, { ...input, revision: otherDraft.revision, photoIds: [firstPhoto] })).status, 409);
   assert.equal((await request('GET', `${draftRoute}/photos/${firstPhoto}`, otherSeller)).status, 404);
   assert.equal((await request('GET', `${reviewRoute}/photos/${firstPhoto}?revision=${initial.revision}`, admin)).status, 404);
   assert.equal((await request('PUT', draftRoute, seller, { ...input, revision: initial.revision, returnWindowDays: 6 })).status, 400);
-  const savedGallery = await request('PUT', draftRoute, seller, { ...input, revision: initial.revision, photoIds: gallery, returnWindowDays: 14 });
+  const savedGallery = await request('PUT', draftRoute, seller, {
+    ...input, revision: initial.revision, photoIds: gallery, returnWindowDays: 14, categoryAttributes: { material: 'Paper' },
+  });
   assert.equal(savedGallery.status, 200, JSON.stringify(savedGallery));
   assert.deepEqual(savedGallery.draft.photoIds, gallery);
   assert.equal(savedGallery.draft.returnWindowDays, 14);
@@ -622,6 +647,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const changes = await Promise.all([18, 19].map(stock => request('PUT', draftRoute, seller, {
     ...input, stock, title: 'Folded banana-shaped bookmark', sellingPricePaise: 11999,
     revision: rejected.revision, searchKeywords: undefined, origin: undefined, delivery: undefined, packageContents: undefined,
+    categoryAttributes: { material: 'Recycled paper' },
     photoIds: [secondPhoto, replacementPhoto],
   })));
   assert.deepEqual(changes.map(change => change.status).sort(), [200, 409]);
@@ -699,6 +725,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(qualityEvidence.listingAccuracy.title, 'Folded banana-shaped bookmark');
   assert.equal(qualityEvidence.listingAccuracy.sellingPricePaise, 11999);
   assert.equal(qualityEvidence.listingAccuracy.returnWindowDays, 14);
+  assert.deepEqual(qualityEvidence.listingAccuracy.categoryAttributes, { material: 'Recycled paper' });
   assert.deepEqual(qualityEvidence.listingAccuracy.photoIds.map(String), [secondPhoto, replacementPhoto]);
   assert.notEqual(qualityEvidence.sourceVersion, firstQualityEvidence.sourceVersion);
   assert.deepEqual(await registry.findOne({ _id: firstQualityEvidenceId }), firstQualityEvidence);
@@ -796,6 +823,10 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal((await request('POST', reviewRoute, admin, approval)).status, 409);
   await registry.updateOne({ _id: qualityId }, { $set: { listingAccuracy: { ...qualityEvidence.listingAccuracy, stock: 99 } } });
   assert.equal((await request('POST', reviewRoute, admin, approval)).status, 409);
+  await registry.updateOne({ _id: qualityId }, {
+    $set: { listingAccuracy: { ...qualityEvidence.listingAccuracy, categoryAttributes: { material: 'Cardboard' } } },
+  });
+  assert.equal((await request('POST', reviewRoute, admin, approval)).status, 409);
   await registry.updateOne({ _id: qualityId }, { $set: { listingAccuracy: qualityEvidence.listingAccuracy } });
   const storedOffers = fixtureWriter.db().collection(CatalogOffer.collection.name);
   await storedOffers.updateOne({ _id: eligibility.offer._id }, { $set: { sellingPricePaise: 12000 } });
@@ -842,6 +873,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     revision: ready.revision, title: 'Folded banana-shaped bookmark', description: ready.description, category: ready.category,
     sellingPricePaise: 11999, mrpPaise: ready.mrpPaise, returnWindowDays: 14, photoIds: [secondPhoto, replacementPhoto],
     origin: { countryCode: 'IN' }, delivery: ready.delivery, packageContents: { kind: 'single', components: [] },
+    specifications: [{ key: 'material', label: 'Material', value: 'Recycled paper' }],
   });
   for (const path of [approvedPreviewPath, `${approvedPreviewPath}/photos/${secondPhoto}`]) {
     assert.equal((await request('GET', path)).status, 401);
@@ -888,6 +920,8 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(decisions[1].linkedEvidence[0].sellerEligibility.toObject(), sellerEvidence.sellerEligibility);
   assert.equal(decisions[1].linkedEvidence[1].sellerEligibility, undefined);
   assert.deepEqual(decisions[1].linkedEvidence[1].listingAccuracy.toObject(), qualityEvidence.listingAccuracy);
+  assert.deepEqual(decisions[0].categoryAttributes.toObject(), { material: 'Paper' });
+  assert.deepEqual(decisions[1].categoryAttributes.toObject(), { material: 'Recycled paper' });
   assert.equal(listing.listingAccuracy, undefined);
   assert.equal(published.listingAccuracy, undefined);
   assert.deepEqual(decisions[1].linkedEvidence[2].categoryCompliance.toObject(), complianceEvidence.categoryCompliance);

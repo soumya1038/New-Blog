@@ -27,7 +27,8 @@ export default function CatalogListingPreview({ draft, approved = false }) {
   }, [approved, open, previewPath]);
 
   const listing = approved ? approvedResult?.listing : draft;
-  const { title, description, category, revision, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery, packageContents, photoIds } = listing || {};
+  const { title, description, category, revision, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery,
+    packageContents, photoIds, specifications } = listing || {};
   const details = [
     ['Country of origin', country(origin?.countryCode)],
     ['Dispatch country', country(delivery?.dispatchCountryCode)],
@@ -69,6 +70,15 @@ export default function CatalogListingPreview({ draft, approved = false }) {
               </div>
             ))}
           </dl>
+          {specifications?.length > 0 && <section className="space-y-2 border-t border-[var(--border-color)] pt-4">
+            <h4 className="text-sm font-semibold">Specifications</h4>
+            <dl className="grid gap-3 sm:grid-cols-2">
+              {specifications.map(({ key, label, value }) => <div key={key}>
+                <dt className="text-sm font-medium">{label}</dt>
+                <dd className="break-words text-sm text-[var(--text-secondary)]">{value}</dd>
+              </div>)}
+            </dl>
+          </section>}
           {packageContents?.kind === 'bundle' && <section className="space-y-2 border-t border-[var(--border-color)] pt-4">
             <h4 className="text-sm font-semibold">What’s included</h4>
             {packageContents.components?.length ? (

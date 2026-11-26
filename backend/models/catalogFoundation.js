@@ -1,6 +1,7 @@
 const { Schema, model } = require('mongoose');
 const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 const { ORIGIN_SOURCE_TYPES, CONTENTS_SOURCE_TYPES } = require('../utils/catalogPhysicalVerification');
+const { categoryAttributeTemplates } = require('../utils/catalogCategoryAttributes');
 
 const options = { timestamps: true, autoCreate: false, autoIndex: false };
 const objectId = Schema.Types.ObjectId;
@@ -35,6 +36,11 @@ const physicalPackage = new Schema({
     validate: components => components.length <= MAX_BUNDLE_COMPONENTS,
   },
 }, { _id: false });
+const categoryAttributesSchema = new Schema(Object.fromEntries(Object.values(categoryAttributeTemplates).flat().map(field => [
+  field.key, field.type === 'number'
+    ? { type: Number, min: field.min, max: field.max, validate: Number.isSafeInteger }
+    : { type: String, minlength: 1, maxlength: field.maxLength },
+])), { _id: false });
 
 const product = new Schema({
   ...identity(),
@@ -42,6 +48,7 @@ const product = new Schema({
   title: { type: String, required: true },
   description: String,
   legacyCategory: { type: String, required: true },
+  categoryAttributes: categoryAttributesSchema,
 }, options);
 
 const variant = new Schema({
@@ -141,6 +148,7 @@ const listingAccuracy = new Schema({
   title: { type: String, required: true, maxlength: 200 },
   description: { type: String, required: true, maxlength: 6000 },
   category: { type: String, required: true, maxlength: 80 },
+  categoryAttributes: categoryAttributesSchema,
   sellingPricePaise: { ...nonnegativeInteger, required: true },
   mrpPaise: optionalPaise,
   stock: { ...nonnegativeInteger, required: true },
@@ -207,6 +215,7 @@ const qcDecision = new Schema({
   outcome: { type: String, enum: ['approved', 'rejected', 'required'], required: true },
   reason: String,
   evidenceRef: String,
+  categoryAttributes: categoryAttributesSchema,
   photoIds: { type: [{ type: objectId, ref: 'CatalogPhoto' }], default: undefined },
   origin: physicalOrigin,
   originEvidence: String,

@@ -12,6 +12,7 @@ import { deleteProductWorkingCopy, loadProductWorkingCopy, saveProductWorkingCop
 const endpoint = '/catalog-pilot';
 const emptyForm = {
   title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', stock: '', returnWindowDays: '', searchKeywords: '',
+  attributesCategory: '', categoryAttributes: {},
   originCountry: '', importedStock: '', dispatchCountry: '', deliveryScope: '',
   packageContents: { kind: '', components: [] },
   photos: [],
@@ -46,8 +47,10 @@ const rupeesToPaise = (value) => {
 };
 const displayRupees = (paise) => paise == null ? '' : `${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, '0')}`;
 const importLabel = (importedStock) => importedStock == null ? 'Unknown' : importedStock ? 'Yes' : 'No';
+const categoryKey = category => category.trim().toLowerCase();
 const toForm = (draft) => ({
   title: draft.title, description: draft.description, category: draft.category, sellerSku: draft.sellerSku,
+  attributesCategory: categoryKey(draft.category), categoryAttributes: draft.categoryAttributes || {},
   price: displayRupees(draft.sellingPricePaise), mrp: displayRupees(draft.mrpPaise), stock: String(draft.stock),
   returnWindowDays: draft.returnWindowDays == null ? '' : String(draft.returnWindowDays),
   searchKeywords: draft.searchKeywords.join(', '),
@@ -190,6 +193,11 @@ function Workspace({ review, userId }) {
   const requestId = useRef(null);
   const editable = !review && (!draft || ['draft', 'rejected'].includes(draft.status));
   const atReview = editable && step === sellerSteps.length - 1;
+  const primaryCategory = categoryKey(form.category);
+  const templates = page?.categoryAttributeTemplates;
+  const attributeFields = templates && Object.hasOwn(templates, primaryCategory) ? templates[primaryCategory] : [];
+  const categoryAttributes = form.attributesCategory === primaryCategory ? form.categoryAttributes : {};
+  const specifications = attributeFields.filter(({ key }) => String(categoryAttributes[key] ?? '').trim());
   const evidenceOptions = draft?.evidenceOptions || [];
   const hasEvidence = evidenceFields.every(({ kind }) => evidenceOptions.some(record => record.kind === kind));
   const declarationsReady = draft && !draft.originApprovalBlock && !draft.deliveryApprovalBlock && !draft.contentsApprovalBlock && !draft.photoApprovalBlock;
@@ -270,6 +278,13 @@ function Workspace({ review, userId }) {
     if (name === 'searchKeywords') setTagError('');
     setDirty(true);
   };
+  const updateAttribute = (key, value) => {
+    setForm(current => ({
+      ...current, attributesCategory: primaryCategory,
+      categoryAttributes: { ...(current.attributesCategory === primaryCategory ? current.categoryAttributes : {}), [key]: value },
+    }));
+    setDirty(true);
+  };
 
   const addPhoto = (file) => {
     if (!file || form.photos.length >= page.photoLimit) return;
@@ -339,6 +354,9 @@ function Workspace({ review, userId }) {
     perform(async () => {
       const payload = {
         title: form.title, description: form.description, category: form.category, sellerSku: form.sellerSku,
+        ...(templates && { categoryAttributes: Object.fromEntries(specifications.map(({ key, type }) => [
+          key, type === 'number' ? Number(categoryAttributes[key]) : categoryAttributes[key].trim(),
+        ])) }),
         sellingPricePaise: rupeesToPaise(form.price), mrpPaise: form.mrp.trim() ? rupeesToPaise(form.mrp) : null,
         returnWindowDays: form.returnWindowDays === '' ? undefined : Number(form.returnWindowDays),
         stock: Number(form.stock), searchKeywords: form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean),
@@ -473,6 +491,15 @@ function Workspace({ review, userId }) {
                 </datalist>
                 {field('title', 'Title', { required: true, minLength: 10, maxLength: 200 })}
                 {field('description', 'Description', { required: true, minLength: 50, maxLength: 6000, multiline: true, rows: 4 })}
+                {templates && !primaryCategory && <p className="text-sm text-[var(--text-secondary)]">Choose a category to see its specifications.</p>}
+                {attributeFields.length > 0 && <fieldset className="grid gap-4 rounded-lg border border-[var(--border-color)] p-3 sm:grid-cols-2">
+                  <legend className="px-1 text-sm font-semibold">Specifications (optional)</legend>
+                  {attributeFields.map(({ key, label, type, min, max, maxLength }) => (
+                    <ListingField key={key} name={key} label={label} type={type} value={categoryAttributes[key] ?? ''}
+                      min={min} max={max} maxLength={maxLength} step={type === 'number' ? 1 : undefined}
+                      onChange={event => updateAttribute(key, event.target.value)} />
+                  ))}
+                </fieldset>}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     {field('originCountry', 'Country of origin code', { maxLength: 2, pattern: '[A-Za-z]{2}', 'aria-describedby': 'catalog-origin-help' })}
@@ -550,6 +577,8 @@ function Workspace({ review, userId }) {
               {[
                 ...(atReview ? [['Title', summary.title]] : []),
                 ['Description', summary.description], ['Category', summary.category], ['Seller SKU', summary.sellerSku],
+                ...(atReview ? specifications.map(({ key, label }) => [label, categoryAttributes[key]])
+                  : (draft.specifications || []).map(({ label, value }) => [label, value])),
                 ['Selling price', `₹${summary.price}`], ['MRP', summary.mrp ? `₹${summary.mrp}` : '—'],
                 ['Offer return window', (summary.returnWindowDays || page?.minimumReturnWindowDays) ? `${summary.returnWindowDays || page.minimumReturnWindowDays} days after delivery` : '—'],
                 ['Stock quantity', summary.stock], ['Search Tags', summary.searchKeywords || '—'],

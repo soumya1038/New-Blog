@@ -22,6 +22,7 @@ test('shows submitted buyer disclosures and excludes internal review fields', ()
   const markup = renderToStaticMarkup(<CatalogListingPreview draft={{
     ...draft,
     returnWindowDays: 14,
+    specifications: [{ key: 'pageCount', label: 'Page count', value: 128 }],
     origin: { countryCode: 'IN', importedStock: false },
     delivery: { dispatchCountryCode: 'BD', scope: 'includes_cross_border' },
     packageContents: {
@@ -35,6 +36,7 @@ test('shows submitted buyer disclosures and excludes internal review fields', ()
     'Country of origin', 'India', 'Bangladesh', 'Includes overseas delivery',
     'Bundle or multipack', 'Ruled notebook', 'Quantity 3',
     'Return window', '14 days after delivery',
+    'Specifications', 'Page count', '128',
   ]) expect(markup).toContain(value);
   for (const value of [
     draft.id, draft.sellerSku, draft.searchKeywords[0], draft.complianceHoldReason, draft.contentsEvidence,
@@ -52,6 +54,7 @@ test('shows gaps for missing declarations and for an empty bundle', () => {
   expect(markup).not.toContain('India only');
   expect(markup).not.toContain('MRP');
   expect(markup).not.toContain('Return window');
+  expect(markup).not.toContain('Specifications');
 });
 
 test('approved preview waits for the approved snapshot instead of displaying draft fields', () => {

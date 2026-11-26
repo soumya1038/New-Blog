@@ -5,6 +5,7 @@ const { newIdentity, createPhysicalCatalogRecords, runCatalogTransaction, QUERY_
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
 const { getImageSignatureValidationError } = require('../utils/imageSignatures');
 const { listingAccuracyVersion } = require('../utils/catalogListingAccuracy');
+const { categoryAttributeTemplates, categorySpecifications, validateCategoryAttributes } = require('../utils/catalogCategoryAttributes');
 const { categoryComplianceOutcome, categoryComplianceVersion } = require('../utils/catalogCategoryCompliance');
 const { matchesVerifiedOrigin, matchesVerifiedDelivery, matchesVerifiedContents } = require('../utils/catalogPhysicalVerification');
 const {
@@ -137,12 +138,15 @@ const draftInput = (body) => {
   if (returnWindowDays !== undefined && (!Number.isSafeInteger(returnWindowDays) || returnWindowDays < MIN_RETURN_WINDOW_DAYS)) {
     fail(400, `Enter a return window of at least ${MIN_RETURN_WINDOW_DAYS} whole days.`);
   }
+  const legacyCategory = text(body.category, 'Category', 1, 80);
+  const categoryAttributes = validateCategoryAttributes(legacyCategory, body.categoryAttributes);
   return {
     product: {
       type: 'physical',
       title: text(body.title, 'Title', 10, 200),
       description: text(body.description, 'Description', 50, 6000),
-      legacyCategory: text(body.category, 'Category', 1, 80),
+      legacyCategory,
+      ...(categoryAttributes && Object.keys(categoryAttributes).length && { categoryAttributes }),
     },
     offer: {
       currency: 'INR', sellingPricePaise, mrpPaise,
@@ -236,9 +240,10 @@ const approvedPreview = async (draft, session) => {
   if (photoIds.length !== snapshot.photoIds?.length || !photoIds.every((id, index) => id === String(snapshot.photoIds[index]))) {
     fail(404, 'Approved preview is unavailable.');
   }
-  const { title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery, packageContents } = snapshot;
+  const { title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery, packageContents, categoryAttributes } = snapshot;
   return {
     revision: decision.revision, title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, photoIds,
+    ...(categoryAttributes && { specifications: categorySpecifications(category, categoryAttributes) }),
     origin: { countryCode: origin?.countryCode },
     delivery: { dispatchCountryCode: delivery?.dispatchCountryCode, scope: delivery?.scope },
     packageContents: {
@@ -304,6 +309,7 @@ const listingFields = (draft, product, offer) => ({
   title: product.title,
   description: product.description,
   category: product.legacyCategory,
+  categoryAttributes: product.categoryAttributes,
   sellingPricePaise: offer.sellingPricePaise,
   mrpPaise: offer.mrpPaise,
   stock: offer.stock,
@@ -341,6 +347,7 @@ const draftView = async (draft, session = null, reviewer = false) => {
     loid: offer.publicId,
     llid: listing?.publicId || null,
     ...fields,
+    ...(fields.categoryAttributes && { specifications: categorySpecifications(fields.category, fields.categoryAttributes) }),
     searchKeywords: draft.searchKeywords || [],
     photoApprovalBlock: reviewer && draft.status === 'submitted' && !draft.photoIds?.length ? 'The seller needs to attach a product photo.' : undefined,
     originApprovalBlock: reviewer && draft.status === 'submitted' ? originApprovalBlock(draft.origin) : undefined,
@@ -396,7 +403,17 @@ const editDraft = (sellerId, id, body) => {
       await verifyGallery(draft, photoIds, session);
       draft.photoIds = photoIds;
     }
-    const product = await CatalogProduct.updateOne({ _id: draft.productId }, { $set: input.product }, { session, runValidators: true });
+    const productUpdate = { $set: input.product };
+    if (!input.product.categoryAttributes) {
+      let clearAttributes = body.categoryAttributes !== undefined;
+      if (!clearAttributes) {
+        const existing = await CatalogProduct.findById(draft.productId).select('legacyCategory categoryAttributes')
+          .lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+        clearAttributes = existing?.categoryAttributes && existing.legacyCategory.toLowerCase() !== input.product.legacyCategory.toLowerCase();
+      }
+      if (clearAttributes) productUpdate.$unset = { categoryAttributes: '' };
+    }
+    const product = await CatalogProduct.updateOne({ _id: draft.productId }, productUpdate, { session, runValidators: true });
     const offer = await CatalogOffer.updateOne({ _id: draft.offerId, sellerId }, { $set: input.offer }, { session, runValidators: true });
     if (product.matchedCount !== 1 || offer.matchedCount !== 1) throw new Error('Catalog draft reference is missing.');
     draft.status = 'draft';
@@ -473,7 +490,8 @@ const reviewDraft = (reviewerId, id, body) => {
     }
     requireRevision(draft, revision);
     if (draft.status !== 'submitted') fail(409, 'Only a submitted draft can be reviewed.');
-    const product = await CatalogProduct.findById(draft.productId).select('title description legacyCategory').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
+    const product = await CatalogProduct.findById(draft.productId).select('title description legacyCategory categoryAttributes')
+      .session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
     if (!product) throw new Error('Catalog draft reference is missing.');
     if (!isRolloutCategory(product.legacyCategory)) fail(409, 'This category is pending QC policy approval.');
 
@@ -498,7 +516,8 @@ const reviewDraft = (reviewerId, id, body) => {
     const fingerprint = snapshotHash([draft.id, revision, PILOT_POLICY_VERSION, actorRef, outcome, decision]);
     const audit = new CatalogQcDecision({
       eventKey: `draft:${draft.id}:${revision}`, scope: 'draft', subjectId: draft._id, revision,
-      policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents, photoIds: draft.photoIds || [], linkedEvidence, ...decision,
+      policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents,
+      categoryAttributes: product.categoryAttributes, photoIds: draft.photoIds || [], linkedEvidence, ...decision,
     });
     await audit.save({ session });
     if (outcome === 'approved') {
@@ -531,6 +550,7 @@ const listDrafts = async (sellerId, before) => {
     items: rows.slice(0, pageSize).map(row => ({ id: String(row._id), title: row.productId?.title || 'Missing product', status: row.status })),
     before: rows.length > pageSize ? String(rows[pageSize - 1]._id) : null,
     rolloutCategories: ROLLOUT_CATEGORIES,
+    categoryAttributeTemplates,
     bundleComponentLimit: MAX_BUNDLE_COMPONENTS,
     photoLimit: MAX_CATALOG_PHOTOS,
     minimumReturnWindowDays: MIN_RETURN_WINDOW_DAYS,
