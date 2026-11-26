@@ -1,5 +1,5 @@
 const { Schema, model } = require('mongoose');
-const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
+const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 const { ORIGIN_SOURCE_TYPES, CONTENTS_SOURCE_TYPES } = require('../utils/catalogPhysicalVerification');
 const { categoryAttributeTemplates } = require('../utils/catalogCategoryAttributes');
 const { MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
@@ -10,6 +10,7 @@ const objectId = Schema.Types.ObjectId;
 const ref = (name) => ({ type: String, ref: name, required: true, immutable: true });
 const nonnegativeInteger = { type: Number, min: 0, validate: Number.isSafeInteger };
 const optionalPaise = { ...nonnegativeInteger, validate: value => value === null || Number.isSafeInteger(value), default: null };
+const optionalFloor = { ...optionalPaise, default: undefined };
 const returnWindowDays = { ...nonnegativeInteger, min: MIN_RETURN_WINDOW_DAYS };
 const identity = () => ({
   _id: { type: String, required: true },
@@ -60,10 +61,16 @@ const reviewedOffer = new Schema({
   sellerSku: { type: String, required: true, maxlength: 80 },
   sellingPricePaise: { ...nonnegativeInteger, required: true },
   mrpPaise: optionalPaise,
+  floorPricePaise: optionalFloor,
   stock: { ...nonnegativeInteger, required: true },
   returnWindowDays: { ...returnWindowDays, required: true },
 }, { _id: false });
 const variantOfferSnapshot = { type: [reviewedOffer], default: undefined, validate: rows => rows.length <= MAX_VARIANT_COMBINATIONS };
+const photoDetails = { type: [new Schema({
+  photoId: { type: objectId, required: true },
+  alt: { type: String, required: true, maxlength: 240 },
+  variantKeys: { type: [String], default: undefined },
+}, { _id: false })], default: undefined, validate: rows => rows.length <= MAX_CATALOG_PHOTOS };
 
 const product = new Schema({
   ...identity(),
@@ -90,6 +97,7 @@ const offer = new Schema({
   currency: { type: String, enum: ['INR'], required: true },
   sellingPricePaise: { ...nonnegativeInteger, required: true },
   mrpPaise: optionalPaise,
+  floorPricePaise: optionalFloor,
   stock: { ...nonnegativeInteger, required: true },
   sellerSku: String,
   sellerSkuKey: { type: String, select: false },
@@ -116,6 +124,7 @@ const listing = new Schema({
   slug: { type: String, required: true, immutable: true },
   searchKeywords: { type: [String], default: undefined, select: false, immutable: true },
   photoIds: { type: [{ type: objectId, ref: 'CatalogPhoto' }], default: undefined, immutable: true },
+  photoDetails: { ...photoDetails, immutable: true },
   origin: { type: physicalOrigin, immutable: true },
   delivery: { type: physicalDelivery, immutable: true },
   packageContents: { type: physicalPackage, immutable: true },
@@ -141,6 +150,7 @@ const draft = new Schema({
   status: { type: String, enum: ['draft', 'submitted', 'rejected', 'approved'], default: 'draft', required: true },
   searchKeywords: { type: [String], default: undefined, select: false },
   photoIds: { type: [{ type: objectId, ref: 'CatalogPhoto' }], default: undefined },
+  photoDetails,
   origin: physicalOrigin,
   delivery: physicalDelivery,
   packageContents: physicalPackage,
@@ -182,6 +192,7 @@ const listingAccuracy = new Schema({
   categoryAttributes: categoryAttributesSchema,
   sellingPricePaise: { ...nonnegativeInteger, required: true },
   mrpPaise: optionalPaise,
+  floorPricePaise: optionalFloor,
   stock: { ...nonnegativeInteger, required: true },
   sellerSku: { type: String, required: true, maxlength: 80 },
   returnWindowDays,
@@ -190,6 +201,7 @@ const listingAccuracy = new Schema({
   delivery: physicalDelivery,
   packageContents: physicalPackage,
   photoIds: { type: [objectId], default: undefined },
+  photoDetails,
 }, { _id: false });
 const categoryCompliance = new Schema({
   listingVersion: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
@@ -250,6 +262,7 @@ const qcDecision = new Schema({
   evidenceRef: String,
   categoryAttributes: categoryAttributesSchema,
   variantOffers: variantOfferSnapshot,
+  photoDetails,
   photoIds: { type: [{ type: objectId, ref: 'CatalogPhoto' }], default: undefined },
   origin: physicalOrigin,
   originEvidence: String,

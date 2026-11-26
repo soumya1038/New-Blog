@@ -1,5 +1,5 @@
 import React, { useEffect, useContext, useState, useMemo, lazy, Suspense } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { createBrowserRouter, RouterProvider, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { App as CapacitorApp } from '@capacitor/app';
 import { AuthProvider, AuthContext } from './context/AuthContext';
 import { GroupCallProvider } from './context/GroupCallContext';
@@ -641,16 +641,10 @@ function AppContent() {
   );
 }
 
+const appRouter = createBrowserRouter([{ path: '*', element: <GroupCallProvider><AppContent /></GroupCallProvider> }]);
+
 function App() {
-  return (
-    <AuthProvider>
-      <Router>
-        <GroupCallProvider>
-          <AppContent />
-        </GroupCallProvider>
-      </Router>
-    </AuthProvider>
-  );
+  return <AuthProvider><RouterProvider router={appRouter} /></AuthProvider>;
 }
 
 export default App;

@@ -5,6 +5,8 @@ const { MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 const { normalizeSellerSku, offerWithSkuReservation } = require('../utils/catalogSellerSku');
 
 const fail = (statusCode, message) => { throw Object.assign(new Error(message), { statusCode }); };
+const { validateCatalogPriceOrder } = require('../utils/catalogOfferPricing');
+
 const byKey = (a, b) => (a.key > b.key) - (a.key < b.key);
 
 const parseVariantOffers = (category, axes, offers, parseOffer) => {
@@ -65,6 +67,9 @@ const saveVariantOffers = async (draft, { axes, rows }, session) => {
   const operations = rows.map(row => {
     const variantId = byVariantKey.get(row.key)._id;
     const current = byVariantId.get(variantId);
+    validateCatalogPriceOrder({
+      ...row.offer, floorPricePaise: Object.hasOwn(row.offer, 'floorPricePaise') ? row.offer.floorPricePaise : current?.floorPricePaise,
+    });
     const offer = offerWithSkuReservation({
       ...row.offer, returnWindowDays: row.offer.returnWindowDays ?? current?.returnWindowDays ?? MIN_RETURN_WINDOW_DAYS,
     });
@@ -99,6 +104,7 @@ const readVariantOffers = async (draft, category, session) => {
     return {
       offerId: offer._id, variantId: variant._id, key: variant.key, options, lvid: variant.publicId, loid: offer.publicId,
       sellerSku: offer.sellerSku, sellingPricePaise: offer.sellingPricePaise, mrpPaise: offer.mrpPaise ?? null,
+      ...(offer.floorPricePaise != null && { floorPricePaise: offer.floorPricePaise }),
       stock: offer.stock, returnWindowDays: offer.returnWindowDays ?? MIN_RETURN_WINDOW_DAYS,
     };
   }).sort(byKey);

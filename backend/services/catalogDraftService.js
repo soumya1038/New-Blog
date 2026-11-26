@@ -8,15 +8,16 @@ const { listingAccuracyVersion, variantOfferSnapshots } = require('../utils/cata
 const { categoryAttributeTemplates, categorySpecifications, validateCategoryAttributes } = require('../utils/catalogCategoryAttributes');
 const { categoryVariantOptions, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
 const { parseVariantOffers, saveVariantOffers, readVariantOffers } = require('./catalogVariantService');
+const { validateCatalogPriceOrder } = require('../utils/catalogOfferPricing');
 const { offerWithSkuReservation } = require('../utils/catalogSellerSku');
 const { categoryComplianceOutcome, categoryComplianceVersion } = require('../utils/catalogCategoryCompliance');
 const { matchesVerifiedOrigin, matchesVerifiedDelivery, matchesVerifiedContents } = require('../utils/catalogPhysicalVerification');
 const {
   PILOT_POLICY_VERSION, DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, MAX_CATALOG_PHOTO_BYTES,
-  ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS, isRolloutCategory, isQcReference,
+  MIN_WIZARD_PHOTOS, MAX_WIZARD_OFFERS, ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS, isRolloutCategory, isQcReference,
 } = require('../utils/catalogQcPolicy');
 
-const fail = (statusCode, message) => { throw Object.assign(new Error(message), { statusCode }); };
+const fail = (statusCode, message, field) => { throw Object.assign(new Error(message), { statusCode, field }); };
 const text = (value, label, min, max) => {
   const cleaned = typeof value === 'string' ? value.trim() : '';
   if (cleaned.length < min || cleaned.length > max || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(cleaned)) {
@@ -44,6 +45,38 @@ const photoIdList = (values) => {
   const ids = values.map(value => value.toLowerCase());
   if (new Set(ids).size !== ids.length) fail(400, 'Select each photo once.');
   return ids;
+};
+
+const detailList = (values, ids, variants) => {
+  const keys = new Set((variants || []).map(row => row.key));
+  if (!Array.isArray(values) || values.length !== ids.length) fail(400, 'Provide alt text for each attached photo.', 'photos');
+  return Array.from(values, (entry, index) => {
+    if (entry?.photoId !== ids[index]) fail(400, 'Photo details must match the order of the attached images.', 'photos');
+    const alt = typeof entry.alt === 'string' ? entry.alt.trim() : '';
+    if (!alt || alt.length > 240 || /[\x00-\x1f\x7f]/.test(alt)) {
+      fail(400, `Enter a description of up to 240 characters for photo ${index + 1}.`, 'photos');
+    }
+    const variantKeys = entry.variantKeys ?? [];
+    if (!Array.isArray(variantKeys) || variantKeys.length > keys.size || new Set(variantKeys).size !== variantKeys.length ||
+        variantKeys.some(key => !keys.has(key))) {
+      fail(400, `Photo ${index + 1} has an assignment to an unavailable variant.`, 'photos');
+    }
+    return { photoId: entry.photoId, alt, variantKeys: [...variantKeys].sort() };
+  });
+};
+
+const galleryFor = (photoDetails, variantKey) => variantKey
+  ? photoDetails.filter(photo => photo.variantKeys?.includes(variantKey)) : photoDetails;
+
+const requireWizardSubmission = (draft, variants) => {
+  if (draft.photoDetails === undefined) return;
+  if (!draft.searchKeywords?.length) fail(400, 'Add at least one Search Tag before submitting.', 'searchKeywords');
+  if (draft.photoDetails.length < MIN_WIZARD_PHOTOS) fail(400, `Add at least ${MIN_WIZARD_PHOTOS} different photos.`, 'photos');
+  for (const row of variants || []) {
+    if (!galleryFor(draft.photoDetails, row.key).length) {
+      fail(400, `Assign at least one photo to ${Object.values(row.options).join(' / ')}.`, 'photos');
+    }
+  }
 };
 
 const completePhoto = (bytes, mimeType) => {
@@ -136,13 +169,15 @@ const contentsApprovalBlock = (contents) => {
 const offerInput = (body) => {
   const sellingPricePaise = integer(body.sellingPricePaise, 'Selling price in paise');
   const mrpPaise = body.mrpPaise == null ? null : integer(body.mrpPaise, 'MRP in paise');
-  if (mrpPaise !== null && mrpPaise < sellingPricePaise) fail(400, 'MRP cannot be below the selling price.');
+  const floorPricePaise = body.floorPricePaise == null ? body.floorPricePaise : integer(body.floorPricePaise, 'Floor price in paise');
+  validateCatalogPriceOrder({ sellingPricePaise, mrpPaise, floorPricePaise });
   const { returnWindowDays } = body;
   if (returnWindowDays !== undefined && (!Number.isSafeInteger(returnWindowDays) || returnWindowDays < MIN_RETURN_WINDOW_DAYS)) {
     fail(400, `Enter a return window of at least ${MIN_RETURN_WINDOW_DAYS} whole days.`);
   }
   return {
     currency: 'INR', sellingPricePaise, mrpPaise,
+    ...(floorPricePaise !== undefined && { floorPricePaise }),
     stock: integer(body.stock, 'Stock'),
     sellerSku: text(body.sellerSku, 'Seller SKU', 1, 80),
     ...(returnWindowDays !== undefined && { returnWindowDays }),
@@ -178,11 +213,14 @@ const loadDraft = async (id, sellerId, session = null) => {
   return draft;
 };
 
-const verifyGallery = async (draft, photoIds, session) => {
+const verifyGallery = async (draft, photoIds, session, distinct = false) => {
   if (!photoIds.length) return;
-  const count = await CatalogPhoto.countDocuments({ _id: { $in: photoIds }, draftId: draft._id, sellerId: draft.sellerId })
-    .session(session).maxTimeMS(QUERY_TIMEOUT_MS);
-  if (count !== photoIds.length) fail(409, 'One or more photos are unavailable for this draft.');
+  const photos = await CatalogPhoto.find({ _id: { $in: photoIds }, draftId: draft._id, sellerId: draft.sellerId })
+    .select('+sha256 _id').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  if (photos.length !== photoIds.length) fail(409, 'One or more photos are unavailable for this draft.', 'photos');
+  if (distinct && new Set(photos.map(photo => photo.sha256)).size !== photos.length) {
+    fail(400, 'The gallery includes duplicate images. Remove the duplicate and assign the original wherever it applies.', 'photos');
+  }
 };
 
 const uploadPhoto = (sellerId, id, body, file) => {
@@ -198,6 +236,7 @@ const uploadPhoto = (sellerId, id, body, file) => {
 
   return runCatalogTransaction(async (session) => {
     const draft = await loadDraft(id, sellerId, session);
+    if (draft.photoDetails !== undefined) text(body.alt, 'Photo description', 1, 240);
     const existing = await CatalogPhoto.findOne({ draftId: draft._id, uploadKey }).select('+sha256').session(session).maxTimeMS(QUERY_TIMEOUT_MS);
     if (existing) {
       if (existing.sha256 !== sha256) fail(409, 'This upload key was already used for a different photo.');
@@ -235,7 +274,7 @@ const approvedPreview = async (draft, session) => {
   if (draft.status !== 'approved' || !listingIds.length || !draft.lastDecisionId) fail(404, 'Approved preview is unavailable.');
   const listings = await CatalogListing.find({
     _id: { $in: listingIds }, 'approval.source': 'pilot_qc', 'approval.decisionId': draft.lastDecisionId,
-  }).select('offerId photoIds approval').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  }).select('offerId photoIds photoDetails approval').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
   if (listings.length !== listingIds.length) fail(404, 'Approved preview is unavailable.');
   const [listing] = listings;
   const decision = await CatalogQcDecision.findOne({
@@ -247,17 +286,26 @@ const approvedPreview = async (draft, session) => {
   if (!snapshot || quality.sourceVersion !== listingAccuracyVersion(draft.id, decision.revision, snapshot)) {
     fail(404, 'Approved preview is unavailable.');
   }
-  const photoIds = (listing.photoIds || []).map(String);
+  const photoIds = (snapshot.photoIds || []).map(String);
   const offerIds = snapshot.variantOffers?.map(offer => offer.offerId) ?? [draft.offerId];
   if (new Set(offerIds).size !== listings.length || new Set(listings.map(row => row.offerId)).size !== listings.length ||
-      listings.some(row => !offerIds.includes(row.offerId) || row.approval.fingerprint !== decision.fingerprint ||
-        row.approval.policyVersion !== decision.policyVersion || row.photoIds?.length !== snapshot.photoIds?.length ||
-        row.photoIds?.some((id, index) => String(id) !== String(snapshot.photoIds[index])))) {
+      listings.some(row => {
+        const variant = snapshot.variantOffers?.find(offer => offer.offerId === row.offerId);
+        const gallery = snapshot.photoDetails === undefined ? undefined : galleryFor(snapshot.photoDetails, variant?.key);
+        const expected = gallery?.map(photo => String(photo.photoId)) ?? photoIds;
+        return !offerIds.includes(row.offerId) || row.approval.fingerprint !== decision.fingerprint ||
+          row.approval.policyVersion !== decision.policyVersion || row.photoIds?.length !== expected.length ||
+          row.photoIds?.some((id, index) => String(id) !== expected[index]) || (gallery && (
+            row.photoDetails?.length !== gallery.length || row.photoDetails.some((photo, index) =>
+              String(photo.photoId) !== expected[index] || photo.alt !== gallery[index].alt)
+          ));
+      })) {
     fail(404, 'Approved preview is unavailable.');
   }
   const { title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery, packageContents, categoryAttributes } = snapshot;
   return {
     revision: decision.revision, title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, photoIds,
+    ...(snapshot.photoDetails !== undefined && { photoDetails: snapshot.photoDetails.map(({ photoId, alt }) => ({ photoId, alt })) }),
     ...(categoryAttributes && { specifications: categorySpecifications(category, categoryAttributes) }),
     ...(snapshot.variantOffers && { variantOffers: snapshot.variantOffers.map(({ options, sellingPricePaise, mrpPaise, returnWindowDays, stock }) => ({
       options, sellingPricePaise, mrpPaise, returnWindowDays, inStock: stock > 0,
@@ -330,10 +378,12 @@ const listingFields = (draft, product, offer, variantOffers) => ({
   categoryAttributes: product.categoryAttributes,
   sellingPricePaise: offer.sellingPricePaise,
   mrpPaise: offer.mrpPaise,
+  ...(offer.floorPricePaise != null && { floorPricePaise: offer.floorPricePaise }),
   stock: offer.stock,
   sellerSku: offer.sellerSku,
   returnWindowDays: offer.returnWindowDays ?? MIN_RETURN_WINDOW_DAYS,
   photoIds: (draft.photoIds || []).map(String),
+  ...(draft.photoDetails !== undefined && { photoDetails: draft.photoDetails.map(photo => photo.toObject()) }),
   origin: draft.origin?.toObject(),
   delivery: draft.delivery?.toObject(),
   packageContents: draft.packageContents?.toObject(),
@@ -396,16 +446,25 @@ const draftView = async (draft, session = null, reviewer = false) => {
 
 const createDraft = (sellerId, body) => {
   const input = draftInput(body);
+  // Historical HTTP fixtures exercise unchanged drafts and approvals on the same API.
+  const legacyFixture = process.env.NODE_ENV === 'test' && process.env.CATALOG_TEST_LEGACY_DRAFTS === 'true';
+  const photoDetails = body.photoDetails === undefined ? (legacyFixture ? undefined : []) : detailList(body.photoDetails, [], input.variants?.rows);
   const clientRequestId = text(body.clientRequestId, 'Client request ID', 16, 80);
   const { returnWindowDays, ...offerFields } = input.offer || {};
   // An explicit default can retry a request made before the field existed.
-  const createFingerprint = snapshotHash(returnWindowDays === MIN_RETURN_WINDOW_DAYS ? { ...input, offer: offerFields } : input);
+  const createInput = returnWindowDays === MIN_RETURN_WINDOW_DAYS ? { ...input, offer: offerFields } : input;
+  const createFingerprint = snapshotHash({ ...createInput, photoDetails });
   return runCatalogTransaction(async (session) => {
     const existing = await CatalogDraft.findOne({ sellerId, clientRequestId }).select('+searchKeywords +createFingerprint')
       .session(session).maxTimeMS(QUERY_TIMEOUT_MS);
     if (existing) {
-      if (existing.createFingerprint !== createFingerprint) fail(409, 'That request ID was used for a different draft.');
+      const historicalRetry = existing.photoDetails === undefined && body.photoDetails === undefined &&
+        existing.createFingerprint === snapshotHash(createInput);
+      if (!historicalRetry && existing.createFingerprint !== createFingerprint) fail(409, 'That request ID was used for a different draft.');
       return draftView(existing, session);
+    }
+    if (photoDetails !== undefined && input.variants?.rows.length > MAX_WIZARD_OFFERS) {
+      fail(400, `Enable up to ${MAX_WIZARD_OFFERS} variants.`, 'variants');
     }
     const { product, variant, offer } = input.variants
       ? { product: await new CatalogProduct({ ...newIdentity('LKP'), ...input.product }).save({ session }) }
@@ -416,7 +475,7 @@ const createDraft = (sellerId, body) => {
     const draft = new CatalogDraft({
       sellerId, clientRequestId, createFingerprint, productId: product._id, variantId: variant?._id, offerId: offer?._id,
       slug: `${titleSlug || 'product'}-${product.publicId.toLowerCase()}`, searchKeywords: input.searchKeywords, origin: input.origin,
-      delivery: input.delivery, packageContents: input.packageContents,
+      delivery: input.delivery, packageContents: input.packageContents, photoDetails,
     });
     if (input.variants) await saveVariantOffers(draft, input.variants, session);
     await draft.save({ session });
@@ -437,8 +496,14 @@ const editDraft = (sellerId, id, body) => {
     requireRevision(draft, revision);
     if (!['draft', 'rejected'].includes(draft.status)) fail(409, 'Only drafts and rejected listings can be edited.');
     if (draft.variantOfferIds?.length && body.variantAxes === undefined) fail(409, 'Reload this draft with variant editing support.');
+    if (draft.photoDetails !== undefined && body.photoDetails === undefined) fail(409, 'Reload the listing to use the current image editor.', 'photos');
+    if (body.photoDetails !== undefined) {
+      if (input.variants?.rows.length > MAX_WIZARD_OFFERS) fail(400, `Enable up to ${MAX_WIZARD_OFFERS} variants.`, 'variants');
+      if (!photoIds) fail(400, 'Include the ordered photos when saving their details.', 'photos');
+      draft.photoDetails = detailList(body.photoDetails, photoIds, input.variants?.rows);
+    }
     if (photoIds !== undefined) {
-      await verifyGallery(draft, photoIds, session);
+      await verifyGallery(draft, photoIds, session, draft.photoDetails !== undefined);
       draft.photoIds = photoIds;
     }
     const productUpdate = { $set: input.product };
@@ -458,6 +523,11 @@ const editDraft = (sellerId, id, body) => {
       draft.variantAxes = undefined;
       draft.variantOfferIds = undefined;
       if (draft.offerId) {
+        if (input.offer.floorPricePaise === undefined) {
+          const existing = await CatalogOffer.findOne({ _id: draft.offerId, sellerId }).select('floorPricePaise')
+            .lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+          validateCatalogPriceOrder({ ...input.offer, floorPricePaise: existing?.floorPricePaise });
+        }
         const offer = await CatalogOffer.updateOne({ _id: draft.offerId, sellerId },
           { $set: offerWithSkuReservation(input.offer) }, { session, runValidators: true });
         if (offer.matchedCount !== 1) throw new Error('Catalog draft offer is missing.');
@@ -489,7 +559,11 @@ const submitDraft = (sellerId, id, body) => {
     if (draft.status === 'submitted' && draft.revision === revision + 1) return draftView(draft, session);
     requireRevision(draft, revision);
     if (draft.status !== 'draft') fail(409, 'Only an editable draft can be submitted.');
-    await verifyGallery(draft, draft.photoIds || [], session);
+    if (draft.photoDetails !== undefined) {
+      const product = await CatalogProduct.findById(draft.productId).select('legacyCategory').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+      requireWizardSubmission(draft, await readVariantOffers(draft, product.legacyCategory, session));
+    }
+    await verifyGallery(draft, draft.photoIds || [], session, draft.photoDetails !== undefined);
     draft.status = 'submitted';
     await draft.save({ session });
     return draftView(draft, session);
@@ -558,9 +632,10 @@ const reviewDraft = (reviewerId, id, body) => {
       if (!decision.deliveryEvidence) fail(400, 'Record the verified dispatch and delivery scope reference before approval.');
       if (!decision.contentsEvidence) fail(400, 'Record the verified package contents reference before approval.');
       if (!draft.photoIds?.length) fail(409, 'The seller needs to attach a product photo.');
-      await verifyGallery(draft, draft.photoIds, session);
+      requireWizardSubmission(draft, variants);
+      await verifyGallery(draft, draft.photoIds, session, draft.photoDetails !== undefined);
       const offer = variants?.[0] || await CatalogOffer.findOne({ _id: draft.offerId, sellerId: draft.sellerId })
-        .select('sellingPricePaise mrpPaise stock sellerSku returnWindowDays').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
+        .select('sellingPricePaise mrpPaise floorPricePaise stock sellerSku returnWindowDays').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
       if (!offer) throw new Error('Catalog draft offer is missing.');
       linkedEvidence = await linkEvidence(draft, listingFields(draft, product, offer, variants), body, session);
     }
@@ -572,17 +647,20 @@ const reviewDraft = (reviewerId, id, body) => {
     const audit = new CatalogQcDecision({
       eventKey: `draft:${draft.id}:${revision}`, scope: 'draft', subjectId: draft._id, revision,
       policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents,
-      categoryAttributes: product.categoryAttributes, photoIds: draft.photoIds || [], linkedEvidence, ...decision,
+      categoryAttributes: product.categoryAttributes, photoIds: draft.photoIds || [], photoDetails: draft.photoDetails, linkedEvidence, ...decision,
       variantOffers: variantOfferSnapshots(variants),
     });
     await audit.save({ session });
     if (outcome === 'approved') {
       const listings = [];
-      for (const offerId of variants?.map(row => row.offerId) ?? [draft.offerId]) {
+      for (const { offerId, key } of variants ?? [{ offerId: draft.offerId }]) {
+        const gallery = draft.photoDetails === undefined ? undefined : galleryFor(draft.photoDetails, key);
         const identity = newIdentity('LKL');
         const listing = new CatalogListing({
           ...identity, offerId, version: 1, slug: variants ? `${draft.slug}-${identity.publicId.toLowerCase()}` : draft.slug,
-          searchKeywords: draft.searchKeywords, origin, delivery, packageContents, photoIds: draft.photoIds,
+          searchKeywords: draft.searchKeywords, origin, delivery, packageContents,
+          photoIds: gallery?.map(photo => photo.photoId) ?? draft.photoIds,
+          photoDetails: gallery?.map(({ photoId, alt }) => ({ photoId, alt })),
           approval: { source: 'pilot_qc', policyVersion: PILOT_POLICY_VERSION, fingerprint, decisionId: audit._id },
         });
         await listing.save({ session });
@@ -618,7 +696,7 @@ const listDrafts = async (sellerId, before) => {
       maxCombinations: MAX_VARIANT_COMBINATIONS, maxOptionLength: MAX_OPTION_LENGTH,
     } }),
     bundleComponentLimit: MAX_BUNDLE_COMPONENTS,
-    photoLimit: MAX_CATALOG_PHOTOS,
+    photoLimit: MAX_CATALOG_PHOTOS, minimumWizardPhotos: MIN_WIZARD_PHOTOS, maximumWizardOffers: MAX_WIZARD_OFFERS,
     minimumReturnWindowDays: MIN_RETURN_WINDOW_DAYS,
   };
 };

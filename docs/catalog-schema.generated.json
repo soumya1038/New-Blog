@@ -1,7 +1,7 @@
 {
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
-  "physicalPilotPolicyVersion": "physical-qc-v14",
+  "physicalPilotPolicyVersion": "physical-qc-v15",
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -267,6 +267,12 @@
               "null"
             ]
           },
+          "floorPricePaise": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
           "stock": {
             "bsonType": "number"
           },
@@ -450,6 +456,42 @@
                 "objectId",
                 "null"
               ]
+            }
+          },
+          "photoDetails": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "photoId",
+                "alt"
+              ],
+              "properties": {
+                "photoId": {
+                  "bsonType": "objectId"
+                },
+                "alt": {
+                  "bsonType": "string"
+                },
+                "variantKeys": {
+                  "bsonType": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
             }
           },
           "origin": {
@@ -750,6 +792,42 @@
                 "objectId",
                 "null"
               ]
+            }
+          },
+          "photoDetails": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "photoId",
+                "alt"
+              ],
+              "properties": {
+                "photoId": {
+                  "bsonType": "objectId"
+                },
+                "alt": {
+                  "bsonType": "string"
+                },
+                "variantKeys": {
+                  "bsonType": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                }
+              }
             }
           },
           "origin": {
@@ -1185,11 +1263,53 @@
                     "null"
                   ]
                 },
+                "floorPricePaise": {
+                  "bsonType": [
+                    "number",
+                    "null"
+                  ]
+                },
                 "stock": {
                   "bsonType": "number"
                 },
                 "returnWindowDays": {
                   "bsonType": "number"
+                }
+              }
+            }
+          },
+          "photoDetails": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "photoId",
+                "alt"
+              ],
+              "properties": {
+                "photoId": {
+                  "bsonType": "objectId"
+                },
+                "alt": {
+                  "bsonType": "string"
+                },
+                "variantKeys": {
+                  "bsonType": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  }
                 }
               }
             }
@@ -1520,6 +1640,12 @@
                         "null"
                       ]
                     },
+                    "floorPricePaise": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
                     "stock": {
                       "bsonType": "number"
                     },
@@ -1592,6 +1718,12 @@
                             "bsonType": "number"
                           },
                           "mrpPaise": {
+                            "bsonType": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "floorPricePaise": {
                             "bsonType": [
                               "number",
                               "null"
@@ -1726,6 +1858,42 @@
                           "objectId",
                           "null"
                         ]
+                      }
+                    },
+                    "photoDetails": {
+                      "bsonType": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "bsonType": [
+                          "object",
+                          "null"
+                        ],
+                        "required": [
+                          "photoId",
+                          "alt"
+                        ],
+                        "properties": {
+                          "photoId": {
+                            "bsonType": "objectId"
+                          },
+                          "alt": {
+                            "bsonType": "string"
+                          },
+                          "variantKeys": {
+                            "bsonType": [
+                              "array",
+                              "null"
+                            ],
+                            "items": {
+                              "bsonType": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          }
+                        }
                       }
                     }
                   },
@@ -2329,6 +2497,12 @@
                   "null"
                 ]
               },
+              "floorPricePaise": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
               "stock": {
                 "bsonType": "number"
               },
@@ -2401,6 +2575,12 @@
                       "bsonType": "number"
                     },
                     "mrpPaise": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "floorPricePaise": {
                       "bsonType": [
                         "number",
                         "null"
@@ -2535,6 +2715,42 @@
                     "objectId",
                     "null"
                   ]
+                }
+              },
+              "photoDetails": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "object",
+                    "null"
+                  ],
+                  "required": [
+                    "photoId",
+                    "alt"
+                  ],
+                  "properties": {
+                    "photoId": {
+                      "bsonType": "objectId"
+                    },
+                    "alt": {
+                      "bsonType": "string"
+                    },
+                    "variantKeys": {
+                      "bsonType": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "bsonType": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    }
+                  }
                 }
               }
             },

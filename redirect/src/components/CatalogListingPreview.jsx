@@ -28,7 +28,7 @@ export default function CatalogListingPreview({ draft, approved = false }) {
 
   const listing = approved ? approvedResult?.listing : draft;
   const { title, description, category, revision, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery,
-    packageContents, photoIds, specifications, variantOffers } = listing || {};
+    packageContents, photoIds, photoDetails, specifications, variantOffers } = listing || {};
   const details = [
     ['Country of origin', country(origin?.countryCode)],
     ['Dispatch country', country(delivery?.dispatchCountryCode)],
@@ -50,7 +50,7 @@ export default function CatalogListingPreview({ draft, approved = false }) {
         <article aria-label="Buyer listing preview" className="min-w-0 space-y-5 rounded-lg bg-[var(--bg-secondary)] p-4 sm:p-6">
           {open && (photoIds?.length ? <ul aria-label="Listing photos" className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {photoIds.map((id, index) => <li key={id} className="min-w-0">
-              <CatalogPhotoImage path={`${approved ? previewPath : reviewPath}/photos/${id}`} revision={approved ? undefined : revision} alt={`Listing photo ${index + 1}`} />
+              <CatalogPhotoImage path={`${approved ? previewPath : reviewPath}/photos/${id}`} revision={approved ? undefined : revision} alt={photoDetails?.find(photo => photo.photoId === id)?.alt || `Listing photo ${index + 1}`} />
             </li>)}
           </ul> : <p className="text-sm text-[var(--text-secondary)]">No product photos provided.</p>)}
           <header className="space-y-2">

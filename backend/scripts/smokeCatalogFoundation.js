@@ -296,7 +296,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   t.after(() => mongoose.disconnect());
   const pilotEnv = {
     CATALOG_PHYSICAL_PILOT_ENABLED: 'false', NODE_ENV: 'test', JWT_SECRET: 'disposable-local-catalog-pilot-fixture-signing-key',
-    MEDIA_UPLOAD_RATE_LIMIT_MAX: '200',
+    MEDIA_UPLOAD_RATE_LIMIT_MAX: '200', CATALOG_TEST_LEGACY_DRAFTS: 'true',
   };
   const previousEnv = Object.fromEntries(Object.keys(pilotEnv).map(key => [key, process.env[key]]));
   Object.assign(process.env, pilotEnv);
@@ -511,10 +511,11 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     const response = await send(...args);
     return { status: response.status, ...await response.json() };
   };
-  const upload = (draft, actor, uploadKey, bytes = pngPhoto, mimeType = 'image/png') => {
+  const upload = (draft, actor, uploadKey, bytes = pngPhoto, mimeType = 'image/png', alt) => {
     const form = new FormData();
     form.append('revision', String(draft.revision));
     form.append('uploadKey', uploadKey);
+    if (alt) form.append('alt', alt);
     form.append('photo', new Blob([bytes], { type: mimeType }), 'fixture-photo');
     return request('POST', `/drafts/${draft.id}/photos`, actor, form);
   };
@@ -1439,6 +1440,75 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(groupPreview.preview.variantOffers.map(row => row.sellingPricePaise), [10999, 9999]);
   assert.deepEqual(groupPreview.preview.variantOffers.map(row => row.inStock), [true, false]);
   assert.equal(groupPreview.preview.variantOffers[0].sellerSku, undefined);
+  const wizardInput = {
+    ...groupedInput, clientRequestId: 'wizard-variant-fixture', photoDetails: [], searchKeywords: [],
+    variantOffers: groupedInput.variantOffers.map((row, index) => ({ ...row, sellerSku: `WIZARD-${index}`, floorPricePaise: 7500 })),
+  };
+  for (const [changes, field] of [[{ floorPricePaise: 15000 }, 'floorPrice'], [{ mrpPaise: 1 }, 'mrp']]) {
+    const invalid = await request('POST', '/drafts', seller, { ...wizardInput, variantOffers: [
+      { ...wizardInput.variantOffers[0], ...changes }, wizardInput.variantOffers[1],
+    ] });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.field, field);
+  }
+  process.env.CATALOG_TEST_LEGACY_DRAFTS = 'false';
+  const colors = Array.from({ length: 9 }, (_, index) => `Color ${index + 1}`);
+  const tooMany = await request('POST', '/drafts', seller, {
+    ...wizardInput, photoDetails: undefined, variantAxes: [{ key: 'color', values: colors }],
+    variantOffers: colors.map((color, index) => ({ ...wizardInput.variantOffers[0], options: { color }, sellerSku: `WIZARD-WIDE-${index}` })),
+  });
+  assert.equal(tooMany.field, 'variants');
+  const wizardCreated = await request('POST', '/drafts', seller, { ...wizardInput, photoDetails: undefined });
+  assert.deepEqual(wizardCreated.draft?.photoDetails, []);
+  assert.equal(wizardCreated.status, 200, JSON.stringify(wizardCreated));
+  const wizard = wizardCreated.draft;
+  const wizardPath = `/drafts/${wizard.id}`;
+  const [blue, red] = wizard.variantOffers;
+  assert.equal(blue.floorPricePaise, 7500);
+  assert.equal((await request('POST', `${wizardPath}/submit`, seller, { revision: wizard.revision })).field, 'searchKeywords');
+  assert.equal((await upload(wizard, seller, 'wizard-missing-alt-fixture')).status, 400);
+  const photos = await Promise.all([
+    upload(wizard, seller, 'wizard-blue-photo-fixture', pngPhoto, 'image/png', 'Blue bookmark'),
+    upload(wizard, seller, 'wizard-red-photo-fixture', webpPhoto, 'image/webp', 'Red bookmark'),
+    upload(wizard, seller, 'wizard-duplicate-fixture', pngPhoto, 'image/png', 'Duplicate image'),
+  ]);
+  assert.ok(photos.every(photo => photo.status === 200), JSON.stringify(photos));
+  const [bluePhoto, redPhoto, duplicate] = photos.map(result => result.photo.id);
+  const photoDetails = [
+    { photoId: bluePhoto, alt: 'Blue bookmark', variantKeys: [blue.key] },
+    { photoId: redPhoto, alt: 'Red bookmark', variantKeys: [red.key] },
+  ];
+  const updateWizard = (previous, details) => request('PUT', wizardPath, seller, {
+    ...wizardInput, searchKeywords: ['bookmark', 'বুকমার্ক'], revision: previous.revision,
+    photoIds: details.map(photo => photo.photoId), photoDetails: details,
+  });
+  assert.equal((await updateWizard(wizard, [photoDetails[0], { ...photoDetails[1], photoId: duplicate }])).field, 'photos');
+  assert.equal((await updateWizard(wizard, [{ ...photoDetails[0], alt: ' ' }, photoDetails[1]])).field, 'photos');
+  assert.equal((await updateWizard(wizard, [{ ...photoDetails[0], variantKeys: ['missing-variant'] }, photoDetails[1]])).field, 'photos');
+  const unassigned = await updateWizard(wizard, [photoDetails[0], { ...photoDetails[1], variantKeys: [] }]);
+  assert.equal(unassigned.status, 200, JSON.stringify(unassigned));
+  const blocked = await request('POST', `${wizardPath}/submit`, seller, { revision: unassigned.draft.revision });
+  assert.equal(blocked.status, 400);
+  assert.match(blocked.message, /Assign at least one photo to Red/);
+  const readyWizard = await updateWizard(unassigned.draft, photoDetails);
+  assert.equal(readyWizard.status, 200, JSON.stringify(readyWizard));
+  assert.deepEqual(readyWizard.draft.photoDetails, photoDetails);
+  const wizardSubmitted = await request('POST', `${wizardPath}/submit`, seller, { revision: readyWizard.draft.revision });
+  assert.equal(wizardSubmitted.status, 200, JSON.stringify(wizardSubmitted));
+  const wizardReviewPath = `/reviews/${wizard.id}`;
+  const wizardApproval = await request('POST', wizardReviewPath, admin, await approvalFor(wizardSubmitted.draft));
+  assert.equal(wizardApproval.status, 200, JSON.stringify(wizardApproval));
+  for (const [offer, photoId] of [[blue, bluePhoto], [red, redPhoto]]) {
+    const listing = await CatalogListing.findOne({ offerId: offer.offerId }).lean();
+    assert.deepEqual(listing.photoIds.map(String), [photoId]);
+  }
+  const wizardPreview = await request('GET', `${wizardReviewPath}/approved-preview`, admin);
+  assert.equal(wizardPreview.status, 200, JSON.stringify(wizardPreview));
+  assert.deepEqual(wizardPreview.preview.photoIds, [bluePhoto, redPhoto]);
+  assert.equal(wizardPreview.preview.photoDetails[0].alt, 'Blue bookmark');
+  assert.equal(wizardPreview.preview.floorPricePaise, undefined);
+  assert.equal(wizardPreview.preview.variantOffers[0].floorPricePaise, undefined);
+  t.diagnostic('Updated wizard required private price order, alt text, distinct photos, per-variant coverage and Search Tags. Approved galleries were scoped per offer.');
   t.diagnostic('Grouped QC rejected incomplete evidence and a changed offer, rolled back a failed second listing, and returned the same two IDs on concurrent approval.');
   t.diagnostic('Photo upload retries, private access, stale revision rejection and preservation of the earlier photo snapshot passed.');
   t.diagnostic('New approvals pin the six source versions. Free text and cross-check, cross-draft or stale evidence cannot clear QC.');
@@ -1450,14 +1520,21 @@ test('categories outside the approved rollout stay pending without a QC decision
   assert.ok(isCatalogRehearsalUri(uri));
   await mongoose.connect(uri, connectOptions);
   t.after(() => mongoose.disconnect());
-  const { createDraft, submitDraft, reviewDraft } = require('../services/catalogDraftService');
+  const { createDraft, editDraft, uploadPhoto, submitDraft, reviewDraft } = require('../services/catalogDraftService');
   const seller = new mongoose.Types.ObjectId();
-  const draft = await createDraft(seller, {
+  const payload = {
     clientRequestId: 'pending-categories-1', title: 'Personal electronics bundle',
     description: 'An example that should remain queued until its category policy is approved.',
-    category: 'Electronics', sellerSku: 'PENDING', sellingPricePaise: 100, stock: 1,
-  });
-  const submitted = await submitDraft(seller, draft.id, { revision: draft.revision });
+    category: 'Electronics', sellerSku: 'PENDING', sellingPricePaise: 100, stock: 1, searchKeywords: ['electronics'],
+  };
+  const draft = await createDraft(seller, payload);
+  const photos = [];
+  for (const [mimetype, buffer, alt] of [['image/png', pngPhoto, 'Front view'], ['image/webp', webpPhoto, 'Rear view']]) {
+    const { id } = await uploadPhoto(seller, draft.id, { revision: String(draft.revision), uploadKey: `pending-photo-${mimetype}`, alt }, { mimetype, buffer });
+    photos.push({ photoId: id, alt });
+  }
+  const ready = await editDraft(seller, draft.id, { ...payload, revision: draft.revision, photoIds: photos.map(photo => photo.photoId), photoDetails: photos });
+  const submitted = await submitDraft(seller, draft.id, { revision: ready.revision });
   assert.equal(submitted.qcPolicyPending, true);
   await assert.rejects(reviewDraft(new mongoose.Types.ObjectId(), draft.id, {
     outcome: 'approved', revision: submitted.revision, compliance: 'passed',

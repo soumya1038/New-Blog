@@ -12,10 +12,10 @@ const drafts = require('../services/catalogDraftService');
 const router = express.Router();
 const readPhotoUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: MAX_CATALOG_PHOTO_BYTES + 1, files: 1, fields: 2, fieldSize: 120 },
+  limits: { fileSize: MAX_CATALOG_PHOTO_BYTES + 1, files: 1, fields: 3, fieldSize: 960 },
 }).single('photo');
 const receivePhoto = (req, res, next) => readPhotoUpload(req, res, error => {
-  if (error) return res.status(400).json({ success: false, message: 'Send one photo up to 4 MiB with its draft revision and upload key.' });
+  if (error) return res.status(400).json({ success: false, message: 'Send one photo up to 4 MiB with its revision, upload key, and alt text.' });
   next();
 });
 const sendPhoto = (res, photo) => res.set({

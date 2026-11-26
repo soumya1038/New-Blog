@@ -1,5 +1,5 @@
-import React, { useContext, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useContext, useEffect, useId, useRef, useState } from 'react';
+import { Link, useBlocker, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
 import CatalogListingPreview, { deliveryScopes, packageKinds } from '../components/CatalogListingPreview';
 import CatalogPhotoImage from '../components/CatalogPhotoImage';
@@ -7,11 +7,13 @@ import api from '../services/api';
 import { SearchTagsField } from './AddProduct/components/FormPrimitives';
 import { inputCls } from './AddProduct/constants';
 import StepperNav from './AddProduct/components/StepperNav';
+import CatalogPilotImages, { photoTypes } from './CatalogPilotImages';
+import { listingHelp, offerErrors, optionPresets, rupeesToPaise } from './catalogPilotFields';
 import { deleteProductWorkingCopy, loadProductWorkingCopy, saveProductWorkingCopy } from './AddProduct/useProductWorkingCopy';
 
 const endpoint = '/catalog-pilot';
 const emptyForm = {
-  title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', stock: '', returnWindowDays: '', searchKeywords: '',
+  title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', floorPrice: '', stock: '', returnWindowDays: '', searchKeywords: '',
   attributesCategory: '', categoryAttributes: {},
   variantsCategory: '', variantValues: {}, variantEntries: {},
   originCountry: '', importedStock: '', dispatchCountry: '', deliveryScope: '',
@@ -20,11 +22,16 @@ const emptyForm = {
 };
 const sellerSteps = [
   { id: 'details', label: 'Product details' },
-  { id: 'offer', label: 'Offer and delivery' },
-  { id: 'media', label: 'Photos and Search Tags' },
-  { id: 'review', label: 'Review' },
+  { id: 'variants', label: 'Variants' },
+  { id: 'pricing', label: 'Pricing' },
+  { id: 'inventory', label: 'Inventory and delivery' },
+  { id: 'images', label: 'Images' },
+  { id: 'tags', label: 'Search Tags' },
+  { id: 'review', label: 'Review and submit' },
 ];
-const photoTypes = 'image/jpeg,image/png,image/webp';
+const stepIndex = id => sellerSteps.findIndex(step => step.id === id);
+const legacySteps = ['details', 'pricing', 'images', 'review'];
+const fieldErrorClass = 'text-sm font-medium text-red-600 dark:text-red-400';
 const statusNames = { draft: 'Draft', submitted: 'Submitted', rejected: 'Needs changes', approved: 'Approved' };
 const reviewActions = { approved: 'Approve listing', rejected: 'Send back for changes', required: 'Record compliance hold' };
 const evidenceFields = [
@@ -40,27 +47,22 @@ const secondary = 'min-h-11 rounded-lg border border-[var(--border-color)] px-4 
 const primary = 'min-h-11 rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50';
 const message = (error) => error.response?.data?.message || error.message || 'Something went wrong. Try again.';
 
-const rupeesToPaise = (value) => {
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(value.trim());
-  const amount = match && Number(match[1] + (match[2] || '').padEnd(2, '0'));
-  if (amount === null || !Number.isSafeInteger(amount)) throw new Error('Enter a rupee amount with up to two decimal places.');
-  return amount;
-};
 const displayRupees = (paise) => paise == null ? '' : `${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, '0')}`;
 const importLabel = (importedStock) => importedStock == null ? 'Unknown' : importedStock ? 'Yes' : 'No';
 const categoryKey = category => category.trim().toLowerCase();
 const variantValueKey = value => typeof value === 'string' ? value.toLowerCase().normalize('NFC') : value;
-const variantLabel = options => Object.values(options).join(' · ');
+const variantLabel = options => Object.values(options).join(' / ');
 const variantKey = options => JSON.stringify(Object.keys(options).sort().map(key => [key, variantValueKey(options[key])]));
 const variantRows = axes => axes.length ? axes.reduce((rows, { key, values }) =>
   rows.flatMap(row => values.map(value => ({ ...row, [key]: value }))), [{}]) : [];
 const formOffer = offer => ({
-  sellerSku: offer.sellerSku, price: displayRupees(offer.sellingPricePaise), mrp: displayRupees(offer.mrpPaise), stock: String(offer.stock),
+  sellerSku: offer.sellerSku, price: displayRupees(offer.sellingPricePaise), mrp: displayRupees(offer.mrpPaise), floorPrice: displayRupees(offer.floorPricePaise), stock: String(offer.stock),
   returnWindowDays: offer.returnWindowDays == null ? '' : String(offer.returnWindowDays),
 });
 const offerPayload = offer => ({
   sellerSku: offer.sellerSku,
   sellingPricePaise: rupeesToPaise(offer.price || ''), mrpPaise: offer.mrp?.trim() ? rupeesToPaise(offer.mrp) : null,
+  floorPricePaise: offer.floorPrice?.trim() ? rupeesToPaise(offer.floorPrice) : null,
   stock: Number(offer.stock), returnWindowDays: offer.returnWindowDays ? Number(offer.returnWindowDays) : undefined,
 });
 const toForm = (draft) => ({
@@ -78,7 +80,7 @@ const toForm = (draft) => ({
   importedStock: draft.origin?.importedStock == null ? '' : String(draft.origin.importedStock),
   dispatchCountry: draft.delivery?.dispatchCountryCode || '',
   deliveryScope: draft.delivery?.scope || '',
-  photos: (draft.photoIds || []).map(id => ({ id })),
+  photos: (draft.photoIds || []).map(id => ({ id, ...draft.photoDetails?.find(photo => photo.photoId === id) })),
   packageContents: {
     kind: draft.packageContents?.kind || '',
     components: (draft.packageContents?.components || []).map(component => ({
@@ -89,26 +91,33 @@ const toForm = (draft) => ({
   },
 });
 
-function ListingField({ label, name, multiline = false, ...props }) {
+function ListingField({ label, name, multiline = false, error, help, ...props }) {
+  const id = useId();
   const Control = multiline ? 'textarea' : 'input';
+  const describedBy = [props['aria-describedby'], error && `${id}-error`].filter(Boolean).join(' ');
   return (
-    <label className="block space-y-1.5 text-sm font-medium">
-      <span>{label}</span>
-      <Control className={inputCls} name={name} {...props} />
-    </label>
+    <div className="space-y-1.5 text-sm font-medium">
+      <label htmlFor={id} className="block">{label}</label>
+      <Control id={id} className={`${inputCls} ${error ? '!border-red-500' : ''}`} name={name} data-help={help} data-label={label}
+        {...props} aria-invalid={Boolean(error)} aria-describedby={describedBy || undefined} />
+      {error && <p id={`${id}-error`} className={fieldErrorClass}>{error}</p>}
+    </div>
   );
 }
 
-function OfferFields({ values, change, minimumDays, requireWindow }) {
+function OfferFields({ values, change, minimumDays, section, errors, prefix = '' }) {
   const fields = [
     ['sellerSku', 'Seller SKU', { required: true, maxLength: 80 }],
     ['price', 'Selling price (₹)', { required: true, inputMode: 'decimal', pattern: '\\d+(\\.\\d{1,2})?' }],
     ['mrp', 'MRP (₹)', { inputMode: 'decimal', pattern: '\\d+(\\.\\d{1,2})?' }],
+    ['floorPrice', 'Floor price (₹)', { inputMode: 'decimal' }],
     ['stock', 'Stock quantity', { required: true, type: 'number', min: 0, step: 1 }],
-    ['returnWindowDays', 'Return window (days after delivery)', { type: 'number', min: minimumDays, placeholder: minimumDays, step: 1, required: requireWindow }],
+    ['returnWindowDays', 'Return window (days after delivery)', { type: 'number', min: minimumDays, placeholder: `Default: ${minimumDays} days`, step: 1 }],
   ];
-  return fields.map(([name, label, props]) => <ListingField key={name} name={name} label={label}
-    value={values[name] ?? ''} onChange={event => change(name, event.target.value)} {...props} />);
+  return (section === 'pricing' ? fields.slice(0, 4) : fields.slice(4)).map(([name, label, props]) => (
+    <ListingField key={name} name={prefix + name} help={name} label={label} error={errors[prefix + name]}
+      value={values[name] ?? ''} onChange={event => change(name, event.target.value)} {...props} />
+  ));
 }
 
 function PackageContentsFields({ contents, change, componentLimit }) {
@@ -121,7 +130,7 @@ function PackageContentsFields({ contents, change, componentLimit }) {
     <div className="space-y-3">
       <label className="block space-y-1.5 text-sm font-medium">
         <span>Package type</span>
-        <select className={inputCls} value={contents.kind} onChange={event => change({ ...contents, kind: event.target.value })}>
+        <select className={inputCls} name="packageKind" value={contents.kind} onChange={event => change({ ...contents, kind: event.target.value })}>
           <option value="">Unknown</option>
           {Object.entries(packageKinds).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
@@ -129,7 +138,8 @@ function PackageContentsFields({ contents, change, componentLimit }) {
       {contents.kind === 'bundle' && <>
         <p className="text-sm text-[var(--text-secondary)]">List each distinct item in the package. For a multipack, enter the quantity on one row.</p>
         {contents.components.map((component, index) => {
-          const field = (name, label, props = {}) => <ListingField label={label} value={component[name]}
+          const helpFor = { name: 'componentName', category: 'componentCategory', quantity: 'componentQuantity', countryCode: 'originCountry' };
+          const field = (name, label, props = {}) => <ListingField name={`component-${index}-${name}`} help={helpFor[name]} label={label} value={component[name]}
             onChange={event => changeComponent(index, name, event.target.value)} {...props} />;
           return (
             <fieldset key={index} className="space-y-3 rounded-lg border border-[var(--border-color)] px-3 pb-3">
@@ -141,7 +151,7 @@ function PackageContentsFields({ contents, change, componentLimit }) {
                 {field('countryCode', 'Component origin code', { maxLength: 2, pattern: '[A-Za-z]{2}' })}
                 <label className="block space-y-1.5 text-sm font-medium">
                   <span>Was this component imported into India?</span>
-                  <select className={inputCls} value={component.importedStock}
+                  <select className={inputCls} data-help="importedStock" value={component.importedStock}
                     onChange={event => changeComponent(index, 'importedStock', event.target.value)}>
                     <option value="">Unknown</option><option value="false">No</option><option value="true">Yes</option>
                   </select>
@@ -205,6 +215,71 @@ function ReviewForm({ submit, busy, canApprove, evidenceOptions }) {
   );
 }
 
+function VariantValues({ axis, values, change, limit }) {
+  const [candidate, setCandidate] = useState('');
+  const [preset, setPreset] = useState('');
+  const [error, setError] = useState('');
+  const add = value => {
+    const next = value.trim().normalize('NFC');
+    if (!next) { setError(`Enter a value for ${axis.label.toLowerCase()}.`); return; }
+    if (axis.type === 'number' && (!/^\d+$/.test(next) || !Number.isSafeInteger(Number(next)) || Number(next) < 1)) {
+      setError('Enter a whole number greater than zero.');
+      return;
+    }
+    const normalized = axis.type === 'number' ? String(Number(next)) : next;
+    if (values.some(item => variantValueKey(item) === variantValueKey(normalized))) {
+      setError('You already added that value.');
+      return;
+    }
+    change([...values, normalized].join('\n'));
+    setCandidate('');
+    setPreset('');
+    setError('');
+  };
+  return <fieldset className="space-y-2">
+    <legend className="mb-2 text-sm font-semibold">{axis.label}</legend>
+    <div className="flex flex-wrap gap-2">
+      {values.map(value => <button key={value} type="button" className="rounded-full bg-[var(--bg-secondary)] px-3 py-1.5 text-sm"
+        aria-label={`Remove ${axis.label.toLowerCase()} ${value}`} onClick={() => change(values.filter(item => item !== value).join('\n'))}>
+        {value} <span aria-hidden="true">×</span>
+      </button>)}
+    </div>
+    <label className="block space-y-1 text-sm">
+      <span>Choose a {axis.label.toLowerCase()}</span>
+      <select className={inputCls} value={preset} data-label={axis.label} data-help={axis.key}
+        onChange={event => event.target.value === 'custom' ? setPreset('custom') : add(event.target.value)}>
+        <option value="">Select a value</option>
+        {(optionPresets[axis.key] || []).filter(value => !values.some(item => variantValueKey(item) === variantValueKey(value)))
+          .map(value => <option key={value}>{value}</option>)}
+        <option value="custom">Add a custom value</option>
+      </select>
+    </label>
+    {preset === 'custom' && <div className="flex flex-wrap items-end gap-2">
+      <div className="min-w-0 flex-1">
+        <ListingField label={`Custom ${axis.label.toLowerCase()}`} name={axis.key} value={candidate} maxLength={limit}
+          error={error} inputMode={axis.type === 'number' ? 'numeric' : undefined}
+          onChange={event => { setCandidate(event.target.value); setError(''); }}
+          onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add(candidate); } }} />
+      </div>
+      <button type="button" className={secondary} onClick={() => add(candidate)}>Add value</button>
+    </div>}
+  </fieldset>;
+}
+
+function ReviewFields({ entries, label = 'Your entry' }) {
+  return <dl className="min-w-0 divide-y divide-[var(--border-color)] text-sm">
+    <div aria-hidden="true" className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-4 bg-[var(--bg-secondary)] px-3 py-2 font-semibold">
+      <span>Field</span><span>{label}</span>
+    </div>
+    {entries.map(([name, value], index) => <div key={`${index}:${name}`} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] gap-4 px-3 py-2.5">
+      <dt className="break-words text-[var(--text-secondary)]">{name}</dt>
+      <dd className="min-w-0 whitespace-pre-wrap break-words font-medium">
+        {value === '' || value == null ? <span aria-label="No value entered">—</span> : value}
+      </dd>
+    </div>)}
+  </dl>;
+}
+
 function Workspace({ review, userId }) {
   const navigate = useNavigate();
   const collection = review ? '/reviews' : '/drafts';
@@ -214,6 +289,11 @@ function Workspace({ review, userId }) {
   const [draft, setDraft] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [dirty, setDirty] = useState(false);
+  const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
+  const [leave, setLeave] = useState(null);
+  const [help, setHelp] = useState(null);
+  const [errors, setErrors] = useState({});
+  const [photoError, setPhotoError] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [tagError, setTagError] = useState('');
@@ -221,10 +301,20 @@ function Workspace({ review, userId }) {
   const [step, setStep] = useState(0);
   const [deviceCopy, setDeviceCopy] = useState(null);
   const stepHeading = useRef(null);
+  const formRef = useRef(null);
+  const leaveDialog = useRef(null);
+  const saveMenu = useRef(null);
+  const focusError = useRef(null);
+  const [highestStep, setHighestStep] = useState(0);
+  const [returnToReview, setReturnToReview] = useState(false);
   const pending = useRef(false);
+  const allowDashboardExit = useRef(false);
   const requestId = useRef(null);
   const editable = !review && (!draft || ['draft', 'rejected'].includes(draft.status));
-  const atReview = editable && step === sellerSteps.length - 1;
+  const stage = sellerSteps[step].id;
+  const atReview = editable && stage === 'review';
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => editable && !allowDashboardExit.current &&
+    (hasUnsavedEdits || pending.current) && currentLocation.pathname !== nextLocation.pathname);
   const primaryCategory = categoryKey(form.category);
   const templates = page?.categoryAttributeTemplates;
   const attributeFields = templates && Object.hasOwn(templates, primaryCategory) ? templates[primaryCategory] : [];
@@ -240,13 +330,17 @@ function Workspace({ review, userId }) {
   const combinationCount = variantAxes.reduce((count, axis) => count * axis.values.length, 1);
   const invalidOptions = variantAxes.some(({ values }) => new Set(values.map(variantValueKey)).size !== values.length || values.some(value =>
     typeof value === 'number' ? !Number.isSafeInteger(value) || value < 1 : value.length > variantRules.maxOptionLength));
-  const optionError = invalidOptions ? 'Enter distinct valid values, one per line.' : combinationCount > variantRules?.maxCombinations
+  const optionError = invalidOptions ? 'Use distinct valid option values.' : combinationCount > variantRules?.maxCombinations
     ? `Use up to ${variantRules.maxCombinations} combinations.` : '';
   const combinations = optionError ? [] : variantRows(variantAxes).map(options => {
     const key = variantKey(options);
     return { key, options, offer: variantEntries[key] || {} };
   });
   const enabledVariants = combinations.filter(row => !row.offer.disabled);
+  const maximumOffers = page?.maximumWizardOffers ?? 8;
+  const minPhotos = page?.minimumWizardPhotos ?? 2;
+  const variantsProblem = optionError || (variantAxes.length && !enabledVariants.length ? 'Select at least one variant you sell.' : '') ||
+    (enabledVariants.length > maximumOffers ? `Select up to ${maximumOffers} variants. Uncheck the combinations you do not sell.` : '');
   const evidenceOptions = draft?.evidenceOptions || [];
   const hasEvidence = evidenceFields.every(({ kind }) => evidenceOptions.some(record => record.kind === kind));
   const declarationsReady = draft && !draft.originApprovalBlock && !draft.deliveryApprovalBlock && !draft.contentsApprovalBlock && !draft.photoApprovalBlock;
@@ -282,12 +376,46 @@ function Workspace({ review, userId }) {
     return () => { ignore = true; };
   }, [review, workingCopyId]);
 
-  useEffect(() => { stepHeading.current?.focus(); }, [step]);
+  useEffect(() => {
+    setHelp(null);
+    stepHeading.current?.focus();
+  }, [step]);
+
+  useEffect(() => {
+    const name = focusError.current;
+    if (!name || !formRef.current || busy) return;
+    const target = formRef.current.elements.namedItem(name) || document.getElementById(name);
+    if (target?.focus) {
+      if (target.disabled) stepHeading.current?.focus();
+      else target.focus();
+      focusError.current = null;
+    }
+  }, [step, errors, tagError, photoError, busy]);
+
+  useEffect(() => {
+    if (!hasUnsavedEdits || !editable) return undefined;
+    const warn = event => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsavedEdits, editable]);
+
+  useEffect(() => {
+    if (blocker.state === 'blocked') setLeave({ action: blocker.proceed });
+  }, [blocker]);
+
+  useEffect(() => {
+    const dialog = leaveDialog.current;
+    if (leave && dialog && !dialog.open) dialog.showModal();
+    else if (!leave && dialog?.open) dialog.close();
+  }, [leave]);
 
   const selectDraft = (selected) => {
     setDraft(selected);
     setForm(selected ? toForm(selected) : emptyForm);
     setDirty(false);
+    setHasUnsavedEdits(false);
+    setErrors({});
+    setPhotoError('');
     setTagError('');
     if (selected) {
       setPage(current => current && ({
@@ -305,31 +433,56 @@ function Workspace({ review, userId }) {
     pending.current = true;
     setBusy(true);
     setError('');
-    setTagError('');
     setNotice('');
     try { await action(); }
     catch (err) {
-      if (err.response?.data?.field === 'searchKeywords') setTagError(message(err));
-      else setError(message(err));
+      const field = err.response?.data?.field;
+      if (['searchKeywords', 'photos', 'variants'].includes(field)) {
+        const [targetStage, name] = field === 'photos' ? ['images', 'catalog-add-photos']
+          : field === 'variants' ? ['variants', 'catalog-variant-list'] : ['tags', 'catalog-pilot-search-tags'];
+        showError(targetStage, name, message(err));
+        keepEditing();
+      } else if (['sellerSku', 'mrp', 'floorPrice'].includes(field) && !variantAxes.length) {
+        showError('pricing', field, message(err));
+        keepEditing();
+      } else setError(message(err));
     } finally {
       pending.current = false;
       setBusy(false);
     }
   };
-  const discardConfirmed = () => !dirty || window.confirm('Discard unsaved edits?');
-  const open = (id) => {
-    if (!discardConfirmed()) return;
-    perform(async () => {
-      const { data } = await api.get(`${endpoint}${collection}/${id}`);
-      requestId.current = null;
-      selectDraft(data.draft);
-      setStep(0);
+  const goTo = id => {
+    const index = stepIndex(id);
+    setStep(index);
+    setHighestStep(current => Math.max(index, current));
+  };
+  const keepEditing = () => {
+    if (blocker.state === 'blocked') blocker.reset();
+    setLeave(null);
+  };
+  const leaveFor = (action, abandon = false) => {
+    if (pending.current) return;
+    if (editable && hasUnsavedEdits) setLeave({ action, abandon });
+    else perform(async () => {
+      if (abandon) await clearCurrentDeviceCopy(draft?.id);
+      await action();
     });
   };
+  const open = id => leaveFor(async () => {
+    const { data } = await api.get(`${endpoint}${collection}/${id}`);
+    requestId.current = null;
+    selectDraft(data.draft);
+    setStep(0);
+    setHighestStep(0);
+    setReturnToReview(false);
+  });
   const update = (name, value) => {
     setForm(current => ({ ...current, [name]: value }));
     if (name === 'searchKeywords') setTagError('');
+    if (name === 'photos') { setPhotoError(''); setErrors({}); }
+    if (errors[name]) setErrors(current => ({ ...current, [name]: '' }));
     setDirty(true);
+    setHasUnsavedEdits(true);
   };
   const updateAttribute = (key, value) => {
     setForm(current => ({
@@ -337,6 +490,7 @@ function Workspace({ review, userId }) {
       categoryAttributes: { ...(current.attributesCategory === primaryCategory ? current.categoryAttributes : {}), [key]: value },
     }));
     setDirty(true);
+    setHasUnsavedEdits(true);
   };
   const changeVariant = (group, key, value) => {
     setForm(current => {
@@ -347,16 +501,21 @@ function Workspace({ review, userId }) {
       return { ...current, variantsCategory: primaryCategory, variantValues, variantEntries, [group]: { ...stored, [key]: value } };
     });
     setDirty(true);
+    setHasUnsavedEdits(true);
+    setErrors({});
   };
 
-  const addPhoto = (file) => {
-    if (!file || form.photos.length >= page.photoLimit) return;
-    if (!photoTypes.split(',').includes(file.type) || !file.size || file.size > 4 * 1024 * 1024) {
-      setError('Choose a JPG, PNG or WebP photo up to 4 MiB.');
-      return;
+  const addPhotos = files => {
+    const accepted = [];
+    const rejected = [];
+    for (const file of files) {
+      if (!photoTypes.split(',').includes(file.type) || !file.size || file.size > 4 * 1024 * 1024) rejected.push(file.name);
+      else accepted.push({ uploadKey: crypto.randomUUID(), file, alt: '', variantKeys: [] });
     }
-    setError('');
-    update('photos', [...form.photos, { uploadKey: crypto.randomUUID(), file }]);
+    const free = page.photoLimit - form.photos.length;
+    if (accepted.length && free) update('photos', [...form.photos, ...accepted.slice(0, free)]);
+    if (rejected.length) setPhotoError(`Could not add ${rejected.join(', ')}. Use JPG, PNG or WebP files up to 4 MiB.`);
+    else if (accepted.length > free) setPhotoError(`Only ${page.photoLimit} photos fit. Remove a photo before adding another.`);
   };
 
   const movePhoto = (index, offset) => {
@@ -365,16 +524,15 @@ function Workspace({ review, userId }) {
     ordered.splice(index + offset, 0, photo);
     update('photos', ordered);
   };
-  const saveOnDevice = () => perform(async () => {
+  const saveOnDevice = async () => {
     if (!draft) requestId.current ||= crypto.randomUUID();
-    const record = { form, step, draftId: draft?.id, revision: draft?.revision, requestId: requestId.current };
+    const record = { form, stepId: stage, highestStepId: sellerSteps[highestStep].id, draftId: draft?.id, revision: draft?.revision, requestId: requestId.current };
     await saveProductWorkingCopy(workingCopyId, record);
     setDeviceCopy(record);
     setNotice('Saved on this device for one hour.');
-  });
-  const restoreDeviceCopy = () => {
-    if (!discardConfirmed()) return;
-    perform(async () => {
+    setHasUnsavedEdits(false);
+  };
+  const restoreDeviceCopy = () => leaveFor(async () => {
       const record = await loadProductWorkingCopy(workingCopyId);
       if (!record) { setDeviceCopy(null); setNotice('The device save expired.'); return; }
       let savedDraft = null;
@@ -387,12 +545,14 @@ function Workspace({ review, userId }) {
       }
       selectDraft(savedDraft);
       requestId.current = record.requestId;
-      setForm(record.form);
-      setStep(record.step);
+      setForm({ ...emptyForm, ...record.form });
+      const restoredStep = Math.max(0, stepIndex(record.stepId || legacySteps[record.step]));
+      setStep(restoredStep);
+      setHighestStep(Math.max(restoredStep, stepIndex(record.highestStepId)));
       setDirty(true);
+      setHasUnsavedEdits(false);
       setNotice('Restored the listing saved on this device.');
-    });
-  };
+  });
   const clearCurrentDeviceCopy = async (draftId) => {
     const saved = await loadProductWorkingCopy(workingCopyId);
     const matches = saved && (saved.draftId ? saved.draftId === draftId : saved.requestId === requestId.current);
@@ -400,26 +560,86 @@ function Workspace({ review, userId }) {
     await deleteProductWorkingCopy(workingCopyId);
     setDeviceCopy(null);
   };
-  const cancel = () => {
-    if (!discardConfirmed()) return;
-    perform(async () => {
-      await clearCurrentDeviceCopy(draft?.id);
-      navigate('/seller/dashboard');
-    });
+  const showError = (id, field, detail) => {
+    focusError.current = field;
+    goTo(id);
+    if (id === 'tags') setTagError(detail);
+    else if (id === 'images' && !field.startsWith('photoAlt')) setPhotoError(detail);
+    else setErrors({ [field]: detail });
+    return false;
   };
-  const advance = (event) => {
-    event.preventDefault();
-    if (step === 1 && variantAxes.length && (optionError || !enabledVariants.length)) {
-      setError(optionError || 'Enable at least one variant offer.');
-      return;
+  const validate = (id, incomplete = false) => {
+    if (id === 'details') {
+      const details = {};
+      if (!form.category.trim()) details.category = 'Choose or enter a category for this product.';
+      if (form.title.trim().length < 10) details.title = 'Enter a product title with at least 10 characters.';
+      if (form.description.trim().length < 50) details.description = 'Describe the product in at least 50 characters.';
+      if (form.originCountry.trim() && !/^[A-Za-z]{2}$/.test(form.originCountry.trim())) {
+        details.originCountry = 'Enter a two-letter country code, such as IN for India.';
+      }
+      const first = Object.keys(details)[0];
+      if (first) {
+        goTo(id);
+        focusError.current = first;
+        setErrors(details);
+        return false;
+      }
     }
-    setError('');
-    setStep(current => current + 1);
+    if (id === 'variants' && variantsProblem) return showError(id, 'catalog-variant-list', variantsProblem);
+    if (id === 'pricing' || id === 'inventory') {
+      const all = {};
+      const offers = variantAxes.length ? enabledVariants.map(({ offer }, index) => [offer, `offer-${index}-`]) : [[form, '']];
+      for (const [offer, prefix] of offers) {
+        for (const [name, detail] of Object.entries(offerErrors(offer, page.minimumReturnWindowDays, id))) all[prefix + name] = detail;
+      }
+      if (id === 'pricing') {
+        const skus = new Set();
+        for (const [offer, prefix] of offers) {
+          const sku = offer.sellerSku?.trim().toLowerCase().normalize('NFC');
+          if (sku && skus.has(sku)) all[prefix + 'sellerSku'] = 'Enter a different SKU for this variant.';
+          skus.add(sku);
+        }
+      }
+      if (id === 'inventory' && form.dispatchCountry.trim() && !/^[A-Za-z]{2}$/.test(form.dispatchCountry.trim())) {
+        all.dispatchCountry = 'Enter a two-letter dispatch code, such as IN for India.';
+      }
+      const first = Object.keys(all)[0];
+      if (first) {
+        goTo(id);
+        focusError.current = first;
+        setErrors(all);
+        return false;
+      }
+    }
+    if (id === 'images') {
+      const missing = form.photos.findIndex(photo => !photo.alt?.trim());
+      if (missing !== -1) return showError(id, `photoAlt${missing}`, `Enter alt text for photo ${missing + 1}.`);
+      if (!incomplete) {
+        if (form.photos.length < minPhotos) return showError(id, 'catalog-add-photos', `Add at least ${minPhotos} different photos.`);
+        const withoutPhoto = enabledVariants.find(({ key }) => !form.photos.some(photo => photo.variantKeys?.includes(key)));
+        if (withoutPhoto) return showError(id, 'catalog-add-photos', `Assign at least one photo to ${variantLabel(withoutPhoto.options)}.`);
+      }
+    }
+    if (id === 'tags' && !incomplete && !form.searchKeywords.split(',').some(term => term.trim())) {
+      return showError(id, 'catalog-pilot-search-tags', 'Add at least one Search Tag before submitting.');
+    }
+    return true;
   };
-  const save = (event) => {
+  const advance = event => {
     event.preventDefault();
-    perform(async () => {
-      if (variantAxes.length && (optionError || !enabledVariants.length)) throw new Error(optionError || 'Enable at least one variant offer.');
+    if (!validate(stage)) return;
+    setErrors({});
+    setError('');
+    goTo(returnToReview ? 'review' : sellerSteps[step + 1].id);
+    setReturnToReview(false);
+  };
+  const saveServer = async (submit = false) => {
+    setTagError('');
+    const checks = sellerSteps.slice(0, -1);
+    if (!checks.every(({ id }) => validate(id, !submit))) {
+      keepEditing();
+      return null;
+    }
       const payload = {
         title: form.title, description: form.description, category: form.category,
         ...(variantRules && { variantAxes }),
@@ -446,23 +666,30 @@ function Workspace({ review, userId }) {
       let saved = draft;
       if (!saved) {
         requestId.current ||= crypto.randomUUID();
-        const { data } = await api.post(`${endpoint}/drafts`, { ...payload, clientRequestId: requestId.current });
+        const { data } = await api.post(`${endpoint}/drafts`, { ...payload, clientRequestId: requestId.current, photoDetails: [] });
         saved = data.draft;
         // Keep the server ID if a later photo request fails so a retry uses the same draft.
         setDraft(saved);
       }
       if (draft || form.photos.length) {
         const photoIds = [];
+        const photoDetails = [];
+        const enabledKeys = new Set(enabledVariants.map(({ key }) => key));
         for (const photo of form.photos) {
-          if (photo.id) { photoIds.push(photo.id); continue; }
-          const body = new FormData();
-          body.append('revision', String(saved.revision));
-          body.append('uploadKey', photo.uploadKey);
-          body.append('photo', photo.file);
-          const { data } = await api.post(`${endpoint}/drafts/${saved.id}/photos`, body);
-          photoIds.push(data.photo.id);
+          let photoId = photo.id;
+          if (!photoId) {
+            const body = new FormData();
+            body.append('revision', String(saved.revision));
+            body.append('uploadKey', photo.uploadKey);
+            body.append('alt', photo.alt.trim());
+            body.append('photo', photo.file);
+            const { data } = await api.post(`${endpoint}/drafts/${saved.id}/photos`, body);
+            photoId = data.photo.id;
+          }
+          photoIds.push(photoId);
+          photoDetails.push({ photoId, alt: photo.alt.trim(), variantKeys: (photo.variantKeys || []).filter(key => enabledKeys.has(key)) });
         }
-        const { data } = await api.put(`${endpoint}/drafts/${saved.id}`, { ...payload, revision: saved.revision, photoIds });
+        const { data } = await api.put(`${endpoint}/drafts/${saved.id}`, { ...payload, revision: saved.revision, photoIds, photoDetails });
         saved = data.draft;
       }
       await clearCurrentDeviceCopy(saved.id);
@@ -470,25 +697,56 @@ function Workspace({ review, userId }) {
       selectDraft(saved);
       setNotice('Draft saved.');
       await refresh();
-    });
+      return saved;
   };
+  const finishLeaving = choice => perform(async () => {
+    if (choice === 'draft' && !await saveServer()) return;
+    if (choice === 'device') await saveOnDevice();
+    if (choice === 'discard' && leave.abandon) await clearCurrentDeviceCopy(draft?.id);
+    await leave.action();
+    setLeave(null);
+  });
   const transition = (decision) => perform(async () => {
-    const path = review ? `/reviews/${draft.id}` : `/drafts/${draft.id}/submit`;
-    const { data } = await api.post(`${endpoint}${path}`, { ...decision, revision: draft.revision });
+    if (!review && !sellerSteps.slice(0, -1).every(({ id }) => validate(id))) return;
+    const current = !review && (!draft || dirty || draft.status === 'rejected' || !draft.photoDetails) ? await saveServer(true) : draft;
+    if (!current) return;
+    const path = review ? `/reviews/${current.id}` : `/drafts/${current.id}/submit`;
+    const { data } = await api.post(`${endpoint}${path}`, { ...decision, revision: current.revision });
     selectDraft(data.draft);
     setNotice(review ? 'Decision recorded.' : 'Draft submitted for review.');
     await refresh();
   });
   const field = (name, label, props = {}) => (
-    <ListingField name={name} label={label} value={form[name]} onChange={event => update(name, event.target.value)} {...props} />
+    <ListingField name={name} label={label} error={errors[name]} value={form[name]} onChange={event => update(name, event.target.value)} {...props} />
   );
   const summary = atReview ? form : draft && !editable ? toForm(draft) : null;
   const summaryVariants = atReview ? enabledVariants : draft?.variantOffers?.map(row => ({
     key: row.key, options: row.options, offer: { ...formOffer(row), llid: row.llid },
   })) || [];
 
+  const editStage = id => { setReturnToReview(true); goTo(id); };
+  const money = value => value ? `₹${value}` : '';
+  const offerEntries = offer => [
+    ['Seller SKU', offer.sellerSku], ['Selling price', money(offer.price)], ['MRP', money(offer.mrp)],
+    ['Floor price', money(offer.floorPrice)], ['Stock quantity', offer.stock],
+    ['Return window', offer.returnWindowDays ? `${offer.returnWindowDays} days after delivery` : ''],
+  ];
+  const openDashboard = () => {
+    allowDashboardExit.current = true;
+    try { return navigate('/seller/dashboard'); }
+    finally { allowDashboardExit.current = false; }
+  };
+  const onFocus = event => {
+    const { dataset, name, id, labels, min, max } = event.target;
+    const key = dataset?.help || name || (id === 'catalog-pilot-search-tags' && 'searchKeywords');
+    if (!key) return;
+    const label = dataset.label || labels?.[0]?.textContent?.trim();
+    setHelp(listingHelp[key] || (label ? [label, min ? `Enter a whole number between ${min} and ${max}.` : 'Enter the value that applies to this item.'] : null));
+  };
+  const photoPath = id => `${endpoint}/drafts/${draft.id}/photos/${id}`;
+
   return (
-    <div className="mx-auto min-h-screen max-w-6xl px-4 py-6 text-[var(--text-primary)] sm:px-6 sm:py-10">
+    <div className={`mx-auto min-h-screen ${editable ? 'max-w-[96rem]' : 'max-w-6xl'} px-4 py-6 text-[var(--text-primary)] sm:px-6 sm:py-10`}>
       <Link className="text-sm underline underline-offset-4" to={review ? '/admin' : '/seller/dashboard'}>
         {review ? 'Back to admin dashboard' : 'Back to seller dashboard'}
       </Link>
@@ -496,7 +754,7 @@ function Workspace({ review, userId }) {
         <h1 className="text-3xl font-semibold">{review ? 'Catalog review pilot' : 'Add physical product'}</h1>
         <p className="mt-2 max-w-xl text-sm text-[var(--text-secondary)]">Local catalog testing. Pilot listings are visible only to their seller and reviewers.</p>
       </header>
-      <div className="grid items-start gap-7 lg:grid-cols-[minmax(220px,0.8fr)_minmax(0,2fr)]">
+      <div className={`grid items-start gap-7 lg:grid-cols-[minmax(210px,0.7fr)_minmax(0,2fr)] ${editable ? 'xl:grid-cols-[minmax(13rem,1fr)_minmax(0,3fr)_minmax(14rem,1.25fr)]' : ''}`}>
         <aside aria-label={review ? 'Submitted listing queue' : 'Your drafts'} className="min-w-0">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-lg font-semibold">{review ? 'Awaiting review' : 'Your drafts'}</h2>
@@ -525,14 +783,15 @@ function Workspace({ review, userId }) {
               <h2 className="text-xl font-semibold">{draft?.title || (review ? 'Listing details' : 'New draft')}</h2>
               {draft && <p className="mt-1 text-sm text-[var(--text-secondary)]">{statusNames[draft.status]} · Revision {draft.revision}</p>}
             </div>
-            {!review && draft && <button className={secondary} type="button" disabled={busy} onClick={() => {
-              if (!discardConfirmed()) return;
+            {!review && draft && <button className={secondary} type="button" disabled={busy} onClick={() => leaveFor(() => {
               requestId.current = null;
               selectDraft(null);
               setStep(0);
+              setHighestStep(0);
+              setReturnToReview(false);
               setNotice('');
               setError('');
-            }}>New draft</button>}
+            })}>New draft</button>}
           </div>
           {notice && <p role="status" className="text-sm text-[var(--text-secondary)]">{notice}</p>}
           {error && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{error}</p>}
@@ -550,14 +809,15 @@ function Workspace({ review, userId }) {
           {review && draft?.status === 'submitted' && <CatalogListingPreview key={`preview-${draft.id}:${draft.revision}`} draft={draft} />}
           {review && draft?.status === 'approved' && <CatalogListingPreview key={`preview-${draft.id}:${draft.revision}`} draft={draft} approved />}
           {editable && page && (
-            <form id="physical-add-product" className="space-y-4" onSubmit={atReview ? save : advance}>
+            <form id="physical-add-product" ref={formRef} noValidate className="space-y-4" onFocusCapture={onFocus}
+              onSubmit={atReview ? event => { event.preventDefault(); transition(); } : advance}>
               <nav aria-label="Listing steps">
-                <StepperNav steps={sellerSteps} activeIndex={step} highestIndex={step}
-                  onSelect={index => { if (!busy) setStep(index); }} hasStepError={() => false} isStepSaved={() => false} />
+                <StepperNav steps={sellerSteps} activeIndex={step} highestIndex={highestStep}
+                  onSelect={index => { if (!busy) { setStep(index); setReturnToReview(false); } }} hasStepError={() => false} isStepSaved={() => false} />
               </nav>
               <h3 ref={stepHeading} tabIndex={-1} className="text-lg font-semibold">{sellerSteps[step].label}</h3>
               <fieldset disabled={busy} className="space-y-4">
-                {step === 0 && <>
+                {stage === 'details' && <>
                 {field('category', 'Category', { required: true, maxLength: 80, list: 'catalog-qc-categories' })}
                 <datalist id="catalog-qc-categories">
                   {page.rolloutCategories?.map(category => <option key={category} value={category} />)}
@@ -580,7 +840,7 @@ function Workspace({ review, userId }) {
                   </div>
                   <label className="block space-y-1.5 text-sm font-medium">
                     <span>Was the offered stock imported into India?</span>
-                    <select className={inputCls} value={form.importedStock} onChange={event => update('importedStock', event.target.value)}>
+                    <select className={inputCls} name="importedStock" value={form.importedStock} onChange={event => update('importedStock', event.target.value)}>
                       <option value="">Unknown</option>
                       <option value="false">No</option>
                       <option value="true">Yes</option>
@@ -590,145 +850,199 @@ function Workspace({ review, userId }) {
                 <PackageContentsFields contents={form.packageContents} change={value => update('packageContents', value)}
                   componentLimit={page.bundleComponentLimit} />
                 </>}
-                {step === 1 && <>
-                  {axes.length > 0 && <fieldset className="space-y-3 rounded-lg border border-[var(--border-color)] p-3">
-                    <legend className="px-1 text-sm font-semibold">Variant options (optional)</legend>
-                    <p className="text-sm text-[var(--text-secondary)]">Enter one value per line. Leave all options blank for a single offer.</p>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {axes.map(({ key, label }) => <ListingField key={key} name={key} label={label} multiline rows={3}
-                        value={variantValues[key] || ''} onChange={event => changeVariant('variantValues', key, event.target.value)} />)}
-                    </div>
-                    {optionError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{optionError}</p>}
-                  </fieldset>}
-                  {combinations.map(({ key, options, offer }) => <fieldset key={key} className="min-w-0 space-y-3 rounded-lg border border-[var(--border-color)] p-3">
-                    <legend className="break-all px-1 text-sm font-semibold">{variantLabel(options)}</legend>
-                    <label className="flex min-h-11 items-center gap-2 text-sm">
-                      <input type="checkbox" checked={!offer.disabled} onChange={event => changeVariant('variantEntries', key, { ...offer, disabled: !event.target.checked })} /> Enable offer
-                    </label>
-                    {!offer.disabled && <div className="grid gap-4 sm:grid-cols-2">
-                      <OfferFields values={offer} minimumDays={page.minimumReturnWindowDays}
-                        change={(name, value) => changeVariant('variantEntries', key, { ...offer, [name]: value })} />
-                    </div>}
-                  </fieldset>)}
+                {stage === 'variants' && <div className="space-y-4">
+                  <p className="text-sm text-[var(--text-secondary)]">Choose the options buyers can select. Leave this blank if you sell a single version.</p>
                   <div className="grid gap-4 sm:grid-cols-2">
-                  {!variantAxes.length && <OfferFields values={form} change={update} minimumDays={page.minimumReturnWindowDays} requireWindow={Boolean(draft)} />}
+                    {axes.map(axis => <VariantValues key={`${primaryCategory}:${axis.key}`} axis={axis} limit={variantRules.maxOptionLength}
+                      values={(variantValues[axis.key] || '').split(/\r?\n/).map(value => value.trim()).filter(Boolean)}
+                      change={value => changeVariant('variantValues', axis.key, value)} />)}
+                  </div>
+                  {!axes.length && <p className="text-sm text-[var(--text-secondary)]">This category currently supports a single offer.</p>}
+                  <fieldset id="catalog-variant-list" tabIndex={-1} className="space-y-2" aria-describedby={variantsProblem ? 'catalog-variant-error' : undefined}>
+                    {!!combinations.length && <legend className="font-semibold">Versions you sell ({enabledVariants.length} of {maximumOffers})</legend>}
+                    {combinations.map(({ key, options, offer }) => <label key={key} className="flex min-h-11 items-center gap-2 text-sm">
+                      <input type="checkbox" data-help="variantSelection" checked={!offer.disabled}
+                        onChange={event => changeVariant('variantEntries', key, { ...offer, disabled: !event.target.checked })} /> {variantLabel(options)}
+                    </label>)}
+                    {variantsProblem && <p id="catalog-variant-error" role="alert" className={fieldErrorClass}>{variantsProblem}</p>}
+                  </fieldset>
+                </div>}
+                {['pricing', 'inventory'].includes(stage) && <>
+                  {variantAxes.length ? enabledVariants.map(({ key, options, offer }, index) => (
+                    <fieldset key={key} className="grid min-w-0 gap-4 rounded-lg border border-[var(--border-color)] p-3 sm:grid-cols-2">
+                      <legend className="break-words px-1 text-sm font-semibold">{variantLabel(options)}</legend>
+                      <OfferFields values={offer} minimumDays={page.minimumReturnWindowDays} section={stage} prefix={`offer-${index}-`}
+                        errors={errors} change={(name, value) => changeVariant('variantEntries', key, { ...offer, [name]: value })} />
+                    </fieldset>
+                  )) : <div className="grid gap-4 sm:grid-cols-2">
+                    <OfferFields values={form} change={update} minimumDays={page.minimumReturnWindowDays} section={stage} errors={errors} />
+                  </div>}
+                </>}
+                {stage === 'inventory' && <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    {field('dispatchCountry', 'Dispatch country code', { maxLength: 2, pattern: '[A-Za-z]{2}', 'aria-describedby': 'catalog-dispatch-help' })}
+                    {field('dispatchCountry', 'Dispatch country code', { maxLength: 2, 'aria-describedby': 'catalog-dispatch-help' })}
                     <p id="catalog-dispatch-help" className="mt-1 text-xs text-[var(--text-secondary)]">Use the code for where the stock ships from, such as IN for India.</p>
                   </div>
                   <label className="block space-y-1.5 text-sm font-medium">
                     <span>Delivery scope</span>
-                    <select className={inputCls} value={form.deliveryScope} onChange={event => update('deliveryScope', event.target.value)}>
-                      <option value="">Unknown</option>
+                    <select className={inputCls} name="deliveryScope" value={form.deliveryScope} onChange={event => update('deliveryScope', event.target.value)}>
+                      <option value="">Select a delivery area</option>
                       {Object.entries(deliveryScopes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                     </select>
                   </label>
-                  </div>
-                </>}
-                {step === 2 && <>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    {['Upload product photo', 'Take product photo'].map((label, index) => <label key={label} className="block min-w-0 space-y-1.5 text-sm font-medium">
-                      <span>{label}</span>
-                      <input className={`${inputCls} disabled:opacity-50`} type="file" accept={photoTypes}
-                        capture={index === 1 ? 'environment' : undefined} disabled={form.photos.length >= page.photoLimit}
-                        aria-describedby="catalog-photo-help" onChange={event => {
-                          const [file] = event.target.files;
-                          event.target.value = '';
-                          addPhoto(file);
-                        }} />
-                    </label>)}
-                  </div>
-                  <p id="catalog-photo-help" className="text-xs text-[var(--text-secondary)]">Up to {page.photoLimit} JPG, PNG or WebP photos, 4 MiB each. The first photo is the cover.</p>
-                  <ol className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    {form.photos.map((photo, index) => <li key={photo.id || photo.uploadKey} className="min-w-0 space-y-2">
-                      <CatalogPhotoImage file={photo.file} path={photo.id ? `${endpoint}/drafts/${draft.id}/photos/${photo.id}` : undefined} alt={`Draft photo ${index + 1}`} />
-                      <div className="flex flex-wrap gap-1">
-                        <button className={secondary} type="button" disabled={index === 0} aria-label={`Move photo ${index + 1} earlier`}
-                          onClick={() => movePhoto(index, -1)}>Earlier</button>
-                        <button className={secondary} type="button" disabled={index === form.photos.length - 1} aria-label={`Move photo ${index + 1} later`}
-                          onClick={() => movePhoto(index, 1)}>Later</button>
-                        <button className={secondary} type="button" aria-label={`Remove photo ${index + 1}`} onClick={() => {
-                          update('photos', form.photos.filter(item => item !== photo));
-                        }}>Remove</button>
-                      </div>
-                    </li>)}
-                  </ol>
-                <SearchTagsField id="catalog-pilot-search-tags" value={form.searchKeywords}
-                  onChange={value => update('searchKeywords', value)} error={tagError} />
-                </>}
+                </div>}
+                {stage === 'images' && <CatalogPilotImages photos={form.photos} limit={page.photoLimit}
+                  variants={enabledVariants.map(({ key, options }) => ({ key, label: variantLabel(options) }))}
+                  update={value => update('photos', value)} add={addPhotos} move={movePhoto} photoPath={photoPath}
+                  error={photoError} fieldErrors={errors} buttonClass={secondary} />}
+                {stage === 'tags' && <SearchTagsField id="catalog-pilot-search-tags" value={form.searchKeywords}
+                  onChange={value => update('searchKeywords', value)} error={tagError} />}
               </fieldset>
             </form>
           )}
-          {summary && <>
-            <dl className={atReview ? 'grid gap-4 border-t border-[var(--border-color)] pt-4 sm:grid-cols-2' : 'space-y-3'}>
-              {[
-                ...(atReview ? [['Title', summary.title]] : []),
-                ['Description', summary.description], ['Category', summary.category],
-                ...(atReview ? specifications.map(({ key, label }) => [label, categoryAttributes[key]])
+          {summary && <div className="space-y-5">
+            <section className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="font-semibold">Product details</h4>
+                {atReview && <button type="button" className={secondary} onClick={() => editStage('details')}>Edit details</button>}
+              </div>
+              <ReviewFields entries={[
+                ['Title', summary.title], ['Category', summary.category], ['Description', summary.description],
+                ...(atReview ? attributeFields.map(({ key, label }) => [label, categoryAttributes[key]])
                   : (draft.specifications || []).map(({ label, value }) => [label, value])),
-                ...(!summaryVariants.length ? [
-                  ['Seller SKU', summary.sellerSku], ['Selling price', `₹${summary.price}`], ['MRP', summary.mrp ? `₹${summary.mrp}` : '—'],
-                  ['Offer return window', (summary.returnWindowDays || page?.minimumReturnWindowDays) ? `${summary.returnWindowDays || page.minimumReturnWindowDays} days after delivery` : '—'],
-                  ['Stock quantity', summary.stock],
-                ] : []), ['Search Tags', summary.searchKeywords || '—'],
-                ['Country of origin code', summary.originCountry || 'Unknown'],
-                ['Imported stock', importLabel(summary.importedStock === '' ? null : summary.importedStock === 'true')],
-                ['Dispatch country code', summary.dispatchCountry || 'Unknown'],
-                ['Delivery scope', deliveryScopes[summary.deliveryScope] || 'Unknown'],
-                ['Package type', packageKinds[summary.packageContents.kind] || 'Unknown'],
-              ].map(([label, value]) => <div key={label}><dt className="text-sm font-medium">{label}</dt>
-                <dd className="break-words whitespace-pre-wrap text-sm text-[var(--text-secondary)]">{value}</dd></div>)}
-              {summary.packageContents.kind === 'bundle' && Boolean(summary.packageContents.components.length) && <div>
-                <dt className="text-sm font-medium">Bundle contents</dt>
-                <dd>
-                  <ul className="list-disc space-y-1 pl-5 text-sm text-[var(--text-secondary)]">
-                    {summary.packageContents.components.map((component, index) => <li key={index} className="break-words">
-                      {component.name || 'Unnamed component'} · {component.category || 'Unknown category'} · Qty {component.quantity || 'unknown'}
-                      {' · Origin '}{component.countryCode || 'unknown'}{' · Imported '}{importLabel(component.importedStock === '' ? null : component.importedStock === 'true')}
-                    </li>)}
-                  </ul>
-                </dd>
-              </div>}
-            </dl>
-            {summaryVariants.length > 0 && <section className="space-y-2 border-t border-[var(--border-color)] pt-4" aria-label="Variant offers">
-              <h4 className="font-semibold">Variant offers</h4>
-              <ul className="divide-y divide-[var(--border-color)]">
-                {summaryVariants.map(({ key, options, offer }) => <li key={key} className="break-words py-2 text-sm">
-                  <strong>{variantLabel(options)}</strong>
-                  <p>SKU {offer.sellerSku} · ₹{offer.price}{offer.mrp && ` · MRP ₹${offer.mrp}`} · Qty {offer.stock}</p>
-                  <p>Returns within {offer.returnWindowDays || page.minimumReturnWindowDays} days after delivery{offer.llid && ` · Listing ID ${offer.llid}`}</p>
+                ['Country of origin code', summary.originCountry],
+                ['Imported stock', summary.importedStock === '' ? '' : importLabel(summary.importedStock === 'true')],
+                ['Package type', packageKinds[summary.packageContents.kind]],
+              ]} />
+              {summary.packageContents.kind === 'bundle' && summary.packageContents.components.map((component, index) => (
+                <section key={index} className="space-y-1">
+                  <h5 className="text-sm font-semibold">Bundle component {index + 1}</h5>
+                  <ReviewFields entries={[
+                    ['Name', component.name], ['Category', component.category], ['Quantity', component.quantity],
+                    ['Origin code', component.countryCode],
+                    ['Imported stock', component.importedStock === '' ? '' : importLabel(component.importedStock === 'true')],
+                  ]} />
+                </section>
+              ))}
+            </section>
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-semibold">Offers and delivery</h4>
+                {atReview && <div className="flex flex-wrap gap-2">
+                  {!!axes.length && <button type="button" className={secondary} onClick={() => editStage('variants')}>Edit variants</button>}
+                  <button type="button" className={secondary} onClick={() => editStage('pricing')}>Edit pricing</button>
+                  <button type="button" className={secondary} onClick={() => editStage('inventory')}>Edit inventory and delivery</button>
+                </div>}
+              </div>
+              {!summaryVariants.length && <ReviewFields entries={offerEntries(summary)} />}
+              {(atReview ? combinations : summaryVariants).map(({ key, options, offer }) => (
+                <section key={key} className="space-y-1" aria-label={variantLabel(options)}>
+                  <h5 className="break-words text-sm font-semibold">{variantLabel(options)}</h5>
+                  <ReviewFields entries={[
+                    ...Object.entries(options).map(([option, value]) => [axes.find(axis => axis.key === option)?.label || option, value]),
+                    ...(offer.disabled ? [['Offer status', 'Disabled']] : offerEntries(offer)),
+                    ...(offer.llid ? [['Listing ID', offer.llid]] : []),
+                  ]} />
+                </section>
+              ))}
+              <ReviewFields entries={[
+                ['Dispatch country code', summary.dispatchCountry], ['Delivery scope', deliveryScopes[summary.deliveryScope]],
+              ]} />
+            </section>
+            <section className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="font-semibold">Search Tags</h4>
+                {atReview && <button type="button" className={secondary} onClick={() => editStage('tags')}>Edit Search Tags</button>}
+              </div>
+              <ReviewFields entries={[[ 'Search Tags', summary.searchKeywords ]]} />
+            </section>
+            {(!review || draft?.photoDetails?.length > 0) && <section className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <h4 className="font-semibold">Images</h4>
+                {atReview && <button type="button" className={secondary} onClick={() => editStage('images')}>Edit images</button>}
+              </div>
+              {!summary.photos.length && <ReviewFields entries={[[ 'Images', '' ]]} />}
+              <ol className="space-y-2">
+                {summary.photos.map((photo, index) => <li key={photo.id || photo.uploadKey}
+                  className={`grid gap-3 rounded-lg border border-[var(--border-color)] p-3 ${review ? '' : 'sm:grid-cols-[6rem_minmax(0,1fr)]'}`}>
+                  {!review && <CatalogPhotoImage file={photo.file} path={photo.id ? photoPath(photo.id) : undefined} alt={photo.alt || ''} />}
+                  <ReviewFields entries={[
+                    ['Image', index === 0 ? 'Listing cover' : `Photo ${index + 1}`],
+                    ['Alt text', photo.alt],
+                    ...(summaryVariants.length ? [['Variants', summaryVariants.filter(row => photo.variantKeys?.includes(row.key))
+                      .map(row => variantLabel(row.options)).join(', ')]] : []),
+                  ]} />
                 </li>)}
-              </ul>
+              </ol>
             </section>}
-          </>}
-          {!review && summary?.photos.length > 0 && (
-            <ul aria-label="Product photos" className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-              {summary.photos.map((photo, index) => <li key={photo.id || photo.uploadKey} className="min-w-0">
-                <CatalogPhotoImage file={photo.file} path={photo.id ? `${endpoint}/drafts/${draft.id}/photos/${photo.id}` : undefined} alt={`Draft photo ${index + 1}`} />
-              </li>)}
-            </ul>
-          )}
-          {editable && page && <>
-            {atReview && !form.photos.length && <p className="text-sm text-[var(--text-secondary)]">Add a product photo before submitting for QC.</p>}
-            {atReview && tagError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{tagError} Go back to Photos and Search Tags to edit them.</p>}
-            <div className="flex flex-wrap gap-2 border-t border-[var(--border-color)] pt-4">
-              {step > 0 && <button className={secondary} type="button" disabled={busy} onClick={() => setStep(current => current - 1)}>Back</button>}
-              <button className={secondary} type="button" disabled={busy} onClick={cancel}>Cancel</button>
-              <button className={secondary} type="button" disabled={busy} onClick={saveOnDevice}>Save on this device</button>
-              <button className={atReview ? secondary : primary} type="submit" form="physical-add-product" disabled={busy}>
-                {atReview ? 'Save draft' : 'Continue'}
-              </button>
-              {atReview && <button className={primary} type="button" disabled={busy || !draft || draft.status !== 'draft' || dirty || !form.photos.length}
-                onClick={() => transition()}>Submit for QC</button>}
+          </div>}
+          {editable && page && (
+            <div className="flex flex-wrap items-start justify-between gap-3 border-t border-[var(--border-color)] pt-4">
+              <div className="flex flex-wrap items-center gap-2">
+                {step > 0 && <button className={secondary} type="button" disabled={busy}
+                  onClick={() => { setStep(current => current - 1); setReturnToReview(false); }}>Back</button>}
+                <button type="button" className="min-h-11 px-3 text-sm text-[var(--text-secondary)] underline-offset-4 hover:underline"
+                  disabled={busy} onClick={() => leaveFor(openDashboard, true)}>Cancel</button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <details ref={saveMenu} className="relative" onKeyDown={event => {
+                  if (event.key === 'Escape' && saveMenu.current?.open) {
+                    saveMenu.current.open = false;
+                    saveMenu.current.querySelector('summary').focus();
+                  }
+                }}>
+                  <summary className={`${secondary} flex cursor-pointer list-none items-center gap-2`} aria-disabled={busy}
+                    onClick={event => { if (busy) event.preventDefault(); }}>
+                    Save <span aria-hidden="true">▾</span>
+                  </summary>
+                  <div className="absolute bottom-full right-0 z-10 mb-2 w-56 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] p-1 shadow-lg">
+                    {[['Save on this device', saveOnDevice], ['Save as a draft', saveServer]].map(([label, action]) => (
+                      <button key={label} type="button" disabled={busy} className="min-h-11 w-full rounded-md px-3 text-left text-sm hover:bg-[var(--bg-secondary)]"
+                        onClick={() => {
+                          saveMenu.current.open = false;
+                          saveMenu.current.querySelector('summary').focus();
+                          perform(action);
+                        }}>{label}</button>
+                    ))}
+                  </div>
+                </details>
+                <button className={primary} type="submit" form="physical-add-product" disabled={busy}>
+                  {atReview ? 'Submit for QC' : returnToReview ? 'Back to review' : 'Continue'}
+                </button>
+              </div>
             </div>
-          </>}
+          )}
           {review && draft?.status === 'submitted' && !draft.qcPolicyPending && <>
             {declarationsReady && !hasEvidence && <p className="text-sm">Registered evidence is missing for this revision.</p>}
             <ReviewForm key={`${draft.id}:${draft.revision}`} submit={transition} busy={busy}
               canApprove={declarationsReady && hasEvidence} evidenceOptions={evidenceOptions} />
           </>}
         </section>
+        {editable && page && <aside aria-label="Field guidance" className="sticky top-24 hidden min-w-0 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 xl:block">
+          <p className="mb-3 text-sm font-semibold text-[var(--text-secondary)]">Field guidance</p>
+          <div aria-live="polite" className="space-y-2 break-words text-sm">
+            {help ? <>
+              <h3 className="font-semibold">{help[0]}</h3>
+              <p className="text-[var(--text-secondary)]">{help[1]}</p>
+              {help[2] && <p className="rounded-md bg-[var(--bg-secondary)] p-3"><strong>Example</strong><span className="mt-1 block">{help[2]}</span></p>}
+            </> : <p className="text-[var(--text-secondary)]">Select a field to see what to enter and an example.</p>}
+          </div>
+        </aside>}
       </div>
+      <dialog ref={leaveDialog} aria-labelledby="catalog-leave-title" onCancel={event => {
+        event.preventDefault();
+        if (!busy) keepEditing();
+      }} className="m-auto w-[min(92vw,28rem)] rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 text-[var(--text-primary)] shadow-xl backdrop:bg-black/55">
+        <h2 id="catalog-leave-title" className="text-lg font-semibold">Leave this listing?</h2>
+        <p className="mt-2 text-sm text-[var(--text-secondary)]">Save your latest edits before leaving, or discard them and leave.</p>
+        {error && <p role="alert" className={`mt-3 ${fieldErrorClass}`}>{error}</p>}
+        <div className="mt-4 grid gap-2">
+          <button type="button" className={primary} autoFocus disabled={busy} onClick={keepEditing}>Keep editing</button>
+          <button type="button" className={secondary} disabled={busy} onClick={() => finishLeaving('device')}>Save on this device and leave</button>
+          <button type="button" className={secondary} disabled={busy} onClick={() => finishLeaving('draft')}>Save as a draft and leave</button>
+          <button type="button" className={`${secondary} text-red-600 dark:text-red-400`} disabled={busy} onClick={() => finishLeaving('discard')}>Discard edits and leave</button>
+        </div>
+      </dialog>
     </div>
   );
 }
