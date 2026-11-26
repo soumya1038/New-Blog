@@ -63,3 +63,12 @@ test('approved preview waits for the approved snapshot instead of displaying dra
   expect(markup).not.toContain(draft.title);
   expect(markup).not.toContain('Submitted revision');
 });
+
+test('renders variant prices and availability without private offer information', () => {
+  const markup = renderToStaticMarkup(<CatalogListingPreview draft={{ ...draft, variantOffers: [
+    { options: { color: 'Blue' }, sellingPricePaise: 5000, returnWindowDays: 7, stock: 0, sellerSku: 'private-blue-sku' },
+    { options: { color: 'Red' }, sellingPricePaise: 7500, returnWindowDays: 14, stock: 2 },
+  ] }} />);
+  for (const value of ['Blue', 'Red', '₹50.00', '₹75.00', 'Out of stock', '14 days after delivery']) expect(markup).toContain(value);
+  expect(markup).not.toContain('private-blue-sku');
+});

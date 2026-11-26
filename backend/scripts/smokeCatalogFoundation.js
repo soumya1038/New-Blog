@@ -24,7 +24,7 @@ const registerListingAccuracyFixture = require('./catalogListingAccuracyFixture'
 const registerCategoryComplianceFixture = require('./catalogCategoryComplianceFixture');
 const { registerOriginFixture, registerDeliveryFixture, registerContentsFixture } = require('./catalogPhysicalEvidenceFixture');
 const { listingAccuracySnapshot, listingAccuracyVersion } = require('../utils/catalogListingAccuracy');
-const { FIXTURE_RULE_VERSION, complianceCategories, fixtureRuleFor, categoryComplianceVersion } = require('../utils/catalogCategoryCompliance');
+const { FIXTURE_RULE_VERSION, complianceTargets, fixtureRuleFor, categoryComplianceVersion } = require('../utils/catalogCategoryCompliance');
 
 const { CatalogProduct, CatalogVariant, CatalogOffer, LegacyCatalogLink, CatalogListing, CatalogQcDecision } = models;
 const assessmentRef = { assessmentId: 'fixture-assessment-1', reviewerRef: 'fixture-reviewer', evidenceRef: 'fixture-evidence' };
@@ -290,7 +290,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   await User.collection.insertMany([seller, otherSeller, admin, nextAdmin, formerPilotSeller]);
   const { createDraft, submitDraft } = require('../services/catalogDraftService');
   const earlierApprovals = [];
-  for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+  for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
     const policyVersion = `physical-qc-v${version}`;
     const usesRegistry = version >= 6;
     const origin = policyVersion === POLICY_VERSION ? undefined : { countryCode: 'IN', importedStock: false };
@@ -300,6 +300,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
       clientRequestId: `former-pilot-approval-${policyVersion}`, title: 'Earlier paper ornament', category: 'Handmade and local goods',
       description: 'This older synthetic approval predates the package contents declaration.',
       sellingPricePaise: 100, sellerSku: 'FORMER', stock: 1, origin, delivery, packageContents,
+      ...(version === 13 && { categoryAttributes: { material: 'Paper' } }),
     });
     const submitted = await submitDraft(formerPilotSeller._id, earlierDraft.id, { revision: earlierDraft.revision });
     const requestBody = {
@@ -430,15 +431,17 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   }));
   const eligibilityInputsFor = async (draftId) => {
     const draft = await models.CatalogDraft.findById(draftId).lean();
-    const offer = await CatalogOffer.findById(draft.offerId).select('sellerId').lean();
+    const variantOffers = draft.variantOfferIds?.length
+      ? await CatalogOffer.find({ _id: { $in: draft.variantOfferIds } }).select('sellerId').lean() : undefined;
+    const offer = variantOffers ? undefined : await CatalogOffer.findById(draft.offerId).select('sellerId').lean();
     const account = await fixtureWriter.db().collection(User.collection.name).findOne({ _id: draft.sellerId }, {
       projection: { isSeller: 1, isActive: 1, isVerified: 1, isGuest: 1, suspendedUntil: 1 },
     });
-    return { draft, offer, account, checkedAt, ...sellerSources.get(String(draft.sellerId)) };
+    return { draft, offer, variantOffers, account, checkedAt, ...sellerSources.get(String(draft.sellerId)) };
   };
   const credentialExpiry = new Date(Date.now() + 24 * 60 * 60 * 1000);
-  const fixtureComplianceChecks = (draft, outcome) => complianceCategories(draft).map((category, index) => ({
-    category, ruleId: fixtureRuleFor(category), ruleVersion: FIXTURE_RULE_VERSION, outcome,
+  const fixtureComplianceChecks = (draft, outcome) => complianceTargets(draft).map(({ category, variantKey }, index) => ({
+    category, ...(variantKey !== undefined && { variantKey }), ruleId: fixtureRuleFor(category), ruleVersion: FIXTURE_RULE_VERSION, outcome,
     ...(outcome === 'passed' ? { evidenceRef: `fixture-credential-${draft.id}-${index}`, validUntil: credentialExpiry } :
       { rationale: 'The reviewer marked this synthetic rule inapplicable for the submitted item.' }),
   }));
@@ -544,8 +547,9 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     assert.equal(preview.status, reviewed ? 200 : 404);
     if (reviewed) {
       assert.equal(preview.preview.revision, requestBody.revision);
-      assert.equal(preview.preview.returnWindowDays, policyVersion === 'physical-qc-v12' ? 7 : undefined);
-      assert.equal(preview.preview.specifications, undefined);
+      assert.equal(preview.preview.returnWindowDays, ['physical-qc-v12', 'physical-qc-v13'].includes(policyVersion) ? 7 : undefined);
+      assert.deepEqual(preview.preview.specifications, policyVersion === 'physical-qc-v13'
+        ? [{ key: 'material', label: 'Material', value: 'Paper' }] : undefined);
     }
   }
   for (const delivery of [[], { dispatchCountryCode: 'India' }, { dispatchCountryCode: 'ın' }, { scope: 'worldwide' }]) {
@@ -1339,6 +1343,81 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(noPhotoReview.status, 409);
   assert.match(noPhotoReview.message, /attach a product photo/);
   assert.equal(await CatalogQcDecision.countDocuments({ subjectId: noPhoto.id }), 0);
+  const groupedInput = {
+    ...input, clientRequestId: 'grouped-variant-fixture', variantAxes: [{ key: 'color', values: ['Red', 'Blue', 'Green'] }],
+    variantOffers: [
+      { ...input, options: { color: 'Red' }, sellerSku: 'GROUP-RED', sellingPricePaise: 9999, stock: 0 },
+      { ...input, options: { color: 'Blue' }, sellerSku: 'GROUP-BLUE', sellingPricePaise: 10999, stock: 3 },
+    ],
+  };
+  for (const variantOffers of [[], [groupedInput.variantOffers[0], { ...groupedInput.variantOffers[1], sellerSku: 'group-red' }],
+    [{ ...groupedInput.variantOffers[0], options: { color: 'Orange' } }]]) {
+    assert.equal((await request('POST', '/drafts', seller, { ...groupedInput, variantOffers })).status, 400);
+  }
+  const groupResult = await request('POST', '/drafts', seller, groupedInput);
+  assert.equal(groupResult.status, 200, JSON.stringify(groupResult));
+  const group = groupResult.draft;
+  const groupPath = `/drafts/${group.id}`;
+  const groupReviewPath = `/reviews/${group.id}`;
+  const identities = draft => draft.variantOffers.map(({ lvid, loid }) => [lvid, loid]);
+  assert.equal(group.variantOffers.length, 2);
+  assert.deepEqual(identities((await request('POST', '/drafts', seller, groupedInput)).draft), identities(group));
+  assert.equal((await request('GET', groupPath, otherSeller)).status, 404);
+  assert.equal((await request('PUT', groupPath, seller, { ...input, revision: group.revision })).status, 409);
+  const reorderedGroup = {
+    ...groupedInput, revision: group.revision, variantAxes: [{ key: 'color', values: ['Green', 'Blue', 'Red'] }],
+  };
+  const saves = await Promise.all([groupedInput, reorderedGroup].map(payload =>
+    request('PUT', groupPath, seller, { ...payload, revision: group.revision })));
+  assert.deepEqual(saves.map(row => row.status).sort(), [200, 409]);
+  const savedGroup = saves.find(row => row.status === 200);
+  assert.equal(savedGroup.status, 200, JSON.stringify(savedGroup));
+  assert.deepEqual(identities(savedGroup.draft), identities(group));
+  assert.equal((await request('PUT', groupPath, seller, { ...groupedInput, revision: group.revision })).status, 409);
+  const switched = await request('PUT', groupPath, seller, { ...input, revision: savedGroup.draft.revision, variantAxes: [] });
+  assert.equal(switched.status, 200, JSON.stringify(switched));
+  assert.equal(switched.draft.variantOffers, undefined);
+  const regrouped = await request('PUT', groupPath, seller, { ...groupedInput, revision: switched.draft.revision });
+  assert.equal(regrouped.status, 200, JSON.stringify(regrouped));
+  assert.deepEqual(identities(regrouped.draft), identities(group));
+  const groupPhoto = (await upload(regrouped.draft, seller, 'variant-group-gallery-fixture')).photo.id;
+  const attached = (await request('PUT', groupPath, seller, { ...groupedInput, revision: regrouped.draft.revision, photoIds: [groupPhoto] })).draft;
+  const groupSubmitted = (await request('POST', `${groupPath}/submit`, seller, { revision: attached.revision })).draft;
+  const groupChecks = fixtureComplianceChecks(groupSubmitted, 'not_applicable');
+  assert.equal(groupChecks.length, 2);
+  assert.equal(await registerCategoryComplianceFixture(registry, groupSubmitted, groupChecks.slice(0, 1)), null);
+  const groupApproval = await approvalFor(groupSubmitted);
+  assert.equal((await request('GET', groupReviewPath, admin)).draft.evidenceOptions.length, 6);
+  const groupOfferIds = groupSubmitted.variantOffers.map(row => row.offerId);
+  const groupListings = { offerId: { $in: groupOfferIds } };
+  await storedOffers.updateOne({ _id: groupOfferIds[1] }, { $set: { stock: 1 } });
+  assert.equal((await request('POST', groupReviewPath, admin, groupApproval)).status, 409);
+  await storedOffers.updateOne({ _id: groupOfferIds[1] }, { $set: { stock: groupSubmitted.variantOffers[1].stock } });
+  const insertListing = models.CatalogListing.collection.insertOne.bind(models.CatalogListing.collection);
+  let inserts = 0;
+  const failSecondListing = t.mock.method(models.CatalogListing.collection, 'insertOne', async (...args) => {
+    if (++inserts === 2) throw new Error('Fixture failure while writing the second variant listing');
+    return insertListing(...args);
+  });
+  assert.equal((await request('POST', groupReviewPath, admin, groupApproval)).status, 500);
+  failSecondListing.mock.restore();
+  assert.equal(inserts, 2);
+  assert.equal(await CatalogListing.countDocuments(groupListings), 0);
+  assert.equal(await CatalogQcDecision.countDocuments({ subjectId: group.id }), 0);
+  const groupApprovals = await Promise.all([1, 2].map(() => request('POST', groupReviewPath, admin, groupApproval)));
+  assert.ok(groupApprovals.every(result => result.status === 200), JSON.stringify(groupApprovals));
+  const listingIds = groupApprovals[0].draft.variantOffers.map(row => row.llid);
+  assert.ok(listingIds.every(id => /^LKL-/.test(id)));
+  assert.deepEqual(groupApprovals[1].draft.variantOffers.map(row => row.llid), listingIds);
+  assert.equal(await CatalogListing.countDocuments(groupListings), 2);
+  assert.equal(await CatalogQcDecision.countDocuments({ subjectId: group.id }), 1);
+  const groupPreview = await request('GET', `${groupReviewPath}/approved-preview`, admin);
+  assert.equal(groupPreview.status, 200, JSON.stringify(groupPreview));
+  assert.deepEqual(groupPreview.preview.variantOffers.map(row => row.options.color), ['Blue', 'Red']);
+  assert.deepEqual(groupPreview.preview.variantOffers.map(row => row.sellingPricePaise), [10999, 9999]);
+  assert.deepEqual(groupPreview.preview.variantOffers.map(row => row.inStock), [true, false]);
+  assert.equal(groupPreview.preview.variantOffers[0].sellerSku, undefined);
+  t.diagnostic('Grouped QC rejected incomplete evidence and a changed offer, rolled back a failed second listing, and returned the same two IDs on concurrent approval.');
   t.diagnostic('Photo upload retries, private access, stale revision rejection and preservation of the earlier photo snapshot passed.');
   t.diagnostic('New approvals pin the six source versions. Free text and cross-check, cross-draft or stale evidence cannot clear QC.');
 });

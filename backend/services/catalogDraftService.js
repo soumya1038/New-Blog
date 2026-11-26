@@ -1,12 +1,13 @@
 const { createHash } = require('node:crypto');
 const { isObjectIdOrHexString } = require('mongoose');
 const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogListing, CatalogQcDecision, CatalogPhoto, CatalogEvidenceReference } = require('../models/catalogFoundation');
-const { newIdentity, createPhysicalCatalogRecords, runCatalogTransaction, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
+const { newIdentity, createPhysicalCatalogRecords, createDefaultCatalogOffer, runCatalogTransaction, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
 const { getImageSignatureValidationError } = require('../utils/imageSignatures');
-const { listingAccuracyVersion } = require('../utils/catalogListingAccuracy');
+const { listingAccuracyVersion, variantOfferSnapshots } = require('../utils/catalogListingAccuracy');
 const { categoryAttributeTemplates, categorySpecifications, validateCategoryAttributes } = require('../utils/catalogCategoryAttributes');
 const { categoryVariantOptions, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
+const { parseVariantOffers, saveVariantOffers, readVariantOffers } = require('./catalogVariantService');
 const { categoryComplianceOutcome, categoryComplianceVersion } = require('../utils/catalogCategoryCompliance');
 const { matchesVerifiedOrigin, matchesVerifiedDelivery, matchesVerifiedContents } = require('../utils/catalogPhysicalVerification');
 const {
@@ -131,7 +132,7 @@ const contentsApprovalBlock = (contents) => {
   return null;
 };
 
-const draftInput = (body) => {
+const offerInput = (body) => {
   const sellingPricePaise = integer(body.sellingPricePaise, 'Selling price in paise');
   const mrpPaise = body.mrpPaise == null ? null : integer(body.mrpPaise, 'MRP in paise');
   if (mrpPaise !== null && mrpPaise < sellingPricePaise) fail(400, 'MRP cannot be below the selling price.');
@@ -139,8 +140,18 @@ const draftInput = (body) => {
   if (returnWindowDays !== undefined && (!Number.isSafeInteger(returnWindowDays) || returnWindowDays < MIN_RETURN_WINDOW_DAYS)) {
     fail(400, `Enter a return window of at least ${MIN_RETURN_WINDOW_DAYS} whole days.`);
   }
+  return {
+    currency: 'INR', sellingPricePaise, mrpPaise,
+    stock: integer(body.stock, 'Stock'),
+    sellerSku: text(body.sellerSku, 'Seller SKU', 1, 80),
+    ...(returnWindowDays !== undefined && { returnWindowDays }),
+  };
+};
+
+const draftInput = (body) => {
   const legacyCategory = text(body.category, 'Category', 1, 80);
   const categoryAttributes = validateCategoryAttributes(legacyCategory, body.categoryAttributes);
+  const variants = parseVariantOffers(legacyCategory, body.variantAxes, body.variantOffers, offerInput);
   return {
     product: {
       type: 'physical',
@@ -149,16 +160,12 @@ const draftInput = (body) => {
       legacyCategory,
       ...(categoryAttributes && Object.keys(categoryAttributes).length && { categoryAttributes }),
     },
-    offer: {
-      currency: 'INR', sellingPricePaise, mrpPaise,
-      stock: integer(body.stock, 'Stock'),
-      sellerSku: text(body.sellerSku, 'Seller SKU', 1, 80),
-      ...(returnWindowDays !== undefined && { returnWindowDays }),
-    },
+    offer: variants ? undefined : offerInput(body),
     searchKeywords: normalizeSearchKeywords(body.searchKeywords),
     origin: draftOrigin(body.origin),
     delivery: draftDelivery(body.delivery),
     packageContents: draftPackageContents(body.packageContents),
+    ...(variants && { variants }),
   };
 };
 
@@ -223,28 +230,37 @@ const readPhoto = (sellerId, draftId, photoId, reviewRevision) => runCatalogTran
 });
 
 const approvedPreview = async (draft, session) => {
-  if (draft.status !== 'approved' || !draft.listingId || !draft.lastDecisionId) fail(404, 'Approved preview is unavailable.');
-  const listing = await CatalogListing.findOne({
-    _id: draft.listingId, offerId: draft.offerId, 'approval.source': 'pilot_qc', 'approval.decisionId': draft.lastDecisionId,
-  }).select('photoIds approval').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
-  if (!listing) fail(404, 'Approved preview is unavailable.');
+  const listingIds = draft.listingIds?.length ? draft.listingIds : [draft.listingId].filter(Boolean);
+  if (draft.status !== 'approved' || !listingIds.length || !draft.lastDecisionId) fail(404, 'Approved preview is unavailable.');
+  const listings = await CatalogListing.find({
+    _id: { $in: listingIds }, 'approval.source': 'pilot_qc', 'approval.decisionId': draft.lastDecisionId,
+  }).select('offerId photoIds approval').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  if (listings.length !== listingIds.length) fail(404, 'Approved preview is unavailable.');
+  const [listing] = listings;
   const decision = await CatalogQcDecision.findOne({
     _id: draft.lastDecisionId, scope: 'draft', subjectId: draft._id, outcome: 'approved',
     revision: draft.revision - 1, fingerprint: listing.approval.fingerprint, policyVersion: listing.approval.policyVersion,
-  }).select('revision linkedEvidence').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  }).select('revision linkedEvidence fingerprint policyVersion').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
   const quality = decision?.linkedEvidence?.find(record => record.kind === 'listing_accuracy');
   const snapshot = quality?.listingAccuracy;
   if (!snapshot || quality.sourceVersion !== listingAccuracyVersion(draft.id, decision.revision, snapshot)) {
     fail(404, 'Approved preview is unavailable.');
   }
   const photoIds = (listing.photoIds || []).map(String);
-  if (photoIds.length !== snapshot.photoIds?.length || !photoIds.every((id, index) => id === String(snapshot.photoIds[index]))) {
+  const offerIds = snapshot.variantOffers?.map(offer => offer.offerId) ?? [draft.offerId];
+  if (new Set(offerIds).size !== listings.length || new Set(listings.map(row => row.offerId)).size !== listings.length ||
+      listings.some(row => !offerIds.includes(row.offerId) || row.approval.fingerprint !== decision.fingerprint ||
+        row.approval.policyVersion !== decision.policyVersion || row.photoIds?.length !== snapshot.photoIds?.length ||
+        row.photoIds?.some((id, index) => String(id) !== String(snapshot.photoIds[index])))) {
     fail(404, 'Approved preview is unavailable.');
   }
   const { title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery, packageContents, categoryAttributes } = snapshot;
   return {
     revision: decision.revision, title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, photoIds,
     ...(categoryAttributes && { specifications: categorySpecifications(category, categoryAttributes) }),
+    ...(snapshot.variantOffers && { variantOffers: snapshot.variantOffers.map(({ options, sellingPricePaise, mrpPaise, returnWindowDays, stock }) => ({
+      options, sellingPricePaise, mrpPaise, returnWindowDays, inStock: stock > 0,
+    })) }),
     origin: { countryCode: origin?.countryCode },
     delivery: { dispatchCountryCode: delivery?.dispatchCountryCode, scope: delivery?.scope },
     packageContents: {
@@ -306,7 +322,7 @@ const linkEvidence = async (draft, fields, body, session) => {
   });
 };
 
-const listingFields = (draft, product, offer) => ({
+const listingFields = (draft, product, offer, variantOffers) => ({
   title: product.title,
   description: product.description,
   category: product.legacyCategory,
@@ -320,20 +336,32 @@ const listingFields = (draft, product, offer) => ({
   origin: draft.origin?.toObject(),
   delivery: draft.delivery?.toObject(),
   packageContents: draft.packageContents?.toObject(),
+  ...(variantOffers && { variantOffers }),
 });
 
 const draftView = async (draft, session = null, reviewer = false) => {
   const product = await CatalogProduct.findById(draft.productId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
-  const variant = await CatalogVariant.findById(draft.variantId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
-  const offer = await CatalogOffer.findById(draft.offerId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
+  if (!product) throw new Error('Catalog draft product is missing.');
+  const variantOffers = await readVariantOffers(draft, product.legacyCategory, session);
+  const [first] = variantOffers || [];
+  const variant = first || await CatalogVariant.findById(draft.variantId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
+  const offer = first || await CatalogOffer.findById(draft.offerId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const listing = draft.listingId
     ? await CatalogListing.findById(draft.listingId).select('publicId').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS)
     : null;
-  if (!product || !variant || !offer || (draft.listingId && !listing)) throw new Error('Catalog draft reference is missing.');
+  if (!variant || !offer || (draft.listingId && !listing)) throw new Error('Catalog draft reference is missing.');
+  const approvedOffers = draft.listingIds?.length
+    ? await CatalogListing.find({ _id: { $in: draft.listingIds } }).select('offerId publicId').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS)
+    : [];
+  const byOfferId = new Map(approvedOffers.map(row => [row.offerId, row.publicId]));
+  if (draft.listingIds?.length && (approvedOffers.length !== draft.listingIds.length ||
+      approvedOffers.length !== variantOffers?.length || variantOffers.some(row => !byOfferId.has(row.offerId)))) {
+    throw new Error('Catalog approved listing reference is missing.');
+  }
   const decision = draft.lastDecisionId && (draft.status === 'rejected' || (reviewer && draft.status === 'submitted'))
     ? await CatalogQcDecision.findById(draft.lastDecisionId).select('outcome reason').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS)
     : null;
-  const fields = listingFields(draft, product, offer);
+  const fields = listingFields(draft, product, offer, variantOffers);
   const evidenceOptions = reviewer && draft.status === 'submitted'
     ? (await readEvidence(draft, fields, session)).map(({ _id, kind, label, sourceRecordId, sourceVersion }) => ({
       id: String(_id), kind, label, sourceRecordId, sourceVersion,
@@ -344,10 +372,14 @@ const draftView = async (draft, session = null, reviewer = false) => {
     status: draft.status,
     slug: draft.slug,
     lpin: product.publicId,
-    lvid: variant.publicId,
-    loid: offer.publicId,
+    lvid: first?.lvid ?? variant.publicId,
+    loid: first?.loid ?? offer.publicId,
     llid: listing?.publicId || null,
     ...fields,
+    ...(variantOffers && {
+      variantAxes: draft.variantAxes,
+      variantOffers: variantOffers.map(row => ({ ...row, llid: byOfferId.get(row.offerId) ?? null })),
+    }),
     ...(fields.categoryAttributes && { specifications: categorySpecifications(fields.category, fields.categoryAttributes) }),
     searchKeywords: draft.searchKeywords || [],
     photoApprovalBlock: reviewer && draft.status === 'submitted' && !draft.photoIds?.length ? 'The seller needs to attach a product photo.' : undefined,
@@ -364,7 +396,7 @@ const draftView = async (draft, session = null, reviewer = false) => {
 const createDraft = (sellerId, body) => {
   const input = draftInput(body);
   const clientRequestId = text(body.clientRequestId, 'Client request ID', 16, 80);
-  const { returnWindowDays, ...offerFields } = input.offer;
+  const { returnWindowDays, ...offerFields } = input.offer || {};
   // An explicit default can retry a request made before the field existed.
   const createFingerprint = snapshotHash(returnWindowDays === MIN_RETURN_WINDOW_DAYS ? { ...input, offer: offerFields } : input);
   return runCatalogTransaction(async (session) => {
@@ -374,15 +406,18 @@ const createDraft = (sellerId, body) => {
       if (existing.createFingerprint !== createFingerprint) fail(409, 'That request ID was used for a different draft.');
       return draftView(existing, session);
     }
-    const { product, variant, offer } = await createPhysicalCatalogRecords(input.product, {
-      ...offerFields, returnWindowDays: returnWindowDays ?? MIN_RETURN_WINDOW_DAYS, sellerId,
-    }, session);
+    const { product, variant, offer } = input.variants
+      ? { product: await new CatalogProduct({ ...newIdentity('LKP'), ...input.product }).save({ session }) }
+      : await createPhysicalCatalogRecords(input.product, {
+        ...offerFields, returnWindowDays: returnWindowDays ?? MIN_RETURN_WINDOW_DAYS, sellerId,
+      }, session);
     const titleSlug = input.product.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 160).replace(/^-|-$/g, '');
     const draft = new CatalogDraft({
-      sellerId, clientRequestId, createFingerprint, productId: product._id, variantId: variant._id, offerId: offer._id,
+      sellerId, clientRequestId, createFingerprint, productId: product._id, variantId: variant?._id, offerId: offer?._id,
       slug: `${titleSlug || 'product'}-${product.publicId.toLowerCase()}`, searchKeywords: input.searchKeywords, origin: input.origin,
       delivery: input.delivery, packageContents: input.packageContents,
     });
+    if (input.variants) await saveVariantOffers(draft, input.variants, session);
     await draft.save({ session });
     return draftView(draft, session);
   });
@@ -400,6 +435,7 @@ const editDraft = (sellerId, id, body) => {
     const draft = await loadDraft(id, sellerId, session);
     requireRevision(draft, revision);
     if (!['draft', 'rejected'].includes(draft.status)) fail(409, 'Only drafts and rejected listings can be edited.');
+    if (draft.variantOfferIds?.length && body.variantAxes === undefined) fail(409, 'Reload this draft with variant editing support.');
     if (photoIds !== undefined) {
       await verifyGallery(draft, photoIds, session);
       draft.photoIds = photoIds;
@@ -415,15 +451,30 @@ const editDraft = (sellerId, id, body) => {
       if (clearAttributes) productUpdate.$unset = { categoryAttributes: '' };
     }
     const product = await CatalogProduct.updateOne({ _id: draft.productId }, productUpdate, { session, runValidators: true });
-    const offer = await CatalogOffer.updateOne({ _id: draft.offerId, sellerId }, { $set: input.offer }, { session, runValidators: true });
-    if (product.matchedCount !== 1 || offer.matchedCount !== 1) throw new Error('Catalog draft reference is missing.');
+    if (product.matchedCount !== 1) throw new Error('Catalog draft product is missing.');
+    if (input.variants) await saveVariantOffers(draft, input.variants, session);
+    else {
+      draft.variantAxes = undefined;
+      draft.variantOfferIds = undefined;
+      if (draft.offerId) {
+        const offer = await CatalogOffer.updateOne({ _id: draft.offerId, sellerId }, { $set: input.offer }, { session, runValidators: true });
+        if (offer.matchedCount !== 1) throw new Error('Catalog draft offer is missing.');
+      } else {
+        const { variant, offer } = await createDefaultCatalogOffer(draft.productId, {
+          ...input.offer, sellerId,
+          returnWindowDays: input.offer.returnWindowDays ?? MIN_RETURN_WINDOW_DAYS,
+        }, session);
+        draft.variantId = variant._id;
+        draft.offerId = offer._id;
+      }
+    }
     draft.status = 'draft';
     if (input.searchKeywords !== undefined) draft.searchKeywords = input.searchKeywords;
     if (input.origin !== undefined) draft.origin = input.origin;
     if (input.delivery !== undefined) draft.delivery = input.delivery;
     if (input.packageContents !== undefined) draft.packageContents = input.packageContents;
     // Draft revision must advance even if the edit only changed the associated Product or Offer.
-    draft.increment();
+    draft.markModified('status');
     await draft.save({ session });
     return draftView(draft, session);
   });
@@ -495,6 +546,7 @@ const reviewDraft = (reviewerId, id, body) => {
       .session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
     if (!product) throw new Error('Catalog draft reference is missing.');
     if (!isRolloutCategory(product.legacyCategory)) fail(409, 'This category is pending QC policy approval.');
+    const variants = await readVariantOffers(draft, product.legacyCategory, session);
 
     let linkedEvidence;
     if (outcome === 'approved') {
@@ -505,10 +557,10 @@ const reviewDraft = (reviewerId, id, body) => {
       if (!decision.contentsEvidence) fail(400, 'Record the verified package contents reference before approval.');
       if (!draft.photoIds?.length) fail(409, 'The seller needs to attach a product photo.');
       await verifyGallery(draft, draft.photoIds, session);
-      const offer = await CatalogOffer.findOne({ _id: draft.offerId, sellerId: draft.sellerId })
+      const offer = variants?.[0] || await CatalogOffer.findOne({ _id: draft.offerId, sellerId: draft.sellerId })
         .select('sellingPricePaise mrpPaise stock sellerSku returnWindowDays').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
       if (!offer) throw new Error('Catalog draft offer is missing.');
-      linkedEvidence = await linkEvidence(draft, listingFields(draft, product, offer), body, session);
+      linkedEvidence = await linkEvidence(draft, listingFields(draft, product, offer, variants), body, session);
     }
 
     const origin = draft.origin?.toObject() ?? { countryCode: null, importedStock: null };
@@ -519,16 +571,23 @@ const reviewDraft = (reviewerId, id, body) => {
       eventKey: `draft:${draft.id}:${revision}`, scope: 'draft', subjectId: draft._id, revision,
       policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents,
       categoryAttributes: product.categoryAttributes, photoIds: draft.photoIds || [], linkedEvidence, ...decision,
+      variantOffers: variantOfferSnapshots(variants),
     });
     await audit.save({ session });
     if (outcome === 'approved') {
-      const listing = new CatalogListing({
-        ...newIdentity('LKL'), offerId: draft.offerId, version: 1, slug: draft.slug, searchKeywords: draft.searchKeywords,
-        origin, delivery, packageContents, photoIds: draft.photoIds,
-        approval: { source: 'pilot_qc', policyVersion: PILOT_POLICY_VERSION, fingerprint, decisionId: audit._id },
-      });
-      await listing.save({ session });
-      draft.listingId = listing._id;
+      const listings = [];
+      for (const offerId of variants?.map(row => row.offerId) ?? [draft.offerId]) {
+        const identity = newIdentity('LKL');
+        const listing = new CatalogListing({
+          ...identity, offerId, version: 1, slug: variants ? `${draft.slug}-${identity.publicId.toLowerCase()}` : draft.slug,
+          searchKeywords: draft.searchKeywords, origin, delivery, packageContents, photoIds: draft.photoIds,
+          approval: { source: 'pilot_qc', policyVersion: PILOT_POLICY_VERSION, fingerprint, decisionId: audit._id },
+        });
+        await listing.save({ session });
+        listings.push(listing._id);
+      }
+      if (variants) draft.listingIds = listings;
+      else [draft.listingId] = listings;
     }
     draft.lastDecisionId = audit._id;
     draft.status = nextStatus;

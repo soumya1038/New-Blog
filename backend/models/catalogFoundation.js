@@ -2,6 +2,7 @@ const { Schema, model } = require('mongoose');
 const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 const { ORIGIN_SOURCE_TYPES, CONTENTS_SOURCE_TYPES } = require('../utils/catalogPhysicalVerification');
 const { categoryAttributeTemplates } = require('../utils/catalogCategoryAttributes');
+const { MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
 
 const options = { timestamps: true, autoCreate: false, autoIndex: false };
 const objectId = Schema.Types.ObjectId;
@@ -41,6 +42,27 @@ const categoryAttributesSchema = new Schema(Object.fromEntries(Object.values(cat
     ? { type: Number, min: field.min, max: field.max, validate: Number.isSafeInteger }
     : { type: String, minlength: 1, maxlength: field.maxLength },
 ])), { _id: false });
+const variantOptions = new Schema({
+  size: { type: String, maxlength: MAX_OPTION_LENGTH },
+  color: { type: String, maxlength: MAX_OPTION_LENGTH },
+  packQuantity: { type: Number, min: 1, validate: Number.isSafeInteger },
+}, { _id: false });
+const variantAxis = new Schema({
+  key: { type: String, enum: ['size', 'color', 'packQuantity'], required: true },
+  values: { type: [Schema.Types.Mixed], required: true, validate: values => values.length > 0 && values.length <= MAX_VARIANT_COMBINATIONS },
+}, { _id: false });
+const reviewedOffer = new Schema({
+  offerId: { type: String, required: true },
+  variantId: { type: String, required: true },
+  key: { type: String, required: true },
+  options: { type: variantOptions, required: true },
+  sellerSku: { type: String, required: true, maxlength: 80 },
+  sellingPricePaise: { ...nonnegativeInteger, required: true },
+  mrpPaise: optionalPaise,
+  stock: { ...nonnegativeInteger, required: true },
+  returnWindowDays: { ...returnWindowDays, required: true },
+}, { _id: false });
+const variantOfferSnapshot = { type: [reviewedOffer], default: undefined, validate: rows => rows.length <= MAX_VARIANT_COMBINATIONS };
 
 const product = new Schema({
   ...identity(),
@@ -55,6 +77,7 @@ const variant = new Schema({
   ...identity(),
   productId: ref('CatalogProduct'),
   key: { type: String, required: true, immutable: true },
+  optionValues: { type: variantOptions, immutable: true },
 }, options);
 variant.index({ productId: 1, key: 1 }, { unique: true });
 
@@ -105,8 +128,10 @@ const draft = new Schema({
   clientRequestId: { type: String, required: true, immutable: true },
   createFingerprint: { type: String, required: true, immutable: true, select: false },
   productId: ref('CatalogProduct'),
-  variantId: ref('CatalogVariant'),
-  offerId: ref('CatalogOffer'),
+  variantId: { type: String, ref: 'CatalogVariant' },
+  offerId: { type: String, ref: 'CatalogOffer' },
+  variantAxes: { type: [variantAxis], default: undefined, validate: axes => axes.length <= MAX_VARIANT_AXES },
+  variantOfferIds: { type: [{ type: String, ref: 'CatalogOffer' }], default: undefined, validate: ids => ids.length <= MAX_VARIANT_COMBINATIONS },
   slug: { type: String, required: true, immutable: true },
   status: { type: String, enum: ['draft', 'submitted', 'rejected', 'approved'], default: 'draft', required: true },
   searchKeywords: { type: [String], default: undefined, select: false },
@@ -115,6 +140,7 @@ const draft = new Schema({
   delivery: physicalDelivery,
   packageContents: physicalPackage,
   listingId: { type: String, ref: 'CatalogListing' },
+  listingIds: { type: [{ type: String, ref: 'CatalogListing' }], default: undefined, validate: ids => ids.length <= MAX_VARIANT_COMBINATIONS },
   lastDecisionId: { type: objectId, ref: 'CatalogQcDecision' },
   decisions: { type: [{
     _id: false,
@@ -154,6 +180,7 @@ const listingAccuracy = new Schema({
   stock: { ...nonnegativeInteger, required: true },
   sellerSku: { type: String, required: true, maxlength: 80 },
   returnWindowDays,
+  variantOffers: variantOfferSnapshot,
   origin: physicalOrigin,
   delivery: physicalDelivery,
   packageContents: physicalPackage,
@@ -163,6 +190,7 @@ const categoryCompliance = new Schema({
   listingVersion: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
   checks: { type: [new Schema({
     category: { type: String, required: true, maxlength: 80 },
+    variantKey: String,
     ruleId: { type: String, required: true },
     ruleVersion: { type: String, required: true },
     outcome: { type: String, required: true, enum: ['passed', 'not_applicable'] },
@@ -216,6 +244,7 @@ const qcDecision = new Schema({
   reason: String,
   evidenceRef: String,
   categoryAttributes: categoryAttributesSchema,
+  variantOffers: variantOfferSnapshot,
   photoIds: { type: [{ type: objectId, ref: 'CatalogPhoto' }], default: undefined },
   origin: physicalOrigin,
   originEvidence: String,

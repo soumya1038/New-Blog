@@ -13,6 +13,7 @@ const endpoint = '/catalog-pilot';
 const emptyForm = {
   title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', stock: '', returnWindowDays: '', searchKeywords: '',
   attributesCategory: '', categoryAttributes: {},
+  variantsCategory: '', variantValues: {}, variantEntries: {},
   originCountry: '', importedStock: '', dispatchCountry: '', deliveryScope: '',
   packageContents: { kind: '', components: [] },
   photos: [],
@@ -48,11 +49,30 @@ const rupeesToPaise = (value) => {
 const displayRupees = (paise) => paise == null ? '' : `${Math.floor(paise / 100)}.${String(paise % 100).padStart(2, '0')}`;
 const importLabel = (importedStock) => importedStock == null ? 'Unknown' : importedStock ? 'Yes' : 'No';
 const categoryKey = category => category.trim().toLowerCase();
+const variantValueKey = value => typeof value === 'string' ? value.toLowerCase().normalize('NFC') : value;
+const variantLabel = options => Object.values(options).join(' · ');
+const variantKey = options => JSON.stringify(Object.keys(options).sort().map(key => [key, variantValueKey(options[key])]));
+const variantRows = axes => axes.length ? axes.reduce((rows, { key, values }) =>
+  rows.flatMap(row => values.map(value => ({ ...row, [key]: value }))), [{}]) : [];
+const formOffer = offer => ({
+  sellerSku: offer.sellerSku, price: displayRupees(offer.sellingPricePaise), mrp: displayRupees(offer.mrpPaise), stock: String(offer.stock),
+  returnWindowDays: offer.returnWindowDays == null ? '' : String(offer.returnWindowDays),
+});
+const offerPayload = offer => ({
+  sellerSku: offer.sellerSku,
+  sellingPricePaise: rupeesToPaise(offer.price || ''), mrpPaise: offer.mrp?.trim() ? rupeesToPaise(offer.mrp) : null,
+  stock: Number(offer.stock), returnWindowDays: offer.returnWindowDays ? Number(offer.returnWindowDays) : undefined,
+});
 const toForm = (draft) => ({
-  title: draft.title, description: draft.description, category: draft.category, sellerSku: draft.sellerSku,
+  title: draft.title, description: draft.description, category: draft.category, ...formOffer(draft),
   attributesCategory: categoryKey(draft.category), categoryAttributes: draft.categoryAttributes || {},
-  price: displayRupees(draft.sellingPricePaise), mrp: displayRupees(draft.mrpPaise), stock: String(draft.stock),
-  returnWindowDays: draft.returnWindowDays == null ? '' : String(draft.returnWindowDays),
+  variantsCategory: categoryKey(draft.category),
+  variantValues: Object.fromEntries((draft.variantAxes || []).map(({ key, values }) => [key, values.join('\n')])),
+  variantEntries: Object.fromEntries(variantRows(draft.variantAxes || []).map(options => {
+    const key = variantKey(options);
+    const offer = draft.variantOffers.find(row => row.key === key);
+    return [key, offer ? { ...formOffer(offer), llid: offer.llid } : { disabled: true }];
+  })),
   searchKeywords: draft.searchKeywords.join(', '),
   originCountry: draft.origin?.countryCode || '',
   importedStock: draft.origin?.importedStock == null ? '' : String(draft.origin.importedStock),
@@ -77,6 +97,18 @@ function ListingField({ label, name, multiline = false, ...props }) {
       <Control className={inputCls} name={name} {...props} />
     </label>
   );
+}
+
+function OfferFields({ values, change, minimumDays, requireWindow }) {
+  const fields = [
+    ['sellerSku', 'Seller SKU', { required: true, maxLength: 80 }],
+    ['price', 'Selling price (₹)', { required: true, inputMode: 'decimal', pattern: '\\d+(\\.\\d{1,2})?' }],
+    ['mrp', 'MRP (₹)', { inputMode: 'decimal', pattern: '\\d+(\\.\\d{1,2})?' }],
+    ['stock', 'Stock quantity', { required: true, type: 'number', min: 0, step: 1 }],
+    ['returnWindowDays', 'Return window (days after delivery)', { type: 'number', min: minimumDays, placeholder: minimumDays, step: 1, required: requireWindow }],
+  ];
+  return fields.map(([name, label, props]) => <ListingField key={name} name={name} label={label}
+    value={values[name] ?? ''} onChange={event => change(name, event.target.value)} {...props} />);
 }
 
 function PackageContentsFields({ contents, change, componentLimit }) {
@@ -198,6 +230,23 @@ function Workspace({ review, userId }) {
   const attributeFields = templates && Object.hasOwn(templates, primaryCategory) ? templates[primaryCategory] : [];
   const categoryAttributes = form.attributesCategory === primaryCategory ? form.categoryAttributes : {};
   const specifications = attributeFields.filter(({ key }) => String(categoryAttributes[key] ?? '').trim());
+  const variantRules = page?.variantOptions;
+  const axes = variantRules && Object.hasOwn(variantRules.categories, primaryCategory) ? variantRules.categories[primaryCategory] : [];
+  const { variantValues, variantEntries } = form.variantsCategory === primaryCategory ? form : { variantValues: {}, variantEntries: {} };
+  const variantAxes = axes.map(({ key, type }) => ({
+    key, values: (variantValues[key] || '').split(/\r?\n/).map(value => value.trim().normalize('NFC')).filter(Boolean)
+      .map(value => type === 'number' ? Number(value) : value),
+  })).filter(axis => axis.values.length);
+  const combinationCount = variantAxes.reduce((count, axis) => count * axis.values.length, 1);
+  const invalidOptions = variantAxes.some(({ values }) => new Set(values.map(variantValueKey)).size !== values.length || values.some(value =>
+    typeof value === 'number' ? !Number.isSafeInteger(value) || value < 1 : value.length > variantRules.maxOptionLength));
+  const optionError = invalidOptions ? 'Enter distinct valid values, one per line.' : combinationCount > variantRules?.maxCombinations
+    ? `Use up to ${variantRules.maxCombinations} combinations.` : '';
+  const combinations = optionError ? [] : variantRows(variantAxes).map(options => {
+    const key = variantKey(options);
+    return { key, options, offer: variantEntries[key] || {} };
+  });
+  const enabledVariants = combinations.filter(row => !row.offer.disabled);
   const evidenceOptions = draft?.evidenceOptions || [];
   const hasEvidence = evidenceFields.every(({ kind }) => evidenceOptions.some(record => record.kind === kind));
   const declarationsReady = draft && !draft.originApprovalBlock && !draft.deliveryApprovalBlock && !draft.contentsApprovalBlock && !draft.photoApprovalBlock;
@@ -285,6 +334,16 @@ function Workspace({ review, userId }) {
     }));
     setDirty(true);
   };
+  const changeVariant = (group, key, value) => {
+    setForm(current => {
+      const sameCategory = current.variantsCategory === primaryCategory;
+      const variantValues = sameCategory ? current.variantValues : {};
+      const variantEntries = sameCategory ? current.variantEntries : {};
+      const stored = group === 'variantValues' ? variantValues : variantEntries;
+      return { ...current, variantsCategory: primaryCategory, variantValues, variantEntries, [group]: { ...stored, [key]: value } };
+    });
+    setDirty(true);
+  };
 
   const addPhoto = (file) => {
     if (!file || form.photos.length >= page.photoLimit) return;
@@ -346,20 +405,27 @@ function Workspace({ review, userId }) {
   };
   const advance = (event) => {
     event.preventDefault();
+    if (step === 1 && variantAxes.length && (optionError || !enabledVariants.length)) {
+      setError(optionError || 'Enable at least one variant offer.');
+      return;
+    }
     setError('');
     setStep(current => current + 1);
   };
   const save = (event) => {
     event.preventDefault();
     perform(async () => {
+      if (variantAxes.length && (optionError || !enabledVariants.length)) throw new Error(optionError || 'Enable at least one variant offer.');
       const payload = {
-        title: form.title, description: form.description, category: form.category, sellerSku: form.sellerSku,
+        title: form.title, description: form.description, category: form.category,
+        ...(variantRules && { variantAxes }),
+        ...(variantAxes.length ? {
+          variantOffers: enabledVariants.map(({ options, offer }) => ({ options, ...offerPayload(offer) })),
+        } : offerPayload(form)),
         ...(templates && { categoryAttributes: Object.fromEntries(specifications.map(({ key, type }) => [
           key, type === 'number' ? Number(categoryAttributes[key]) : categoryAttributes[key].trim(),
         ])) }),
-        sellingPricePaise: rupeesToPaise(form.price), mrpPaise: form.mrp.trim() ? rupeesToPaise(form.mrp) : null,
-        returnWindowDays: form.returnWindowDays === '' ? undefined : Number(form.returnWindowDays),
-        stock: Number(form.stock), searchKeywords: form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean),
+        searchKeywords: form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean),
         origin: { countryCode: form.originCountry.trim() || null, importedStock: form.importedStock ? form.importedStock === 'true' : null },
         delivery: { dispatchCountryCode: form.dispatchCountry.trim() || null, scope: form.deliveryScope || null },
         packageContents: {
@@ -413,6 +479,9 @@ function Workspace({ review, userId }) {
     <ListingField name={name} label={label} value={form[name]} onChange={event => update(name, event.target.value)} {...props} />
   );
   const summary = atReview ? form : draft && !editable ? toForm(draft) : null;
+  const summaryVariants = atReview ? enabledVariants : draft?.variantOffers?.map(row => ({
+    key: row.key, options: row.options, offer: { ...formOffer(row), llid: row.llid },
+  })) || [];
 
   return (
     <div className="mx-auto min-h-screen max-w-6xl px-4 py-6 text-[var(--text-primary)] sm:px-6 sm:py-10">
@@ -517,15 +586,28 @@ function Workspace({ review, userId }) {
                 <PackageContentsFields contents={form.packageContents} change={value => update('packageContents', value)}
                   componentLimit={page.bundleComponentLimit} />
                 </>}
-                {step === 1 && <div className="grid gap-4 sm:grid-cols-2">
-                  {field('sellerSku', 'Seller SKU', { required: true, maxLength: 80 })}
-                  {field('price', 'Selling price (₹)', { required: true, inputMode: 'decimal', pattern: '\\d+(\\.\\d{1,2})?' })}
-                  {field('mrp', 'MRP (₹)', { inputMode: 'decimal', pattern: '\\d+(\\.\\d{1,2})?' })}
-                  {field('stock', 'Stock quantity', { required: true, type: 'number', min: 0, step: 1 })}
-                  {field('returnWindowDays', 'Return window (days after delivery)', {
-                    type: 'number', min: page.minimumReturnWindowDays, placeholder: page.minimumReturnWindowDays,
-                    step: 1, required: Boolean(draft),
-                  })}
+                {step === 1 && <>
+                  {axes.length > 0 && <fieldset className="space-y-3 rounded-lg border border-[var(--border-color)] p-3">
+                    <legend className="px-1 text-sm font-semibold">Variant options (optional)</legend>
+                    <p className="text-sm text-[var(--text-secondary)]">Enter one value per line. Leave all options blank for a single offer.</p>
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {axes.map(({ key, label }) => <ListingField key={key} name={key} label={label} multiline rows={3}
+                        value={variantValues[key] || ''} onChange={event => changeVariant('variantValues', key, event.target.value)} />)}
+                    </div>
+                    {optionError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{optionError}</p>}
+                  </fieldset>}
+                  {combinations.map(({ key, options, offer }) => <fieldset key={key} className="min-w-0 space-y-3 rounded-lg border border-[var(--border-color)] p-3">
+                    <legend className="break-all px-1 text-sm font-semibold">{variantLabel(options)}</legend>
+                    <label className="flex min-h-11 items-center gap-2 text-sm">
+                      <input type="checkbox" checked={!offer.disabled} onChange={event => changeVariant('variantEntries', key, { ...offer, disabled: !event.target.checked })} /> Enable offer
+                    </label>
+                    {!offer.disabled && <div className="grid gap-4 sm:grid-cols-2">
+                      <OfferFields values={offer} minimumDays={page.minimumReturnWindowDays}
+                        change={(name, value) => changeVariant('variantEntries', key, { ...offer, [name]: value })} />
+                    </div>}
+                  </fieldset>)}
+                  <div className="grid gap-4 sm:grid-cols-2">
+                  {!variantAxes.length && <OfferFields values={form} change={update} minimumDays={page.minimumReturnWindowDays} requireWindow={Boolean(draft)} />}
                   <div>
                     {field('dispatchCountry', 'Dispatch country code', { maxLength: 2, pattern: '[A-Za-z]{2}', 'aria-describedby': 'catalog-dispatch-help' })}
                     <p id="catalog-dispatch-help" className="mt-1 text-xs text-[var(--text-secondary)]">Use the code for where the stock ships from, such as IN for India.</p>
@@ -537,7 +619,8 @@ function Workspace({ review, userId }) {
                       {Object.entries(deliveryScopes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                     </select>
                   </label>
-                </div>}
+                  </div>
+                </>}
                 {step === 2 && <>
                   <div className="grid gap-4 sm:grid-cols-2">
                     {['Upload product photo', 'Take product photo'].map((label, index) => <label key={label} className="block min-w-0 space-y-1.5 text-sm font-medium">
@@ -576,12 +659,14 @@ function Workspace({ review, userId }) {
             <dl className={atReview ? 'grid gap-4 border-t border-[var(--border-color)] pt-4 sm:grid-cols-2' : 'space-y-3'}>
               {[
                 ...(atReview ? [['Title', summary.title]] : []),
-                ['Description', summary.description], ['Category', summary.category], ['Seller SKU', summary.sellerSku],
+                ['Description', summary.description], ['Category', summary.category],
                 ...(atReview ? specifications.map(({ key, label }) => [label, categoryAttributes[key]])
                   : (draft.specifications || []).map(({ label, value }) => [label, value])),
-                ['Selling price', `₹${summary.price}`], ['MRP', summary.mrp ? `₹${summary.mrp}` : '—'],
-                ['Offer return window', (summary.returnWindowDays || page?.minimumReturnWindowDays) ? `${summary.returnWindowDays || page.minimumReturnWindowDays} days after delivery` : '—'],
-                ['Stock quantity', summary.stock], ['Search Tags', summary.searchKeywords || '—'],
+                ...(!summaryVariants.length ? [
+                  ['Seller SKU', summary.sellerSku], ['Selling price', `₹${summary.price}`], ['MRP', summary.mrp ? `₹${summary.mrp}` : '—'],
+                  ['Offer return window', (summary.returnWindowDays || page?.minimumReturnWindowDays) ? `${summary.returnWindowDays || page.minimumReturnWindowDays} days after delivery` : '—'],
+                  ['Stock quantity', summary.stock],
+                ] : []), ['Search Tags', summary.searchKeywords || '—'],
                 ['Country of origin code', summary.originCountry || 'Unknown'],
                 ['Imported stock', importLabel(summary.importedStock === '' ? null : summary.importedStock === 'true')],
                 ['Dispatch country code', summary.dispatchCountry || 'Unknown'],
@@ -601,6 +686,16 @@ function Workspace({ review, userId }) {
                 </dd>
               </div>}
             </dl>
+            {summaryVariants.length > 0 && <section className="space-y-2 border-t border-[var(--border-color)] pt-4" aria-label="Variant offers">
+              <h4 className="font-semibold">Variant offers</h4>
+              <ul className="divide-y divide-[var(--border-color)]">
+                {summaryVariants.map(({ key, options, offer }) => <li key={key} className="break-words py-2 text-sm">
+                  <strong>{variantLabel(options)}</strong>
+                  <p>SKU {offer.sellerSku} · ₹{offer.price}{offer.mrp && ` · MRP ₹${offer.mrp}`} · Qty {offer.stock}</p>
+                  <p>Returns within {offer.returnWindowDays || page.minimumReturnWindowDays} days after delivery{offer.llid && ` · Listing ID ${offer.llid}`}</p>
+                </li>)}
+              </ul>
+            </section>}
           </>}
           {!review && summary?.photos.length > 0 && (
             <ul aria-label="Product photos" className="grid grid-cols-2 gap-3 sm:grid-cols-3">

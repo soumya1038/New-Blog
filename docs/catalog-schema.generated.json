@@ -1,7 +1,7 @@
 {
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
-  "physicalPilotPolicyVersion": "physical-qc-v13",
+  "physicalPilotPolicyVersion": "physical-qc-v14",
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -153,6 +153,32 @@
           },
           "key": {
             "bsonType": "string"
+          },
+          "optionValues": {
+            "properties": {
+              "size": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "color": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "packQuantity": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
           },
           "createdAt": {
             "bsonType": [
@@ -597,8 +623,6 @@
           "clientRequestId",
           "createFingerprint",
           "productId",
-          "variantId",
-          "offerId",
           "slug",
           "status",
           "_id"
@@ -617,10 +641,58 @@
             "bsonType": "string"
           },
           "variantId": {
-            "bsonType": "string"
+            "bsonType": [
+              "string",
+              "null"
+            ]
           },
           "offerId": {
-            "bsonType": "string"
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "variantAxes": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "key",
+                "values"
+              ],
+              "properties": {
+                "key": {
+                  "bsonType": "string",
+                  "enum": [
+                    "size",
+                    "color",
+                    "packQuantity"
+                  ]
+                },
+                "values": {
+                  "bsonType": "array",
+                  "items": {}
+                }
+              }
+            }
+          },
+          "variantOfferIds": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "string",
+                "null"
+              ]
+            }
           },
           "slug": {
             "bsonType": "string"
@@ -773,6 +845,18 @@
               "string",
               "null"
             ]
+          },
+          "listingIds": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "string",
+                "null"
+              ]
+            }
           },
           "lastDecisionId": {
             "bsonType": [
@@ -1013,6 +1097,80 @@
               "object",
               "null"
             ]
+          },
+          "variantOffers": {
+            "bsonType": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "bsonType": [
+                "object",
+                "null"
+              ],
+              "required": [
+                "offerId",
+                "variantId",
+                "key",
+                "options",
+                "sellerSku",
+                "sellingPricePaise",
+                "stock",
+                "returnWindowDays"
+              ],
+              "properties": {
+                "offerId": {
+                  "bsonType": "string"
+                },
+                "variantId": {
+                  "bsonType": "string"
+                },
+                "key": {
+                  "bsonType": "string"
+                },
+                "options": {
+                  "properties": {
+                    "size": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "color": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "packQuantity": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "bsonType": "object"
+                },
+                "sellerSku": {
+                  "bsonType": "string"
+                },
+                "sellingPricePaise": {
+                  "bsonType": "number"
+                },
+                "mrpPaise": {
+                  "bsonType": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "stock": {
+                  "bsonType": "number"
+                },
+                "returnWindowDays": {
+                  "bsonType": "number"
+                }
+              }
+            }
           },
           "photoIds": {
             "bsonType": [
@@ -1352,6 +1510,80 @@
                         "null"
                       ]
                     },
+                    "variantOffers": {
+                      "bsonType": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "bsonType": [
+                          "object",
+                          "null"
+                        ],
+                        "required": [
+                          "offerId",
+                          "variantId",
+                          "key",
+                          "options",
+                          "sellerSku",
+                          "sellingPricePaise",
+                          "stock",
+                          "returnWindowDays"
+                        ],
+                        "properties": {
+                          "offerId": {
+                            "bsonType": "string"
+                          },
+                          "variantId": {
+                            "bsonType": "string"
+                          },
+                          "key": {
+                            "bsonType": "string"
+                          },
+                          "options": {
+                            "properties": {
+                              "size": {
+                                "bsonType": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "color": {
+                                "bsonType": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "packQuantity": {
+                                "bsonType": [
+                                  "number",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "bsonType": "object"
+                          },
+                          "sellerSku": {
+                            "bsonType": "string"
+                          },
+                          "sellingPricePaise": {
+                            "bsonType": "number"
+                          },
+                          "mrpPaise": {
+                            "bsonType": [
+                              "number",
+                              "null"
+                            ]
+                          },
+                          "stock": {
+                            "bsonType": "number"
+                          },
+                          "returnWindowDays": {
+                            "bsonType": "number"
+                          }
+                        }
+                      }
+                    },
                     "origin": {
                       "properties": {
                         "countryCode": {
@@ -1505,6 +1737,12 @@
                         "properties": {
                           "category": {
                             "bsonType": "string"
+                          },
+                          "variantKey": {
+                            "bsonType": [
+                              "string",
+                              "null"
+                            ]
                           },
                           "ruleId": {
                             "bsonType": "string"
@@ -2081,6 +2319,80 @@
                   "null"
                 ]
               },
+              "variantOffers": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "object",
+                    "null"
+                  ],
+                  "required": [
+                    "offerId",
+                    "variantId",
+                    "key",
+                    "options",
+                    "sellerSku",
+                    "sellingPricePaise",
+                    "stock",
+                    "returnWindowDays"
+                  ],
+                  "properties": {
+                    "offerId": {
+                      "bsonType": "string"
+                    },
+                    "variantId": {
+                      "bsonType": "string"
+                    },
+                    "key": {
+                      "bsonType": "string"
+                    },
+                    "options": {
+                      "properties": {
+                        "size": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "color": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "packQuantity": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "bsonType": "object"
+                    },
+                    "sellerSku": {
+                      "bsonType": "string"
+                    },
+                    "sellingPricePaise": {
+                      "bsonType": "number"
+                    },
+                    "mrpPaise": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "stock": {
+                      "bsonType": "number"
+                    },
+                    "returnWindowDays": {
+                      "bsonType": "number"
+                    }
+                  }
+                }
+              },
               "origin": {
                 "properties": {
                   "countryCode": {
@@ -2234,6 +2546,12 @@
                   "properties": {
                     "category": {
                       "bsonType": "string"
+                    },
+                    "variantKey": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
                     },
                     "ruleId": {
                       "bsonType": "string"

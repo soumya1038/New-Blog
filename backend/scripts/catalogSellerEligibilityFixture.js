@@ -10,11 +10,14 @@ const verifiedSource = (record, sellerId) => {
 };
 
 // Synthetic fixture writer. The application runtime only reads this registry.
-async function registerSellerEligibilityFixture(registry, { draft, offer, application, account, store, payout, checkedAt }) {
+async function registerSellerEligibilityFixture(registry, { draft, offer, variantOffers, application, account, store, payout, checkedAt }) {
   if (!(checkedAt instanceof Date) || !Number.isFinite(checkedAt.getTime())) return null;
   if (draft?.status !== 'submitted' || !isObjectIdOrHexString(draft.sellerId)) return null;
   const sellerId = String(draft.sellerId).toLowerCase();
-  if (typeof draft.offerId !== 'string' || offer?._id !== draft.offerId || !sameId(offer.sellerId, sellerId)) return null;
+  const offerIds = draft.variantOfferIds?.length ? draft.variantOfferIds : [draft.offerId];
+  const sourcedOffers = draft.variantOfferIds?.length ? variantOffers : [offer];
+  const byId = new Map((sourcedOffers || []).filter(Boolean).map(row => [row._id, row]));
+  if (byId.size !== offerIds.length || offerIds.some(id => typeof id !== 'string' || !sameId(byId.get(id)?.sellerId, sellerId))) return null;
   if (!sameId(account?._id, sellerId) || account.isSeller !== true || account.isActive !== true || account.isVerified !== true || account.isGuest !== false) return null;
   if (account.suspendedUntil != null && !(account.suspendedUntil instanceof Date && account.suspendedUntil <= checkedAt)) return null;
   if (application?.status !== 'approved' || !sameId(application.userId, sellerId) || !isObjectIdOrHexString(application._id)) return null;

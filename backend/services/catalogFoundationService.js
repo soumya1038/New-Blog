@@ -152,19 +152,22 @@ const rehearseLegacyProduct = (legacyId, assessment) => runCatalogTransaction(as
   return { status: 'imported', publication: await rehearseListing(source, plan, assessment, newLink, session) };
 });
 
-const createPhysicalCatalogRecords = async (productFields, offerFields, session) => {
-  const product = new CatalogProduct({ ...newIdentity('LKP'), ...productFields });
-  const variant = new CatalogVariant({ ...newIdentity('LKV'), productId: product._id, key: DEFAULT_VARIANT_KEY });
+const createDefaultCatalogOffer = async (productId, offerFields, session) => {
+  const variant = new CatalogVariant({ ...newIdentity('LKV'), productId, key: DEFAULT_VARIANT_KEY });
   const offer = new CatalogOffer({
-    ...newIdentity('LKO'), ...offerFields, productId: product._id, variantId: variant._id,
+    ...newIdentity('LKO'), ...offerFields, productId, variantId: variant._id,
   });
-  await product.save({ session });
   await variant.save({ session });
   await offer.save({ session });
-  return { product, variant, offer };
+  return { variant, offer };
+};
+
+const createPhysicalCatalogRecords = async (productFields, offerFields, session) => {
+  const product = await new CatalogProduct({ ...newIdentity('LKP'), ...productFields }).save({ session });
+  return { product, ...await createDefaultCatalogOffer(product._id, offerFields, session) };
 };
 
 module.exports = {
   LEGACY_FIELDS, QUERY_TIMEOUT_MS, planLegacyProduct, assessLegacyPublication, rehearseLegacyProduct,
-  newIdentity, runCatalogTransaction, createPhysicalCatalogRecords,
+  newIdentity, runCatalogTransaction, createPhysicalCatalogRecords, createDefaultCatalogOffer,
 };

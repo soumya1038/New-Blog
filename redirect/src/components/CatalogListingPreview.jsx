@@ -28,13 +28,13 @@ export default function CatalogListingPreview({ draft, approved = false }) {
 
   const listing = approved ? approvedResult?.listing : draft;
   const { title, description, category, revision, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery,
-    packageContents, photoIds, specifications } = listing || {};
+    packageContents, photoIds, specifications, variantOffers } = listing || {};
   const details = [
     ['Country of origin', country(origin?.countryCode)],
     ['Dispatch country', country(delivery?.dispatchCountryCode)],
     ['Delivery area', deliveryScopes[delivery?.scope] || missing],
     ['Package type', packageKinds[packageContents?.kind] || missing],
-    ...(returnWindowDays == null ? [] : [['Return window', `${returnWindowDays} days after delivery`]]),
+    ...(returnWindowDays == null || variantOffers?.length ? [] : [['Return window', `${returnWindowDays} days after delivery`]]),
   ];
 
   return (
@@ -56,12 +56,23 @@ export default function CatalogListingPreview({ draft, approved = false }) {
           <header className="space-y-2">
             <p className="break-words text-sm text-[var(--text-secondary)]">{category}</p>
             <h3 className="break-words text-xl font-semibold leading-tight sm:text-2xl">{title}</h3>
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            {!variantOffers?.length && <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
               <p className="text-lg font-semibold">{currency.format(sellingPricePaise / 100)}</p>
               {mrpPaise != null && <p className="text-sm text-[var(--text-secondary)]">MRP {currency.format(mrpPaise / 100)}</p>}
-            </div>
+            </div>}
           </header>
           <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{description}</p>
+          {variantOffers?.length > 0 && <section aria-label="Product options" className="space-y-2 border-t border-[var(--border-color)] pt-4">
+            <h4 className="text-sm font-semibold">Options</h4>
+            <ul className="divide-y divide-[var(--border-color)]">
+              {variantOffers.map(offer => <li key={JSON.stringify(offer.options)} className="break-words py-2 text-sm">
+                <p className="font-medium">{Object.values(offer.options).join(' · ')}</p>
+                <p>{currency.format(offer.sellingPricePaise / 100)}{offer.mrpPaise != null && ` · MRP ${currency.format(offer.mrpPaise / 100)}`}</p>
+                <p className="text-[var(--text-secondary)]">Returns within {offer.returnWindowDays} days after delivery</p>
+                {(offer.inStock === false || offer.stock === 0) && <p className="text-[var(--text-secondary)]">Out of stock</p>}
+              </li>)}
+            </ul>
+          </section>}
           <dl className="grid gap-3 border-t border-[var(--border-color)] pt-4 sm:grid-cols-2">
             {details.map(([label, value]) => (
               <div key={label}>

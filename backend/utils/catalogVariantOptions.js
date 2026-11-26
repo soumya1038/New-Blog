@@ -1,6 +1,7 @@
 const DEFAULT_VARIANT_KEY = 'default';
 const MAX_VARIANT_AXES = 2;
 const MAX_VARIANT_COMBINATIONS = 24;
+const MAX_PRODUCT_VARIANTS = 96;
 const MAX_OPTION_LENGTH = 48;
 
 const size = { key: 'size', label: 'Size', type: 'text' };
@@ -62,6 +63,6 @@ const buildCatalogVariantOptions = (category, axes = []) => {
 };
 
 module.exports = {
-  DEFAULT_VARIANT_KEY, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH,
+  DEFAULT_VARIANT_KEY, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_PRODUCT_VARIANTS, MAX_OPTION_LENGTH,
   categoryVariantOptions, buildCatalogVariantOptions,
 };
