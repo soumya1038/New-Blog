@@ -3,6 +3,7 @@ const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, EVIDENCE_FIELDS, 
 const { ORIGIN_SOURCE_TYPES, CONTENTS_SOURCE_TYPES } = require('../utils/catalogPhysicalVerification');
 const { categoryAttributeTemplates } = require('../utils/catalogCategoryAttributes');
 const { MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
+const { SELLER_SKU_INDEX } = require('../utils/catalogSellerSku');
 
 const options = { timestamps: true, autoCreate: false, autoIndex: false };
 const objectId = Schema.Types.ObjectId;
@@ -91,9 +92,13 @@ const offer = new Schema({
   mrpPaise: optionalPaise,
   stock: { ...nonnegativeInteger, required: true },
   sellerSku: String,
+  sellerSkuKey: { type: String, select: false },
   returnWindowDays,
 }, options);
 offer.index({ sellerId: 1, productId: 1, variantId: 1 }, { unique: true });
+offer.index({ sellerId: 1, sellerSkuKey: 1 }, {
+  name: SELLER_SKU_INDEX, unique: true, partialFilterExpression: { sellerSkuKey: { $type: 'string' } },
+});
 
 const legacyLink = new Schema({
   _id: { type: objectId, ref: 'Product', required: true },

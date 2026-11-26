@@ -4,6 +4,7 @@ const Product = require('../models/Product');
 const { CatalogProduct, CatalogVariant, CatalogOffer, LegacyCatalogLink, CatalogListing, CatalogQcDecision } = require('../models/catalogFoundation');
 const { POLICY_VERSION, isRolloutCategory, isQcReference } = require('../utils/catalogQcPolicy');
 const { DEFAULT_VARIANT_KEY } = require('../utils/catalogVariantOptions');
+const { offerWithSkuReservation, isSellerSkuConflict } = require('../utils/catalogSellerSku');
 
 const LEGACY_FIELDS = '_id sellerId type title description category currency price compareAtPrice isFree physical.stock physical.sku physical.variants variantListings.id status slug updatedAt +searchKeywords';
 const QUERY_TIMEOUT_MS = 5000;
@@ -126,7 +127,7 @@ const runCatalogTransaction = async (work) => {
     try {
       return await mongoose.connection.transaction(work, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
     } catch (error) {
-      if (error?.code !== 11000 || attempt >= 3) throw error;
+      if (error?.code !== 11000 || isSellerSkuConflict(error) || attempt >= 3) throw error;
     }
   }
 };
@@ -155,7 +156,7 @@ const rehearseLegacyProduct = (legacyId, assessment) => runCatalogTransaction(as
 const createDefaultCatalogOffer = async (productId, offerFields, session) => {
   const variant = new CatalogVariant({ ...newIdentity('LKV'), productId, key: DEFAULT_VARIANT_KEY });
   const offer = new CatalogOffer({
-    ...newIdentity('LKO'), ...offerFields, productId, variantId: variant._id,
+    ...newIdentity('LKO'), ...offerWithSkuReservation(offerFields), productId, variantId: variant._id,
   });
   await variant.save({ session });
   await offer.save({ session });

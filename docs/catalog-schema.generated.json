@@ -276,6 +276,12 @@
               "null"
             ]
           },
+          "sellerSkuKey": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
           "returnWindowDays": {
             "bsonType": [
               "number",
@@ -321,6 +327,22 @@
           },
           {
             "unique": true,
+            "background": true
+          }
+        ],
+        [
+          {
+            "sellerId": 1,
+            "sellerSkuKey": 1
+          },
+          {
+            "name": "catalog_seller_sku_uq",
+            "unique": true,
+            "partialFilterExpression": {
+              "sellerSkuKey": {
+                "$type": "string"
+              }
+            },
             "background": true
           }
         ]

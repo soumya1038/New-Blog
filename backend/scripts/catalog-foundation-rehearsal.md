@@ -105,6 +105,14 @@ Set `CATALOG_SKU_AUDIT_MONGODB_URI` to an account with the `read` role on the de
 
 The authenticated synthetic fixture returned 13 SKU entries across seven physical products and five pilot offers. It found two seller-specific collision groups, one of which depended on a detached offer. It counted one mapped copy once and flagged one mismatched mapping and one missing endpoint. The fixture's read-only MongoDB account rejected a write. These counts describe the synthetic fixture.
 
+## Pilot seller SKU reservations
+
+Pause all pilot writers before enabling this feature on an existing rehearsal database. Provision the indexes with `node backend/scripts/provisionCatalogStorage.js` and the separate setup account. Set `CATALOG_SKU_RESERVATION_MONGODB_URI` to the dedicated loopback database. Run `node backend/scripts/reserveCatalogSellerSkus.js` with a read-only account to check existing Offer records. The command reports malformed values, normalized collision groups and records that need keys. Duplicate or invalid records need an operator decision before backfill. The independent SKU audit above can also compare legacy source rows.
+
+When the dry run is clear, run `node backend/scripts/reserveCatalogSellerSkus.js --execute` with a scoped operator account that can read and update offers and list the required catalog indexes. Run the dry run again and confirm `pending: 0` and `blocked: false`. Start all pilot writers with `CATALOG_PILOT_SELLER_SKU_ENFORCED=true`, including any write-mode catalog rehearsal. Use a new empty fixture for `node --test backend/scripts/smokeCatalogSkuReservations.js`. After backfill, leave enforcement enabled or pause the pilot for rollback. Do not drop the index or erase keys during rollback. The existing production gate still blocks the pilot in production.
+
+The reservation smoke test passed on an authenticated synthetic replica set with separate setup and restricted runtime accounts. It verified that an existing collision blocks backfill, rerunning a successful backfill writes zero keys, and the pilot returns `503` before readiness. It also verified concurrent saves for the same seller, the same SKU across two sellers, rollback when a grouped offer conflicts, a retained SKU while an offer is disabled, and release after an explicit rename. The catalog and Search Tags regression suite passed 11 tests on a separate fixture.
+
 ## Before exposing the new catalog
 
 1. Review category, variant, seller and price exceptions from a read-only inventory. Confirm mandatory QC checks and evidence, and how archived or deleted products retain links required for historical orders and downloads.

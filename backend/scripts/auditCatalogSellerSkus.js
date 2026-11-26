@@ -2,10 +2,10 @@ const mongoose = require('mongoose');
 const Product = require('../models/Product');
 const { CatalogOffer, CatalogDraft, LegacyCatalogLink } = require('../models/catalogFoundation');
 const { isCatalogRehearsalUri } = require('../utils/catalogStorage');
+const { normalizeSellerSku, isValidSellerSku } = require('../utils/catalogSellerSku');
 
 const MAX_ROWS = 10000;
 const AUDIT_URI = 'CATALOG_SKU_AUDIT_MONGODB_URI';
-const normalizeSku = value => value.trim().normalize('NFC').toLowerCase();
 
 function summarizeSellerSkus({ products, offers, links, drafts }) {
   const byLegacyId = new Map();
@@ -21,11 +21,11 @@ function summarizeSellerSkus({ products, offers, links, drafts }) {
     if (++findings.scannedSkus > MAX_ROWS) throw new Error('Audit limit reached');
     if (!mongoose.isObjectIdOrHexString(sellerId)) { findings.invalidSeller += 1; return; }
     if (value == null || (typeof value === 'string' && !value.trim())) { findings.missingSku += 1; return; }
-    if (typeof value !== 'string' || value.trim().length > 80 || /[\x00-\x1f\x7f]/.test(value)) {
+    if (!isValidSellerSku(value)) {
       findings.invalidSku += 1;
       return;
     }
-    const key = JSON.stringify([String(sellerId).toLowerCase(), normalizeSku(value)]);
+    const key = JSON.stringify([String(sellerId).toLowerCase(), normalizeSellerSku(value)]);
     const counts = groups.get(key) ?? { total: 0, attached: 0 };
     counts.total += 1;
     if (!detached) counts.attached += 1;

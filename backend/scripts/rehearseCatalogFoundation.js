@@ -5,6 +5,7 @@ const Product = require('../models/Product');
 const { isCatalogRehearsalUri, requireReplicaSetPrimary, requireCatalogIndexes } = require('../utils/catalogStorage');
 const { isQcReference } = require('../utils/catalogQcPolicy');
 const { LEGACY_FIELDS, QUERY_TIMEOUT_MS, planLegacyProduct, assessLegacyPublication, rehearseLegacyProduct } = require('../services/catalogFoundationService');
+const { requireSkuReservationConfiguration } = require('../services/catalogSkuStorage');
 
 const loadAssessments = (file) => {
   const assessments = new Map();
@@ -65,6 +66,7 @@ const run = async () => {
   if (values.execute) {
     await requireReplicaSetPrimary(mongoose.connection.db);
     await requireCatalogIndexes(mongoose.connection.db);
+    await requireSkuReservationConfiguration(mongoose.connection.db);
   }
 
   const filter = values.after ? { _id: { $gt: new mongoose.Types.ObjectId(values.after) } } : {};

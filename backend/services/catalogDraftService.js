@@ -8,6 +8,7 @@ const { listingAccuracyVersion, variantOfferSnapshots } = require('../utils/cata
 const { categoryAttributeTemplates, categorySpecifications, validateCategoryAttributes } = require('../utils/catalogCategoryAttributes');
 const { categoryVariantOptions, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
 const { parseVariantOffers, saveVariantOffers, readVariantOffers } = require('./catalogVariantService');
+const { offerWithSkuReservation } = require('../utils/catalogSellerSku');
 const { categoryComplianceOutcome, categoryComplianceVersion } = require('../utils/catalogCategoryCompliance');
 const { matchesVerifiedOrigin, matchesVerifiedDelivery, matchesVerifiedContents } = require('../utils/catalogPhysicalVerification');
 const {
@@ -457,7 +458,8 @@ const editDraft = (sellerId, id, body) => {
       draft.variantAxes = undefined;
       draft.variantOfferIds = undefined;
       if (draft.offerId) {
-        const offer = await CatalogOffer.updateOne({ _id: draft.offerId, sellerId }, { $set: input.offer }, { session, runValidators: true });
+        const offer = await CatalogOffer.updateOne({ _id: draft.offerId, sellerId },
+          { $set: offerWithSkuReservation(input.offer) }, { session, runValidators: true });
         if (offer.matchedCount !== 1) throw new Error('Catalog draft offer is missing.');
       } else {
         const { variant, offer } = await createDefaultCatalogOffer(draft.productId, {

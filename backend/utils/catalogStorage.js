@@ -30,7 +30,8 @@ const requireCatalogIndexes = async (db) => {
     for (const [keys, options] of expected) {
       if (!actual.some(index => JSON.stringify(index.key) === JSON.stringify(keys) &&
         Boolean(index.unique) === Boolean(options.unique) && !index.sparse &&
-        !index.partialFilterExpression && !index.collation && !index.hidden)) {
+        JSON.stringify(index.partialFilterExpression) === JSON.stringify(options.partialFilterExpression) &&
+        (!options.name || index.name === options.name) && !index.collation && !index.hidden)) {
         throw new Error(`Missing required catalog index on ${collection} (${Object.keys(keys).join(', ')}).`);
       }
     }

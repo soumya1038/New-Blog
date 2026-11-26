@@ -2,6 +2,7 @@ const { CatalogVariant, CatalogOffer } = require('../models/catalogFoundation');
 const { newIdentity, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { buildCatalogVariantOptions, DEFAULT_VARIANT_KEY, MAX_PRODUCT_VARIANTS } = require('../utils/catalogVariantOptions');
 const { MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
+const { normalizeSellerSku, offerWithSkuReservation } = require('../utils/catalogSellerSku');
 
 const fail = (statusCode, message) => { throw Object.assign(new Error(message), { statusCode }); };
 const byKey = (a, b) => (a.key > b.key) - (a.key < b.key);
@@ -28,7 +29,7 @@ const parseVariantOffers = (category, axes, offers, parseOffer) => {
     const combination = combinations.get(candidate.key);
     if (!combination || seen.has(candidate.key)) fail(400, 'Choose a distinct enabled combination from the variant options.');
     const offer = parseOffer(row);
-    const sku = offer.sellerSku.normalize('NFC').toLowerCase();
+    const sku = normalizeSellerSku(offer.sellerSku);
     if (skus.has(sku)) fail(400, 'Enter a different SKU for each enabled combination.');
     seen.add(candidate.key);
     skus.add(sku);
@@ -64,7 +65,9 @@ const saveVariantOffers = async (draft, { axes, rows }, session) => {
   const operations = rows.map(row => {
     const variantId = byVariantKey.get(row.key)._id;
     const current = byVariantId.get(variantId);
-    const offer = { ...row.offer, returnWindowDays: row.offer.returnWindowDays ?? current?.returnWindowDays ?? MIN_RETURN_WINDOW_DAYS };
+    const offer = offerWithSkuReservation({
+      ...row.offer, returnWindowDays: row.offer.returnWindowDays ?? current?.returnWindowDays ?? MIN_RETURN_WINDOW_DAYS,
+    });
     if (current) {
       ids.push(current._id);
       return { updateOne: { filter: { _id: current._id, sellerId }, update: { $set: offer } } };

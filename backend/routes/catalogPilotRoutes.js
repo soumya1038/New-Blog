@@ -5,6 +5,8 @@ const { protect, sellerAuth, adminAuth } = require('../middleware/auth');
 const { mediaUploadLimiter } = require('../middleware/uploadLimiters');
 const { rehearsalDb, requireReplicaSetPrimary, requireCatalogIndexes } = require('../utils/catalogStorage');
 const { MAX_CATALOG_PHOTO_BYTES } = require('../utils/catalogQcPolicy');
+const { isSellerSkuConflict } = require('../utils/catalogSellerSku');
+const { requireSkuReservationConfiguration } = require('../services/catalogSkuStorage');
 const drafts = require('../services/catalogDraftService');
 
 const router = express.Router();
@@ -33,7 +35,11 @@ const checkStorage = async (req, res, next) => {
   const db = mongoose.connection.db;
   if (!db) return res.status(503).json({ success: false, message: 'Catalog pilot storage is unavailable.' });
   if (!readiness.has(db)) {
-    readiness.set(db, requireReplicaSetPrimary(db).then(() => requireCatalogIndexes(db)));
+    readiness.set(db, (async () => {
+      await requireReplicaSetPrimary(db);
+      await requireCatalogIndexes(db);
+      await requireSkuReservationConfiguration(db);
+    })());
   }
   const verification = readiness.get(db);
   try {
@@ -50,6 +56,9 @@ const handle = (operation, field = 'draft', send = (res, result) => res.json({ s
   try {
     return send(res, await operation(req));
   } catch (error) {
+    if (isSellerSkuConflict(error)) {
+      return res.status(409).json({ success: false, field: 'sellerSku', message: 'A SKU is already in use by one of your offers, including disabled variants.' });
+    }
     if ([400, 403, 404, 409].includes(error.statusCode)) {
       return res.status(error.statusCode).json({
         success: false, message: error.message, ...(error.field && { field: error.field }),
