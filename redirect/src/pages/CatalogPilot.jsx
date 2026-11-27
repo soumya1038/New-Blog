@@ -7,6 +7,7 @@ import api from '../services/api';
 import { SearchTagsField } from './AddProduct/components/FormPrimitives';
 import { inputCls } from './AddProduct/constants';
 import CatalogPilotImages, { photoTypes } from './CatalogPilotImages';
+import { formatVariantLabel, variantOptionName } from '../utils/catalogVariantPresentation';
 import { measurementEntries, measurementErrors, measurementGroups, measurementGuidance, measurementName,
   measurements, measurementsFromApi, measurementsToApi } from './catalogMeasurementFields';
 import { listingHelp, offerErrors, optionPresets, rupeesToPaise } from './catalogPilotFields';
@@ -16,7 +17,7 @@ const endpoint = '/catalog-pilot';
 const emptyForm = {
   title: '', description: '', category: '', templateKey: '', sellerSku: '', price: '', mrp: '', floorPrice: '', stock: '', returnWindowDays: '', searchKeywords: '',
   attributesCategory: '', categoryAttributes: {},
-  variantsCategory: '', variantValues: {}, variantEntries: {},
+  variantsCategory: '', variantValues: {}, variantEntries: {}, customVariantAxes: [],
   originCountry: '', importedStock: '', dispatchCountry: '', deliveryScope: '',
   packageContents: { kind: '', components: [] },
   photos: [],
@@ -56,7 +57,8 @@ const importLabel = (importedStock) => importedStock == null ? 'Unknown' : impor
 const categoryKey = category => category.trim().toLowerCase();
 const variantValueKey = value => typeof value === 'string' ? value.toLowerCase().normalize('NFC') : value;
 const displaySpec = (value, unit) => value == null || value === '' ? '' : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : unit ? `${value} ${unit}` : value;
-const variantLabel = options => Object.values(options).join(' / ');
+const normalizeOptionName = value => value.trim().replace(/\s+/gu, ' ').normalize('NFC');
+const reservedOptionNames = ({ fields, axes }) => new Set([...fields, ...axes].flatMap(({ key, label }) => [variantValueKey(key), variantValueKey(label)]));
 const variantKey = options => JSON.stringify(Object.keys(options).sort().map(key => [key, variantValueKey(options[key])]));
 const variantRows = axes => axes.length ? axes.reduce((rows, { key, values }) =>
   rows.flatMap(row => values.map(value => ({ ...row, [key]: value }))), [{}]) : [];
@@ -76,6 +78,7 @@ const toForm = (draft) => ({
   title: draft.title, description: draft.description, category: draft.category, templateKey: draft.templateKey || '', ...formOffer(draft),
   attributesCategory: categoryKey(draft.category), categoryAttributes: draft.categoryAttributes || {},
   variantsCategory: categoryKey(draft.category),
+  customVariantAxes: (draft.variantAxes || []).filter(axis => axis.label).map(({ key, label }) => ({ key, label })),
   variantValues: Object.fromEntries((draft.variantAxes || []).map(({ key, values }) => [key, values.join('\n')])),
   variantEntries: Object.fromEntries(variantRows(draft.variantAxes || []).map(options => {
     const key = variantKey(options);
@@ -104,7 +107,7 @@ function ListingField({ label, name, multiline = false, error, help, ...props })
   const describedBy = [props['aria-describedby'], error && `${id}-error`].filter(Boolean).join(' ');
   return (
     <div className="space-y-1.5 text-sm font-medium">
-      <label htmlFor={id} className="block">{label}</label>
+      <label htmlFor={id} className="block [overflow-wrap:anywhere]">{label}</label>
       <Control id={id} className={`${inputCls} ${error ? '!border-red-500' : ''}`} name={name} data-help={help} data-label={label}
         {...props} aria-invalid={Boolean(error)} aria-describedby={describedBy || undefined} />
       {error && <p id={`${id}-error`} className={fieldErrorClass}>{error}</p>}
@@ -140,7 +143,7 @@ function InventoryMeasurements({ values, change, errors, prefix = '', sources = 
           if (source) change(group, { ...source.offer[group] });
         }}>
           <option value="">Choose a variant</option>
-          {availableSources.map(({ key, options }) => <option key={key} value={key}>{variantLabel(options)}</option>)}
+          {availableSources.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
         </select>
       </label>}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -250,7 +253,23 @@ function ReviewForm({ submit, busy, canApprove, evidenceOptions }) {
   );
 }
 
-function VariantValues({ axis, values, change, limit }) {
+function CustomOptionName({ label, limit, submit, cancel }) {
+  const [name, setName] = useState(label || '');
+  const [error, setError] = useState('');
+  const save = () => setError(submit(name) || '');
+  return <div className="flex flex-wrap items-end gap-2 rounded-lg border border-[var(--border-color)] p-3">
+    <div className="min-w-0 flex-1">
+      <ListingField label="Custom option name" name="customOptionName" placeholder="For example, Paper texture"
+        value={name} maxLength={limit} error={error}
+        onChange={event => { setName(event.target.value); setError(''); }}
+        onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); save(); } }} />
+    </div>
+    <button className={primary} type="button" onClick={save}>{label ? 'Save name' : 'Add option'}</button>
+    <button className={secondary} type="button" onClick={cancel}>Cancel option edit</button>
+  </div>;
+}
+
+function VariantValues({ axis, values, change, limit, editName, removeAxis }) {
   const [candidate, setCandidate] = useState('');
   const [preset, setPreset] = useState('');
   const [error, setError] = useState('');
@@ -272,15 +291,19 @@ function VariantValues({ axis, values, change, limit }) {
     setPreset('');
     setError('');
   };
-  return <fieldset className="space-y-2">
-    <legend className="mb-2 text-sm font-semibold">{axis.label}</legend>
+  return <fieldset className="min-w-0 space-y-2">
+    <legend className="mb-2 max-w-full text-sm font-semibold [overflow-wrap:anywhere]">{axis.label}</legend>
+    {axis.custom && <div className="flex flex-wrap gap-2">
+      <button className={`${secondary} min-w-0 break-words`} type="button" onClick={editName}>Rename {axis.label}</button>
+      <button className={`${secondary} min-w-0 break-words`} type="button" onClick={removeAxis}>Remove option {axis.label}</button>
+    </div>}
     <div className="flex flex-wrap gap-2">
-      {values.map(value => <button key={value} type="button" className="rounded-full bg-[var(--bg-secondary)] px-3 py-1.5 text-sm"
+      {values.map(value => <button key={value} type="button" className="min-w-0 rounded-full bg-[var(--bg-secondary)] px-3 py-1.5 text-sm [overflow-wrap:anywhere]"
         aria-label={`Remove ${axis.label.toLowerCase()} ${value}`} onClick={() => change(values.filter(item => item !== value).join('\n'))}>
         {value} <span aria-hidden="true">×</span>
       </button>)}
     </div>
-    <label className="block space-y-1 text-sm">
+    {!axis.custom && <label className="block space-y-1 text-sm">
       <span>Add a value for {axis.label.toLowerCase()}</span>
       <select className={inputCls} value={preset} data-label={axis.label} data-help={axis.key}
         onChange={event => event.target.value === 'custom' ? setPreset('custom') : add(event.target.value)}>
@@ -289,10 +312,10 @@ function VariantValues({ axis, values, change, limit }) {
           .map(value => <option key={value}>{value}</option>)}
         <option value="custom">Add a custom value</option>
       </select>
-    </label>
-    {preset === 'custom' && <div className="flex flex-wrap items-end gap-2">
+    </label>}
+    {(axis.custom || preset === 'custom') && <div className="flex flex-wrap items-end gap-2">
       <div className="min-w-0 flex-1">
-        <ListingField label={`Custom ${axis.label.toLowerCase()}`} name={axis.key} value={candidate} maxLength={limit}
+        <ListingField label={axis.custom ? `${axis.label} value` : `Custom ${axis.label.toLowerCase()}`} name={axis.key} value={candidate} maxLength={limit}
           error={error} inputMode={axis.type === 'number' ? 'numeric' : undefined}
           onChange={event => { setCandidate(event.target.value); setError(''); }}
           onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); add(candidate); } }} />
@@ -355,6 +378,8 @@ function Workspace({ review, userId }) {
   const [form, setForm] = useState(emptyForm);
   const [isOtherCategory, setOtherCategory] = useState(false);
   const [templateChange, setTemplateChange] = useState(null);
+  const [optionEditor, setOptionEditor] = useState(null);
+  const [optionRemoval, setOptionRemoval] = useState(null);
   const [dirty, setDirty] = useState(false);
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
   const [leave, setLeave] = useState(null);
@@ -396,13 +421,20 @@ function Workspace({ review, userId }) {
       axes: variantRules && Object.hasOwn(variantRules.categories, category) ? variantRules.categories[category] : [],
     };
   };
-  const { fields: attributeFields, axes } = config(primaryCategory, form.templateKey);
+  const chosenConfig = config(primaryCategory, form.templateKey);
+  const { fields: attributeFields, axes: builtInAxes } = chosenConfig;
+  const customAxes = form.variantsCategory === primaryCategory ? form.customVariantAxes || [] : [];
+  const customOptionsEnabled = Boolean(variantRules?.maxCustomNameLength && categoryName);
+  const axes = [...builtInAxes, ...customAxes.map(axis => ({ ...axis, type: 'text', custom: true }))];
+  const variantLabel = options => formatVariantLabel(options, editable ? customAxes : draft?.variantAxes);
   const categoryAttributes = form.attributesCategory === primaryCategory ? form.categoryAttributes : {};
   const { variantValues, variantEntries } = form.variantsCategory === primaryCategory ? form : { variantValues: {}, variantEntries: {} };
-  const variantAxes = axes.map(({ key, type }) => ({
-    key, values: (variantValues[key] || '').split(/\r?\n/).map(value => value.trim().normalize('NFC')).filter(Boolean)
+  const variantAxes = axes.map(({ key, type, label, custom }) => ({
+    key, ...(custom && { label }), values: (variantValues[key] || '').split(/\r?\n/).map(value => value.trim().normalize('NFC')).filter(Boolean)
       .map(value => type === 'number' ? Number(value) : value),
   })).filter(axis => axis.values.length);
+  const emptyCustomAxis = customAxes.find(({ key }) => !variantAxes.some(axis => axis.key === key));
+  const configuredAxisCount = variantAxes.filter(axis => !axis.label).length + customAxes.length;
   const combinationCount = variantAxes.reduce((count, axis) => count * axis.values.length, 1);
   const axisByKey = new Map(axes.map(axis => [axis.key, axis]));
   const invalidOptions = variantAxes.some(({ values, key }) => new Set(values.map(variantValueKey)).size !== values.length || values.some(value =>
@@ -416,12 +448,12 @@ function Workspace({ review, userId }) {
     ? `Use up to ${variantRules.maxCombinations} combinations.` : '';
   const combinations = optionError ? [] : variantRows(variantAxes).map(options => {
     const key = variantKey(options);
-    return { key, options, offer: variantEntries[key] || {} };
+    return { key, options, label: variantLabel(options), offer: variantEntries[key] || {} };
   });
   const enabledVariants = combinations.filter(row => !row.offer.disabled);
   const maximumOffers = page?.maximumWizardOffers ?? 8;
   const minPhotos = page?.minimumWizardPhotos ?? 2;
-  const variantsProblem = optionError || (variantAxes.length && !enabledVariants.length ? 'Select at least one variant you sell.' : '') ||
+  const variantsProblem = optionError || (emptyCustomAxis ? `Add a value for ${emptyCustomAxis.label} or remove the option.` : '') || (variantAxes.length && !enabledVariants.length ? 'Select at least one variant you sell.' : '') ||
     (enabledVariants.length > maximumOffers ? `Select up to ${maximumOffers} variants. Uncheck the combinations you do not sell.` : '');
   const evidenceOptions = draft?.evidenceOptions || [];
   const hasEvidence = evidenceFields.every(({ kind }) => evidenceOptions.some(record => record.kind === kind));
@@ -495,6 +527,8 @@ function Workspace({ review, userId }) {
     setDraft(selected);
     setForm(selected ? toForm(selected) : emptyForm);
     setTemplateChange(null);
+    setOptionEditor(null);
+    setOptionRemoval(null);
     setOtherCategory(false);
     setDirty(false);
     setHasUnsavedEdits(false);
@@ -581,10 +615,13 @@ function Workspace({ review, userId }) {
     const nextConfig = config(nextCategory, key);
     const fieldKeys = new Set(nextConfig.fields.map(field => field.key));
     const removedFields = attributeFields.filter(field => !fieldKeys.has(field.key) && String(categoryAttributes[field.key] ?? '').trim());
-    const allowedAxes = new Set(nextConfig.axes.map(axis => axis.key));
+    const nextReserved = reservedOptionNames(nextConfig);
+    const retainedCustomAxes = knownCategories.some(name => categoryKey(name) === nextCategory)
+      ? customAxes.filter(axis => !nextReserved.has(variantValueKey(axis.label))) : [];
+    const allowedAxes = new Set([...nextConfig.axes, ...retainedCustomAxes].map(axis => axis.key));
     const removedAxes = variantAxes.filter(axis => !allowedAxes.has(axis.key));
     const next = {
-      category, templateKey: key, attributesCategory: nextCategory, variantsCategory: nextCategory,
+      category, templateKey: key, attributesCategory: nextCategory, variantsCategory: nextCategory, customVariantAxes: retainedCustomAxes,
       categoryAttributes: Object.fromEntries(Object.entries(categoryAttributes).filter(([field]) => fieldKeys.has(field))),
       variantValues: Object.fromEntries(Object.entries(variantValues).filter(([axis]) => allowedAxes.has(axis))),
       variantEntries: removedAxes.length ? {} : variantEntries,
@@ -606,6 +643,63 @@ function Workspace({ review, userId }) {
     setErrors({});
     setHasUnsavedEdits(true);
     setDirty(true);
+  };
+
+  const submitOptionName = value => {
+    const label = normalizeOptionName(value);
+    if (!label || label.length > variantRules.maxCustomNameLength || /[\x00-\x1f\x7f-\x9f]|[\uD800-\uDFFF]/u.test(value)) {
+      return `Enter a custom option name of up to ${variantRules.maxCustomNameLength} characters without control characters.`;
+    }
+    const normalized = variantValueKey(label);
+    if (reservedOptionNames(chosenConfig).has(normalized) ||
+        customAxes.some(axis => axis.key !== optionEditor.key && variantValueKey(axis.label) === normalized)) {
+      return 'Choose a name that differs from the listed specifications and other options.';
+    }
+    if (optionEditor.key) {
+      update('customVariantAxes', customAxes.map(axis => axis.key === optionEditor.key ? { ...axis, label } : axis));
+    } else {
+      if (configuredAxisCount >= variantRules.maxAxes) return `Choose up to ${variantRules.maxAxes} variant options.`;
+      const key = 'custom_' + crypto.randomUUID().replaceAll('-', '');
+      setForm(current => ({
+        ...current, variantsCategory: primaryCategory, variantValues, variantEntries,
+        customVariantAxes: [...customAxes, { key, label }],
+      }));
+      setDirty(true);
+      setHasUnsavedEdits(true);
+    }
+    setOptionEditor(null);
+    setErrors({});
+    return '';
+  };
+
+  const requestVariantValues = (axis, values) => {
+    const previous = (variantValues[axis.key] || '').split('\n').filter(Boolean);
+    const next = new Set(values.split('\n').filter(Boolean).map(variantValueKey));
+    const shapeChanged = Boolean(previous.length) !== Boolean(next.size);
+    const affected = combinations.filter(row => shapeChanged || !next.has(variantValueKey(String(row.options[axis.key]))));
+    const hasOfferData = affected.some(({ key, offer }) => offer.sellerSku || offer.price || offer.stock ||
+      form.photos.some(photo => photo.variantKeys?.includes(key)));
+    if (hasOfferData || (!variantAxes.length && shapeChanged && (form.sellerSku || form.price))) {
+      setOptionRemoval({ axis, values });
+    } else changeVariant('variantValues', axis.key, values);
+  };
+
+  const removeCustomOption = axis => {
+    const removedKeys = new Set(variantAxes.some(option => option.key === axis.key) ? combinations.map(row => row.key) : []);
+    const hasValues = Boolean(variantValues[axis.key]?.trim());
+    setForm(current => ({
+      ...current,
+      customVariantAxes: customAxes.filter(row => row.key !== axis.key),
+      variantValues: Object.fromEntries(Object.entries(variantValues).filter(([key]) => key !== axis.key)),
+      variantEntries: hasValues ? {} : variantEntries,
+      photos: current.photos.map(photo => ({
+        ...photo, variantKeys: photo.variantKeys?.filter(key => !removedKeys.has(key)),
+      })),
+    }));
+    setOptionRemoval(null);
+    setDirty(true);
+    setHasUnsavedEdits(true);
+    setErrors({});
   };
 
   const updateAttribute = (key, value) => {
@@ -718,6 +812,7 @@ function Workspace({ review, userId }) {
         return false;
       }
     }
+    if (id === 'variants' && (optionEditor || optionRemoval)) return false;
     if (id === 'variants' && variantsProblem) return showError(id, 'catalog-variant-list', variantsProblem);
     if (id === 'pricing' || id === 'inventory') {
       const all = {};
@@ -778,6 +873,7 @@ function Workspace({ review, userId }) {
         title: form.title, description: form.description, category: form.category,
         ...(productTemplates && { templateKey: form.templateKey || null }),
         ...(variantRules && { variantAxes }),
+        ...(draft?.variantAxes?.some(axis => axis.label && !optionKeys.has(axis.key)) && { confirmCustomOptionRemoval: true }),
         ...(variantAxes.length ? {
           variantOffers: enabledVariants.map(({ options, offer }) => ({ options, ...offerPayload(offer) })),
         } : offerPayload(form)),
@@ -915,7 +1011,7 @@ function Workspace({ review, userId }) {
                 return <li key={id} className="min-w-0 shrink-0">
                   <button type="button" aria-current={active ? 'step' : undefined} disabled={busy || index > highestStep}
                     className={`flex min-h-10 w-full items-center justify-center gap-2 rounded-lg px-1 text-left text-sm font-medium disabled:opacity-50 md:justify-start md:px-2 ${active ? 'bg-[var(--bg-secondary)] font-semibold text-[var(--text-primary)]' : 'text-[var(--text-secondary)] enabled:hover:bg-[var(--bg-secondary)]'}`}
-                    onClick={() => { setTemplateChange(null); setStep(index); setReturnToReview(false); }}>
+                    onClick={() => { setTemplateChange(null); setOptionEditor(null); setOptionRemoval(null); setStep(index); setReturnToReview(false); }}>
                     <span aria-hidden="true" className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${active ? 'bg-violet-700 text-white' : 'bg-[var(--bg-secondary)]'}`}>
                       {index < step ? '✓' : index + 1}
                     </span>
@@ -983,7 +1079,7 @@ function Workspace({ review, userId }) {
             <form id="physical-add-product" ref={formRef} noValidate className="space-y-4" onFocusCapture={onFocus}
               onSubmit={atReview ? event => { event.preventDefault(); transition(); } : advance}>
               <h3 ref={stepHeading} tabIndex={-1} className="text-lg font-semibold">{sellerSteps[step].label}</h3>
-              <fieldset disabled={busy} className="space-y-4">
+              <fieldset disabled={busy} className="min-w-0 space-y-4">
                 {stage === 'category' && <>
                   <label className="block space-y-1.5 text-sm font-medium">
                     <span>Primary category</span>
@@ -1052,26 +1148,51 @@ function Workspace({ review, userId }) {
                 </div>}
                 {stage === 'variants' && <div className="space-y-4">
                   <p className="text-sm text-[var(--text-secondary)]">Choose the options buyers can select. Leave this blank if you sell a single version.</p>
+                  {customOptionsEnabled && !optionEditor && !optionRemoval && <div className="space-y-1">
+                    <button className={secondary} type="button" disabled={configuredAxisCount >= variantRules.maxAxes}
+                      onClick={() => setOptionEditor({})}>Add custom option</button>
+                    {configuredAxisCount >= variantRules.maxAxes && <p className="text-xs text-[var(--text-secondary)]">Remove an option to add another. Up to {variantRules.maxAxes} are allowed.</p>}
+                  </div>}
+                  {optionEditor && <CustomOptionName key={optionEditor.key || 'new'} label={optionEditor.label}
+                    limit={variantRules.maxCustomNameLength} submit={submitOptionName} cancel={() => setOptionEditor(null)} />}
+                  {optionRemoval && <div role="alert" className="space-y-2 rounded-lg border border-[var(--border-color)] p-3">
+                    <p className="break-words text-sm">{optionRemoval.values === undefined ? 'Removing' : 'Changing'} {optionRemoval.axis.label} changes the variant combinations. Review affected prices, stock, measurements, and photo assignments before submitting.</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button className={secondary} type="button" onClick={() => setOptionRemoval(null)}>Keep option</button>
+                      <button className={primary} type="button" onClick={() => {
+                        if (optionRemoval.values === undefined) removeCustomOption(optionRemoval.axis);
+                        else {
+                          changeVariant('variantValues', optionRemoval.axis.key, optionRemoval.values);
+                          setOptionRemoval(null);
+                        }
+                      }}>{optionRemoval.values === undefined ? 'Remove option' : 'Apply option change'}</button>
+                    </div>
+                  </div>}
                   <div className="grid gap-4 sm:grid-cols-2">
                     {axes.map(axis => <VariantValues key={`${primaryCategory}:${form.templateKey}:${axis.key}`} axis={axis} limit={variantRules.maxOptionLength}
                       values={(variantValues[axis.key] || '').split(/\r?\n/).map(value => value.trim()).filter(Boolean)}
-                      change={value => changeVariant('variantValues', axis.key, value)} />)}
+                      editName={() => { setOptionRemoval(null); setOptionEditor({ key: axis.key, label: axis.label }); }}
+                      removeAxis={() => {
+                        setOptionEditor(null);
+                        if (variantValues[axis.key]?.trim()) setOptionRemoval({ axis });
+                        else removeCustomOption(axis);
+                      }} change={value => requestVariantValues(axis, value)} />)}
                   </div>
-                  {!axes.length && <p className="text-sm text-[var(--text-secondary)]">This category currently supports a single offer.</p>}
-                  <fieldset id="catalog-variant-list" tabIndex={-1} className="space-y-2" aria-describedby={variantsProblem ? 'catalog-variant-error' : undefined}>
+                  {!axes.length && !customOptionsEnabled && <p className="text-sm text-[var(--text-secondary)]">This category currently supports a single offer.</p>}
+                  <fieldset id="catalog-variant-list" tabIndex={-1} className="min-w-0 space-y-2" aria-describedby={variantsProblem || errors['catalog-variant-list'] ? 'catalog-variant-error' : undefined}>
                     {!!combinations.length && <legend className="font-semibold">Versions you sell ({enabledVariants.length} of {maximumOffers})</legend>}
                     {combinations.map(({ key, options, offer }) => <label key={key} className="flex min-h-11 items-center gap-2 text-sm">
                       <input type="checkbox" data-help="variantSelection" checked={!offer.disabled}
-                        onChange={event => changeVariant('variantEntries', key, { ...offer, disabled: !event.target.checked })} /> {variantLabel(options)}
+                        onChange={event => changeVariant('variantEntries', key, { ...offer, disabled: !event.target.checked })} /> <span className="min-w-0 break-words">{variantLabel(options)}</span>
                     </label>)}
-                    {variantsProblem && <p id="catalog-variant-error" role="alert" className={fieldErrorClass}>{variantsProblem}</p>}
+                    {(variantsProblem || errors['catalog-variant-list']) && <p id="catalog-variant-error" role="alert" className={fieldErrorClass}>{variantsProblem || errors['catalog-variant-list']}</p>}
                   </fieldset>
                 </div>}
                 {stage === 'inventory' && errors['catalog-measurements'] && <p id="catalog-measurements" tabIndex={-1} role="alert" className={fieldErrorClass}>{errors['catalog-measurements']}</p>}
                 {['pricing', 'inventory'].includes(stage) && <>
                   {variantAxes.length ? enabledVariants.map(({ key, options, offer }, index) => (
                     <fieldset key={key} className="grid min-w-0 gap-4 rounded-lg border border-[var(--border-color)] p-3 sm:grid-cols-2">
-                      <legend className="break-words px-1 text-sm font-semibold">{variantLabel(options)}</legend>
+                      <legend className="max-w-full px-1 text-sm font-semibold [overflow-wrap:anywhere]">{variantLabel(options)}</legend>
                       <OfferFields values={offer} minimumDays={page.minimumReturnWindowDays} section={stage} prefix={`offer-${index}-`}
                         errors={errors} change={(name, value) => changeVariant('variantEntries', key, { ...offer, [name]: value })} />
                       {stage === 'inventory' && <InventoryMeasurements values={offer} errors={errors} prefix={`offer-${index}-`}
@@ -1147,9 +1268,9 @@ function Workspace({ review, userId }) {
               {!summaryVariants.length && <ReviewFields entries={offerEntries(summary)} />}
               {(atReview ? combinations : summaryVariants).map(({ key, options, offer }) => (
                 <section key={key} className="space-y-1" aria-label={variantLabel(options)}>
-                  <h5 className="break-words text-sm font-semibold">{variantLabel(options)}</h5>
+                  <h5 className="text-sm font-semibold [overflow-wrap:anywhere]">{variantLabel(options)}</h5>
                   <ReviewFields entries={[
-                    ...Object.entries(options).map(([option, value]) => [axes.find(axis => axis.key === option)?.label || option, value]),
+                    ...Object.entries(options).map(([option, value]) => [axes.find(axis => axis.key === option)?.label || variantOptionName(option, draft?.variantAxes) || option, value]),
                     ...(offer.disabled ? [['Offer status', 'Disabled']] : offerEntries(offer)),
                     ...(offer.llid ? [['Listing ID', offer.llid]] : []),
                   ]} />
@@ -1190,7 +1311,7 @@ function Workspace({ review, userId }) {
             <div className="flex flex-wrap items-start justify-between gap-3 border-t border-[var(--border-color)] pt-4">
               <div className="flex flex-wrap items-center gap-2">
                 {step > 0 && <button className={secondary} type="button" disabled={busy}
-                  onClick={() => { setStep(current => current - 1); setReturnToReview(false); }}>Back</button>}
+                  onClick={() => { setOptionEditor(null); setOptionRemoval(null); setStep(current => current - 1); setReturnToReview(false); }}>Back</button>}
                 <button type="button" className="min-h-11 px-3 text-sm text-[var(--text-secondary)] underline-offset-4 hover:underline"
                   disabled={busy} onClick={() => leaveFor(openDashboard, true)}>Cancel</button>
               </div>

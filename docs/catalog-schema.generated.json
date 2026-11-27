@@ -1,7 +1,7 @@
 {
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
-  "physicalPilotPolicyVersion": "physical-qc-v17",
+  "physicalPilotPolicyVersion": "physical-qc-v18",
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -343,6 +343,30 @@
                   "number",
                   "null"
                 ]
+              },
+              "custom": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "object",
+                    "null"
+                  ],
+                  "required": [
+                    "key",
+                    "value"
+                  ],
+                  "properties": {
+                    "key": {
+                      "bsonType": "string"
+                    },
+                    "value": {
+                      "bsonType": "string"
+                    }
+                  }
+                }
               }
             },
             "bsonType": [
@@ -972,18 +996,12 @@
               ],
               "properties": {
                 "key": {
-                  "bsonType": "string",
-                  "enum": [
-                    "size",
-                    "color",
-                    "packQuantity",
-                    "design",
-                    "pageLayout",
-                    "pattern",
-                    "material",
-                    "closure",
-                    "cardSlots",
-                    "pocketCount"
+                  "bsonType": "string"
+                },
+                "label": {
+                  "bsonType": [
+                    "string",
+                    "null"
                   ]
                 },
                 "values": {
@@ -1792,9 +1810,57 @@
                         "number",
                         "null"
                       ]
+                    },
+                    "custom": {
+                      "bsonType": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "bsonType": [
+                          "object",
+                          "null"
+                        ],
+                        "required": [
+                          "key",
+                          "value"
+                        ],
+                        "properties": {
+                          "key": {
+                            "bsonType": "string"
+                          },
+                          "value": {
+                            "bsonType": "string"
+                          }
+                        }
+                      }
                     }
                   },
                   "bsonType": "object"
+                },
+                "customOptionLabels": {
+                  "bsonType": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "bsonType": [
+                      "object",
+                      "null"
+                    ],
+                    "required": [
+                      "key",
+                      "label"
+                    ],
+                    "properties": {
+                      "key": {
+                        "bsonType": "string"
+                      },
+                      "label": {
+                        "bsonType": "string"
+                      }
+                    }
+                  }
                 },
                 "sellerSku": {
                   "bsonType": "string"
@@ -2550,9 +2616,57 @@
                                   "number",
                                   "null"
                                 ]
+                              },
+                              "custom": {
+                                "bsonType": [
+                                  "array",
+                                  "null"
+                                ],
+                                "items": {
+                                  "bsonType": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "required": [
+                                    "key",
+                                    "value"
+                                  ],
+                                  "properties": {
+                                    "key": {
+                                      "bsonType": "string"
+                                    },
+                                    "value": {
+                                      "bsonType": "string"
+                                    }
+                                  }
+                                }
                               }
                             },
                             "bsonType": "object"
+                          },
+                          "customOptionLabels": {
+                            "bsonType": [
+                              "array",
+                              "null"
+                            ],
+                            "items": {
+                              "bsonType": [
+                                "object",
+                                "null"
+                              ],
+                              "required": [
+                                "key",
+                                "label"
+                              ],
+                              "properties": {
+                                "key": {
+                                  "bsonType": "string"
+                                },
+                                "label": {
+                                  "bsonType": "string"
+                                }
+                              }
+                            }
                           },
                           "sellerSku": {
                             "bsonType": "string"
@@ -3705,9 +3819,57 @@
                             "number",
                             "null"
                           ]
+                        },
+                        "custom": {
+                          "bsonType": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "bsonType": [
+                              "object",
+                              "null"
+                            ],
+                            "required": [
+                              "key",
+                              "value"
+                            ],
+                            "properties": {
+                              "key": {
+                                "bsonType": "string"
+                              },
+                              "value": {
+                                "bsonType": "string"
+                              }
+                            }
+                          }
                         }
                       },
                       "bsonType": "object"
+                    },
+                    "customOptionLabels": {
+                      "bsonType": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "bsonType": [
+                          "object",
+                          "null"
+                        ],
+                        "required": [
+                          "key",
+                          "label"
+                        ],
+                        "properties": {
+                          "key": {
+                            "bsonType": "string"
+                          },
+                          "label": {
+                            "bsonType": "string"
+                          }
+                        }
+                      }
                     },
                     "sellerSku": {
                       "bsonType": "string"

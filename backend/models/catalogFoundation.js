@@ -2,7 +2,7 @@ const { Schema, model } = require('mongoose');
 const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 const { ORIGIN_SOURCE_TYPES, CONTENTS_SOURCE_TYPES } = require('../utils/catalogPhysicalVerification');
 const { categoryAttributeTemplates, physicalTemplates } = require('../utils/catalogCategoryAttributes');
-const { categoryVariantOptions, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
+const { categoryVariantOptions, MAX_CUSTOM_OPTION_NAME_LENGTH, customOptionKeyPattern, isCustomOptionKey, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
 const { measurementKeys, validMeasurement } = require('../utils/catalogMeasurements');
 const { SELLER_SKU_INDEX } = require('../utils/catalogSellerSku');
 
@@ -48,11 +48,24 @@ const categoryAttributesSchema = new Schema(Object.fromEntries(templateFields.ma
     : field.type === 'boolean' ? Boolean : { type: String, minlength: 1, maxlength: field.maxLength },
 ])), { _id: false });
 const optionFields = [...Object.values(categoryVariantOptions).flat(), ...Object.values(physicalTemplates).flatMap(template => template.axes)];
-const variantOptions = new Schema(Object.fromEntries(optionFields.map(({ key, type }) => [
-  key, type === 'number' ? nonnegativeInteger : { type: String, maxlength: MAX_OPTION_LENGTH },
-])), { _id: false });
+const customOptionValue = new Schema({
+  key: { type: String, required: true, match: customOptionKeyPattern },
+  value: { type: String, required: true, maxlength: MAX_OPTION_LENGTH },
+}, { _id: false });
+const customOptionLabel = new Schema({
+  key: { type: String, required: true, match: customOptionKeyPattern },
+  label: { type: String, required: true, maxlength: MAX_CUSTOM_OPTION_NAME_LENGTH },
+}, { _id: false });
+const builtInAxisKeys = new Set(optionFields.map(({ key }) => key));
+const variantOptions = new Schema({
+  ...Object.fromEntries(optionFields.map(({ key, type }) => [
+    key, type === 'number' ? nonnegativeInteger : { type: String, maxlength: MAX_OPTION_LENGTH },
+  ])),
+  custom: { type: [customOptionValue], default: undefined, validate: rows => rows.length <= MAX_VARIANT_AXES },
+}, { _id: false });
 const variantAxis = new Schema({
-  key: { type: String, enum: [...new Set(optionFields.map(({ key }) => key))], required: true },
+  key: { type: String, required: true, validate: key => builtInAxisKeys.has(key) || isCustomOptionKey(key) },
+  label: { type: String, maxlength: MAX_CUSTOM_OPTION_NAME_LENGTH, required() { return isCustomOptionKey(this.key); } },
   values: { type: [Schema.Types.Mixed], required: true, validate: values => values.length > 0 && values.length <= MAX_VARIANT_COMBINATIONS },
 }, { _id: false });
 const measurementSchema = new Schema(Object.fromEntries(measurementKeys.map(key => [
@@ -65,6 +78,7 @@ const reviewedOffer = new Schema({
   variantId: { type: String, required: true },
   key: { type: String, required: true },
   options: { type: variantOptions, required: true },
+  customOptionLabels: { type: [customOptionLabel], default: undefined, validate: rows => rows.length <= MAX_VARIANT_AXES },
   sellerSku: { type: String, required: true, maxlength: 80 },
   sellingPricePaise: { ...nonnegativeInteger, required: true },
   mrpPaise: optionalPaise,

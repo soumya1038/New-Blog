@@ -6,7 +6,7 @@ const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
 const { getImageSignatureValidationError } = require('../utils/imageSignatures');
 const { listingAccuracyVersion, variantOfferSnapshots } = require('../utils/catalogListingAccuracy');
 const { categoryAttributeTemplates, categorySpecifications, getPhysicalTemplate, physicalTemplates, validateCategoryAttributes } = require('../utils/catalogCategoryAttributes');
-const { categoryVariantOptions, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
+const { categoryVariantOptions, isCustomOptionKey, optionsFromStorage, MAX_CUSTOM_OPTION_NAME_LENGTH, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
 const { parseVariantOffers, saveVariantOffers, readVariantOffers } = require('./catalogVariantService');
 const { parseMeasurements, measurementFields, missingMeasurements } = require('../utils/catalogMeasurements');
 const { validateCatalogPriceOrder } = require('../utils/catalogOfferPricing');
@@ -320,8 +320,9 @@ const approvedPreview = async (draft, session) => {
     revision: decision.revision, title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, photoIds,
     ...(snapshot.photoDetails !== undefined && { photoDetails: snapshot.photoDetails.map(({ photoId, alt }) => ({ photoId, alt })) }),
     ...(categoryAttributes && { specifications: categorySpecifications(category, categoryAttributes, templateKey) }),
-    ...(snapshot.variantOffers && { variantOffers: snapshot.variantOffers.map(({ options, sellingPricePaise, mrpPaise, returnWindowDays, stock }) => ({
-      options, sellingPricePaise, mrpPaise, returnWindowDays, inStock: stock > 0,
+    ...(snapshot.variantOffers && { variantOffers: snapshot.variantOffers.map(({ options, sellingPricePaise, mrpPaise, returnWindowDays, stock, customOptionLabels }) => ({
+      options: optionsFromStorage(options), ...(customOptionLabels?.length && { customOptionLabels }),
+      sellingPricePaise, mrpPaise, returnWindowDays, inStock: stock > 0,
     })) }),
     origin: { countryCode: origin?.countryCode },
     delivery: { dispatchCountryCode: delivery?.dispatchCountryCode, scope: delivery?.scope },
@@ -539,6 +540,10 @@ const editDraft = (sellerId, id, body) => {
     requireRevision(draft, revision);
     if (!['draft', 'rejected'].includes(draft.status)) fail(409, 'Only drafts and rejected listings can be edited.');
     if (draft.variantOfferIds?.length && body.variantAxes === undefined) fail(409, 'Reload this draft with variant editing support.');
+    const nextAxisKeys = new Set(input.variants?.axes.map(axis => axis.key));
+    if (draft.variantAxes?.some(axis => isCustomOptionKey(axis.key) && !nextAxisKeys.has(axis.key)) && body.confirmCustomOptionRemoval !== true) {
+      fail(409, 'Confirm the custom option removal in the current variant editor.', 'variants');
+    }
     if (draft.photoDetails !== undefined && body.photoDetails === undefined) fail(409, 'Reload the listing to use the current image editor.', 'photos');
     if (body.photoDetails !== undefined) {
       if (input.variants?.rows.length > MAX_WIZARD_OFFERS) fail(400, `Enable up to ${MAX_WIZARD_OFFERS} variants.`, 'variants');
@@ -756,7 +761,7 @@ const listDrafts = async (sellerId, before) => {
     rolloutCategories: ROLLOUT_CATEGORIES,
     categoryAttributeTemplates,
     ...(sellerId && { physicalTemplates, variantOptions: {
-      categories: categoryVariantOptions, maxAxes: MAX_VARIANT_AXES,
+      categories: categoryVariantOptions, maxAxes: MAX_VARIANT_AXES, maxCustomNameLength: MAX_CUSTOM_OPTION_NAME_LENGTH,
       maxCombinations: MAX_VARIANT_COMBINATIONS, maxOptionLength: MAX_OPTION_LENGTH,
     } }),
     bundleComponentLimit: MAX_BUNDLE_COMPONENTS,

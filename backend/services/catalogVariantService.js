@@ -1,6 +1,6 @@
 const { CatalogVariant, CatalogOffer } = require('../models/catalogFoundation');
 const { newIdentity, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
-const { buildCatalogVariantOptions, DEFAULT_VARIANT_KEY, MAX_PRODUCT_VARIANTS } = require('../utils/catalogVariantOptions');
+const { buildCatalogVariantOptions, normalizeVariantAxes, isCustomOptionKey, optionsForStorage, DEFAULT_VARIANT_KEY, MAX_PRODUCT_VARIANTS } = require('../utils/catalogVariantOptions');
 const { MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 const { normalizeSellerSku, offerWithSkuReservation } = require('../utils/catalogSellerSku');
 
@@ -11,7 +11,8 @@ const { validateCatalogPriceOrder } = require('../utils/catalogOfferPricing');
 const byKey = (a, b) => (a.key > b.key) - (a.key < b.key);
 
 const parseVariantOffers = (category, axes, offers, parseOffer, templateKey) => {
-  const matrix = buildCatalogVariantOptions(category, axes, templateKey);
+  const normalizedAxes = normalizeVariantAxes(category, axes, templateKey);
+  const matrix = buildCatalogVariantOptions(category, normalizedAxes, templateKey);
   const explicit = Array.isArray(axes) && axes.length > 0;
   if (!explicit) {
     if (offers !== undefined) fail(400, 'Choose variant options before supplying variant offers.');
@@ -28,7 +29,7 @@ const parseVariantOffers = (category, axes, offers, parseOffer, templateKey) => 
     if (!options || Object.getPrototypeOf(options) !== Object.prototype || Object.keys(options).length !== axes.length) {
       fail(400, 'An offer must specify values for every selected variant option.');
     }
-    const [candidate] = buildCatalogVariantOptions(category, axes.map(({ key }) => ({ key, values: [options[key]] })), templateKey);
+    const [candidate] = buildCatalogVariantOptions(category, normalizedAxes.map(axis => ({ ...axis, values: [options[axis.key]] })), templateKey);
     const combination = combinations.get(candidate.key);
     if (!combination || seen.has(candidate.key)) fail(400, 'Choose a distinct enabled combination from the variant options.');
     const { itemMeasurements, ...offer } = parseOffer(row);
@@ -38,7 +39,6 @@ const parseVariantOffers = (category, axes, offers, parseOffer, templateKey) => 
     skus.add(sku);
     return { ...combination, offer, ...(itemMeasurements !== undefined && { itemMeasurements }) };
   }).sort(byKey);
-  const normalizedAxes = axes.map(({ key }) => ({ key, values: [...new Set(matrix.map(row => row.options[key]))] }));
   return { axes: normalizedAxes, rows };
 };
 
@@ -48,7 +48,7 @@ const saveVariantOffers = async (draft, { axes, rows }, session) => {
   const variants = await CatalogVariant.find(filter).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const byVariantKey = new Map(variants.map(variant => [variant.key, variant]));
   const newVariants = rows.filter(row => !byVariantKey.has(row.key)).map(row => ({
-    ...newIdentity('LKV'), productId, key: row.key, optionValues: row.options, itemMeasurements: row.itemMeasurements,
+    ...newIdentity('LKV'), productId, key: row.key, optionValues: optionsForStorage(row.options), itemMeasurements: row.itemMeasurements,
   }));
   if (newVariants.length) {
     const existingCount = await CatalogVariant.countDocuments({ productId, key: { $ne: DEFAULT_VARIANT_KEY } })
@@ -94,6 +94,7 @@ const saveVariantOffers = async (draft, { axes, rows }, session) => {
 const readVariantOffers = async (draft, category, session, templateKey) => {
   if (!draft.variantOfferIds?.length) return undefined;
   const matrix = new Map(buildCatalogVariantOptions(category, draft.variantAxes, templateKey).map(row => [row.key, row.options]));
+  const customOptionLabels = draft.variantAxes.filter(axis => isCustomOptionKey(axis.key)).map(({ key, label }) => ({ key, label }));
   const offers = await CatalogOffer.find({ _id: { $in: draft.variantOfferIds }, productId: draft.productId, sellerId: draft.sellerId })
     .session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const variants = await CatalogVariant.find({ _id: { $in: offers.map(offer => offer.variantId) }, productId: draft.productId })
@@ -108,6 +109,7 @@ const readVariantOffers = async (draft, category, session, templateKey) => {
     if (!options) throw new Error('Catalog variant no longer matches the draft options.');
     return {
       offerId: offer._id, variantId: variant._id, key: variant.key, options, lvid: variant.publicId, loid: offer.publicId,
+      ...(customOptionLabels.length && { customOptionLabels }),
       ...measurementFields(variant, offer),
       sellerSku: offer.sellerSku, sellingPricePaise: offer.sellingPricePaise, mrpPaise: offer.mrpPaise ?? null,
       ...(offer.floorPricePaise != null && { floorPricePaise: offer.floorPricePaise }),

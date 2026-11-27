@@ -132,6 +132,18 @@ test('typed wallet slots allow zero and reject an option from another product ty
   assert.throws(() => buildCatalogVariantOptions(category, [{ key: 'cardSlots', values: [41] }], 'wallet-v1'), /from 0 to 40/);
 });
 
+test('seller option names are validated without changing variant identity', () => {
+  const category = 'Handmade and local goods';
+  const key = 'custom_' + 'a'.repeat(32);
+  const axis = { key, label: ' Paper   texture ', values: ['Smooth'] };
+  const original = buildCatalogVariantOptions(category, [axis], 'wallet-v1');
+  assert.deepEqual(original, buildCatalogVariantOptions(category, [{ ...axis, label: 'Surface' }], 'wallet-v1'));
+  assert.deepEqual(original[0].options, { [key]: 'Smooth' });
+  assert.throws(() => buildCatalogVariantOptions(category, [{ ...axis, label: 'OUTER MATERIAL' }], 'wallet-v1'), /differs/);
+  assert.throws(() => buildCatalogVariantOptions(category, [axis, { ...axis, key: 'custom_' + 'b'.repeat(32), label: 'paper texture' }], 'wallet-v1'), /differs/);
+  assert.throws(() => buildCatalogVariantOptions('Electronics', [axis]), /primary category/);
+});
+
 test('variant option rules reject invalid combinations before expanding the matrix', () => {
   const sizes = { key: 'size', values: Array.from({ length: 6 }, (_, index) => String(index)) };
   const colors = count => ({ key: 'color', values: Array.from({ length: count }, (_, index) => String(index)) });
@@ -1450,11 +1462,14 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(groupPreview.preview.variantOffers.map(row => row.sellingPricePaise), [10999, 9999]);
   assert.deepEqual(groupPreview.preview.variantOffers.map(row => row.inStock), [true, false]);
   assert.equal(groupPreview.preview.variantOffers[0].sellerSku, undefined);
+  const customKey = 'custom_' + 'c'.repeat(32);
+  const customAxis = { key: customKey, label: 'Texture', values: ['Brushed'] };
   const wizardInput = {
     ...groupedInput, clientRequestId: 'wizard-variant-fixture', photoDetails: [], searchKeywords: [],
     templateKey: 'wallet-v1', categoryAttributes: { material: 'Cork', cardSlots: 6, pocketCount: 0, idWindow: false },
+    variantAxes: [...groupedInput.variantAxes, customAxis],
     variantOffers: groupedInput.variantOffers.map((row, index) => ({
-      ...row, sellerSku: `WIZARD-${index}`, floorPricePaise: 7500,
+      ...row, options: { ...row.options, [customKey]: 'Brushed' }, sellerSku: `WIZARD-${index}`, floorPricePaise: 7500,
       itemMeasurements: { ...fixtureItemMeasurements, widthMm: fixtureItemMeasurements.widthMm + index },
       packageMeasurements: { ...fixturePackageMeasurements, weightGrams: fixturePackageMeasurements.weightGrams + index },
     })),
@@ -1489,6 +1504,15 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(wizard.categoryAttributes, wizardInput.categoryAttributes);
   const wizardPath = `/drafts/${wizard.id}`;
   const [blue, red] = wizard.variantOffers;
+  assert.equal(blue.options[customKey], 'Brushed');
+  assert.deepEqual(blue.customOptionLabels, [{ key: customKey, label: 'Texture' }]);
+  assert.deepEqual((await CatalogVariant.findById(blue.variantId).lean()).optionValues.custom, [{ key: customKey, value: 'Brushed' }]);
+  const staleCustomEditor = await request('PUT', wizardPath, seller, {
+    ...wizardInput, revision: wizard.revision, photoIds: [], photoDetails: [], variantAxes: groupedInput.variantAxes,
+    variantOffers: wizardInput.variantOffers.map(row => ({ ...row, options: { color: row.options.color } })),
+  });
+  assert.equal(staleCustomEditor.status, 409);
+  assert.equal(staleCustomEditor.field, 'variants');
   const missingTemplate = await request('PUT', wizardPath, seller, { ...wizardInput, templateKey: undefined, categoryAttributes: undefined, revision: wizard.revision, photoIds: [], photoDetails: [] });
   assert.equal(missingTemplate.status, 409);
   assert.equal(missingTemplate.field, 'templateKey');
@@ -1510,7 +1534,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     { photoId: redPhoto, alt: 'Red bookmark', variantKeys: [red.key] },
   ];
   const updateWizard = (previous, details, variantOffers = wizardInput.variantOffers) => request('PUT', wizardPath, seller, {
-    ...wizardInput, variantOffers, searchKeywords: ['bookmark', 'বুকমার্ক'], revision: previous.revision,
+    ...wizardInput, variantAxes: [{ ...customAxis, label: 'Surface finish' }, ...groupedInput.variantAxes], variantOffers, searchKeywords: ['bookmark', 'বুকমার্ক'], revision: previous.revision,
     photoIds: details.map(photo => photo.photoId), photoDetails: details,
   });
   assert.equal((await updateWizard(wizard, [photoDetails[0], { ...photoDetails[1], photoId: duplicate }])).field, 'photos');
@@ -1518,9 +1542,11 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal((await updateWizard(wizard, [{ ...photoDetails[0], variantKeys: ['missing-variant'] }, photoDetails[1]])).field, 'photos');
   const unassigned = await updateWizard(wizard, [photoDetails[0], { ...photoDetails[1], variantKeys: [] }]);
   assert.equal(unassigned.status, 200, JSON.stringify(unassigned));
+  assert.deepEqual(identities(unassigned.draft), identities(wizard));
+  assert.deepEqual(unassigned.draft.variantOffers[0].customOptionLabels, [{ key: customKey, label: 'Surface finish' }]);
   const blocked = await request('POST', `${wizardPath}/submit`, seller, { revision: unassigned.draft.revision });
   assert.equal(blocked.status, 400);
-  assert.match(blocked.message, /Assign at least one photo to Red/);
+  assert.match(blocked.message, /Assign at least one photo to .*Red/);
   const partial = await updateWizard(unassigned.draft, photoDetails, [
     wizardInput.variantOffers[0], { ...wizardInput.variantOffers[1], packageMeasurements: { weightGrams: 301 } },
   ]);
@@ -1528,7 +1554,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const missingMeasurement = await request('POST', `${wizardPath}/submit`, seller, { revision: partial.draft.revision });
   assert.equal(missingMeasurement.status, 400);
   assert.equal(missingMeasurement.field, 'packageMeasurements');
-  assert.match(missingMeasurement.message, /for Blue/);
+  assert.match(missingMeasurement.message, /for .*Blue/);
   const readyWizard = await updateWizard(partial.draft, photoDetails);
   assert.equal(readyWizard.status, 200, JSON.stringify(readyWizard));
   assert.deepEqual(readyWizard.draft.photoDetails, photoDetails);
@@ -1536,6 +1562,10 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(wizardSubmitted.status, 200, JSON.stringify(wizardSubmitted));
   const wizardReviewPath = `/reviews/${wizard.id}`;
   const approvalRequest = await approvalFor(wizardSubmitted.draft);
+  const namedDraft = { _id: wizard.id, 'variantAxes.key': customKey };
+  await models.CatalogDraft.updateOne(namedDraft, { $set: { 'variantAxes.$.label': 'Unreviewed heading' } });
+  assert.equal((await request('POST', wizardReviewPath, admin, approvalRequest)).status, 409);
+  await models.CatalogDraft.updateOne(namedDraft, { $set: { 'variantAxes.$.label': 'Surface finish' } });
   await CatalogOffer.updateOne({ _id: blue.offerId }, { $set: { 'packageMeasurements.weightGrams': 302 } });
   assert.equal((await request('POST', wizardReviewPath, admin, approvalRequest)).status, 409);
   await CatalogOffer.updateOne({ _id: blue.offerId }, { $set: { 'packageMeasurements.weightGrams': 301 } });
@@ -1545,6 +1575,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(typedDecision.templateKey, 'wallet-v1');
   const reviewedWallet = typedDecision.linkedEvidence.find(row => row.kind === 'listing_accuracy').listingAccuracy;
   assert.equal(reviewedWallet.templateKey, 'wallet-v1');
+  assert.deepEqual(reviewedWallet.variantOffers[0].customOptionLabels, [{ key: customKey, label: 'Surface finish' }]);
   assert.equal(reviewedWallet.variantOffers.find(row => row.key === blue.key).itemMeasurements.widthMm, 151);
   assert.equal(typedDecision.variantOffers.find(row => row.key === red.key).packageMeasurements.weightGrams, 300);
   t.diagnostic('Partial measurements can be saved. Submission requires both sets per offer, and changed measurements invalidate approval evidence.');
@@ -1559,6 +1590,9 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(wizardPreview.preview.specifications.find(row => row.key === 'idWindow'), { key: 'idWindow', label: 'ID window', value: false });
   assert.equal(wizardPreview.preview.floorPricePaise, undefined);
   assert.equal(wizardPreview.preview.variantOffers[0].floorPricePaise, undefined);
+  assert.equal(wizardPreview.preview.variantOffers[0].options[customKey], 'Brushed');
+  assert.deepEqual(wizardPreview.preview.variantOffers[0].customOptionLabels, [{ key: customKey, label: 'Surface finish' }]);
+  t.diagnostic('Custom option names are frozen in the reviewed snapshot. Renaming and reordering preserve offer and variant identities.');
   t.diagnostic('Updated wizard required private price order, alt text, distinct photos, per-variant coverage and Search Tags. Approved galleries were scoped per offer.');
   t.diagnostic('Grouped QC rejected incomplete evidence and a changed offer, rolled back a failed second listing, and returned the same two IDs on concurrent approval.');
   t.diagnostic('Photo upload retries, private access, stale revision rejection and preservation of the earlier photo snapshot passed.');

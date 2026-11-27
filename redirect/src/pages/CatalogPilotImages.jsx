@@ -123,7 +123,7 @@ export default function CatalogPilotImages({ photos, limit, variants, update, ad
                 <label key={key} className="flex min-w-0 items-center gap-2 text-sm">
                   <input type="checkbox" checked={choices.includes(key)} data-help="photoVariants" onChange={event => changePhoto(index, {
                     variantKeys: event.target.checked ? [...choices, key] : choices.filter(choice => choice !== key),
-                  })} /> {label}
+                  })} /> <span className="min-w-0 break-words">{label}</span>
                 </label>
               ))}
             </fieldset>}

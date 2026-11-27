@@ -1,4 +1,5 @@
 const { createHash } = require('node:crypto');
+const { optionsForStorage } = require('./catalogVariantOptions');
 const { measurementFields } = require('./catalogMeasurements');
 
 const packageContentsSnapshot = ({ kind, components }) => ({
@@ -9,8 +10,10 @@ const packageContentsSnapshot = ({ kind, components }) => ({
 });
 
 const variantOfferSnapshots = rows => rows?.map(({ offerId, variantId, key, options, sellerSku, sellingPricePaise, mrpPaise, floorPricePaise,
-  stock, returnWindowDays, itemMeasurements, packageMeasurements }) => ({
-  offerId, variantId, key, options: Object.fromEntries(Object.keys(options || {}).sort().map(name => [name, options[name]])),
+  stock, returnWindowDays, itemMeasurements, packageMeasurements, customOptionLabels }) => ({
+  offerId, variantId, key, options: optionsForStorage(options),
+  ...(customOptionLabels?.length && { customOptionLabels: customOptionLabels.map(({ key, label }) => ({ key, label }))
+    .sort((left, right) => (left.key > right.key) - (left.key < right.key)) }),
   sellerSku, sellingPricePaise, mrpPaise: mrpPaise ?? null, stock, returnWindowDays,
   ...(floorPricePaise != null && { floorPricePaise }),
   ...measurementFields({ itemMeasurements, packageMeasurements }),

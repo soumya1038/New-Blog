@@ -1,3 +1,4 @@
+import { formatVariantLabel } from '../utils/catalogVariantPresentation';
 import React, { useEffect, useState } from 'react';
 import CatalogPhotoImage from './CatalogPhotoImage';
 import api from '../services/api';
@@ -66,7 +67,7 @@ export default function CatalogListingPreview({ draft, approved = false }) {
             <h4 className="text-sm font-semibold">Options</h4>
             <ul className="divide-y divide-[var(--border-color)]">
               {variantOffers.map(offer => <li key={JSON.stringify(offer.options)} className="break-words py-2 text-sm">
-                <p className="font-medium">{Object.values(offer.options).join(' · ')}</p>
+                <p className="font-medium">{offer.customOptionLabels?.length ? formatVariantLabel(offer.options, offer.customOptionLabels) : Object.values(offer.options).join(' · ')}</p>
                 <p>{currency.format(offer.sellingPricePaise / 100)}{offer.mrpPaise != null && ` · MRP ${currency.format(offer.mrpPaise / 100)}`}</p>
                 <p className="text-[var(--text-secondary)]">Returns within {offer.returnWindowDays} days after delivery</p>
                 {(offer.inStock === false || offer.stock === 0) && <p className="text-[var(--text-secondary)]">Out of stock</p>}
