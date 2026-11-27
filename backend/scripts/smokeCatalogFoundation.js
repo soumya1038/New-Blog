@@ -1499,6 +1499,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.deepEqual(wizardCreated.draft?.photoDetails, []);
   assert.equal(wizardCreated.status, 200, JSON.stringify(wizardCreated));
   const wizard = wizardCreated.draft;
+  assert.deepEqual(wizard.variantGalleries, []);
   assert.equal(wizard.templateKey, 'wallet-v1');
   assert.equal(wizard.productTypeLabel, 'Wallet');
   assert.deepEqual(wizard.categoryAttributes, wizardInput.categoryAttributes);
@@ -1513,7 +1514,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   });
   assert.equal(staleCustomEditor.status, 409);
   assert.equal(staleCustomEditor.field, 'variants');
-  const missingTemplate = await request('PUT', wizardPath, seller, { ...wizardInput, templateKey: undefined, categoryAttributes: undefined, revision: wizard.revision, photoIds: [], photoDetails: [] });
+  const missingTemplate = await request('PUT', wizardPath, seller, { ...wizardInput, templateKey: undefined, categoryAttributes: undefined, revision: wizard.revision, photoIds: [], photoDetails: [], variantGalleries: [] });
   assert.equal(missingTemplate.status, 409);
   assert.equal(missingTemplate.field, 'templateKey');
   assert.equal(blue.floorPricePaise, 7500);
@@ -1526,27 +1527,43 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     upload(wizard, seller, 'wizard-blue-photo-fixture', pngPhoto, 'image/png', 'Blue bookmark'),
     upload(wizard, seller, 'wizard-red-photo-fixture', webpPhoto, 'image/webp', 'Red bookmark'),
     upload(wizard, seller, 'wizard-duplicate-fixture', pngPhoto, 'image/png', 'Duplicate image'),
+    upload(wizard, seller, 'wizard-blue-cover-fixture', jpegPhoto, 'image/jpeg', 'Blue bookmark close-up'),
   ]);
   assert.ok(photos.every(photo => photo.status === 200), JSON.stringify(photos));
-  const [bluePhoto, redPhoto, duplicate] = photos.map(result => result.photo.id);
+  const [bluePhoto, redPhoto, duplicate, blueCover] = photos.map(result => result.photo.id);
   const photoDetails = [
     { photoId: bluePhoto, alt: 'Blue bookmark', variantKeys: [blue.key] },
     { photoId: redPhoto, alt: 'Red bookmark', variantKeys: [red.key] },
+    { photoId: blueCover, alt: 'Blue bookmark close-up', variantKeys: [blue.key] },
   ];
-  const updateWizard = (previous, details, variantOffers = wizardInput.variantOffers) => request('PUT', wizardPath, seller, {
+  const galleries = details => [blue.key, red.key].map(variantKey => ({
+    variantKey, photoIds: details.filter(photo => photo.variantKeys.includes(variantKey)).map(photo => photo.photoId),
+  }));
+  const updateWizard = (previous, details, variantOffers = wizardInput.variantOffers, variantGalleries = galleries(details)) => request('PUT', wizardPath, seller, {
     ...wizardInput, variantAxes: [{ ...customAxis, label: 'Surface finish' }, ...groupedInput.variantAxes], variantOffers, searchKeywords: ['bookmark', 'বুকমার্ক'], revision: previous.revision,
-    photoIds: details.map(photo => photo.photoId), photoDetails: details,
+    photoIds: details.map(photo => photo.photoId), photoDetails: details, variantGalleries,
   });
   assert.equal((await updateWizard(wizard, [photoDetails[0], { ...photoDetails[1], photoId: duplicate }])).field, 'photos');
   assert.equal((await updateWizard(wizard, [{ ...photoDetails[0], alt: ' ' }, photoDetails[1]])).field, 'photos');
   assert.equal((await updateWizard(wizard, [{ ...photoDetails[0], variantKeys: ['missing-variant'] }, photoDetails[1]])).field, 'photos');
-  const unassigned = await updateWizard(wizard, [photoDetails[0], { ...photoDetails[1], variantKeys: [] }]);
+  const attemptsToShare = [{ ...photoDetails[0], variantKeys: [blue.key, red.key] }, ...photoDetails.slice(1)];
+  assert.match((await updateWizard(wizard, attemptsToShare)).message, /directly into the gallery/);
+  const wrongGallery = [{ variantKey: blue.key, photoIds: [bluePhoto, redPhoto] }, { variantKey: red.key, photoIds: [blueCover] }];
+  assert.match((await updateWizard(wizard, photoDetails, undefined, wrongGallery)).message, /exactly the photos assigned/);
+  const badId = await updateWizard(wizard, photoDetails, undefined, [{ variantKey: blue.key, photoIds: [{ toHexString: 1 }] }]);
+  assert.equal(badId.status, 400);
+  assert.equal(badId.field, 'photos');
+  const withoutRed = await updateWizard(wizard, [photoDetails[0], photoDetails[2]]);
+  assert.equal(withoutRed.status, 200, JSON.stringify(withoutRed));
+  const missingRed = await request('POST', `${wizardPath}/submit`, seller, { revision: withoutRed.draft.revision });
+  assert.match(missingRed.message, /Add at least one photo to .*Red/);
+  const unassigned = await updateWizard(withoutRed.draft, [photoDetails[0], { ...photoDetails[1], variantKeys: [] }]);
   assert.equal(unassigned.status, 200, JSON.stringify(unassigned));
   assert.deepEqual(identities(unassigned.draft), identities(wizard));
   assert.deepEqual(unassigned.draft.variantOffers[0].customOptionLabels, [{ key: customKey, label: 'Surface finish' }]);
   const blocked = await request('POST', `${wizardPath}/submit`, seller, { revision: unassigned.draft.revision });
   assert.equal(blocked.status, 400);
-  assert.match(blocked.message, /Assign at least one photo to .*Red/);
+  assert.match(blocked.message, /Move or remove photos outside the variant galleries/);
   const partial = await updateWizard(unassigned.draft, photoDetails, [
     wizardInput.variantOffers[0], { ...wizardInput.variantOffers[1], packageMeasurements: { weightGrams: 301 } },
   ]);
@@ -1555,9 +1572,11 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(missingMeasurement.status, 400);
   assert.equal(missingMeasurement.field, 'packageMeasurements');
   assert.match(missingMeasurement.message, /for .*Blue/);
-  const readyWizard = await updateWizard(partial.draft, photoDetails);
+  const orderedGalleries = [{ variantKey: blue.key, photoIds: [blueCover, bluePhoto] }, { variantKey: red.key, photoIds: [redPhoto] }];
+  const readyWizard = await updateWizard(partial.draft, photoDetails, undefined, orderedGalleries);
   assert.equal(readyWizard.status, 200, JSON.stringify(readyWizard));
   assert.deepEqual(readyWizard.draft.photoDetails, photoDetails);
+  assert.deepEqual(readyWizard.draft.variantGalleries, orderedGalleries);
   const wizardSubmitted = await request('POST', `${wizardPath}/submit`, seller, { revision: readyWizard.draft.revision });
   assert.equal(wizardSubmitted.status, 200, JSON.stringify(wizardSubmitted));
   const wizardReviewPath = `/reviews/${wizard.id}`;
@@ -1569,31 +1588,76 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   await CatalogOffer.updateOne({ _id: blue.offerId }, { $set: { 'packageMeasurements.weightGrams': 302 } });
   assert.equal((await request('POST', wizardReviewPath, admin, approvalRequest)).status, 409);
   await CatalogOffer.updateOne({ _id: blue.offerId }, { $set: { 'packageMeasurements.weightGrams': 301 } });
+  await models.CatalogDraft.updateOne({ _id: wizard.id }, { $set: { 'variantGalleries.0.photoIds': [bluePhoto, blueCover] } });
+  assert.equal((await request('POST', wizardReviewPath, admin, approvalRequest)).status, 409);
+  await models.CatalogDraft.updateOne({ _id: wizard.id }, { $set: { 'variantGalleries.0.photoIds': [blueCover, bluePhoto] } });
   const wizardApproval = await request('POST', wizardReviewPath, admin, approvalRequest);
   assert.equal(wizardApproval.status, 200, JSON.stringify(wizardApproval));
   const typedDecision = await CatalogQcDecision.findOne({ subjectId: wizard.id, outcome: 'approved' }).lean();
   assert.equal(typedDecision.templateKey, 'wallet-v1');
   const reviewedWallet = typedDecision.linkedEvidence.find(row => row.kind === 'listing_accuracy').listingAccuracy;
   assert.equal(reviewedWallet.templateKey, 'wallet-v1');
+  const normalized = rows => Object.fromEntries(rows.map(({ variantKey, photoIds }) => [variantKey, photoIds.map(String)]));
+  assert.deepEqual(normalized(typedDecision.variantGalleries), normalized(orderedGalleries));
+  assert.deepEqual(normalized(reviewedWallet.variantGalleries), normalized(orderedGalleries));
   assert.deepEqual(reviewedWallet.variantOffers[0].customOptionLabels, [{ key: customKey, label: 'Surface finish' }]);
   assert.equal(reviewedWallet.variantOffers.find(row => row.key === blue.key).itemMeasurements.widthMm, 151);
   assert.equal(typedDecision.variantOffers.find(row => row.key === red.key).packageMeasurements.weightGrams, 300);
   t.diagnostic('Partial measurements can be saved. Submission requires both sets per offer, and changed measurements invalidate approval evidence.');
-  for (const [offer, photoId] of [[blue, bluePhoto], [red, redPhoto]]) {
+  for (const [offer, photoIds] of [[blue, [blueCover, bluePhoto]], [red, [redPhoto]]]) {
     const listing = await CatalogListing.findOne({ offerId: offer.offerId }).lean();
-    assert.deepEqual(listing.photoIds.map(String), [photoId]);
+    assert.deepEqual(listing.photoIds.map(String), photoIds);
   }
   const wizardPreview = await request('GET', `${wizardReviewPath}/approved-preview`, admin);
   assert.equal(wizardPreview.status, 200, JSON.stringify(wizardPreview));
-  assert.deepEqual(wizardPreview.preview.photoIds, [bluePhoto, redPhoto]);
+  assert.deepEqual(wizardPreview.preview.photoIds, [bluePhoto, redPhoto, blueCover]);
+  assert.deepEqual(normalized(wizardPreview.preview.variantGalleries), normalized(orderedGalleries));
   assert.equal(wizardPreview.preview.photoDetails[0].alt, 'Blue bookmark');
   assert.deepEqual(wizardPreview.preview.specifications.find(row => row.key === 'idWindow'), { key: 'idWindow', label: 'ID window', value: false });
   assert.equal(wizardPreview.preview.floorPricePaise, undefined);
   assert.equal(wizardPreview.preview.variantOffers[0].floorPricePaise, undefined);
   assert.equal(wizardPreview.preview.variantOffers[0].options[customKey], 'Brushed');
   assert.deepEqual(wizardPreview.preview.variantOffers[0].customOptionLabels, [{ key: customKey, label: 'Surface finish' }]);
+  const oldInput = { ...wizardInput, clientRequestId: 'wizard-shared-gallery-fixture', searchKeywords: ['wallet'],
+    variantOffers: wizardInput.variantOffers.map((row, index) => ({ ...row, sellerSku: `WALLET-SHARED-${index}` })) };
+  const legacyVariantPhotos = async () => {
+    const old = await request('POST', '/drafts', seller, oldInput);
+    assert.equal(old.status, 200, JSON.stringify(old));
+    assert.equal(old.draft.variantGalleries, undefined);
+    const shared = await upload(old.draft, seller, 'shared-variant-photo-fixture', pngPhoto, 'image/png', 'Both wallets');
+    assert.equal(shared.status, 200, JSON.stringify(shared));
+    const id = shared.photo.id;
+    const detail = { photoId: id, alt: 'Both wallets', variantKeys: [blue.key, red.key] };
+    const prior = await request('PUT', `/drafts/${old.draft.id}`, seller, {
+      ...oldInput, revision: old.draft.revision, photoIds: [id], photoDetails: [detail],
+    });
+    assert.equal(prior.status, 200, JSON.stringify(prior));
+    return { draft: prior.draft, detail };
+  };
+  process.env.CATALOG_TEST_LEGACY_DRAFTS = 'true';
+  let legacyGallery;
+  try {
+    legacyGallery = await legacyVariantPhotos();
+  } finally {
+    process.env.CATALOG_TEST_LEGACY_DRAFTS = 'false';
+  }
+  const oldPath = `/drafts/${legacyGallery.draft.id}`;
+  const sharedDetail = legacyGallery.detail;
+  const sharedWrite = { ...oldInput, photoIds: [sharedDetail.photoId] };
+  const migratedGallery = await request('PUT', oldPath, seller, {
+    ...sharedWrite, revision: legacyGallery.draft.revision, photoDetails: [sharedDetail], variantGalleries: galleries([sharedDetail]),
+  });
+  assert.equal(migratedGallery.status, 200, JSON.stringify(migratedGallery));
+  assert.deepEqual(migratedGallery.draft.variantGalleries.map(row => row.photoIds), [[sharedDetail.photoId], [sharedDetail.photoId]]);
+  const blueOnly = { ...sharedDetail, variantKeys: [blue.key] };
+  const detachedGallery = await request('PUT', oldPath, seller, {
+    ...sharedWrite, revision: migratedGallery.draft.revision, photoDetails: [blueOnly], variantGalleries: galleries([blueOnly]),
+  });
+  assert.equal(detachedGallery.status, 200, JSON.stringify(detachedGallery));
+  assert.deepEqual(detachedGallery.draft.variantGalleries.map(row => row.photoIds), [[sharedDetail.photoId], []]);
+  t.diagnostic('An older shared photo kept both memberships after migration, and removing it from one gallery preserved the other.');
   t.diagnostic('Custom option names are frozen in the reviewed snapshot. Renaming and reordering preserve offer and variant identities.');
-  t.diagnostic('Updated wizard required private price order, alt text, distinct photos, per-variant coverage and Search Tags. Approved galleries were scoped per offer.');
+  t.diagnostic('Updated wizard required private price order, alt text, distinct photos, per-variant coverage and Search Tags. Variant gallery membership and order were enforced and audited, and each Listing and its private preview kept its own cover.');
   t.diagnostic('Grouped QC rejected incomplete evidence and a changed offer, rolled back a failed second listing, and returned the same two IDs on concurrent approval.');
   t.diagnostic('Photo upload retries, private access, stale revision rejection and preservation of the earlier photo snapshot passed.');
   t.diagnostic('New approvals pin the six source versions. Free text and cross-check, cross-draft or stale evidence cannot clear QC.');

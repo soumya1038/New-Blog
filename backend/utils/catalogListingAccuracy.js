@@ -20,7 +20,7 @@ const variantOfferSnapshots = rows => rows?.map(({ offerId, variantId, key, opti
 }));
 
 const listingAccuracySnapshot = ({ title, description, category, sellingPricePaise, mrpPaise, floorPricePaise, stock, sellerSku,
-  returnWindowDays, origin, delivery, packageContents, photoIds, photoDetails, templateKey, categoryAttributes, variantOffers, itemMeasurements, packageMeasurements }) => {
+  returnWindowDays, origin, delivery, packageContents, photoIds, photoDetails, variantGalleries, templateKey, categoryAttributes, variantOffers, itemMeasurements, packageMeasurements }) => {
   const values = categoryAttributes?.toObject?.() ?? categoryAttributes;
   const attributes = Object.keys(values || {}).sort().map(key => [key, values[key]]);
   return {
@@ -30,6 +30,9 @@ const listingAccuracySnapshot = ({ title, description, category, sellingPricePai
     delivery: delivery && { dispatchCountryCode: delivery.dispatchCountryCode, scope: delivery.scope },
     packageContents: packageContents && packageContentsSnapshot(packageContents),
     photoIds: (photoIds || []).map(String),
+    ...(variantGalleries !== undefined && { variantGalleries: variantGalleries.map(({ variantKey, photoIds }) => ({
+      variantKey, photoIds: photoIds.map(String),
+    })).sort((left, right) => (left.variantKey > right.variantKey) - (left.variantKey < right.variantKey)) }),
     ...(floorPricePaise != null && { floorPricePaise }),
     ...(photoDetails !== undefined && { photoDetails: photoDetails.map(({ photoId, alt, variantKeys }) => ({
       photoId: String(photoId), alt, variantKeys: [...(variantKeys || [])].sort(),

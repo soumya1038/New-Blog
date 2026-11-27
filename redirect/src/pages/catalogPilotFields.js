@@ -28,10 +28,9 @@ export const listingHelp = {
   color: ['Color options', 'Choose the colors buyers can order. Add an exact name if it is missing.', 'Blue or Forest Green'],
   packQuantity: ['Pack quantity options', 'Enter how many identical items are in a pack buyers can order.', 'A choice of 2 or 5 notebooks'],
   variantSelection: ['Versions you sell', 'Select only the combinations you can sell. Each selected combination gets its own price, stock, and photos.', 'Select Blue / Small if you stock it'],
-  photos: ['Upload photos', 'Choose files or drag them into the upload area. Put the best overall photo first.', 'A clear front view and a close-up of the material'],
+  photos: ['Upload photos', 'Choose files or drag them into the upload area. Put the best photo first in each gallery. The first photo is its cover.', 'A clear front view and a close-up of the material'],
   camera: ['Take a photo', 'Allow camera access, frame the item in the live preview, then capture it.', 'Photograph the front in daylight'],
   photoAlt: ['Alt text', 'Describe the visible item and relevant details for someone who cannot see the image.', 'Blue cotton cushion cover with a stitched border'],
-  photoVariants: ['Variant photo assignments', 'Select every variant the image accurately shows. Give every enabled variant at least one image.', 'Assign a photo of a blue cover to the Blue / 45 cm variant'],
   searchKeywords: ['Search Tags', 'Enter alternate names and common misspellings. Separate tags with commas. At least one is required to submit.', 'banana, কলা, केला'],
 };
 

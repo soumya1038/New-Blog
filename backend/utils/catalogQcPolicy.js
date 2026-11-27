@@ -1,5 +1,5 @@
 const POLICY_VERSION = 'physical-qc-v1';
-const PILOT_POLICY_VERSION = 'physical-qc-v18';
+const PILOT_POLICY_VERSION = 'physical-qc-v19';
 const MIN_RETURN_WINDOW_DAYS = 7;
 const EVIDENCE_FIELDS = Object.freeze({
   sellerEvidence: 'seller_store', qualityEvidence: 'listing_accuracy', complianceEvidence: 'category_compliance',

@@ -38,13 +38,13 @@ const snapshotHash = (value) => createHash('sha256').update(JSON.stringify(value
 const photoMimeTypes = ['image/jpeg', 'image/png', 'image/webp'];
 const pngEnd = Buffer.from('0000000049454e44ae426082', 'hex');
 
-const photoIdList = (values) => {
+const photoIdList = (values, field) => {
   if (values === undefined) return undefined;
   if (!Array.isArray(values) || values.length > MAX_CATALOG_PHOTOS || !values.every(value => typeof value === 'string' && isObjectIdOrHexString(value))) {
-    fail(400, `Select up to ${MAX_CATALOG_PHOTOS} valid photos.`);
+    fail(400, `Select up to ${MAX_CATALOG_PHOTOS} valid photos.`, field);
   }
   const ids = values.map(value => value.toLowerCase());
-  if (new Set(ids).size !== ids.length) fail(400, 'Select each photo once.');
+  if (new Set(ids).size !== ids.length) fail(400, 'Select each photo once.', field);
   return ids;
 };
 
@@ -66,16 +66,56 @@ const detailList = (values, ids, variants) => {
   });
 };
 
-const galleryFor = (photoDetails, variantKey) => variantKey
-  ? photoDetails.filter(photo => photo.variantKeys?.includes(variantKey)) : photoDetails;
+const galleryFor = (photoDetails, variantKey, galleries) => {
+  if (!variantKey) return photoDetails;
+  if (galleries === undefined) return photoDetails.filter(photo => photo.variantKeys?.includes(variantKey));
+  const ids = galleries.find(row => row.variantKey === variantKey)?.photoIds || [];
+  const byId = new Map(photoDetails.map(photo => [String(photo.photoId), photo]));
+  return ids.map(id => byId.get(String(id))).filter(Boolean);
+};
+
+const parseVariantGalleries = (values, photos, variants, previousDetails = []) => {
+  const keys = new Set((variants || []).map(row => row.key));
+  if (!Array.isArray(values) || values.length > keys.size) fail(400, 'Include one gallery per enabled variant.', 'photos');
+  const used = new Set();
+  const galleries = Array.from(values, entry => {
+    if (!keys.has(entry?.variantKey) || used.has(entry.variantKey)) fail(400, 'Select a distinct enabled variant for each gallery.', 'photos');
+    used.add(entry.variantKey);
+    if (!Array.isArray(entry.photoIds) || entry.photoIds.length > MAX_CATALOG_PHOTOS) {
+      fail(400, `Include up to ${MAX_CATALOG_PHOTOS} ordered photo IDs for each gallery.`, 'photos');
+    }
+    const photoIds = photoIdList(entry.photoIds.map(id => isObjectIdOrHexString(id) ? String(id) : null), 'photos');
+    const members = photos.filter(photo => photo.variantKeys.includes(entry.variantKey));
+    if (photoIds.length !== members.length || members.some(photo => !photoIds.includes(String(photo.photoId)))) {
+      fail(400, 'Gallery order must contain exactly the photos assigned to its variant.', 'photos');
+    }
+    return { variantKey: entry.variantKey, photoIds };
+  });
+  for (const photo of photos) {
+    if (photo.variantKeys.some(key => !used.has(key))) fail(400, 'Include the gallery for each assigned photo.', 'photos');
+    if (photo.variantKeys.length > 1) {
+      const earlier = previousDetails.find(row => String(row.photoId) === String(photo.photoId))?.variantKeys ?? [];
+      if (photo.variantKeys.some(key => !earlier.includes(key))) {
+        fail(400, 'Upload the photo directly into the gallery for its variant.', 'photos');
+      }
+    }
+  }
+  return galleries;
+};
 
 const requireWizardSubmission = (draft, variants) => {
   if (draft.photoDetails === undefined) return;
   if (!draft.searchKeywords?.length) fail(400, 'Add at least one Search Tag before submitting.', 'searchKeywords');
   if (draft.photoDetails.length < MIN_WIZARD_PHOTOS) fail(400, `Add at least ${MIN_WIZARD_PHOTOS} different photos.`, 'photos');
+  if (draft.variantGalleries !== undefined) {
+    parseVariantGalleries(draft.variantGalleries, draft.photoDetails, variants, draft.photoDetails);
+    if (variants?.length && draft.photoDetails.some(photo => !photo.variantKeys?.length)) {
+      fail(400, 'Move or remove photos outside the variant galleries before submitting.', 'photos');
+    }
+  }
   for (const row of variants || []) {
-    if (!galleryFor(draft.photoDetails, row.key).length) {
-      fail(400, `Assign at least one photo to ${Object.values(row.options).join(' / ')}.`, 'photos');
+    if (!galleryFor(draft.photoDetails, row.key, draft.variantGalleries).length) {
+      fail(400, `Add at least one photo to ${Object.values(row.options).join(' / ')}.`, 'photos');
     }
   }
 };
@@ -304,7 +344,7 @@ const approvedPreview = async (draft, session) => {
   if (new Set(offerIds).size !== listings.length || new Set(listings.map(row => row.offerId)).size !== listings.length ||
       listings.some(row => {
         const variant = snapshot.variantOffers?.find(offer => offer.offerId === row.offerId);
-        const gallery = snapshot.photoDetails === undefined ? undefined : galleryFor(snapshot.photoDetails, variant?.key);
+        const gallery = snapshot.photoDetails === undefined ? undefined : galleryFor(snapshot.photoDetails, variant?.key, snapshot.variantGalleries);
         const expected = gallery?.map(photo => String(photo.photoId)) ?? photoIds;
         return !offerIds.includes(row.offerId) || row.approval.fingerprint !== decision.fingerprint ||
           row.approval.policyVersion !== decision.policyVersion || row.photoIds?.length !== expected.length ||
@@ -320,8 +360,9 @@ const approvedPreview = async (draft, session) => {
     revision: decision.revision, title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, photoIds,
     ...(snapshot.photoDetails !== undefined && { photoDetails: snapshot.photoDetails.map(({ photoId, alt }) => ({ photoId, alt })) }),
     ...(categoryAttributes && { specifications: categorySpecifications(category, categoryAttributes, templateKey) }),
-    ...(snapshot.variantOffers && { variantOffers: snapshot.variantOffers.map(({ options, sellingPricePaise, mrpPaise, returnWindowDays, stock, customOptionLabels }) => ({
-      options: optionsFromStorage(options), ...(customOptionLabels?.length && { customOptionLabels }),
+    ...(snapshot.variantGalleries !== undefined && { variantGalleries: snapshot.variantGalleries }),
+    ...(snapshot.variantOffers && { variantOffers: snapshot.variantOffers.map(({ key, options, sellingPricePaise, mrpPaise, returnWindowDays, stock, customOptionLabels }) => ({
+      ...(snapshot.variantGalleries !== undefined && { key }), options: optionsFromStorage(options), ...(customOptionLabels?.length && { customOptionLabels }),
       sellingPricePaise, mrpPaise, returnWindowDays, inStock: stock > 0,
     })) }),
     origin: { countryCode: origin?.countryCode },
@@ -425,6 +466,7 @@ const listingFields = (draft, product, offer, variantOffers, measurements = {}) 
   returnWindowDays: offer.returnWindowDays ?? MIN_RETURN_WINDOW_DAYS,
   photoIds: (draft.photoIds || []).map(String),
   ...(draft.photoDetails !== undefined && { photoDetails: draft.photoDetails.map(photo => photo.toObject()) }),
+  ...(draft.variantGalleries !== undefined && { variantGalleries: draft.variantGalleries.map(row => row.toObject()) }),
   origin: draft.origin?.toObject(),
   delivery: draft.delivery?.toObject(),
   packageContents: draft.packageContents?.toObject(),
@@ -492,18 +534,22 @@ const createDraft = (sellerId, body) => {
   // Historical HTTP fixtures exercise unchanged drafts and approvals on the same API.
   const legacyFixture = process.env.NODE_ENV === 'test' && process.env.CATALOG_TEST_LEGACY_DRAFTS === 'true';
   const photoDetails = body.photoDetails === undefined ? (legacyFixture ? undefined : []) : detailList(body.photoDetails, [], input.variants?.rows);
+  const variantGalleries = body.variantGalleries === undefined ? (!legacyFixture && input.variants ? [] : undefined)
+    : parseVariantGalleries(body.variantGalleries, [], input.variants?.rows);
   const clientRequestId = text(body.clientRequestId, 'Client request ID', 16, 80);
   const { returnWindowDays, ...offerFields } = input.offer || {};
   // An explicit default can retry a request made before the field existed.
   const createInput = returnWindowDays === MIN_RETURN_WINDOW_DAYS ? { ...input, offer: offerFields } : input;
-  const createFingerprint = snapshotHash({ ...createInput, photoDetails });
+  const createFingerprint = snapshotHash({ ...createInput, photoDetails, variantGalleries });
   return runCatalogTransaction(async (session) => {
     const existing = await CatalogDraft.findOne({ sellerId, clientRequestId }).select('+searchKeywords +createFingerprint')
       .session(session).maxTimeMS(QUERY_TIMEOUT_MS);
     if (existing) {
       const historicalRetry = existing.photoDetails === undefined && body.photoDetails === undefined &&
         existing.createFingerprint === snapshotHash(createInput);
-      if (!historicalRetry && existing.createFingerprint !== createFingerprint) fail(409, 'That request ID was used for a different draft.');
+      const previousGalleryRetry = body.variantGalleries === undefined &&
+        existing.createFingerprint === snapshotHash({ ...createInput, photoDetails });
+      if (!historicalRetry && !previousGalleryRetry && existing.createFingerprint !== createFingerprint) fail(409, 'That request ID was used for a different draft.');
       return draftView(existing, session);
     }
     if (photoDetails !== undefined && input.variants?.rows.length > MAX_WIZARD_OFFERS) {
@@ -518,7 +564,7 @@ const createDraft = (sellerId, body) => {
     const draft = new CatalogDraft({
       sellerId, clientRequestId, createFingerprint, productId: product._id, variantId: variant?._id, offerId: offer?._id,
       slug: `${titleSlug || 'product'}-${product.publicId.toLowerCase()}`, searchKeywords: input.searchKeywords, origin: input.origin,
-      delivery: input.delivery, packageContents: input.packageContents, photoDetails,
+      delivery: input.delivery, packageContents: input.packageContents, photoDetails, variantGalleries,
       requiresMeasurements: !legacyFixture || hasMeasurementInput(input) || undefined,
     });
     if (input.variants) await saveVariantOffers(draft, input.variants, session);
@@ -545,10 +591,21 @@ const editDraft = (sellerId, id, body) => {
       fail(409, 'Confirm the custom option removal in the current variant editor.', 'variants');
     }
     if (draft.photoDetails !== undefined && body.photoDetails === undefined) fail(409, 'Reload the listing to use the current image editor.', 'photos');
+    const legacyFixture = process.env.NODE_ENV === 'test' && process.env.CATALOG_TEST_LEGACY_DRAFTS === 'true';
+    if (body.variantGalleries === undefined && (draft.variantGalleries !== undefined || (!legacyFixture && input.variants))) {
+      fail(409, 'Reload the draft to edit its separate variant galleries.', 'photos');
+    }
+    if (body.variantGalleries !== undefined && body.photoDetails === undefined) {
+      fail(400, 'Include the photo details with the variant galleries.', 'photos');
+    }
     if (body.photoDetails !== undefined) {
       if (input.variants?.rows.length > MAX_WIZARD_OFFERS) fail(400, `Enable up to ${MAX_WIZARD_OFFERS} variants.`, 'variants');
       if (!photoIds) fail(400, 'Include the ordered photos when saving their details.', 'photos');
-      draft.photoDetails = detailList(body.photoDetails, photoIds, input.variants?.rows);
+      const photoDetails = detailList(body.photoDetails, photoIds, input.variants?.rows);
+      if (body.variantGalleries !== undefined) {
+        draft.variantGalleries = parseVariantGalleries(body.variantGalleries, photoDetails, input.variants?.rows, draft.photoDetails);
+      }
+      draft.photoDetails = photoDetails;
     }
     if (photoIds !== undefined) {
       await verifyGallery(draft, photoIds, session, draft.photoDetails !== undefined);
@@ -715,7 +772,7 @@ const reviewDraft = (reviewerId, id, body) => {
     const audit = new CatalogQcDecision({
       eventKey: `draft:${draft.id}:${revision}`, scope: 'draft', subjectId: draft._id, revision,
       policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents,
-      templateKey: product.templateKey, categoryAttributes: product.categoryAttributes, photoIds: draft.photoIds || [], photoDetails: draft.photoDetails, linkedEvidence, ...decision,
+      templateKey: product.templateKey, categoryAttributes: product.categoryAttributes, photoIds: draft.photoIds || [], photoDetails: draft.photoDetails, variantGalleries: draft.variantGalleries, linkedEvidence, ...decision,
       ...single?.measurements,
       variantOffers: variantOfferSnapshots(variants),
     });
@@ -723,7 +780,7 @@ const reviewDraft = (reviewerId, id, body) => {
     if (outcome === 'approved') {
       const listings = [];
       for (const { offerId, key } of variants ?? [{ offerId: draft.offerId }]) {
-        const gallery = draft.photoDetails === undefined ? undefined : galleryFor(draft.photoDetails, key);
+        const gallery = draft.photoDetails === undefined ? undefined : galleryFor(draft.photoDetails, key, draft.variantGalleries);
         const identity = newIdentity('LKL');
         const listing = new CatalogListing({
           ...identity, offerId, version: 1, slug: variants ? `${draft.slug}-${identity.publicId.toLowerCase()}` : draft.slug,

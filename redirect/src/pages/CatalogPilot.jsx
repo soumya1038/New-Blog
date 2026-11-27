@@ -20,7 +20,7 @@ const emptyForm = {
   variantsCategory: '', variantValues: {}, variantEntries: {}, customVariantAxes: [],
   originCountry: '', importedStock: '', dispatchCountry: '', deliveryScope: '',
   packageContents: { kind: '', components: [] },
-  photos: [],
+  photos: [], photoGalleryOrder: {},
 };
 const sellerSteps = [
   { id: 'category', label: 'Type and category' },
@@ -60,6 +60,15 @@ const displaySpec = (value, unit) => value == null || value === '' ? '' : typeof
 const normalizeOptionName = value => value.trim().replace(/\s+/gu, ' ').normalize('NFC');
 const reservedOptionNames = ({ fields, axes }) => new Set([...fields, ...axes].flatMap(({ key, label }) => [variantValueKey(key), variantValueKey(label)]));
 const variantKey = options => JSON.stringify(Object.keys(options).sort().map(key => [key, variantValueKey(options[key])]));
+const photoIdentity = photo => photo.id || photo.uploadKey;
+const photosInGallery = (form, key) => {
+  if (!key) return form.photos;
+  const order = new Map((form.photoGalleryOrder?.[key] || []).map((id, index) => [id, index]));
+  const position = photo => order.get(photoIdentity(photo)) ?? Number.MAX_SAFE_INTEGER;
+  return form.photos.filter(photo => photo.variantKeys?.includes(key)).sort((a, b) => position(a) - position(b));
+};
+const photosOutsideGalleries = (form, variants) =>
+  form.photos.filter(photo => !variants.some(({ key }) => photo.variantKeys?.includes(key)));
 const variantRows = axes => axes.length ? axes.reduce((rows, { key, values }) =>
   rows.flatMap(row => values.map(value => ({ ...row, [key]: value }))), [{}]) : [];
 const formOffer = offer => ({
@@ -91,6 +100,7 @@ const toForm = (draft) => ({
   dispatchCountry: draft.delivery?.dispatchCountryCode || '',
   deliveryScope: draft.delivery?.scope || '',
   photos: (draft.photoIds || []).map(id => ({ id, ...draft.photoDetails?.find(photo => photo.photoId === id) })),
+  photoGalleryOrder: Object.fromEntries((draft.variantGalleries || []).map(({ variantKey, photoIds }) => [variantKey, photoIds])),
   packageContents: {
     kind: draft.packageContents?.kind || '',
     components: (draft.packageContents?.components || []).map(component => ({
@@ -724,25 +734,61 @@ function Workspace({ review, userId }) {
     setErrors({});
   };
 
-  const addPhotos = files => {
+  const recordPhotoChange = () => {
+    setPhotoError('');
+    setErrors({});
+    setDirty(true);
+    setHasUnsavedEdits(true);
+  };
+
+  const updateGallery = (key, photos) => {
+    if (!key) {
+      update('photos', photos);
+      return;
+    }
+    const edited = new Map(photos.map(photo => [photoIdentity(photo), photo]));
+    setForm(current => ({
+      ...current,
+      photos: current.photos.flatMap(photo => {
+        if (!photo.variantKeys?.includes(key)) return [photo];
+        const matched = edited.get(photoIdentity(photo));
+        if (matched) return [{ ...photo, alt: matched.alt }];
+        const variantKeys = photo.variantKeys.filter(variant => variant !== key);
+        return variantKeys.length ? [{ ...photo, variantKeys }] : [];
+      }),
+      photoGalleryOrder: { ...current.photoGalleryOrder, [key]: [...edited.keys()] },
+    }));
+    recordPhotoChange();
+  };
+
+  const addPhotos = (files, key) => {
     const accepted = [];
     const rejected = [];
     for (const file of files) {
       if (!photoTypes.split(',').includes(file.type) || !file.size || file.size > 4 * 1024 * 1024) rejected.push(file.name);
-      else accepted.push({ uploadKey: crypto.randomUUID(), file, alt: '', variantKeys: [] });
+      else accepted.push({ uploadKey: crypto.randomUUID(), file, alt: '', variantKeys: key ? [key] : [] });
     }
     const free = page.photoLimit - form.photos.length;
-    if (accepted.length && free) update('photos', [...form.photos, ...accepted.slice(0, free)]);
+    if (accepted.length && free > 0) {
+      recordPhotoChange();
+      setForm(current => ({
+        ...current, photos: [...current.photos, ...accepted.slice(0, Math.max(0, page.photoLimit - current.photos.length))],
+      }));
+    }
     if (rejected.length) setPhotoError(`Could not add ${rejected.join(', ')}. Use JPG, PNG or WebP files up to 4 MiB.`);
     else if (accepted.length > free) setPhotoError(`Only ${page.photoLimit} photos fit. Remove a photo before adding another.`);
   };
 
-  const movePhoto = (index, offset) => {
-    const ordered = [...form.photos];
-    const [photo] = ordered.splice(index, 1);
-    ordered.splice(index + offset, 0, photo);
-    update('photos', ordered);
+  const moveOutsidePhoto = (photo, key) => {
+    const id = photoIdentity(photo);
+    setForm(current => ({
+      ...current,
+      photos: current.photos.map(item => photoIdentity(item) === id ? { ...item, variantKeys: [key] } : item),
+      photoGalleryOrder: { ...current.photoGalleryOrder, [key]: [...photosInGallery(current, key).map(photoIdentity), id] },
+    }));
+    recordPhotoChange();
   };
+
   const saveOnDevice = async () => {
     if (!draft) requestId.current ||= crypto.randomUUID();
     const record = { form, stepId: stage, highestStepId: sellerSteps[highestStep].id, draftId: draft?.id, revision: draft?.revision, requestId: requestId.current };
@@ -783,7 +829,7 @@ function Workspace({ review, userId }) {
     focusError.current = field;
     goTo(id);
     if (id === 'tags') setTagError(detail);
-    else if (id === 'images' && !field.startsWith('photoAlt')) setPhotoError(detail);
+    else if (id === 'images' && field === 'catalog-add-photos') setPhotoError(detail);
     else setErrors({ [field]: detail });
     return false;
   };
@@ -841,12 +887,21 @@ function Workspace({ review, userId }) {
       }
     }
     if (id === 'images') {
-      const missing = form.photos.findIndex(photo => !photo.alt?.trim());
-      if (missing !== -1) return showError(id, `photoAlt${missing}`, `Enter alt text for photo ${missing + 1}.`);
-      if (!incomplete) {
-        if (form.photos.length < minPhotos) return showError(id, 'catalog-add-photos', `Add at least ${minPhotos} different photos.`);
-        const withoutPhoto = enabledVariants.find(({ key }) => !form.photos.some(photo => photo.variantKeys?.includes(key)));
-        if (withoutPhoto) return showError(id, 'catalog-add-photos', `Assign at least one photo to ${variantLabel(withoutPhoto.options)}.`);
+      const galleries = variantAxes.length ? enabledVariants : [{}];
+      const outside = variantAxes.length ? photosOutsideGalleries(form, enabledVariants) : [];
+      if (outside.length && (!incomplete || outside.some(photo => !photo.alt?.trim()))) {
+        return showError(id, 'catalog-outside-photos', 'Move or remove photos outside the variant galleries.');
+      }
+      for (const [galleryIndex, { key, options }] of galleries.entries()) {
+        const photos = photosInGallery(form, key);
+        const missing = photos.findIndex(photo => !photo.alt?.trim());
+        if (missing !== -1) return showError(id, `photoAlt-${galleryIndex}-${missing}`, `Enter alt text for photo ${missing + 1}.`);
+        if (!incomplete && key && !photos.length) {
+          return showError(id, `catalog-gallery-${galleryIndex}`, `Add at least one photo to ${variantLabel(options)}.`);
+        }
+      }
+      if (!incomplete && form.photos.length < minPhotos) {
+        return showError(id, 'catalog-add-photos', `Add at least ${minPhotos} different photos.`);
       }
     }
     if (id === 'tags' && !incomplete && !form.searchKeywords.split(',').some(term => term.trim())) {
@@ -905,6 +960,7 @@ function Workspace({ review, userId }) {
       if (draft || form.photos.length) {
         const photoIds = [];
         const photoDetails = [];
+        const savedPhotoIds = new Map();
         const enabledKeys = new Set(enabledVariants.map(({ key }) => key));
         for (const photo of form.photos) {
           let photoId = photo.id;
@@ -918,9 +974,16 @@ function Workspace({ review, userId }) {
             photoId = data.photo.id;
           }
           photoIds.push(photoId);
+          savedPhotoIds.set(photoIdentity(photo), photoId);
           photoDetails.push({ photoId, alt: photo.alt.trim(), variantKeys: (photo.variantKeys || []).filter(key => enabledKeys.has(key)) });
         }
-        const { data } = await api.put(`${endpoint}/drafts/${saved.id}`, { ...payload, revision: saved.revision, photoIds, photoDetails });
+        const variantGalleries = enabledVariants.map(({ key }) => ({
+          variantKey: key, photoIds: photosInGallery(form, key).map(photo => savedPhotoIds.get(photoIdentity(photo))),
+        }));
+        const { data } = await api.put(`${endpoint}/drafts/${saved.id}`, {
+          ...payload, revision: saved.revision, photoIds, photoDetails,
+          ...((variantAxes.length || saved.variantGalleries !== undefined) && { variantGalleries }),
+        });
         saved = data.draft;
       }
       await clearCurrentDeviceCopy(saved.id);
@@ -939,7 +1002,9 @@ function Workspace({ review, userId }) {
   });
   const transition = (decision) => perform(async () => {
     if (!review && !sellerSteps.slice(0, -1).every(({ id }) => validate(id))) return;
-    const current = !review && (!draft || dirty || draft.status === 'rejected' || !draft.photoDetails) ? await saveServer(true) : draft;
+    const needsSave = !draft || dirty || draft.status === 'rejected' || !draft.photoDetails ||
+      (variantAxes.length > 0 && draft.variantGalleries === undefined);
+    const current = !review && needsSave ? await saveServer(true) : draft;
     if (!current) return;
     const path = review ? `/reviews/${current.id}` : `/drafts/${current.id}/submit`;
     const { data } = await api.post(`${endpoint}${path}`, { ...decision, revision: current.revision });
@@ -954,6 +1019,13 @@ function Workspace({ review, userId }) {
   const summaryVariants = atReview ? enabledVariants : draft?.variantOffers?.map(row => ({
     key: row.key, options: row.options, offer: { ...formOffer(row), llid: row.llid },
   })) || [];
+
+  const outsidePhotos = variantAxes.length ? photosOutsideGalleries(form, enabledVariants) : [];
+  const outsideSummaryPhotos = summary && summaryVariants.length ? photosOutsideGalleries(summary, summaryVariants) : [];
+  const summaryGalleries = summaryVariants.length
+    ? summaryVariants.map(({ key, options }) => ({ key, label: variantLabel(options), photos: summary ? photosInGallery(summary, key) : [] }))
+    : [{ key: 'listing', photos: summary?.photos || [] }];
+  if (outsideSummaryPhotos.length) summaryGalleries.push({ key: 'outside', label: 'Photos outside the variant galleries', photos: outsideSummaryPhotos });
 
   const editStage = id => { setReturnToReview(true); goTo(id); };
   const money = value => value ? `₹${value}` : '';
@@ -1217,10 +1289,39 @@ function Workspace({ review, userId }) {
                     </select>
                   </label>
                 </div>}
-                {stage === 'images' && <CatalogPilotImages photos={form.photos} limit={page.photoLimit}
-                  variants={enabledVariants.map(({ key, options }) => ({ key, label: variantLabel(options) }))}
-                  update={value => update('photos', value)} add={addPhotos} move={movePhoto} photoPath={photoPath}
-                  error={photoError} fieldErrors={errors} buttonClass={secondary} />}
+                {stage === 'images' && <div id="catalog-add-photos" tabIndex={-1} className="space-y-5">
+                  <p className="text-sm text-[var(--text-secondary)]">
+                    {form.photos.length} of {page.photoLimit} photos across this listing.
+                  </p>
+                  {photoError && <p role="alert" className={fieldErrorClass}>{photoError}</p>}
+                  {(variantAxes.length ? enabledVariants : [{}]).map(({ key, options }, index) => (
+                    <CatalogPilotImages key={key || 'listing'} galleryIndex={index}
+                      label={key ? variantLabel(options) : 'Product photos'} cover={key ? 'Variant cover' : 'Listing cover'}
+                      photos={photosInGallery(form, key)} full={form.photos.length >= page.photoLimit}
+                      update={photos => updateGallery(key, photos)} add={files => addPhotos(files, key)}
+                      photoPath={photoPath} fieldErrors={errors} buttonClass={secondary} />
+                  ))}
+                  {!!outsidePhotos.length && <section id="catalog-outside-photos" tabIndex={-1} className="space-y-3">
+                    <h4 className="font-semibold">Photos outside the variant galleries</h4>
+                    {errors['catalog-outside-photos'] && <p role="alert" className={fieldErrorClass}>{errors['catalog-outside-photos']}</p>}
+                    <p className="text-sm text-[var(--text-secondary)]">Move these photos to a variant to keep them in the listing.</p>
+                    <ul className="space-y-2">
+                      {outsidePhotos.map((photo, index) => <li key={photoIdentity(photo)}
+                        className="grid items-center gap-3 rounded-lg border border-[var(--border-color)] p-3 sm:grid-cols-[6rem_minmax(0,1fr)_auto]">
+                        <CatalogPhotoImage file={photo.file} path={photo.id ? photoPath(photo.id) : undefined} alt={photo.alt || ''} />
+                        <label className="space-y-1 text-sm font-medium">
+                          <span>Move photo {index + 1} to</span>
+                          <select className={inputCls} value="" onChange={event => moveOutsidePhoto(photo, event.target.value)}>
+                            <option value="" disabled>Select a variant</option>
+                            {enabledVariants.map(({ key, options }) => <option key={key} value={key}>{variantLabel(options)}</option>)}
+                          </select>
+                        </label>
+                        <button type="button" className={secondary} aria-label={`Remove unassigned photo ${index + 1}`}
+                          onClick={() => update('photos', form.photos.filter(item => item !== photo))}>Remove</button>
+                      </li>)}
+                    </ul>
+                  </section>}
+                </div>}
                 {stage === 'tags' && <SearchTagsField id="catalog-pilot-search-tags" value={form.searchKeywords}
                   onChange={value => update('searchKeywords', value)} error={tagError} />}
               </fieldset>
@@ -1292,19 +1393,20 @@ function Workspace({ review, userId }) {
                 <h4 className="font-semibold">Images</h4>
                 {atReview && <button type="button" className={secondary} onClick={() => editStage('images')}>Edit images</button>}
               </div>
-              {!summary.photos.length && <ReviewFields entries={[[ 'Images', '' ]]} />}
-              <ol className="space-y-2">
-                {summary.photos.map((photo, index) => <li key={photo.id || photo.uploadKey}
-                  className={`grid gap-3 rounded-lg border border-[var(--border-color)] p-3 ${review ? '' : 'sm:grid-cols-[6rem_minmax(0,1fr)]'}`}>
-                  {!review && <CatalogPhotoImage file={photo.file} path={photo.id ? photoPath(photo.id) : undefined} alt={photo.alt || ''} />}
-                  <ReviewFields entries={[
-                    ['Image', index === 0 ? 'Listing cover' : `Photo ${index + 1}`],
-                    ['Alt text', photo.alt],
-                    ...(summaryVariants.length ? [['Variants', summaryVariants.filter(row => photo.variantKeys?.includes(row.key))
-                      .map(row => variantLabel(row.options)).join(', ')]] : []),
-                  ]} />
-                </li>)}
-              </ol>
+              {summaryGalleries.map(({ key, label, photos }) => <div key={key} className="space-y-2">
+                {label && <h5 className="break-words text-sm font-semibold">{label}</h5>}
+                {!photos.length && <ReviewFields entries={[[ 'Images', '' ]]} />}
+                <ol className="space-y-2">
+                  {photos.map((photo, index) => <li key={photoIdentity(photo)}
+                    className={`grid gap-3 rounded-lg border border-[var(--border-color)] p-3 ${review ? '' : 'sm:grid-cols-[6rem_minmax(0,1fr)]'}`}>
+                    {!review && <CatalogPhotoImage file={photo.file} path={photo.id ? photoPath(photo.id) : undefined} alt={photo.alt || ''} />}
+                    <ReviewFields entries={[
+                      ['Image', index || key === 'outside' ? `Photo ${index + 1}` : label ? 'Variant cover' : 'Listing cover'],
+                      ['Alt text', photo.alt],
+                    ]} />
+                  </li>)}
+                </ol>
+              </div>)}
             </section>}
           </div>}
           {editable && page && (

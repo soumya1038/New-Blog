@@ -93,6 +93,11 @@ const photoDetails = { type: [new Schema({
   variantKeys: { type: [String], default: undefined },
 }, { _id: false })], default: undefined, validate: rows => rows.length <= MAX_CATALOG_PHOTOS };
 
+const variantGalleries = { type: [new Schema({
+  variantKey: { type: String, required: true },
+  photoIds: { type: [objectId], required: true, validate: ids => ids.length <= MAX_CATALOG_PHOTOS },
+}, { _id: false })], default: undefined, validate: rows => rows.length <= MAX_VARIANT_COMBINATIONS };
+
 const product = new Schema({
   ...identity(),
   type: { type: String, enum: ['physical'], required: true },
@@ -176,6 +181,7 @@ const draft = new Schema({
   searchKeywords: { type: [String], default: undefined, select: false },
   photoIds: { type: [{ type: objectId, ref: 'CatalogPhoto' }], default: undefined },
   photoDetails,
+  variantGalleries,
   origin: physicalOrigin,
   delivery: physicalDelivery,
   packageContents: physicalPackage,
@@ -229,6 +235,7 @@ const listingAccuracy = new Schema({
   packageContents: physicalPackage,
   photoIds: { type: [objectId], default: undefined },
   photoDetails,
+  variantGalleries,
 }, { _id: false });
 const categoryCompliance = new Schema({
   listingVersion: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
@@ -292,6 +299,7 @@ const qcDecision = new Schema({
   categoryAttributes: categoryAttributesSchema,
   variantOffers: variantOfferSnapshot,
   photoDetails,
+  variantGalleries,
   photoIds: { type: [{ type: objectId, ref: 'CatalogPhoto' }], default: undefined },
   origin: physicalOrigin,
   originEvidence: String,
