@@ -153,8 +153,8 @@ const rehearseLegacyProduct = (legacyId, assessment) => runCatalogTransaction(as
   return { status: 'imported', publication: await rehearseListing(source, plan, assessment, newLink, session) };
 });
 
-const createDefaultCatalogOffer = async (productId, offerFields, session) => {
-  const variant = new CatalogVariant({ ...newIdentity('LKV'), productId, key: DEFAULT_VARIANT_KEY });
+const createDefaultCatalogOffer = async (productId, offerFields, session, itemMeasurements) => {
+  const variant = new CatalogVariant({ ...newIdentity('LKV'), productId, key: DEFAULT_VARIANT_KEY, itemMeasurements });
   const offer = new CatalogOffer({
     ...newIdentity('LKO'), ...offerWithSkuReservation(offerFields), productId, variantId: variant._id,
   });
@@ -163,9 +163,9 @@ const createDefaultCatalogOffer = async (productId, offerFields, session) => {
   return { variant, offer };
 };
 
-const createPhysicalCatalogRecords = async (productFields, offerFields, session) => {
+const createPhysicalCatalogRecords = async (productFields, offerFields, session, itemMeasurements) => {
   const product = await new CatalogProduct({ ...newIdentity('LKP'), ...productFields }).save({ session });
-  return { product, ...await createDefaultCatalogOffer(product._id, offerFields, session) };
+  return { product, ...await createDefaultCatalogOffer(product._id, offerFields, session, itemMeasurements) };
 };
 
 module.exports = {

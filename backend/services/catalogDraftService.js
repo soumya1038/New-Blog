@@ -8,6 +8,7 @@ const { listingAccuracyVersion, variantOfferSnapshots } = require('../utils/cata
 const { categoryAttributeTemplates, categorySpecifications, getPhysicalTemplate, physicalTemplates, validateCategoryAttributes } = require('../utils/catalogCategoryAttributes');
 const { categoryVariantOptions, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
 const { parseVariantOffers, saveVariantOffers, readVariantOffers } = require('./catalogVariantService');
+const { parseMeasurements, measurementFields, missingMeasurements } = require('../utils/catalogMeasurements');
 const { validateCatalogPriceOrder } = require('../utils/catalogOfferPricing');
 const { offerWithSkuReservation } = require('../utils/catalogSellerSku');
 const { categoryComplianceOutcome, categoryComplianceVersion } = require('../utils/catalogCategoryCompliance');
@@ -172,12 +173,16 @@ const offerInput = (body) => {
   const floorPricePaise = body.floorPricePaise == null ? body.floorPricePaise : integer(body.floorPricePaise, 'Floor price in paise');
   validateCatalogPriceOrder({ sellingPricePaise, mrpPaise, floorPricePaise });
   const { returnWindowDays } = body;
+  const itemMeasurements = parseMeasurements(body.itemMeasurements, 'itemMeasurements', 'Item');
+  const packageMeasurements = parseMeasurements(body.packageMeasurements, 'packageMeasurements', 'Package');
   if (returnWindowDays !== undefined && (!Number.isSafeInteger(returnWindowDays) || returnWindowDays < MIN_RETURN_WINDOW_DAYS)) {
     fail(400, `Enter a return window of at least ${MIN_RETURN_WINDOW_DAYS} whole days.`);
   }
   return {
     currency: 'INR', sellingPricePaise, mrpPaise,
     ...(floorPricePaise !== undefined && { floorPricePaise }),
+    ...(itemMeasurements !== undefined && { itemMeasurements }),
+    ...(packageMeasurements !== undefined && { packageMeasurements }),
     stock: integer(body.stock, 'Stock'),
     sellerSku: text(body.sellerSku, 'Seller SKU', 1, 80),
     ...(returnWindowDays !== undefined && { returnWindowDays }),
@@ -193,6 +198,7 @@ const draftInput = (body) => {
   if (template && variants?.axes.some(({ key }) => Object.hasOwn(categoryAttributes || {}, key))) {
     fail(400, 'A variant option cannot also have a shared specification. Review the variation in Variants.', 'specifications');
   }
+  const { itemMeasurements, ...offer } = variants ? {} : offerInput(body);
   return {
     product: {
       type: 'physical',
@@ -202,7 +208,8 @@ const draftInput = (body) => {
       ...(template && { templateKey }),
       ...(categoryAttributes && Object.keys(categoryAttributes).length && { categoryAttributes }),
     },
-    offer: variants ? undefined : offerInput(body),
+    offer: variants ? undefined : offer,
+    ...(itemMeasurements !== undefined && { itemMeasurements }),
     searchKeywords: normalizeSearchKeywords(body.searchKeywords),
     origin: draftOrigin(body.origin),
     delivery: draftDelivery(body.delivery),
@@ -377,7 +384,33 @@ const linkEvidence = async (draft, fields, body, session) => {
   });
 };
 
-const listingFields = (draft, product, offer, variantOffers) => ({
+const hasMeasurementInput = input => input.itemMeasurements !== undefined || input.offer?.packageMeasurements !== undefined ||
+  input.variants?.rows.some(row => row.itemMeasurements !== undefined || row.offer.packageMeasurements !== undefined);
+
+const readSingleOffer = async (draft, session) => {
+  const offer = await CatalogOffer.findOne({ _id: draft.offerId, sellerId: draft.sellerId })
+    .select('sellingPricePaise mrpPaise floorPricePaise stock sellerSku returnWindowDays packageMeasurements')
+    .session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
+  const variant = await CatalogVariant.findOne({ _id: draft.variantId, productId: draft.productId }).select('itemMeasurements')
+    .session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
+  if (!offer || !variant) throw new Error('Catalog draft offer or variant is missing.');
+  return { offer, measurements: measurementFields(variant, offer) };
+};
+
+const requireDraftMeasurements = (draft, variants, measurements, status = 400) => {
+  if (!draft.requiresMeasurements) return;
+  for (const row of variants ?? [measurements]) {
+    const missing = missingMeasurements(row);
+    if (missing) {
+      const label = missing === 'itemMeasurements' ? 'item' : 'package';
+      const context = row.options ? ` for ${Object.values(row.options).join(' / ')}` : '';
+      fail(status, `Enter the ${label} weight, length, width and height${context}.`, missing);
+    }
+  }
+};
+
+const listingFields = (draft, product, offer, variantOffers, measurements = {}) => ({
+  ...measurements,
   title: product.title,
   description: product.description,
   category: product.legacyCategory,
@@ -419,7 +452,7 @@ const draftView = async (draft, session = null, reviewer = false) => {
   const decision = draft.lastDecisionId && (draft.status === 'rejected' || (reviewer && draft.status === 'submitted'))
     ? await CatalogQcDecision.findById(draft.lastDecisionId).select('outcome reason').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS)
     : null;
-  const fields = listingFields(draft, product, offer, variantOffers);
+  const fields = listingFields(draft, product, offer, variantOffers, variantOffers ? undefined : measurementFields(variant, offer));
   const evidenceOptions = reviewer && draft.status === 'submitted'
     ? (await readEvidence(draft, fields, session)).map(({ _id, kind, label, sourceRecordId, sourceVersion }) => ({
       id: String(_id), kind, label, sourceRecordId, sourceVersion,
@@ -428,6 +461,7 @@ const draftView = async (draft, session = null, reviewer = false) => {
     id: draft.id,
     revision: draft.revision,
     status: draft.status,
+    ...(draft.requiresMeasurements && { requiresMeasurements: true }),
     slug: draft.slug,
     lpin: product.publicId,
     lvid: first?.lvid ?? variant.publicId,
@@ -478,12 +512,13 @@ const createDraft = (sellerId, body) => {
       ? { product: await new CatalogProduct({ ...newIdentity('LKP'), ...input.product }).save({ session }) }
       : await createPhysicalCatalogRecords(input.product, {
         ...offerFields, returnWindowDays: returnWindowDays ?? MIN_RETURN_WINDOW_DAYS, sellerId,
-      }, session);
+      }, session, input.itemMeasurements);
     const titleSlug = input.product.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 160).replace(/^-|-$/g, '');
     const draft = new CatalogDraft({
       sellerId, clientRequestId, createFingerprint, productId: product._id, variantId: variant?._id, offerId: offer?._id,
       slug: `${titleSlug || 'product'}-${product.publicId.toLowerCase()}`, searchKeywords: input.searchKeywords, origin: input.origin,
       delivery: input.delivery, packageContents: input.packageContents, photoDetails,
+      requiresMeasurements: !legacyFixture || hasMeasurementInput(input) || undefined,
     });
     if (input.variants) await saveVariantOffers(draft, input.variants, session);
     await draft.save({ session });
@@ -550,11 +585,16 @@ const editDraft = (sellerId, id, body) => {
         const offer = await CatalogOffer.updateOne({ _id: draft.offerId, sellerId },
           { $set: offerWithSkuReservation(input.offer) }, { session, runValidators: true });
         if (offer.matchedCount !== 1) throw new Error('Catalog draft offer is missing.');
+        if (input.itemMeasurements !== undefined) {
+          const variant = await CatalogVariant.updateOne({ _id: draft.variantId, productId: draft.productId },
+            { $set: { itemMeasurements: input.itemMeasurements } }, { session, runValidators: true });
+          if (variant.matchedCount !== 1) throw new Error('Catalog draft variant is missing.');
+        }
       } else {
         const { variant, offer } = await createDefaultCatalogOffer(draft.productId, {
           ...input.offer, sellerId,
           returnWindowDays: input.offer.returnWindowDays ?? MIN_RETURN_WINDOW_DAYS,
-        }, session);
+        }, session, input.itemMeasurements);
         draft.variantId = variant._id;
         draft.offerId = offer._id;
       }
@@ -564,6 +604,7 @@ const editDraft = (sellerId, id, body) => {
     if (input.origin !== undefined) draft.origin = input.origin;
     if (input.delivery !== undefined) draft.delivery = input.delivery;
     if (input.packageContents !== undefined) draft.packageContents = input.packageContents;
+    if (hasMeasurementInput(input)) draft.requiresMeasurements = true;
     // Draft revision must advance even if the edit only changed the associated Product or Offer.
     draft.markModified('status');
     await draft.save({ session });
@@ -578,9 +619,13 @@ const submitDraft = (sellerId, id, body) => {
     if (draft.status === 'submitted' && draft.revision === revision + 1) return draftView(draft, session);
     requireRevision(draft, revision);
     if (draft.status !== 'draft') fail(409, 'Only an editable draft can be submitted.');
-    if (draft.photoDetails !== undefined) {
+    if (draft.photoDetails !== undefined || draft.requiresMeasurements) {
       const product = await CatalogProduct.findById(draft.productId).select('legacyCategory templateKey').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
-      requireWizardSubmission(draft, await readVariantOffers(draft, product.legacyCategory, session, product.templateKey));
+      if (!product) throw new Error('Catalog draft product is missing.');
+      const variants = await readVariantOffers(draft, product.legacyCategory, session, product.templateKey);
+      requireWizardSubmission(draft, variants);
+      const single = !variants && draft.requiresMeasurements ? await readSingleOffer(draft, session) : null;
+      requireDraftMeasurements(draft, variants, single?.measurements);
     }
     await verifyGallery(draft, draft.photoIds || [], session, draft.photoDetails !== undefined);
     draft.status = 'submitted';
@@ -643,6 +688,7 @@ const reviewDraft = (reviewerId, id, body) => {
     if (!isRolloutCategory(product.legacyCategory)) fail(409, 'This category is pending QC policy approval.');
     const variants = await readVariantOffers(draft, product.legacyCategory, session, product.templateKey);
 
+    const single = !variants && (draft.requiresMeasurements || outcome === 'approved') ? await readSingleOffer(draft, session) : null;
     let linkedEvidence;
     if (outcome === 'approved') {
       const blocked = originApprovalBlock(draft.origin) || deliveryApprovalBlock(draft.delivery) || contentsApprovalBlock(draft.packageContents);
@@ -653,10 +699,8 @@ const reviewDraft = (reviewerId, id, body) => {
       if (!draft.photoIds?.length) fail(409, 'The seller needs to attach a product photo.');
       requireWizardSubmission(draft, variants);
       await verifyGallery(draft, draft.photoIds, session, draft.photoDetails !== undefined);
-      const offer = variants?.[0] || await CatalogOffer.findOne({ _id: draft.offerId, sellerId: draft.sellerId })
-        .select('sellingPricePaise mrpPaise floorPricePaise stock sellerSku returnWindowDays').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
-      if (!offer) throw new Error('Catalog draft offer is missing.');
-      linkedEvidence = await linkEvidence(draft, listingFields(draft, product, offer, variants), body, session);
+      requireDraftMeasurements(draft, variants, single?.measurements, 409);
+      linkedEvidence = await linkEvidence(draft, listingFields(draft, product, variants?.[0] || single.offer, variants, single?.measurements), body, session);
     }
 
     const origin = draft.origin?.toObject() ?? { countryCode: null, importedStock: null };
@@ -667,6 +711,7 @@ const reviewDraft = (reviewerId, id, body) => {
       eventKey: `draft:${draft.id}:${revision}`, scope: 'draft', subjectId: draft._id, revision,
       policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents,
       templateKey: product.templateKey, categoryAttributes: product.categoryAttributes, photoIds: draft.photoIds || [], photoDetails: draft.photoDetails, linkedEvidence, ...decision,
+      ...single?.measurements,
       variantOffers: variantOfferSnapshots(variants),
     });
     await audit.save({ session });

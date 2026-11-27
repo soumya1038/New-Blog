@@ -3,6 +3,7 @@ const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTO
 const { ORIGIN_SOURCE_TYPES, CONTENTS_SOURCE_TYPES } = require('../utils/catalogPhysicalVerification');
 const { categoryAttributeTemplates, physicalTemplates } = require('../utils/catalogCategoryAttributes');
 const { categoryVariantOptions, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
+const { measurementKeys, validMeasurement } = require('../utils/catalogMeasurements');
 const { SELLER_SKU_INDEX } = require('../utils/catalogSellerSku');
 
 const options = { timestamps: true, autoCreate: false, autoIndex: false };
@@ -54,7 +55,12 @@ const variantAxis = new Schema({
   key: { type: String, enum: [...new Set(optionFields.map(({ key }) => key))], required: true },
   values: { type: [Schema.Types.Mixed], required: true, validate: values => values.length > 0 && values.length <= MAX_VARIANT_COMBINATIONS },
 }, { _id: false });
+const measurementSchema = new Schema(Object.fromEntries(measurementKeys.map(key => [
+  key, { type: Number, min: 1, validate: validMeasurement },
+])), { _id: false });
+const reviewedMeasurements = { itemMeasurements: measurementSchema, packageMeasurements: measurementSchema };
 const reviewedOffer = new Schema({
+  ...reviewedMeasurements,
   offerId: { type: String, required: true },
   variantId: { type: String, required: true },
   key: { type: String, required: true },
@@ -88,6 +94,7 @@ const variant = new Schema({
   productId: ref('CatalogProduct'),
   key: { type: String, required: true, immutable: true },
   optionValues: { type: variantOptions, immutable: true },
+  itemMeasurements: measurementSchema,
 }, options);
 variant.index({ productId: 1, key: 1 }, { unique: true });
 
@@ -104,6 +111,7 @@ const offer = new Schema({
   sellerSku: String,
   sellerSkuKey: { type: String, select: false },
   returnWindowDays,
+  packageMeasurements: measurementSchema,
 }, options);
 offer.index({ sellerId: 1, productId: 1, variantId: 1 }, { unique: true });
 offer.index({ sellerId: 1, sellerSkuKey: 1 }, {
@@ -146,6 +154,7 @@ const draft = new Schema({
   productId: ref('CatalogProduct'),
   variantId: { type: String, ref: 'CatalogVariant' },
   offerId: { type: String, ref: 'CatalogOffer' },
+  requiresMeasurements: Boolean,
   variantAxes: { type: [variantAxis], default: undefined, validate: axes => axes.length <= MAX_VARIANT_AXES },
   variantOfferIds: { type: [{ type: String, ref: 'CatalogOffer' }], default: undefined, validate: ids => ids.length <= MAX_VARIANT_COMBINATIONS },
   slug: { type: String, required: true, immutable: true },
@@ -188,6 +197,7 @@ const sellerEligibility = new Schema({
   payout: { type: eligibilitySource, required: true },
 }, { _id: false });
 const listingAccuracy = new Schema({
+  ...reviewedMeasurements,
   title: { type: String, required: true, maxlength: 200 },
   description: { type: String, required: true, maxlength: 6000 },
   category: { type: String, required: true, maxlength: 80 },
@@ -253,6 +263,7 @@ const evidenceSource = {
   contentsVerification: { type: contentsVerification, immutable: true },
 };
 const qcDecision = new Schema({
+  ...reviewedMeasurements,
   eventKey: { type: String, required: true, unique: true },
   scope: { type: String, enum: ['draft', 'legacy'], required: true },
   subjectId: { type: objectId, required: true },

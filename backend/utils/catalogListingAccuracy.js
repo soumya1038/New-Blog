@@ -1,4 +1,5 @@
 const { createHash } = require('node:crypto');
+const { measurementFields } = require('./catalogMeasurements');
 
 const packageContentsSnapshot = ({ kind, components }) => ({
   kind,
@@ -8,14 +9,15 @@ const packageContentsSnapshot = ({ kind, components }) => ({
 });
 
 const variantOfferSnapshots = rows => rows?.map(({ offerId, variantId, key, options, sellerSku, sellingPricePaise, mrpPaise, floorPricePaise,
-  stock, returnWindowDays }) => ({
+  stock, returnWindowDays, itemMeasurements, packageMeasurements }) => ({
   offerId, variantId, key, options: Object.fromEntries(Object.keys(options || {}).sort().map(name => [name, options[name]])),
   sellerSku, sellingPricePaise, mrpPaise: mrpPaise ?? null, stock, returnWindowDays,
   ...(floorPricePaise != null && { floorPricePaise }),
+  ...measurementFields({ itemMeasurements, packageMeasurements }),
 }));
 
 const listingAccuracySnapshot = ({ title, description, category, sellingPricePaise, mrpPaise, floorPricePaise, stock, sellerSku,
-  returnWindowDays, origin, delivery, packageContents, photoIds, photoDetails, templateKey, categoryAttributes, variantOffers }) => {
+  returnWindowDays, origin, delivery, packageContents, photoIds, photoDetails, templateKey, categoryAttributes, variantOffers, itemMeasurements, packageMeasurements }) => {
   const values = categoryAttributes?.toObject?.() ?? categoryAttributes;
   const attributes = Object.keys(values || {}).sort().map(key => [key, values[key]]);
   return {
@@ -30,6 +32,7 @@ const listingAccuracySnapshot = ({ title, description, category, sellingPricePai
       photoId: String(photoId), alt, variantKeys: [...(variantKeys || [])].sort(),
     })) }),
     ...(templateKey && { templateKey }),
+    ...measurementFields({ itemMeasurements, packageMeasurements }),
     // Keep the original digest for evidence recorded without specifications.
     ...(attributes.length && { categoryAttributes: Object.fromEntries(attributes) }),
     ...(variantOffers?.length && { variantOffers: variantOfferSnapshots(variantOffers) }),

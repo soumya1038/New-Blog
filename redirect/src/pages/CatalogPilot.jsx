@@ -7,6 +7,8 @@ import api from '../services/api';
 import { SearchTagsField } from './AddProduct/components/FormPrimitives';
 import { inputCls } from './AddProduct/constants';
 import CatalogPilotImages, { photoTypes } from './CatalogPilotImages';
+import { measurementEntries, measurementErrors, measurementGroups, measurementGuidance, measurementName,
+  measurements, measurementsFromApi, measurementsToApi } from './catalogMeasurementFields';
 import { listingHelp, offerErrors, optionPresets, rupeesToPaise } from './catalogPilotFields';
 import { deleteProductWorkingCopy, loadProductWorkingCopy, saveProductWorkingCopy } from './AddProduct/useProductWorkingCopy';
 
@@ -59,10 +61,12 @@ const variantKey = options => JSON.stringify(Object.keys(options).sort().map(key
 const variantRows = axes => axes.length ? axes.reduce((rows, { key, values }) =>
   rows.flatMap(row => values.map(value => ({ ...row, [key]: value }))), [{}]) : [];
 const formOffer = offer => ({
+  ...measurementsFromApi(offer),
   sellerSku: offer.sellerSku, price: displayRupees(offer.sellingPricePaise), mrp: displayRupees(offer.mrpPaise), floorPrice: displayRupees(offer.floorPricePaise), stock: String(offer.stock),
   returnWindowDays: offer.returnWindowDays == null ? '' : String(offer.returnWindowDays),
 });
 const offerPayload = offer => ({
+  ...measurementsToApi(offer),
   sellerSku: offer.sellerSku,
   sellingPricePaise: rupeesToPaise(offer.price || ''), mrpPaise: offer.mrp?.trim() ? rupeesToPaise(offer.mrp) : null,
   floorPricePaise: offer.floorPrice?.trim() ? rupeesToPaise(offer.floorPrice) : null,
@@ -121,6 +125,34 @@ function OfferFields({ values, change, minimumDays, section, errors, prefix = ''
     <ListingField key={name} name={prefix + name} help={name} label={label} error={errors[prefix + name]}
       value={values[name] ?? ''} onChange={event => change(name, event.target.value)} {...props} />
   ));
+}
+
+function InventoryMeasurements({ values, change, errors, prefix = '', sources = [] }) {
+  return measurementGroups.map(([group, label]) => {
+    const groupValues = values[group] || {};
+    const availableSources = sources.filter(row => measurements.some(({ id }) => row.offer[group]?.[id]?.trim()));
+    return <fieldset key={group} className="min-w-0 space-y-3 rounded-lg border border-[var(--border-color)] px-3 pb-3 sm:col-span-2">
+      <legend className="px-1 text-sm font-semibold">{label} measurements</legend>
+      {availableSources.length > 0 && <label className="block max-w-sm space-y-1 text-sm">
+        <span>Copy {label.toLowerCase()} measurements from</span>
+        <select className={inputCls} value="" onChange={event => {
+          const source = availableSources.find(row => row.key === event.target.value);
+          if (source) change(group, { ...source.offer[group] });
+        }}>
+          <option value="">Choose a variant</option>
+          {availableSources.map(({ key, options }) => <option key={key} value={key}>{variantLabel(options)}</option>)}
+        </select>
+      </label>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {measurements.map(({ id, label: field, unit }) => {
+          const name = measurementName(group, id, prefix);
+          return <ListingField key={id} name={name} help={measurementName(group, id)}
+            label={`${label} ${field} (${unit})`} inputMode="decimal" value={groupValues[id] ?? ''} error={errors[name]}
+            onChange={event => change(group, { ...groupValues, [id]: event.target.value })} />;
+        })}
+      </div>
+    </fieldset>;
+  });
 }
 
 function PackageContentsFields({ contents, change, componentLimit }) {
@@ -494,6 +526,9 @@ function Workspace({ review, userId }) {
           : field === 'variants' ? ['variants', 'catalog-variant-list'] : ['tags', 'catalog-pilot-search-tags'];
         showError(targetStage, name, message(err));
         keepEditing();
+      } else if (measurementGroups.some(([group]) => field === group)) {
+        showError('inventory', 'catalog-measurements', message(err));
+        keepEditing();
       } else if (field === 'templateKey' || field === 'specifications' || field?.startsWith('specification:')) {
         showError(field === 'templateKey' ? 'category' : 'specifications', field === 'templateKey' ? 'templateKey' : field.split(':')[1] || 'catalog-specifications', message(err));
         keepEditing();
@@ -535,7 +570,9 @@ function Workspace({ review, userId }) {
     setForm(current => ({ ...current, [name]: value }));
     if (name === 'searchKeywords') setTagError('');
     if (name === 'photos') { setPhotoError(''); setErrors({}); }
-    if (errors[name]) setErrors(current => ({ ...current, [name]: '' }));
+    if (measurementGroups.some(([key]) => key === name)) {
+      setErrors(current => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(name + '-') && key !== 'catalog-measurements')));
+    } else if (errors[name]) setErrors(current => ({ ...current, [name]: '' }));
     setDirty(true);
     setHasUnsavedEdits(true);
   };
@@ -687,6 +724,7 @@ function Workspace({ review, userId }) {
       const offers = variantAxes.length ? enabledVariants.map(({ offer }, index) => [offer, `offer-${index}-`]) : [[form, '']];
       for (const [offer, prefix] of offers) {
         for (const [name, detail] of Object.entries(offerErrors(offer, page.minimumReturnWindowDays, id))) all[prefix + name] = detail;
+        if (id === 'inventory') Object.assign(all, measurementErrors(offer, !incomplete, prefix));
       }
       if (id === 'pricing') {
         const skus = new Set();
@@ -827,6 +865,7 @@ function Workspace({ review, userId }) {
     ['Seller SKU', offer.sellerSku], ['Selling price', money(offer.price)], ['MRP', money(offer.mrp)],
     ['Floor price', money(offer.floorPrice)], ['Stock quantity', offer.stock],
     ['Return window', offer.returnWindowDays ? `${offer.returnWindowDays} days after delivery` : ''],
+    ...measurementEntries(offer),
   ];
   const openDashboard = () => {
     allowDashboardExit.current = true;
@@ -848,7 +887,7 @@ function Workspace({ review, userId }) {
         : `Enter a whole number from ${lower} to ${upper}.`, metadata.unit ? `${example} ${metadata.unit}` : example]);
     } else if (metadata?.presets || metadata?.type === 'boolean') {
       setHelp([metadata.label, metadata.type === 'boolean' ? 'Choose Yes or No for this product.' : 'Choose a preset or add your own value.', metadata.presets?.[0] ?? 'Yes']);
-    } else setHelp(listingHelp[key] || (label ? [label, min ? `Enter a whole number between ${min} and ${max}.` : 'Enter the value that applies to this item.'] : null));
+    } else setHelp(measurementGuidance[key] || listingHelp[key] || (label ? [label, min ? `Enter a whole number between ${min} and ${max}.` : 'Enter the value that applies to this item.'] : null));
   };
   const photoPath = id => `${endpoint}/drafts/${draft.id}/photos/${id}`;
 
@@ -1028,15 +1067,20 @@ function Workspace({ review, userId }) {
                     {variantsProblem && <p id="catalog-variant-error" role="alert" className={fieldErrorClass}>{variantsProblem}</p>}
                   </fieldset>
                 </div>}
+                {stage === 'inventory' && errors['catalog-measurements'] && <p id="catalog-measurements" tabIndex={-1} role="alert" className={fieldErrorClass}>{errors['catalog-measurements']}</p>}
                 {['pricing', 'inventory'].includes(stage) && <>
                   {variantAxes.length ? enabledVariants.map(({ key, options, offer }, index) => (
                     <fieldset key={key} className="grid min-w-0 gap-4 rounded-lg border border-[var(--border-color)] p-3 sm:grid-cols-2">
                       <legend className="break-words px-1 text-sm font-semibold">{variantLabel(options)}</legend>
                       <OfferFields values={offer} minimumDays={page.minimumReturnWindowDays} section={stage} prefix={`offer-${index}-`}
                         errors={errors} change={(name, value) => changeVariant('variantEntries', key, { ...offer, [name]: value })} />
+                      {stage === 'inventory' && <InventoryMeasurements values={offer} errors={errors} prefix={`offer-${index}-`}
+                        sources={enabledVariants.filter(row => row.key !== key)}
+                        change={(name, value) => changeVariant('variantEntries', key, { ...offer, [name]: value })} />}
                     </fieldset>
                   )) : <div className="grid gap-4 sm:grid-cols-2">
                     <OfferFields values={form} change={update} minimumDays={page.minimumReturnWindowDays} section={stage} errors={errors} />
+                    {stage === 'inventory' && <InventoryMeasurements values={form} change={update} errors={errors} />}
                   </div>}
                 </>}
                 {stage === 'inventory' && <div className="grid gap-4 sm:grid-cols-2">

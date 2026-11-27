@@ -1,7 +1,7 @@
 {
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
-  "physicalPilotPolicyVersion": "physical-qc-v16",
+  "physicalPilotPolicyVersion": "physical-qc-v17",
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -350,6 +350,38 @@
               "null"
             ]
           },
+          "itemMeasurements": {
+            "properties": {
+              "weightGrams": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "lengthMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "widthMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "heightMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
           "createdAt": {
             "bsonType": [
               "date",
@@ -461,6 +493,38 @@
           "returnWindowDays": {
             "bsonType": [
               "number",
+              "null"
+            ]
+          },
+          "packageMeasurements": {
+            "properties": {
+              "weightGrams": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "lengthMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "widthMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "heightMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
               "null"
             ]
           },
@@ -886,6 +950,12 @@
               "null"
             ]
           },
+          "requiresMeasurements": {
+            "bsonType": [
+              "bool",
+              "null"
+            ]
+          },
           "variantAxes": {
             "bsonType": [
               "array",
@@ -1268,6 +1338,70 @@
           "_id"
         ],
         "properties": {
+          "itemMeasurements": {
+            "properties": {
+              "weightGrams": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "lengthMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "widthMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "heightMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
+          "packageMeasurements": {
+            "properties": {
+              "weightGrams": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "lengthMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "widthMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "heightMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
           "eventKey": {
             "bsonType": "string"
           },
@@ -1524,6 +1658,70 @@
                 "returnWindowDays"
               ],
               "properties": {
+                "itemMeasurements": {
+                  "properties": {
+                    "weightGrams": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "lengthMm": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "widthMm": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "heightMm": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "bsonType": [
+                    "object",
+                    "null"
+                  ]
+                },
+                "packageMeasurements": {
+                  "properties": {
+                    "weightGrams": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "lengthMm": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "widthMm": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "heightMm": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "bsonType": [
+                    "object",
+                    "null"
+                  ]
+                },
                 "offerId": {
                   "bsonType": "string"
                 },
@@ -1913,6 +2111,70 @@
                     "sellerSku"
                   ],
                   "properties": {
+                    "itemMeasurements": {
+                      "properties": {
+                        "weightGrams": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "lengthMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "widthMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "heightMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "bsonType": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "packageMeasurements": {
+                      "properties": {
+                        "weightGrams": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "lengthMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "widthMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "heightMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "bsonType": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "title": {
                       "bsonType": "string"
                     },
@@ -2154,6 +2416,70 @@
                           "returnWindowDays"
                         ],
                         "properties": {
+                          "itemMeasurements": {
+                            "properties": {
+                              "weightGrams": {
+                                "bsonType": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "lengthMm": {
+                                "bsonType": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "widthMm": {
+                                "bsonType": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "heightMm": {
+                                "bsonType": [
+                                  "number",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "bsonType": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "packageMeasurements": {
+                            "properties": {
+                              "weightGrams": {
+                                "bsonType": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "lengthMm": {
+                                "bsonType": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "widthMm": {
+                                "bsonType": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "heightMm": {
+                                "bsonType": [
+                                  "number",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "bsonType": [
+                              "object",
+                              "null"
+                            ]
+                          },
                           "offerId": {
                             "bsonType": "string"
                           },
@@ -2940,6 +3266,70 @@
               "sellerSku"
             ],
             "properties": {
+              "itemMeasurements": {
+                "properties": {
+                  "weightGrams": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "lengthMm": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "widthMm": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "heightMm": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "bsonType": [
+                  "object",
+                  "null"
+                ]
+              },
+              "packageMeasurements": {
+                "properties": {
+                  "weightGrams": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "lengthMm": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "widthMm": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "heightMm": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  }
+                },
+                "bsonType": [
+                  "object",
+                  "null"
+                ]
+              },
               "title": {
                 "bsonType": "string"
               },
@@ -3181,6 +3571,70 @@
                     "returnWindowDays"
                   ],
                   "properties": {
+                    "itemMeasurements": {
+                      "properties": {
+                        "weightGrams": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "lengthMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "widthMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "heightMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "bsonType": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "packageMeasurements": {
+                      "properties": {
+                        "weightGrams": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "lengthMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "widthMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "heightMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        }
+                      },
+                      "bsonType": [
+                        "object",
+                        "null"
+                      ]
+                    },
                     "offerId": {
                       "bsonType": "string"
                     },

@@ -30,6 +30,8 @@ const { FIXTURE_RULE_VERSION, complianceTargets, fixtureRuleFor, categoryComplia
 const { CatalogProduct, CatalogVariant, CatalogOffer, LegacyCatalogLink, CatalogListing, CatalogQcDecision } = models;
 const assessmentRef = { assessmentId: 'fixture-assessment-1', reviewerRef: 'fixture-reviewer', evidenceRef: 'fixture-evidence' };
 const connectOptions = { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 };
+const fixtureItemMeasurements = { weightGrams: 237, lengthMm: 255, widthMm: 150, heightMm: 42 };
+const fixturePackageMeasurements = { weightGrams: 300, lengthMm: 280, widthMm: 170, heightMm: 60 };
 const pngPhoto = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGP8YG7DAAZMEIqBgQEAGeYBZyHVxXMAAAAASUVORK5CYII=', 'base64');
 const webpPhoto = Buffer.from('UklGRjgAAABXRUJQVlA4ICwAAADwAQCdASoDAAIAAUAmJaACdLoB+AAF9AAA/vFNr/xDPR6l4f/zBK/INyoAAA==', 'base64');
 const jpegPhoto = Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAACAAMBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAAB//EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8ASH//2Q==', 'base64');
@@ -1451,7 +1453,11 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const wizardInput = {
     ...groupedInput, clientRequestId: 'wizard-variant-fixture', photoDetails: [], searchKeywords: [],
     templateKey: 'wallet-v1', categoryAttributes: { material: 'Cork', cardSlots: 6, pocketCount: 0, idWindow: false },
-    variantOffers: groupedInput.variantOffers.map((row, index) => ({ ...row, sellerSku: `WIZARD-${index}`, floorPricePaise: 7500 })),
+    variantOffers: groupedInput.variantOffers.map((row, index) => ({
+      ...row, sellerSku: `WIZARD-${index}`, floorPricePaise: 7500,
+      itemMeasurements: { ...fixtureItemMeasurements, widthMm: fixtureItemMeasurements.widthMm + index },
+      packageMeasurements: { ...fixturePackageMeasurements, weightGrams: fixturePackageMeasurements.weightGrams + index },
+    })),
   };
   for (const [changes, field] of [[{ floorPricePaise: 15000 }, 'floorPrice'], [{ mrpPaise: 1 }, 'mrp']]) {
     const invalid = await request('POST', '/drafts', seller, { ...wizardInput, variantOffers: [
@@ -1470,6 +1476,10 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal((await request('POST', '/drafts', seller, { ...wizardInput, templateKey: 'printed-book-v1' })).field, 'templateKey');
   assert.equal((await request('POST', '/drafts', seller, { ...wizardInput, categoryAttributes: { cardSlots: '6' } })).field, 'specification:cardSlots');
   assert.equal((await request('POST', '/drafts', seller, { ...wizardInput, categoryAttributes: { idWindow: 'false' } })).field, 'specification:idWindow');
+  const invalidMeasurements = await request('POST', '/drafts', seller, {
+    ...wizardInput, variantOffers: [{ ...wizardInput.variantOffers[0], itemMeasurements: { weightGrams: 0 } }, wizardInput.variantOffers[1]],
+  });
+  assert.equal(invalidMeasurements.field, 'itemMeasurements');
   const wizardCreated = await request('POST', '/drafts', seller, { ...wizardInput, photoDetails: undefined });
   assert.deepEqual(wizardCreated.draft?.photoDetails, []);
   assert.equal(wizardCreated.status, 200, JSON.stringify(wizardCreated));
@@ -1483,6 +1493,9 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(missingTemplate.status, 409);
   assert.equal(missingTemplate.field, 'templateKey');
   assert.equal(blue.floorPricePaise, 7500);
+  assert.equal(wizard.requiresMeasurements, true);
+  assert.equal(blue.itemMeasurements.widthMm, 151);
+  assert.equal(red.packageMeasurements.weightGrams, 300);
   assert.equal((await request('POST', `${wizardPath}/submit`, seller, { revision: wizard.revision })).field, 'searchKeywords');
   assert.equal((await upload(wizard, seller, 'wizard-missing-alt-fixture')).status, 400);
   const photos = await Promise.all([
@@ -1496,8 +1509,8 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     { photoId: bluePhoto, alt: 'Blue bookmark', variantKeys: [blue.key] },
     { photoId: redPhoto, alt: 'Red bookmark', variantKeys: [red.key] },
   ];
-  const updateWizard = (previous, details) => request('PUT', wizardPath, seller, {
-    ...wizardInput, searchKeywords: ['bookmark', 'বুকমার্ক'], revision: previous.revision,
+  const updateWizard = (previous, details, variantOffers = wizardInput.variantOffers) => request('PUT', wizardPath, seller, {
+    ...wizardInput, variantOffers, searchKeywords: ['bookmark', 'বুকমার্ক'], revision: previous.revision,
     photoIds: details.map(photo => photo.photoId), photoDetails: details,
   });
   assert.equal((await updateWizard(wizard, [photoDetails[0], { ...photoDetails[1], photoId: duplicate }])).field, 'photos');
@@ -1508,17 +1521,33 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const blocked = await request('POST', `${wizardPath}/submit`, seller, { revision: unassigned.draft.revision });
   assert.equal(blocked.status, 400);
   assert.match(blocked.message, /Assign at least one photo to Red/);
-  const readyWizard = await updateWizard(unassigned.draft, photoDetails);
+  const partial = await updateWizard(unassigned.draft, photoDetails, [
+    wizardInput.variantOffers[0], { ...wizardInput.variantOffers[1], packageMeasurements: { weightGrams: 301 } },
+  ]);
+  assert.equal(partial.status, 200, JSON.stringify(partial));
+  const missingMeasurement = await request('POST', `${wizardPath}/submit`, seller, { revision: partial.draft.revision });
+  assert.equal(missingMeasurement.status, 400);
+  assert.equal(missingMeasurement.field, 'packageMeasurements');
+  assert.match(missingMeasurement.message, /for Blue/);
+  const readyWizard = await updateWizard(partial.draft, photoDetails);
   assert.equal(readyWizard.status, 200, JSON.stringify(readyWizard));
   assert.deepEqual(readyWizard.draft.photoDetails, photoDetails);
   const wizardSubmitted = await request('POST', `${wizardPath}/submit`, seller, { revision: readyWizard.draft.revision });
   assert.equal(wizardSubmitted.status, 200, JSON.stringify(wizardSubmitted));
   const wizardReviewPath = `/reviews/${wizard.id}`;
-  const wizardApproval = await request('POST', wizardReviewPath, admin, await approvalFor(wizardSubmitted.draft));
+  const approvalRequest = await approvalFor(wizardSubmitted.draft);
+  await CatalogOffer.updateOne({ _id: blue.offerId }, { $set: { 'packageMeasurements.weightGrams': 302 } });
+  assert.equal((await request('POST', wizardReviewPath, admin, approvalRequest)).status, 409);
+  await CatalogOffer.updateOne({ _id: blue.offerId }, { $set: { 'packageMeasurements.weightGrams': 301 } });
+  const wizardApproval = await request('POST', wizardReviewPath, admin, approvalRequest);
   assert.equal(wizardApproval.status, 200, JSON.stringify(wizardApproval));
   const typedDecision = await CatalogQcDecision.findOne({ subjectId: wizard.id, outcome: 'approved' }).lean();
   assert.equal(typedDecision.templateKey, 'wallet-v1');
-  assert.equal(typedDecision.linkedEvidence.find(row => row.kind === 'listing_accuracy').listingAccuracy.templateKey, 'wallet-v1');
+  const reviewedWallet = typedDecision.linkedEvidence.find(row => row.kind === 'listing_accuracy').listingAccuracy;
+  assert.equal(reviewedWallet.templateKey, 'wallet-v1');
+  assert.equal(reviewedWallet.variantOffers.find(row => row.key === blue.key).itemMeasurements.widthMm, 151);
+  assert.equal(typedDecision.variantOffers.find(row => row.key === red.key).packageMeasurements.weightGrams, 300);
+  t.diagnostic('Partial measurements can be saved. Submission requires both sets per offer, and changed measurements invalidate approval evidence.');
   for (const [offer, photoId] of [[blue, bluePhoto], [red, redPhoto]]) {
     const listing = await CatalogListing.findOne({ offerId: offer.offerId }).lean();
     assert.deepEqual(listing.photoIds.map(String), [photoId]);
@@ -1548,6 +1577,7 @@ test('categories outside the approved rollout stay pending without a QC decision
     clientRequestId: 'pending-categories-1', title: 'Personal electronics bundle',
     description: 'An example that should remain queued until its category policy is approved.',
     category: 'Electronics', sellerSku: 'PENDING', sellingPricePaise: 100, stock: 1, searchKeywords: ['electronics'],
+    itemMeasurements: fixtureItemMeasurements,
   };
   const draft = await createDraft(seller, payload);
   const photos = [];
@@ -1555,7 +1585,12 @@ test('categories outside the approved rollout stay pending without a QC decision
     const { id } = await uploadPhoto(seller, draft.id, { revision: String(draft.revision), uploadKey: `pending-photo-${mimetype}`, alt }, { mimetype, buffer });
     photos.push({ photoId: id, alt });
   }
-  const ready = await editDraft(seller, draft.id, { ...payload, revision: draft.revision, photoIds: photos.map(photo => photo.photoId), photoDetails: photos });
+  const gallery = { photoIds: photos.map(photo => photo.photoId), photoDetails: photos };
+  const partial = await editDraft(seller, draft.id, { ...payload, revision: draft.revision, ...gallery });
+  await assert.rejects(submitDraft(seller, draft.id, { revision: partial.revision }), { statusCode: 400, field: 'packageMeasurements' });
+  const ready = await editDraft(seller, draft.id, { ...payload, itemMeasurements: undefined, packageMeasurements: fixturePackageMeasurements, revision: partial.revision, ...gallery });
+  assert.deepEqual(ready.itemMeasurements, fixtureItemMeasurements);
+  assert.deepEqual(ready.packageMeasurements, fixturePackageMeasurements);
   const submitted = await submitDraft(seller, draft.id, { revision: ready.revision });
   assert.equal(submitted.qcPolicyPending, true);
   await assert.rejects(reviewDraft(new mongoose.Types.ObjectId(), draft.id, {

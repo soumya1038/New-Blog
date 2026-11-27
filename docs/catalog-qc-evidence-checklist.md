@@ -13,6 +13,8 @@ Approved for the synthetic physical pilot. The [catalog QC policy](catalog-qc-po
 
 For a product-type template, check that the type matches the primary category. Verify any shared specifications and compare per-variant option values with the offered item. Retain the pinned template version with the reviewed revision.
 
+For drafts using the measurements form, compare the measured item and packed shipment for every enabled variant. Use the submitted quantities in millimetres and grams, and leave approval pending if either set is incomplete or conflicts with the exact revision's evidence.
+
 For a variant matrix, compare every enabled offer's option values, prices, declared quantity and return terms to the listing evidence. Check each enabled combination's assigned gallery, photo descriptions, and origin, delivery and package declarations. For older drafts, verify that the shared gallery covers each enabled combination. Register category results for each enabled combination and its package components. Keep the whole draft pending if any enabled combination lacks evidence.
 
 For new pilot approvals, verify the seller's declared origin and whether the offered stock was imported. Use synthetic maker, supplier or provenance records that match the exact item or batch. Record the verified reference and keep the listing pending when the declaration is missing, the origin is outside India, the stock was imported, or the evidence is unresolved.
