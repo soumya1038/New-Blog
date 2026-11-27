@@ -1,8 +1,8 @@
 const { Schema, model } = require('mongoose');
 const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 const { ORIGIN_SOURCE_TYPES, CONTENTS_SOURCE_TYPES } = require('../utils/catalogPhysicalVerification');
-const { categoryAttributeTemplates } = require('../utils/catalogCategoryAttributes');
-const { MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
+const { categoryAttributeTemplates, physicalTemplates } = require('../utils/catalogCategoryAttributes');
+const { categoryVariantOptions, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
 const { SELLER_SKU_INDEX } = require('../utils/catalogSellerSku');
 
 const options = { timestamps: true, autoCreate: false, autoIndex: false };
@@ -39,18 +39,19 @@ const physicalPackage = new Schema({
     validate: components => components.length <= MAX_BUNDLE_COMPONENTS,
   },
 }, { _id: false });
-const categoryAttributesSchema = new Schema(Object.fromEntries(Object.values(categoryAttributeTemplates).flat().map(field => [
+const templateKey = { type: String, enum: Object.keys(physicalTemplates) };
+const templateFields = [...Object.values(physicalTemplates).flatMap(template => template.fields), ...Object.values(categoryAttributeTemplates).flat()];
+const categoryAttributesSchema = new Schema(Object.fromEntries(templateFields.map(field => [
   field.key, field.type === 'number'
     ? { type: Number, min: field.min, max: field.max, validate: Number.isSafeInteger }
-    : { type: String, minlength: 1, maxlength: field.maxLength },
+    : field.type === 'boolean' ? Boolean : { type: String, minlength: 1, maxlength: field.maxLength },
 ])), { _id: false });
-const variantOptions = new Schema({
-  size: { type: String, maxlength: MAX_OPTION_LENGTH },
-  color: { type: String, maxlength: MAX_OPTION_LENGTH },
-  packQuantity: { type: Number, min: 1, validate: Number.isSafeInteger },
-}, { _id: false });
+const optionFields = [...Object.values(categoryVariantOptions).flat(), ...Object.values(physicalTemplates).flatMap(template => template.axes)];
+const variantOptions = new Schema(Object.fromEntries(optionFields.map(({ key, type }) => [
+  key, type === 'number' ? nonnegativeInteger : { type: String, maxlength: MAX_OPTION_LENGTH },
+])), { _id: false });
 const variantAxis = new Schema({
-  key: { type: String, enum: ['size', 'color', 'packQuantity'], required: true },
+  key: { type: String, enum: [...new Set(optionFields.map(({ key }) => key))], required: true },
   values: { type: [Schema.Types.Mixed], required: true, validate: values => values.length > 0 && values.length <= MAX_VARIANT_COMBINATIONS },
 }, { _id: false });
 const reviewedOffer = new Schema({
@@ -78,6 +79,7 @@ const product = new Schema({
   title: { type: String, required: true },
   description: String,
   legacyCategory: { type: String, required: true },
+  templateKey,
   categoryAttributes: categoryAttributesSchema,
 }, options);
 
@@ -189,6 +191,7 @@ const listingAccuracy = new Schema({
   title: { type: String, required: true, maxlength: 200 },
   description: { type: String, required: true, maxlength: 6000 },
   category: { type: String, required: true, maxlength: 80 },
+  templateKey,
   categoryAttributes: categoryAttributesSchema,
   sellingPricePaise: { ...nonnegativeInteger, required: true },
   mrpPaise: optionalPaise,
@@ -260,6 +263,7 @@ const qcDecision = new Schema({
   outcome: { type: String, enum: ['approved', 'rejected', 'required'], required: true },
   reason: String,
   evidenceRef: String,
+  templateKey,
   categoryAttributes: categoryAttributesSchema,
   variantOffers: variantOfferSnapshot,
   photoDetails,

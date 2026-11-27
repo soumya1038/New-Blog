@@ -6,11 +6,12 @@ import { FaBell, FaSignOutAlt, FaChevronDown, FaBars, FaTimes, FaComments, FaMoo
 import LanguageSelector from './LanguageSelector';
 import Avatar from './Avatar';
 import AnimatedLogo from './AnimatedLogo';
+import CatalogSellerNavbar from './CatalogSellerNavbar';
 import { useTheme } from '../context/ThemeContext';
 import { getAuthToken } from '../utils/authSession';
 import { buildApiUrl } from '../utils/apiBaseUrl';
 
-const Navbar = () => {
+const Navbar = ({ compactSellerListing = false }) => {
   const { t } = useTranslation();
   const { user, logout } = useContext(AuthContext);
   const navigate = useNavigate();
@@ -113,6 +114,8 @@ const Navbar = () => {
     'flex items-center gap-3 py-3 hover:bg-white/10 px-4 rounded-xl mx-2 my-1 transition-all duration-300';
   const mobileMenuSectionLabel =
     'px-4 pt-3 pb-1 text-xs font-bold uppercase tracking-[0.12em] text-[var(--text-secondary)]';
+  if (compactSellerListing) return <CatalogSellerNavbar user={user} unreadCount={unreadCount} />;
+
   return (
     <>
       <div className="h-20"></div>

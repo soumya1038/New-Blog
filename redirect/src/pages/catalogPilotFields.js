@@ -32,7 +32,7 @@ export const listingHelp = {
   camera: ['Take a photo', 'Allow camera access, frame the item in the live preview, then capture it.', 'Photograph the front in daylight'],
   photoAlt: ['Alt text', 'Describe the visible item and relevant details for someone who cannot see the image.', 'Blue cotton cushion cover with a stitched border'],
   photoVariants: ['Variant photo assignments', 'Select every variant the image accurately shows. Give every enabled variant at least one image.', 'Assign a photo of a blue cover to the Blue / 45 cm variant'],
-  searchKeywords: ['Search Tags', 'Enter alternate names and common misspellings. Separate tags with commas. At least one is required to submit.', 'banana, à¦•à¦²à¦¾, à¤•à¥‡à¤²à¤¾'],
+  searchKeywords: ['Search Tags', 'Enter alternate names and common misspellings. Separate tags with commas. At least one is required to submit.', 'banana, কলা, केला'],
 };
 
 export const optionPresets = {

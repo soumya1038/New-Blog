@@ -1,6 +1,6 @@
 import React from 'react';
 import { FaPlus, FaTable, FaTimes } from 'react-icons/fa';
-import { CATEGORIES, TYPE_INFO, inputCls, sectionCls } from '../constants';
+import { CATEGORIES, inputCls, sectionCls } from '../constants';
 import { AiButton, InputField } from '../components/FormPrimitives';
 
 const BasicInfoStep = ({ form, set, fieldErrors, clearFieldError, aiLoading, runProductAi }) => {
@@ -26,28 +26,6 @@ const BasicInfoStep = ({ form, set, fieldErrors, clearFieldError, aiLoading, run
   return (
     <div className={sectionCls}>
       <h2 className="font-bold text-[var(--text-primary)]">Basic Information</h2>
-
-      <InputField label="Product Type" required error={fieldErrors.type}>
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          {Object.entries(TYPE_INFO).map(([key, info]) => {
-            const Icon = info.icon;
-            return (
-              <button
-                key={key}
-                type="button"
-                onClick={() => set('type', key)}
-                className={`flex flex-col items-center gap-2 p-4 rounded-2xl border-2 transition-all text-center ${
-                  form.type === key ? `${info.color} border-2` : 'border-[var(--border-color)] hover:border-violet-400 bg-[var(--bg-secondary)] text-[var(--text-secondary)]'
-                }`}
-              >
-                <Icon size={22} />
-                <span className="text-xs font-semibold">{info.label}</span>
-                <span className="text-[10px] leading-tight opacity-75">{info.desc}</span>
-              </button>
-            );
-          })}
-        </div>
-      </InputField>
 
       <InputField label="Product Title" required error={fieldErrors.title}>
         <input

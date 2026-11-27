@@ -6,14 +6,13 @@ import CatalogPhotoImage from '../components/CatalogPhotoImage';
 import api from '../services/api';
 import { SearchTagsField } from './AddProduct/components/FormPrimitives';
 import { inputCls } from './AddProduct/constants';
-import StepperNav from './AddProduct/components/StepperNav';
 import CatalogPilotImages, { photoTypes } from './CatalogPilotImages';
 import { listingHelp, offerErrors, optionPresets, rupeesToPaise } from './catalogPilotFields';
 import { deleteProductWorkingCopy, loadProductWorkingCopy, saveProductWorkingCopy } from './AddProduct/useProductWorkingCopy';
 
 const endpoint = '/catalog-pilot';
 const emptyForm = {
-  title: '', description: '', category: '', sellerSku: '', price: '', mrp: '', floorPrice: '', stock: '', returnWindowDays: '', searchKeywords: '',
+  title: '', description: '', category: '', templateKey: '', sellerSku: '', price: '', mrp: '', floorPrice: '', stock: '', returnWindowDays: '', searchKeywords: '',
   attributesCategory: '', categoryAttributes: {},
   variantsCategory: '', variantValues: {}, variantEntries: {},
   originCountry: '', importedStock: '', dispatchCountry: '', deliveryScope: '',
@@ -21,7 +20,9 @@ const emptyForm = {
   photos: [],
 };
 const sellerSteps = [
+  { id: 'category', label: 'Type and category' },
   { id: 'details', label: 'Product details' },
+  { id: 'specifications', label: 'Specifications' },
   { id: 'variants', label: 'Variants' },
   { id: 'pricing', label: 'Pricing' },
   { id: 'inventory', label: 'Inventory and delivery' },
@@ -42,6 +43,7 @@ const evidenceFields = [
   { name: 'deliveryEvidence', kind: 'delivery', label: 'Verified dispatch and delivery scope reference' },
   { name: 'contentsEvidence', kind: 'package_contents', label: 'Verified package contents reference' },
 ];
+const sellerGrid = 'grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,2.25fr)_minmax(0,1fr)] xl:gap-7';
 const emptyComponent = { name: '', category: '', quantity: '', countryCode: '', importedStock: '' };
 const secondary = 'min-h-11 rounded-lg border border-[var(--border-color)] px-4 text-sm font-semibold disabled:opacity-50';
 const primary = 'min-h-11 rounded-lg bg-violet-700 px-4 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50';
@@ -51,6 +53,7 @@ const displayRupees = (paise) => paise == null ? '' : `${Math.floor(paise / 100)
 const importLabel = (importedStock) => importedStock == null ? 'Unknown' : importedStock ? 'Yes' : 'No';
 const categoryKey = category => category.trim().toLowerCase();
 const variantValueKey = value => typeof value === 'string' ? value.toLowerCase().normalize('NFC') : value;
+const displaySpec = (value, unit) => value == null || value === '' ? '' : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : unit ? `${value} ${unit}` : value;
 const variantLabel = options => Object.values(options).join(' / ');
 const variantKey = options => JSON.stringify(Object.keys(options).sort().map(key => [key, variantValueKey(options[key])]));
 const variantRows = axes => axes.length ? axes.reduce((rows, { key, values }) =>
@@ -66,7 +69,7 @@ const offerPayload = offer => ({
   stock: Number(offer.stock), returnWindowDays: offer.returnWindowDays ? Number(offer.returnWindowDays) : undefined,
 });
 const toForm = (draft) => ({
-  title: draft.title, description: draft.description, category: draft.category, ...formOffer(draft),
+  title: draft.title, description: draft.description, category: draft.category, templateKey: draft.templateKey || '', ...formOffer(draft),
   attributesCategory: categoryKey(draft.category), categoryAttributes: draft.categoryAttributes || {},
   variantsCategory: categoryKey(draft.category),
   variantValues: Object.fromEntries((draft.variantAxes || []).map(({ key, values }) => [key, values.join('\n')])),
@@ -222,8 +225,9 @@ function VariantValues({ axis, values, change, limit }) {
   const add = value => {
     const next = value.trim().normalize('NFC');
     if (!next) { setError(`Enter a value for ${axis.label.toLowerCase()}.`); return; }
-    if (axis.type === 'number' && (!/^\d+$/.test(next) || !Number.isSafeInteger(Number(next)) || Number(next) < 1)) {
-      setError('Enter a whole number greater than zero.');
+    const min = axis.min ?? 1;
+    if (axis.type === 'number' && (!/^\d+$/.test(next) || !Number.isSafeInteger(Number(next)) || Number(next) < min || Number(next) > (axis.max ?? Number.MAX_SAFE_INTEGER))) {
+      setError(axis.max == null ? 'Enter a whole number greater than zero.' : `Enter a whole number from ${min} to ${axis.max}.`);
       return;
     }
     const normalized = axis.type === 'number' ? String(Number(next)) : next;
@@ -245,11 +249,11 @@ function VariantValues({ axis, values, change, limit }) {
       </button>)}
     </div>
     <label className="block space-y-1 text-sm">
-      <span>Choose a {axis.label.toLowerCase()}</span>
+      <span>Add a value for {axis.label.toLowerCase()}</span>
       <select className={inputCls} value={preset} data-label={axis.label} data-help={axis.key}
         onChange={event => event.target.value === 'custom' ? setPreset('custom') : add(event.target.value)}>
         <option value="">Select a value</option>
-        {(optionPresets[axis.key] || []).filter(value => !values.some(item => variantValueKey(item) === variantValueKey(value)))
+        {(axis.presets || optionPresets[axis.key] || []).filter(value => !values.some(item => variantValueKey(item) === variantValueKey(value)))
           .map(value => <option key={value}>{value}</option>)}
         <option value="custom">Add a custom value</option>
       </select>
@@ -264,6 +268,35 @@ function VariantValues({ axis, values, change, limit }) {
       <button type="button" className={secondary} onClick={() => add(candidate)}>Add value</button>
     </div>}
   </fieldset>;
+}
+
+function SpecificationField({ field, value, error, change }) {
+  const { key, label, type, unit, min, max, maxLength, presets } = field;
+  const [custom, setCustom] = useState(false);
+  const other = custom || (value && presets && !presets.includes(value));
+  if (type === 'boolean' || presets) {
+    return <div className="space-y-2">
+      <label className="block space-y-1.5 text-sm font-medium">
+        <span>{label}</span>
+        <select className={inputCls} name={other ? undefined : key} data-label={label} value={type === 'boolean' ? String(value ?? '') : other ? '__custom__' : value || ''}
+          onChange={event => {
+            const value = event.target.value;
+            setCustom(value === '__custom__');
+            change(value === '__custom__' ? '' : value);
+          }}>
+          <option value="">Choose an answer</option>
+          {type === 'boolean' ? <><option value="true">Yes</option><option value="false">No</option></>
+            : <>{presets.map(option => <option key={option}>{option}</option>)}<option value="__custom__">Add a custom value</option></>}
+        </select>
+      </label>
+      {other && <ListingField name={key} label={`Custom ${label.toLowerCase()}`} value={value ?? ''} maxLength={maxLength}
+        error={error} onChange={event => change(event.target.value)} />}
+      {!other && error && <p role="alert" className={fieldErrorClass}>{error}</p>}
+    </div>;
+  }
+  return <ListingField name={key} label={unit ? `${label} (${unit})` : label} type={type} value={value ?? ''}
+    min={min} max={max} maxLength={maxLength} step={type === 'number' ? 1 : undefined} error={error}
+    onChange={event => change(event.target.value)} />;
 }
 
 function ReviewFields({ entries, label = 'Your entry' }) {
@@ -288,6 +321,8 @@ function Workspace({ review, userId }) {
   const [pageError, setPageError] = useState('');
   const [draft, setDraft] = useState(null);
   const [form, setForm] = useState(emptyForm);
+  const [isOtherCategory, setOtherCategory] = useState(false);
+  const [templateChange, setTemplateChange] = useState(null);
   const [dirty, setDirty] = useState(false);
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
   const [leave, setLeave] = useState(null);
@@ -317,20 +352,35 @@ function Workspace({ review, userId }) {
     (hasUnsavedEdits || pending.current) && currentLocation.pathname !== nextLocation.pathname);
   const primaryCategory = categoryKey(form.category);
   const templates = page?.categoryAttributeTemplates;
-  const attributeFields = templates && Object.hasOwn(templates, primaryCategory) ? templates[primaryCategory] : [];
-  const categoryAttributes = form.attributesCategory === primaryCategory ? form.categoryAttributes : {};
-  const specifications = attributeFields.filter(({ key }) => String(categoryAttributes[key] ?? '').trim());
+  const productTemplates = page?.physicalTemplates;
+  const knownCategories = page?.rolloutCategories || [];
+  const categoryName = knownCategories.find(name => categoryKey(name) === primaryCategory);
+  const productChoices = Object.entries(productTemplates || {}).filter(([, value]) => value.category === primaryCategory);
   const variantRules = page?.variantOptions;
-  const axes = variantRules && Object.hasOwn(variantRules.categories, primaryCategory) ? variantRules.categories[primaryCategory] : [];
+  const config = (category, key) => {
+    const selected = productTemplates && Object.hasOwn(productTemplates, key) ? productTemplates[key] : null;
+    return selected?.category === category ? selected : {
+      fields: templates && Object.hasOwn(templates, category) ? templates[category] : [],
+      axes: variantRules && Object.hasOwn(variantRules.categories, category) ? variantRules.categories[category] : [],
+    };
+  };
+  const { fields: attributeFields, axes } = config(primaryCategory, form.templateKey);
+  const categoryAttributes = form.attributesCategory === primaryCategory ? form.categoryAttributes : {};
   const { variantValues, variantEntries } = form.variantsCategory === primaryCategory ? form : { variantValues: {}, variantEntries: {} };
   const variantAxes = axes.map(({ key, type }) => ({
     key, values: (variantValues[key] || '').split(/\r?\n/).map(value => value.trim().normalize('NFC')).filter(Boolean)
       .map(value => type === 'number' ? Number(value) : value),
   })).filter(axis => axis.values.length);
   const combinationCount = variantAxes.reduce((count, axis) => count * axis.values.length, 1);
-  const invalidOptions = variantAxes.some(({ values }) => new Set(values.map(variantValueKey)).size !== values.length || values.some(value =>
-    typeof value === 'number' ? !Number.isSafeInteger(value) || value < 1 : value.length > variantRules.maxOptionLength));
-  const optionError = invalidOptions ? 'Use distinct valid option values.' : combinationCount > variantRules?.maxCombinations
+  const axisByKey = new Map(axes.map(axis => [axis.key, axis]));
+  const invalidOptions = variantAxes.some(({ values, key }) => new Set(values.map(variantValueKey)).size !== values.length || values.some(value =>
+    typeof value === 'number' ? !Number.isSafeInteger(value) || value < (axisByKey.get(key)?.min ?? 1) || value > (axisByKey.get(key)?.max ?? Number.MAX_SAFE_INTEGER)
+      : value.length > variantRules.maxOptionLength));
+  const optionKeys = new Set(variantAxes.map(({ key }) => key));
+  const sharedFields = attributeFields.filter(({ key }) => !optionKeys.has(key));
+  const specifications = sharedFields.filter(({ key }) => String(categoryAttributes[key] ?? '').trim());
+  const optionError = invalidOptions ? 'Use distinct valid option values.' : variantAxes.length > variantRules?.maxAxes
+    ? `Choose up to ${variantRules.maxAxes} variant options.` : combinationCount > variantRules?.maxCombinations
     ? `Use up to ${variantRules.maxCombinations} combinations.` : '';
   const combinations = optionError ? [] : variantRows(variantAxes).map(options => {
     const key = variantKey(options);
@@ -412,6 +462,8 @@ function Workspace({ review, userId }) {
   const selectDraft = (selected) => {
     setDraft(selected);
     setForm(selected ? toForm(selected) : emptyForm);
+    setTemplateChange(null);
+    setOtherCategory(false);
     setDirty(false);
     setHasUnsavedEdits(false);
     setErrors({});
@@ -441,6 +493,9 @@ function Workspace({ review, userId }) {
         const [targetStage, name] = field === 'photos' ? ['images', 'catalog-add-photos']
           : field === 'variants' ? ['variants', 'catalog-variant-list'] : ['tags', 'catalog-pilot-search-tags'];
         showError(targetStage, name, message(err));
+        keepEditing();
+      } else if (field === 'templateKey' || field === 'specifications' || field?.startsWith('specification:')) {
+        showError(field === 'templateKey' ? 'category' : 'specifications', field === 'templateKey' ? 'templateKey' : field.split(':')[1] || 'catalog-specifications', message(err));
         keepEditing();
       } else if (['sellerSku', 'mrp', 'floorPrice'].includes(field) && !variantAxes.length) {
         showError('pricing', field, message(err));
@@ -484,11 +539,44 @@ function Workspace({ review, userId }) {
     setDirty(true);
     setHasUnsavedEdits(true);
   };
+  const requestTemplateChange = (category, key, other = false) => {
+    const nextCategory = categoryKey(category);
+    const nextConfig = config(nextCategory, key);
+    const fieldKeys = new Set(nextConfig.fields.map(field => field.key));
+    const removedFields = attributeFields.filter(field => !fieldKeys.has(field.key) && String(categoryAttributes[field.key] ?? '').trim());
+    const allowedAxes = new Set(nextConfig.axes.map(axis => axis.key));
+    const removedAxes = variantAxes.filter(axis => !allowedAxes.has(axis.key));
+    const next = {
+      category, templateKey: key, attributesCategory: nextCategory, variantsCategory: nextCategory,
+      categoryAttributes: Object.fromEntries(Object.entries(categoryAttributes).filter(([field]) => fieldKeys.has(field))),
+      variantValues: Object.fromEntries(Object.entries(variantValues).filter(([axis]) => allowedAxes.has(axis))),
+      variantEntries: removedAxes.length ? {} : variantEntries,
+      photos: form.photos.map(photo => ({
+        ...photo, variantKeys: removedAxes.length ? [] : photo.variantKeys,
+      })),
+    };
+    const affected = [
+      ...removedFields.map(field => field.label),
+      ...(removedAxes.length ? ['variant choices and offers', ...(form.photos.some(photo => photo.variantKeys?.length) ? ['variant photo assignments'] : [])] : []),
+    ];
+    if (affected.length) setTemplateChange({ next, other, affected });
+    else applyTemplateChange(next, other);
+  };
+  const applyTemplateChange = (next, other) => {
+    setForm(current => ({ ...current, ...next }));
+    setOtherCategory(other);
+    setTemplateChange(null);
+    setErrors({});
+    setHasUnsavedEdits(true);
+    setDirty(true);
+  };
+
   const updateAttribute = (key, value) => {
     setForm(current => ({
       ...current, attributesCategory: primaryCategory,
       categoryAttributes: { ...(current.attributesCategory === primaryCategory ? current.categoryAttributes : {}), [key]: value },
     }));
+    if (errors[key]) setErrors(current => ({ ...current, [key]: '' }));
     setDirty(true);
     setHasUnsavedEdits(true);
   };
@@ -569,9 +657,17 @@ function Workspace({ review, userId }) {
     return false;
   };
   const validate = (id, incomplete = false) => {
+    if (id === 'category' && templateChange) return false;
+    if (id === 'category' && !form.category.trim()) {
+      return showError(id, isOtherCategory ? 'category' : 'catalogCategory', 'Choose or enter a category for this product.');
+    }
+    if (id === 'specifications') {
+      const invalid = specifications.find(({ key, type, min, max }) => type === 'number' &&
+        (!Number.isSafeInteger(Number(categoryAttributes[key])) || Number(categoryAttributes[key]) < min || Number(categoryAttributes[key]) > max));
+      if (invalid) return showError(id, invalid.key, `Enter a whole number from ${invalid.min} to ${invalid.max} for ${invalid.label.toLowerCase()}.`);
+    }
     if (id === 'details') {
       const details = {};
-      if (!form.category.trim()) details.category = 'Choose or enter a category for this product.';
       if (form.title.trim().length < 10) details.title = 'Enter a product title with at least 10 characters.';
       if (form.description.trim().length < 50) details.description = 'Describe the product in at least 50 characters.';
       if (form.originCountry.trim() && !/^[A-Za-z]{2}$/.test(form.originCountry.trim())) {
@@ -642,12 +738,13 @@ function Workspace({ review, userId }) {
     }
       const payload = {
         title: form.title, description: form.description, category: form.category,
+        ...(productTemplates && { templateKey: form.templateKey || null }),
         ...(variantRules && { variantAxes }),
         ...(variantAxes.length ? {
           variantOffers: enabledVariants.map(({ options, offer }) => ({ options, ...offerPayload(offer) })),
         } : offerPayload(form)),
         ...(templates && { categoryAttributes: Object.fromEntries(specifications.map(({ key, type }) => [
-          key, type === 'number' ? Number(categoryAttributes[key]) : categoryAttributes[key].trim(),
+          key, type === 'number' ? Number(categoryAttributes[key]) : type === 'boolean' ? String(categoryAttributes[key]) === 'true' : String(categoryAttributes[key]).trim(),
         ])) }),
         searchKeywords: form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean),
         origin: { countryCode: form.originCountry.trim() || null, importedStock: form.importedStock ? form.importedStock === 'true' : null },
@@ -741,29 +838,63 @@ function Workspace({ review, userId }) {
     const key = dataset?.help || name || (id === 'catalog-pilot-search-tags' && 'searchKeywords');
     if (!key) return;
     const label = dataset.label || labels?.[0]?.textContent?.trim();
-    setHelp(listingHelp[key] || (label ? [label, min ? `Enter a whole number between ${min} and ${max}.` : 'Enter the value that applies to this item.'] : null));
+    const metadata = stage === 'specifications' ? attributeFields.find(field => field.key === key)
+      : stage === 'variants' ? axisByKey.get(key) : undefined;
+    if (metadata?.type === 'number') {
+      const lower = metadata.min ?? 1;
+      const upper = metadata.max;
+      const example = String(lower + Math.min(2, (upper ?? lower + 2) - lower));
+      setHelp([metadata.label, upper == null ? `Enter a whole number of at least ${lower}.`
+        : `Enter a whole number from ${lower} to ${upper}.`, metadata.unit ? `${example} ${metadata.unit}` : example]);
+    } else if (metadata?.presets || metadata?.type === 'boolean') {
+      setHelp([metadata.label, metadata.type === 'boolean' ? 'Choose Yes or No for this product.' : 'Choose a preset or add your own value.', metadata.presets?.[0] ?? 'Yes']);
+    } else setHelp(listingHelp[key] || (label ? [label, min ? `Enter a whole number between ${min} and ${max}.` : 'Enter the value that applies to this item.'] : null));
   };
   const photoPath = id => `${endpoint}/drafts/${draft.id}/photos/${id}`;
 
   return (
-    <div className={`mx-auto min-h-screen ${editable ? 'max-w-[96rem]' : 'max-w-6xl'} px-4 py-6 text-[var(--text-primary)] sm:px-6 sm:py-10`}>
-      <Link className="text-sm underline underline-offset-4" to={review ? '/admin' : '/seller/dashboard'}>
-        {review ? 'Back to admin dashboard' : 'Back to seller dashboard'}
-      </Link>
-      <header className="mb-6 mt-5 border-b border-[var(--border-color)] pb-5">
-        <h1 className="text-3xl font-semibold">{review ? 'Catalog review pilot' : 'Add physical product'}</h1>
-        <p className="mt-2 max-w-xl text-sm text-[var(--text-secondary)]">Local catalog testing. Pilot listings are visible only to their seller and reviewers.</p>
-      </header>
-      <div className={`grid items-start gap-7 lg:grid-cols-[minmax(210px,0.7fr)_minmax(0,2fr)] ${editable ? 'xl:grid-cols-[minmax(13rem,1fr)_minmax(0,3fr)_minmax(14rem,1.25fr)]' : ''}`}>
-        <aside aria-label={review ? 'Submitted listing queue' : 'Your drafts'} className="min-w-0">
+    <div className={`mx-auto min-h-screen px-3 py-4 text-[var(--text-primary)] sm:px-5 ${review ? 'max-w-6xl sm:px-6 sm:py-10' : 'max-w-[96rem] md:py-5'}`}>
+      {review && <>
+        <Link className="text-sm underline underline-offset-4" to="/admin">Back to admin dashboard</Link>
+        <header className="mb-6 mt-5 border-b border-[var(--border-color)] pb-5">
+          <h1 className="text-3xl font-semibold">Catalog review pilot</h1>
+          <p className="mt-2 max-w-xl text-sm text-[var(--text-secondary)]">Local catalog testing. Pilot listings are visible only to their seller and reviewers.</p>
+        </header>
+      </>}
+      <div className={review ? 'grid items-start gap-7 lg:grid-cols-[minmax(210px,0.7fr)_minmax(0,2fr)]' : sellerGrid}>
+        <aside aria-label={review ? 'Submitted listing queue' : 'Listing workspace'} className="min-w-0">
+          {!review && <header className="mb-4 space-y-2">
+            <Link className="text-sm text-[var(--text-secondary)] underline underline-offset-4" to="/seller/dashboard">Back to seller dashboard</Link>
+            <h1 className="text-xl font-semibold xl:text-2xl">Add physical product</h1>
+            <Link className="inline-flex min-h-9 items-center text-sm text-[var(--text-secondary)] underline underline-offset-4" to="/seller/add-product">Change product type</Link>
+          </header>}
+          {editable && page && <nav aria-label="Listing steps" className="mb-4 border-b border-[var(--border-color)] pb-3">
+            <p className="mb-1 text-sm font-medium md:hidden">Step {step + 1} of {sellerSteps.length} · {sellerSteps[step].label}</p>
+            <ol className="grid grid-cols-9 gap-1 md:flex md:flex-col">
+              {sellerSteps.map(({ id, label }, index) => {
+                const active = index === step;
+                return <li key={id} className="min-w-0 shrink-0">
+                  <button type="button" aria-current={active ? 'step' : undefined} disabled={busy || index > highestStep}
+                    className={`flex min-h-10 w-full items-center justify-center gap-2 rounded-lg px-1 text-left text-sm font-medium disabled:opacity-50 md:justify-start md:px-2 ${active ? 'bg-[var(--bg-secondary)] font-semibold text-[var(--text-primary)]' : 'text-[var(--text-secondary)] enabled:hover:bg-[var(--bg-secondary)]'}`}
+                    onClick={() => { setTemplateChange(null); setStep(index); setReturnToReview(false); }}>
+                    <span aria-hidden="true" className={`grid h-6 w-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${active ? 'bg-violet-700 text-white' : 'bg-[var(--bg-secondary)]'}`}>
+                      {index < step ? '✓' : index + 1}
+                    </span>
+                    <span className="sr-only md:not-sr-only">{label}</span>
+                  </button>
+                </li>;
+              })}
+            </ol>
+          </nav>}
+          <section aria-labelledby="catalog-draft-list-title">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-lg font-semibold">{review ? 'Awaiting review' : 'Your drafts'}</h2>
+            <h2 id="catalog-draft-list-title" className="text-base font-semibold">{review ? 'Awaiting review' : 'Your drafts'}</h2>
             <button className={secondary} type="button" disabled={busy} onClick={() => perform(() => refresh())}>Refresh list</button>
           </div>
           {pageError && <p role="alert" className="my-2 text-sm text-red-600 dark:text-red-400">{pageError}</p>}
           {!page && !pageError && <p role="status" className="text-sm">Loading…</p>}
           {page?.items.length === 0 && <p className="py-4 text-sm text-[var(--text-secondary)]">{review ? 'No submitted listings.' : 'No pilot drafts yet.'}</p>}
-          <ul className="divide-y divide-[var(--border-color)] border-y border-[var(--border-color)]">
+          <ul className={`divide-y divide-[var(--border-color)] border-y border-[var(--border-color)] ${review ? '' : 'max-h-28 overflow-y-auto md:max-h-none md:overflow-visible'}`}>
             {page?.items.map(item => (
               <li key={item.id}>
                 <button type="button" disabled={busy} aria-pressed={draft?.id === item.id} onClick={() => open(item.id)}
@@ -776,6 +907,7 @@ function Workspace({ review, userId }) {
           </ul>
           {page?.before && <button className={`${secondary} mt-3`} type="button" disabled={busy}
             onClick={() => perform(() => refresh(page.before))}>Older listings</button>}
+          </section>
         </aside>
         <section aria-label="Listing details" className="min-w-0 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -811,28 +943,45 @@ function Workspace({ review, userId }) {
           {editable && page && (
             <form id="physical-add-product" ref={formRef} noValidate className="space-y-4" onFocusCapture={onFocus}
               onSubmit={atReview ? event => { event.preventDefault(); transition(); } : advance}>
-              <nav aria-label="Listing steps">
-                <StepperNav steps={sellerSteps} activeIndex={step} highestIndex={highestStep}
-                  onSelect={index => { if (!busy) { setStep(index); setReturnToReview(false); } }} hasStepError={() => false} isStepSaved={() => false} />
-              </nav>
               <h3 ref={stepHeading} tabIndex={-1} className="text-lg font-semibold">{sellerSteps[step].label}</h3>
               <fieldset disabled={busy} className="space-y-4">
-                {stage === 'details' && <>
-                {field('category', 'Category', { required: true, maxLength: 80, list: 'catalog-qc-categories' })}
+                {stage === 'category' && <>
+                  <label className="block space-y-1.5 text-sm font-medium">
+                    <span>Primary category</span>
+                    <select name="catalogCategory" data-help="category" className={inputCls}
+                      value={categoryName || (isOtherCategory || form.category ? '__other__' : '')}
+                      aria-invalid={Boolean(errors.catalogCategory)} aria-describedby={errors.catalogCategory ? 'catalog-category-error' : undefined}
+                      onChange={event => requestTemplateChange(event.target.value === '__other__' ? '' : event.target.value, '', event.target.value === '__other__')}>
+                      <option value="">Choose a category</option>
+                      {knownCategories.map(name => <option key={name}>{name}</option>)}
+                      <option value="__other__">Other category</option>
+                    </select>
+                  </label>
+                  {errors.catalogCategory && <p id="catalog-category-error" role="alert" className={fieldErrorClass}>{errors.catalogCategory}</p>}
+                  {(isOtherCategory || (form.category && !categoryName)) && field('category', 'Other category name', { maxLength: 80 })}
+                  {productChoices.length > 0 && <label className="block space-y-1.5 text-sm font-medium">
+                    <span>Product type</span>
+                    <select name="templateKey" data-label="Product type" className={inputCls} value={form.templateKey}
+                      aria-invalid={Boolean(errors.templateKey)} onChange={event => requestTemplateChange(form.category, event.target.value)}>
+                      <option value="">Other item in this category</option>
+                      {productChoices.map(([key, { label }]) => <option key={key} value={key}>{label}</option>)}
+                    </select>
+                  </label>}
+                  {errors.templateKey && <p role="alert" className={fieldErrorClass}>{errors.templateKey}</p>}
+                  {templateChange && <div className="space-y-2 rounded-lg border border-[var(--border-color)] p-3" role="alert">
+                    <p className="text-sm">This change affects {templateChange.affected.join(', ')}. Review the remaining fields and reassign any affected photos before submitting.</p>
+                    <div className="flex flex-wrap gap-2">
+                      <button className={secondary} type="button" onClick={() => setTemplateChange(null)}>Keep current selection</button>
+                      <button className={primary} type="button" onClick={() => applyTemplateChange(templateChange.next, templateChange.other)}>Apply change</button>
+                    </div>
+                  </div>}
+                </>}
                 <datalist id="catalog-qc-categories">
-                  {page.rolloutCategories?.map(category => <option key={category} value={category} />)}
+                  {knownCategories.map(category => <option key={category} value={category} />)}
                 </datalist>
+                {stage === 'details' && <>
                 {field('title', 'Title', { required: true, minLength: 10, maxLength: 200 })}
                 {field('description', 'Description', { required: true, minLength: 50, maxLength: 6000, multiline: true, rows: 4 })}
-                {templates && !primaryCategory && <p className="text-sm text-[var(--text-secondary)]">Choose a category to see its specifications.</p>}
-                {attributeFields.length > 0 && <fieldset className="grid gap-4 rounded-lg border border-[var(--border-color)] p-3 sm:grid-cols-2">
-                  <legend className="px-1 text-sm font-semibold">Specifications (optional)</legend>
-                  {attributeFields.map(({ key, label, type, min, max, maxLength }) => (
-                    <ListingField key={key} name={key} label={label} type={type} value={categoryAttributes[key] ?? ''}
-                      min={min} max={max} maxLength={maxLength} step={type === 'number' ? 1 : undefined}
-                      onChange={event => updateAttribute(key, event.target.value)} />
-                  ))}
-                </fieldset>}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     {field('originCountry', 'Country of origin code', { maxLength: 2, pattern: '[A-Za-z]{2}', 'aria-describedby': 'catalog-origin-help' })}
@@ -850,10 +999,22 @@ function Workspace({ review, userId }) {
                 <PackageContentsFields contents={form.packageContents} change={value => update('packageContents', value)}
                   componentLimit={page.bundleComponentLimit} />
                 </>}
+                {stage === 'specifications' && <div className="space-y-3">
+                  {errors['catalog-specifications'] && <p id="catalog-specifications" tabIndex={-1} role="alert" className={fieldErrorClass}>{errors['catalog-specifications']}</p>}
+                  {sharedFields.length ? <>
+                    <p className="text-sm text-[var(--text-secondary)]">Add the details that apply to every version of this product. You can leave any field blank.</p>
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      {sharedFields.map(spec => <SpecificationField key={`${form.templateKey}:${spec.key}`} field={spec}
+                        value={categoryAttributes[spec.key]} error={errors[spec.key]} change={value => updateAttribute(spec.key, value)} />)}
+                    </div>
+                  </> : <p className="text-sm text-[var(--text-secondary)]">There are no shared specifications for this selection.</p>}
+                  {optionKeys.size > 0 && attributeFields.some(({ key }) => optionKeys.has(key)) &&
+                    <p className="text-sm text-[var(--text-secondary)]">Details that vary by offer appear in Variants.</p>}
+                </div>}
                 {stage === 'variants' && <div className="space-y-4">
                   <p className="text-sm text-[var(--text-secondary)]">Choose the options buyers can select. Leave this blank if you sell a single version.</p>
                   <div className="grid gap-4 sm:grid-cols-2">
-                    {axes.map(axis => <VariantValues key={`${primaryCategory}:${axis.key}`} axis={axis} limit={variantRules.maxOptionLength}
+                    {axes.map(axis => <VariantValues key={`${primaryCategory}:${form.templateKey}:${axis.key}`} axis={axis} limit={variantRules.maxOptionLength}
                       values={(variantValues[axis.key] || '').split(/\r?\n/).map(value => value.trim()).filter(Boolean)}
                       change={value => changeVariant('variantValues', axis.key, value)} />)}
                   </div>
@@ -904,12 +1065,17 @@ function Workspace({ review, userId }) {
             <section className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <h4 className="font-semibold">Product details</h4>
-                {atReview && <button type="button" className={secondary} onClick={() => editStage('details')}>Edit details</button>}
+                {atReview && <div className="flex flex-wrap gap-2">
+                  <button type="button" className={secondary} onClick={() => editStage('category')}>Edit category and type</button>
+                  <button type="button" className={secondary} onClick={() => editStage('details')}>Edit details</button>
+                  <button type="button" className={secondary} onClick={() => editStage('specifications')}>Edit specifications</button>
+                </div>}
               </div>
               <ReviewFields entries={[
-                ['Title', summary.title], ['Category', summary.category], ['Description', summary.description],
-                ...(atReview ? attributeFields.map(({ key, label }) => [label, categoryAttributes[key]])
-                  : (draft.specifications || []).map(({ label, value }) => [label, value])),
+                ['Title', summary.title], ['Category', summary.category],
+                ['Product type', atReview ? productTemplates?.[form.templateKey]?.label : draft?.productTypeLabel], ['Description', summary.description],
+                ...(atReview ? sharedFields.map(({ key, label, unit }) => [label, displaySpec(categoryAttributes[key], unit)])
+                  : (draft.specifications || []).map(({ label, value, unit }) => [label, displaySpec(value, unit)])),
                 ['Country of origin code', summary.originCountry],
                 ['Imported stock', summary.importedStock === '' ? '' : importLabel(summary.importedStock === 'true')],
                 ['Package type', packageKinds[summary.packageContents.kind]],
@@ -1018,7 +1184,7 @@ function Workspace({ review, userId }) {
               canApprove={declarationsReady && hasEvidence} evidenceOptions={evidenceOptions} />
           </>}
         </section>
-        {editable && page && <aside aria-label="Field guidance" className="sticky top-24 hidden min-w-0 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 xl:block">
+        {editable && page && <aside aria-label="Field guidance" className="sticky top-16 hidden min-w-0 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-3 md:block xl:p-4">
           <p className="mb-3 text-sm font-semibold text-[var(--text-secondary)]">Field guidance</p>
           <div aria-live="polite" className="space-y-2 break-words text-sm">
             {help ? <>

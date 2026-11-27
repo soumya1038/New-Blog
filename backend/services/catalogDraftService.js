@@ -5,7 +5,7 @@ const { newIdentity, createPhysicalCatalogRecords, createDefaultCatalogOffer, ru
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
 const { getImageSignatureValidationError } = require('../utils/imageSignatures');
 const { listingAccuracyVersion, variantOfferSnapshots } = require('../utils/catalogListingAccuracy');
-const { categoryAttributeTemplates, categorySpecifications, validateCategoryAttributes } = require('../utils/catalogCategoryAttributes');
+const { categoryAttributeTemplates, categorySpecifications, getPhysicalTemplate, physicalTemplates, validateCategoryAttributes } = require('../utils/catalogCategoryAttributes');
 const { categoryVariantOptions, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
 const { parseVariantOffers, saveVariantOffers, readVariantOffers } = require('./catalogVariantService');
 const { validateCatalogPriceOrder } = require('../utils/catalogOfferPricing');
@@ -186,14 +186,20 @@ const offerInput = (body) => {
 
 const draftInput = (body) => {
   const legacyCategory = text(body.category, 'Category', 1, 80);
-  const categoryAttributes = validateCategoryAttributes(legacyCategory, body.categoryAttributes);
-  const variants = parseVariantOffers(legacyCategory, body.variantAxes, body.variantOffers, offerInput);
+  const { templateKey } = body;
+  const template = getPhysicalTemplate(legacyCategory, templateKey);
+  const categoryAttributes = validateCategoryAttributes(legacyCategory, body.categoryAttributes, templateKey);
+  const variants = parseVariantOffers(legacyCategory, body.variantAxes, body.variantOffers, offerInput, templateKey);
+  if (template && variants?.axes.some(({ key }) => Object.hasOwn(categoryAttributes || {}, key))) {
+    fail(400, 'A variant option cannot also have a shared specification. Review the variation in Variants.', 'specifications');
+  }
   return {
     product: {
       type: 'physical',
       title: text(body.title, 'Title', 10, 200),
       description: text(body.description, 'Description', 50, 6000),
       legacyCategory,
+      ...(template && { templateKey }),
       ...(categoryAttributes && Object.keys(categoryAttributes).length && { categoryAttributes }),
     },
     offer: variants ? undefined : offerInput(body),
@@ -302,11 +308,11 @@ const approvedPreview = async (draft, session) => {
       })) {
     fail(404, 'Approved preview is unavailable.');
   }
-  const { title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery, packageContents, categoryAttributes } = snapshot;
+  const { title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery, packageContents, categoryAttributes, templateKey } = snapshot;
   return {
     revision: decision.revision, title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, photoIds,
     ...(snapshot.photoDetails !== undefined && { photoDetails: snapshot.photoDetails.map(({ photoId, alt }) => ({ photoId, alt })) }),
-    ...(categoryAttributes && { specifications: categorySpecifications(category, categoryAttributes) }),
+    ...(categoryAttributes && { specifications: categorySpecifications(category, categoryAttributes, templateKey) }),
     ...(snapshot.variantOffers && { variantOffers: snapshot.variantOffers.map(({ options, sellingPricePaise, mrpPaise, returnWindowDays, stock }) => ({
       options, sellingPricePaise, mrpPaise, returnWindowDays, inStock: stock > 0,
     })) }),
@@ -375,6 +381,7 @@ const listingFields = (draft, product, offer, variantOffers) => ({
   title: product.title,
   description: product.description,
   category: product.legacyCategory,
+  ...(product.templateKey && { templateKey: product.templateKey }),
   categoryAttributes: product.categoryAttributes,
   sellingPricePaise: offer.sellingPricePaise,
   mrpPaise: offer.mrpPaise,
@@ -393,7 +400,7 @@ const listingFields = (draft, product, offer, variantOffers) => ({
 const draftView = async (draft, session = null, reviewer = false) => {
   const product = await CatalogProduct.findById(draft.productId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   if (!product) throw new Error('Catalog draft product is missing.');
-  const variantOffers = await readVariantOffers(draft, product.legacyCategory, session);
+  const variantOffers = await readVariantOffers(draft, product.legacyCategory, session, product.templateKey);
   const [first] = variantOffers || [];
   const variant = first || await CatalogVariant.findById(draft.variantId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const offer = first || await CatalogOffer.findById(draft.offerId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
@@ -431,7 +438,8 @@ const draftView = async (draft, session = null, reviewer = false) => {
       variantAxes: draft.variantAxes,
       variantOffers: variantOffers.map(row => ({ ...row, llid: byOfferId.get(row.offerId) ?? null })),
     }),
-    ...(fields.categoryAttributes && { specifications: categorySpecifications(fields.category, fields.categoryAttributes) }),
+    ...(fields.templateKey && { productTypeLabel: getPhysicalTemplate(fields.category, fields.templateKey).label }),
+    ...(fields.categoryAttributes && { specifications: categorySpecifications(fields.category, fields.categoryAttributes, fields.templateKey) }),
     searchKeywords: draft.searchKeywords || [],
     photoApprovalBlock: reviewer && draft.status === 'submitted' && !draft.photoIds?.length ? 'The seller needs to attach a product photo.' : undefined,
     originApprovalBlock: reviewer && draft.status === 'submitted' ? originApprovalBlock(draft.origin) : undefined,
@@ -506,15 +514,26 @@ const editDraft = (sellerId, id, body) => {
       await verifyGallery(draft, photoIds, session, draft.photoDetails !== undefined);
       draft.photoIds = photoIds;
     }
+    const existing = await CatalogProduct.findById(draft.productId).select('legacyCategory categoryAttributes templateKey')
+      .lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+    if (!existing) throw new Error('Catalog draft product is missing.');
+    if (existing.templateKey && body.templateKey === undefined) {
+      fail(409, 'Reload the draft to edit its saved product type.', 'templateKey');
+    }
+    const changingTemplate = existing.templateKey !== input.product.templateKey;
+    if (changingTemplate && body.categoryAttributes === undefined) {
+      fail(400, 'Review and include the specifications when changing product type.', 'specifications');
+    }
+    if (existing.templateKey && body.categoryAttributes === undefined &&
+        input.variants?.axes.some(({ key }) => Object.hasOwn(existing.categoryAttributes || {}, key))) {
+      fail(400, 'Remove the shared specification before using it as a variant option.', 'specifications');
+    }
     const productUpdate = { $set: input.product };
+    if (existing.templateKey && !input.product.templateKey) productUpdate.$unset = { templateKey: '' };
     if (!input.product.categoryAttributes) {
-      let clearAttributes = body.categoryAttributes !== undefined;
-      if (!clearAttributes) {
-        const existing = await CatalogProduct.findById(draft.productId).select('legacyCategory categoryAttributes')
-          .lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
-        clearAttributes = existing?.categoryAttributes && existing.legacyCategory.toLowerCase() !== input.product.legacyCategory.toLowerCase();
-      }
-      if (clearAttributes) productUpdate.$unset = { categoryAttributes: '' };
+      const clearAttributes = body.categoryAttributes !== undefined || changingTemplate ||
+        (existing.categoryAttributes && existing.legacyCategory.toLowerCase() !== input.product.legacyCategory.toLowerCase());
+      if (clearAttributes) productUpdate.$unset = { ...productUpdate.$unset, categoryAttributes: '' };
     }
     const product = await CatalogProduct.updateOne({ _id: draft.productId }, productUpdate, { session, runValidators: true });
     if (product.matchedCount !== 1) throw new Error('Catalog draft product is missing.');
@@ -560,8 +579,8 @@ const submitDraft = (sellerId, id, body) => {
     requireRevision(draft, revision);
     if (draft.status !== 'draft') fail(409, 'Only an editable draft can be submitted.');
     if (draft.photoDetails !== undefined) {
-      const product = await CatalogProduct.findById(draft.productId).select('legacyCategory').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
-      requireWizardSubmission(draft, await readVariantOffers(draft, product.legacyCategory, session));
+      const product = await CatalogProduct.findById(draft.productId).select('legacyCategory templateKey').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+      requireWizardSubmission(draft, await readVariantOffers(draft, product.legacyCategory, session, product.templateKey));
     }
     await verifyGallery(draft, draft.photoIds || [], session, draft.photoDetails !== undefined);
     draft.status = 'submitted';
@@ -618,11 +637,11 @@ const reviewDraft = (reviewerId, id, body) => {
     }
     requireRevision(draft, revision);
     if (draft.status !== 'submitted') fail(409, 'Only a submitted draft can be reviewed.');
-    const product = await CatalogProduct.findById(draft.productId).select('title description legacyCategory categoryAttributes')
+    const product = await CatalogProduct.findById(draft.productId).select('title description legacyCategory categoryAttributes templateKey')
       .session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
     if (!product) throw new Error('Catalog draft reference is missing.');
     if (!isRolloutCategory(product.legacyCategory)) fail(409, 'This category is pending QC policy approval.');
-    const variants = await readVariantOffers(draft, product.legacyCategory, session);
+    const variants = await readVariantOffers(draft, product.legacyCategory, session, product.templateKey);
 
     let linkedEvidence;
     if (outcome === 'approved') {
@@ -647,7 +666,7 @@ const reviewDraft = (reviewerId, id, body) => {
     const audit = new CatalogQcDecision({
       eventKey: `draft:${draft.id}:${revision}`, scope: 'draft', subjectId: draft._id, revision,
       policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents,
-      categoryAttributes: product.categoryAttributes, photoIds: draft.photoIds || [], photoDetails: draft.photoDetails, linkedEvidence, ...decision,
+      templateKey: product.templateKey, categoryAttributes: product.categoryAttributes, photoIds: draft.photoIds || [], photoDetails: draft.photoDetails, linkedEvidence, ...decision,
       variantOffers: variantOfferSnapshots(variants),
     });
     await audit.save({ session });
@@ -691,7 +710,7 @@ const listDrafts = async (sellerId, before) => {
     before: rows.length > pageSize ? String(rows[pageSize - 1]._id) : null,
     rolloutCategories: ROLLOUT_CATEGORIES,
     categoryAttributeTemplates,
-    ...(sellerId && { variantOptions: {
+    ...(sellerId && { physicalTemplates, variantOptions: {
       categories: categoryVariantOptions, maxAxes: MAX_VARIANT_AXES,
       maxCombinations: MAX_VARIANT_COMBINATIONS, maxOptionLength: MAX_OPTION_LENGTH,
     } }),

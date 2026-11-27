@@ -81,9 +81,11 @@ function mountPreview(app, buildDir, accounts) {
   app.use(express.json());
   app.get('/', (req, res) => res.redirect('/__preview/seller'));
   app.get('/__preview/:name', (req, res) => {
-    if (!Object.hasOwn(accounts, req.params.name)) return res.sendStatus(404);
-    const account = accounts[req.params.name];
-    const route = account.isSeller ? '/seller/catalog-pilot' : '/admin/catalog-pilot';
+    const chooseType = req.params.name === 'add-product';
+    const accountName = chooseType ? 'seller' : req.params.name;
+    if (!Object.hasOwn(accounts, accountName)) return res.sendStatus(404);
+    const account = accounts[accountName];
+    const route = chooseType ? '/seller/add-product' : account.isSeller ? '/seller/catalog-pilot' : '/admin/catalog-pilot';
     const token = jwt.sign({ id: String(account._id), authVersion: 0, tokenType: 'access' }, process.env.JWT_SECRET, { expiresIn: '1h' });
     res.set('Cache-Control', 'no-store').send(`<!doctype html><title>Catalog pilot</title><script>sessionStorage.setItem("token",${JSON.stringify(token)});location.replace(${JSON.stringify(route)});</script>`);
   });
@@ -92,10 +94,14 @@ function mountPreview(app, buildDir, accounts) {
     if (!user) return res.sendStatus(403);
     return res.json({ user });
   });
+  app.get('/api/seller/store/settings', protect, (req, res) => {
+    if (!req.user.isSeller) return res.sendStatus(403);
+    return res.json({ success: true, settings: { storeName: 'Preview Store', region: 'India' } });
+  });
   app.get('/api/social/notifications/unread-count', (req, res) => res.json({ count: 0 }));
   app.use('/api/catalog-pilot', require('../routes/catalogPilotRoutes'));
   app.use(express.static(buildDir));
-  app.get(['/seller/catalog-pilot', '/admin/catalog-pilot'], (req, res) => res.sendFile(join(buildDir, 'index.html')));
+  app.get(['/seller/add-product', '/seller/catalog-pilot', '/admin/catalog-pilot'], (req, res) => res.sendFile(join(buildDir, 'index.html')));
 }
 
 async function run() {
@@ -155,6 +161,7 @@ async function run() {
       if (!closing) stop();
     });
     ready = true;
+    console.log(`Add Product chooser ${origin}/__preview/add-product`);
     console.log(`Seller preview ${origin}/__preview/seller`);
     console.log(`Reviewer preview ${origin}/__preview/reviewer`);
   } catch (error) {

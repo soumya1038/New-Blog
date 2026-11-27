@@ -168,6 +168,8 @@ function AppContent() {
     const path = (location.pathname || '/').replace(/\/+$/, '');
     return path || '/';
   }, [location.pathname]);
+  const isCatalogSellerListing = normalizedPath === '/seller/add-product' ||
+    (process.env.NODE_ENV === 'development' && normalizedPath === '/seller/catalog-pilot');
   const runningNativeApp = useMemo(() => isNativeApp(), []);
   const isContentActionRoute = routeMatchesAnyPrefix(normalizedPath, MOBILE_CONTENT_ACTION_PREFIXES);
   const isMobileImmersiveRoute = routeMatchesAnyPrefix(normalizedPath, MOBILE_IMMERSIVE_PREFIXES);
@@ -182,6 +184,7 @@ function AppContent() {
       (prefix) => normalizedPath === prefix || normalizedPath.startsWith(`${prefix}/`)
     );
   const hideMobileBottomNav =
+    isCatalogSellerListing ||
     isMobileImmersiveRoute ||
     MOBILE_BOTTOM_NAV_FOCUS_ROUTES.has(normalizedPath) ||
     MOBILE_BOTTOM_NAV_FOCUS_PREFIXES.some(
@@ -509,9 +512,9 @@ function AppContent() {
       <div
         className={`min-h-screen lekhon-app-shell${showMobileBottomNav ? ' lekhon-app-shell--with-mobile-tabs' : ''}${isContentActionRoute ? ' lekhon-app-shell--content-actions' : ''}${isMobileImmersiveRoute ? ' lekhon-app-shell--immersive-view' : ''}`}
       >
-        {!hideGlobalChrome && <Navbar />}
+        {!hideGlobalChrome && <Navbar compactSellerListing={isCatalogSellerListing} />}
         {user && <GlobalGroupCallListener />}
-        {!hideGlobalChrome && location.pathname !== '/chat' && (
+        {!hideGlobalChrome && !isCatalogSellerListing && location.pathname !== '/chat' && (
           <ModernChatbotLauncher />
         )}
         {globalIncomingCall && (

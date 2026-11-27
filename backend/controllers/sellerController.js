@@ -392,6 +392,17 @@ exports.getMyApplication = async (req, res) => {
 // GET /api/seller/store/settings
 exports.getStoreSettings = async (req, res) => {
   try {
+    if (req.query.summary === '1') {
+      const [store, application] = await Promise.all([
+        StoreSettings.findOne({ sellerId: req.user._id }).select('storeName -_id').lean().maxTimeMS(STORE_QUERY_MAX_TIME_MS),
+        SellerApplication.findOne({ userId: req.user._id, status: 'approved' })
+          .select('businessName country -_id').lean().maxTimeMS(SELLER_QUERY_MAX_TIME_MS),
+      ]);
+      return res.json({ success: true, settings: {
+        storeName: store?.storeName || application?.businessName || '',
+        region: application?.country || '',
+      } });
+    }
     let settings = await StoreSettings.findOne({ sellerId: req.user._id })
       .maxTimeMS(STORE_QUERY_MAX_TIME_MS);
     if (!settings) settings = await StoreSettings.create({ sellerId: req.user._id });

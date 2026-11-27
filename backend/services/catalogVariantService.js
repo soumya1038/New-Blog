@@ -9,8 +9,8 @@ const { validateCatalogPriceOrder } = require('../utils/catalogOfferPricing');
 
 const byKey = (a, b) => (a.key > b.key) - (a.key < b.key);
 
-const parseVariantOffers = (category, axes, offers, parseOffer) => {
-  const matrix = buildCatalogVariantOptions(category, axes);
+const parseVariantOffers = (category, axes, offers, parseOffer, templateKey) => {
+  const matrix = buildCatalogVariantOptions(category, axes, templateKey);
   const explicit = Array.isArray(axes) && axes.length > 0;
   if (!explicit) {
     if (offers !== undefined) fail(400, 'Choose variant options before supplying variant offers.');
@@ -27,7 +27,7 @@ const parseVariantOffers = (category, axes, offers, parseOffer) => {
     if (!options || Object.getPrototypeOf(options) !== Object.prototype || Object.keys(options).length !== axes.length) {
       fail(400, 'An offer must specify values for every selected variant option.');
     }
-    const [candidate] = buildCatalogVariantOptions(category, axes.map(({ key }) => ({ key, values: [options[key]] })));
+    const [candidate] = buildCatalogVariantOptions(category, axes.map(({ key }) => ({ key, values: [options[key]] })), templateKey);
     const combination = combinations.get(candidate.key);
     if (!combination || seen.has(candidate.key)) fail(400, 'Choose a distinct enabled combination from the variant options.');
     const offer = parseOffer(row);
@@ -86,9 +86,9 @@ const saveVariantOffers = async (draft, { axes, rows }, session) => {
   draft.variantOfferIds = ids;
 };
 
-const readVariantOffers = async (draft, category, session) => {
+const readVariantOffers = async (draft, category, session, templateKey) => {
   if (!draft.variantOfferIds?.length) return undefined;
-  const matrix = new Map(buildCatalogVariantOptions(category, draft.variantAxes).map(row => [row.key, row.options]));
+  const matrix = new Map(buildCatalogVariantOptions(category, draft.variantAxes, templateKey).map(row => [row.key, row.options]));
   const offers = await CatalogOffer.find({ _id: { $in: draft.variantOfferIds }, productId: draft.productId, sellerId: draft.sellerId })
     .session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const variants = await CatalogVariant.find({ _id: { $in: offers.map(offer => offer.variantId) }, productId: draft.productId })

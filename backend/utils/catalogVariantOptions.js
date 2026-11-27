@@ -1,3 +1,5 @@
+const { getPhysicalTemplate } = require('./catalogCategoryAttributes');
+
 const DEFAULT_VARIANT_KEY = 'default';
 const MAX_VARIANT_AXES = 2;
 const MAX_VARIANT_COMBINATIONS = 24;
@@ -16,7 +18,11 @@ const invalid = message => { throw Object.assign(new Error(message), { statusCod
 
 const normalizeOption = (field, value) => {
   if (field.type === 'number') {
-    if (!Number.isSafeInteger(value) || value < 1) invalid(`${field.label} must be a positive whole number.`);
+    const min = field.min ?? 1;
+    if (!Number.isSafeInteger(value) || value < min || value > (field.max ?? Number.MAX_SAFE_INTEGER)) {
+      invalid(field.max === undefined ? `${field.label} must be a positive whole number.`
+        : `${field.label} must be a whole number from ${min} to ${field.max}.`);
+    }
     return value;
   }
   if (typeof value !== 'string' || /[\x00-\x1f\x7f-\x9f]|[\uD800-\uDFFF]/u.test(value)) {
@@ -31,14 +37,15 @@ const normalizeOption = (field, value) => {
 
 const identityValue = value => typeof value === 'string' ? value.toLowerCase().normalize('NFC') : value;
 
-const buildCatalogVariantOptions = (category, axes = []) => {
+const buildCatalogVariantOptions = (category, axes = [], templateKey) => {
   if (!Array.isArray(axes) || axes.length > MAX_VARIANT_AXES) {
     invalid(`Choose up to ${MAX_VARIANT_AXES} variant options.`);
   }
   if (axes.length === 0) return [{ key: DEFAULT_VARIANT_KEY, options: {} }];
 
   const categoryKey = typeof category === 'string' ? category.trim().toLowerCase() : '';
-  const allowed = Object.hasOwn(categoryVariantOptions, categoryKey) ? categoryVariantOptions[categoryKey] : [];
+  const template = getPhysicalTemplate(category, templateKey);
+  const allowed = template?.axes ?? (Object.hasOwn(categoryVariantOptions, categoryKey) ? categoryVariantOptions[categoryKey] : []);
   const seen = new Set();
   let combinationCount = 1;
   const normalizedAxes = Array.from(axes, axis => {

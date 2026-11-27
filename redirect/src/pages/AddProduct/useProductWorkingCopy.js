@@ -105,6 +105,7 @@ export const loadProductWorkingCopy = (workingCopyId) =>
 // whatever was typed into steps 1-4 in this session.
 export function useProductWorkingCopy({ user, form, setForm, images, setImages, digitalFile, setDigitalFile, activeStepId, setActiveStepId, highestStepIndex, setHighestStepIndex, currentStepIndex }) {
   const workingCopyId = getProductWorkingCopyId(user);
+  const [restoredFor, setRestoredFor] = useState(null);
   const [message, setMessage] = useState('');
   const [saveState, setSaveState] = useState('idle'); // idle | saving | saved
   const [savedForStep, setSavedForStep] = useState(null);
@@ -149,7 +150,11 @@ export function useProductWorkingCopy({ user, form, setForm, images, setImages, 
       setMessage('Restored saved info from this device.');
     };
 
-    restore();
+    restore().catch(() => {
+      if (!cancelled) setMessage('The device copy could not be restored.');
+    }).finally(() => {
+      if (!cancelled) setRestoredFor(workingCopyId);
+    });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workingCopyId]);
@@ -221,6 +226,7 @@ export function useProductWorkingCopy({ user, form, setForm, images, setImages, 
   useEffect(() => () => clearTimeout(feedbackTimerRef.current), []);
 
   return {
+    restoreComplete: restoredFor === workingCopyId,
     message,
     saveState,
     savedForStep,

@@ -15,7 +15,7 @@ const variantOfferSnapshots = rows => rows?.map(({ offerId, variantId, key, opti
 }));
 
 const listingAccuracySnapshot = ({ title, description, category, sellingPricePaise, mrpPaise, floorPricePaise, stock, sellerSku,
-  returnWindowDays, origin, delivery, packageContents, photoIds, photoDetails, categoryAttributes, variantOffers }) => {
+  returnWindowDays, origin, delivery, packageContents, photoIds, photoDetails, templateKey, categoryAttributes, variantOffers }) => {
   const values = categoryAttributes?.toObject?.() ?? categoryAttributes;
   const attributes = Object.keys(values || {}).sort().map(key => [key, values[key]]);
   return {
@@ -29,6 +29,7 @@ const listingAccuracySnapshot = ({ title, description, category, sellingPricePai
     ...(photoDetails !== undefined && { photoDetails: photoDetails.map(({ photoId, alt, variantKeys }) => ({
       photoId: String(photoId), alt, variantKeys: [...(variantKeys || [])].sort(),
     })) }),
+    ...(templateKey && { templateKey }),
     // Keep the original digest for evidence recorded without specifications.
     ...(attributes.length && { categoryAttributes: Object.fromEntries(attributes) }),
     ...(variantOffers?.length && { variantOffers: variantOfferSnapshots(variantOffers) }),

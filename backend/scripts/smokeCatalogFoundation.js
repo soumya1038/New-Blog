@@ -122,6 +122,14 @@ test('variant option rules preserve the default and key explicit combinations in
     .map(row => row.options), [{ packQuantity: 2 }, { packQuantity: 5 }]);
 });
 
+test('typed wallet slots allow zero and reject an option from another product type', () => {
+  const { buildCatalogVariantOptions } = require('../utils/catalogVariantOptions');
+  const category = 'Handmade and local goods';
+  assert.deepEqual(buildCatalogVariantOptions(category, [{ key: 'cardSlots', values: [0, 7] }], 'wallet-v1').map(row => row.options), [{ cardSlots: 0 }, { cardSlots: 7 }]);
+  assert.throws(() => buildCatalogVariantOptions(category, [{ key: 'binding', values: ['Hardback'] }], 'wallet-v1'), /distinct variant options/);
+  assert.throws(() => buildCatalogVariantOptions(category, [{ key: 'cardSlots', values: [41] }], 'wallet-v1'), /from 0 to 40/);
+});
+
 test('variant option rules reject invalid combinations before expanding the matrix', () => {
   const sizes = { key: 'size', values: Array.from({ length: 6 }, (_, index) => String(index)) };
   const colors = count => ({ key: 'color', values: Array.from({ length: count }, (_, index) => String(index)) });
@@ -1442,6 +1450,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(groupPreview.preview.variantOffers[0].sellerSku, undefined);
   const wizardInput = {
     ...groupedInput, clientRequestId: 'wizard-variant-fixture', photoDetails: [], searchKeywords: [],
+    templateKey: 'wallet-v1', categoryAttributes: { material: 'Cork', cardSlots: 6, pocketCount: 0, idWindow: false },
     variantOffers: groupedInput.variantOffers.map((row, index) => ({ ...row, sellerSku: `WIZARD-${index}`, floorPricePaise: 7500 })),
   };
   for (const [changes, field] of [[{ floorPricePaise: 15000 }, 'floorPrice'], [{ mrpPaise: 1 }, 'mrp']]) {
@@ -1458,12 +1467,21 @@ test('seller and admin HTTP routes save, review and publish one physical listing
     variantOffers: colors.map((color, index) => ({ ...wizardInput.variantOffers[0], options: { color }, sellerSku: `WIZARD-WIDE-${index}` })),
   });
   assert.equal(tooMany.field, 'variants');
+  assert.equal((await request('POST', '/drafts', seller, { ...wizardInput, templateKey: 'printed-book-v1' })).field, 'templateKey');
+  assert.equal((await request('POST', '/drafts', seller, { ...wizardInput, categoryAttributes: { cardSlots: '6' } })).field, 'specification:cardSlots');
+  assert.equal((await request('POST', '/drafts', seller, { ...wizardInput, categoryAttributes: { idWindow: 'false' } })).field, 'specification:idWindow');
   const wizardCreated = await request('POST', '/drafts', seller, { ...wizardInput, photoDetails: undefined });
   assert.deepEqual(wizardCreated.draft?.photoDetails, []);
   assert.equal(wizardCreated.status, 200, JSON.stringify(wizardCreated));
   const wizard = wizardCreated.draft;
+  assert.equal(wizard.templateKey, 'wallet-v1');
+  assert.equal(wizard.productTypeLabel, 'Wallet');
+  assert.deepEqual(wizard.categoryAttributes, wizardInput.categoryAttributes);
   const wizardPath = `/drafts/${wizard.id}`;
   const [blue, red] = wizard.variantOffers;
+  const missingTemplate = await request('PUT', wizardPath, seller, { ...wizardInput, templateKey: undefined, categoryAttributes: undefined, revision: wizard.revision, photoIds: [], photoDetails: [] });
+  assert.equal(missingTemplate.status, 409);
+  assert.equal(missingTemplate.field, 'templateKey');
   assert.equal(blue.floorPricePaise, 7500);
   assert.equal((await request('POST', `${wizardPath}/submit`, seller, { revision: wizard.revision })).field, 'searchKeywords');
   assert.equal((await upload(wizard, seller, 'wizard-missing-alt-fixture')).status, 400);
@@ -1498,6 +1516,9 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const wizardReviewPath = `/reviews/${wizard.id}`;
   const wizardApproval = await request('POST', wizardReviewPath, admin, await approvalFor(wizardSubmitted.draft));
   assert.equal(wizardApproval.status, 200, JSON.stringify(wizardApproval));
+  const typedDecision = await CatalogQcDecision.findOne({ subjectId: wizard.id, outcome: 'approved' }).lean();
+  assert.equal(typedDecision.templateKey, 'wallet-v1');
+  assert.equal(typedDecision.linkedEvidence.find(row => row.kind === 'listing_accuracy').listingAccuracy.templateKey, 'wallet-v1');
   for (const [offer, photoId] of [[blue, bluePhoto], [red, redPhoto]]) {
     const listing = await CatalogListing.findOne({ offerId: offer.offerId }).lean();
     assert.deepEqual(listing.photoIds.map(String), [photoId]);
@@ -1506,6 +1527,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(wizardPreview.status, 200, JSON.stringify(wizardPreview));
   assert.deepEqual(wizardPreview.preview.photoIds, [bluePhoto, redPhoto]);
   assert.equal(wizardPreview.preview.photoDetails[0].alt, 'Blue bookmark');
+  assert.deepEqual(wizardPreview.preview.specifications.find(row => row.key === 'idWindow'), { key: 'idWindow', label: 'ID window', value: false });
   assert.equal(wizardPreview.preview.floorPricePaise, undefined);
   assert.equal(wizardPreview.preview.variantOffers[0].floorPricePaise, undefined);
   t.diagnostic('Updated wizard required private price order, alt text, distinct photos, per-variant coverage and Search Tags. Approved galleries were scoped per offer.');

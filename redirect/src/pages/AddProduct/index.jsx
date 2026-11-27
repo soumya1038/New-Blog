@@ -2,10 +2,10 @@ import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } 
 import { useNavigate, Link } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import api from '../../services/api';
-import CatalogPilotLink from '../../components/CatalogPilotLink';
+import { useCatalogPilotAvailability } from '../../components/CatalogPilotLink';
 import { FaEye } from 'react-icons/fa';
 
-import { BADGE_OPTIONS } from './constants';
+import { BADGE_OPTIONS, TYPE_INFO } from './constants';
 import { FIELD_STEPS, getStepIndex, getWizardSteps } from './wizardSteps';
 import {
   cleanBulletPoints,
@@ -26,6 +26,7 @@ import WizardActionBar from './components/WizardActionBar';
 import CameraCaptureModal from './components/CameraCaptureModal';
 import CancelConfirmModal from './components/CancelConfirmModal';
 import ProductPagePreview from './components/ProductPagePreviewModal';
+import ProductTypeChooser from './components/ProductTypeChooser';
 
 import BasicInfoStep from './steps/BasicInfoStep';
 import AttributesStep from './steps/AttributesStep';
@@ -39,9 +40,9 @@ import ReviewStep from './steps/ReviewStep';
 
 const MAX_PRODUCT_IMAGE_SIZE_BYTES = 4 * 1024 * 1024;
 
-const AddProduct = () => {
-  const { user } = useContext(AuthContext);
+const SellerAddProduct = ({ user }) => {
   const navigate = useNavigate();
+  const editorHeading = useRef(null);
 
   const fileInputRef = useRef();
   const cameraFileInputRef = useRef();
@@ -55,6 +56,7 @@ const AddProduct = () => {
 
   const [form, setForm] = useState(createDefaultForm);
   const [activeStepId, setActiveStepId] = useState('basic');
+  const [choosingType, setChoosingType] = useState(false);
   const [highestStepIndex, setHighestStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -86,6 +88,7 @@ const AddProduct = () => {
   }, []);
 
   const {
+    restoreComplete,
     message: localSaveMessage,
     saveState: localSaveState,
     savedForStep: localSaveFeedbackStep,
@@ -98,6 +101,15 @@ const AddProduct = () => {
     activeStepId, setActiveStepId, highestStepIndex, setHighestStepIndex,
     currentStepIndex: currentIndex,
   });
+  const selectedType = Object.hasOwn(TYPE_INFO, form.type) ? form.type : '';
+  const showTypeChooser = choosingType || !selectedType;
+  const canUsePilot = restoreComplete && showTypeChooser && !hasSavedProgress &&
+    !hasProductWorkingInput({ ...form, type: '' }, images, digitalFile);
+  const pilotStatus = useCatalogPilotAvailability(canUsePilot ? (user._id || user.id) : null);
+
+  useEffect(() => {
+    if (restoreComplete && !showTypeChooser) editorHeading.current?.focus();
+  }, [restoreComplete, showTypeChooser]);
 
   useEffect(() => () => {
     stopCamera();
@@ -473,15 +485,28 @@ const AddProduct = () => {
     }
   };
 
-  if (!user?.isSeller) {
-    return (
-      <div className="min-h-screen flex items-center justify-center p-4">
-        <div className="text-center space-y-3">
-          <p className="text-[var(--text-muted)]">You need a seller account to add products.</p>
-          <Link to="/become-seller" className="px-5 py-2.5 rounded-xl bg-violet-600 text-white text-sm font-medium">Become a Seller</Link>
-        </div>
-      </div>
-    );
+  const chooseType = (type) => {
+    if (type === 'physical' && canUsePilot) {
+      if (pilotStatus === 'checking') return;
+      if (pilotStatus === 'available') {
+        navigate('/seller/catalog-pilot');
+        return;
+      }
+    }
+    if (type !== selectedType) {
+      set('type', type);
+      setActiveStepId('basic');
+      setHighestStepIndex(0);
+      setFieldErrors({});
+    }
+    setChoosingType(false);
+  };
+
+  if (!restoreComplete) return <p role="status" className="p-6 text-sm">Checking for a saved listing…</p>;
+  if (showTypeChooser) {
+    return <ProductTypeChooser currentType={selectedType} onChoose={chooseType}
+      onBack={selectedType ? () => setChoosingType(false) : undefined}
+      checkingPhysical={canUsePilot && pilotStatus === 'checking'} restoreMessage={localSaveMessage} />;
   }
 
   const currentStepSignatures = getStepSignatures(form, images, digitalFile);
@@ -494,7 +519,11 @@ const AddProduct = () => {
         <div className="flex items-center justify-between gap-3">
           <div>
             <Link to="/seller/dashboard" className="text-xs text-[var(--text-muted)] hover:text-violet-500">Back to Seller Dashboard</Link>
-            <h1 className="text-2xl font-bold text-[var(--text-primary)] mt-0.5">Add New Product</h1>
+            <h1 ref={editorHeading} tabIndex={-1} className="mt-0.5 text-2xl font-bold text-[var(--text-primary)] focus:outline-none">Add New Product</h1>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-[var(--text-secondary)]">{TYPE_INFO[selectedType].label}</span>
+              <button type="button" className="font-semibold underline underline-offset-2" onClick={() => setChoosingType(true)}>Change product type</button>
+            </div>
           </div>
           <div className="flex items-center gap-3 shrink-0">
             <button type="button" onClick={() => setPreviewOpen(true)} className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-color)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:border-violet-400 hover:text-violet-600">
@@ -503,8 +532,6 @@ const AddProduct = () => {
             <Link to="/help/article/add-and-save-product" className="text-xs font-bold text-[var(--brand-primary)] no-underline whitespace-nowrap">How saving works</Link>
           </div>
         </div>
-
-        {process.env.NODE_ENV === 'development' && <CatalogPilotLink userId={user._id || user.id} label="Try the new Physical Add Product flow" />}
 
         {localSaveMessage && (
           <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 text-xs font-medium text-violet-700 dark:border-violet-800 dark:bg-violet-900/20 dark:text-violet-300">
@@ -557,4 +584,18 @@ const AddProduct = () => {
   );
 };
 
-export default AddProduct;
+export default function AddProduct() {
+  const { user, loading } = useContext(AuthContext);
+  if (loading) return <p role="status" className="p-6 text-sm">Loading Add Product…</p>;
+  if (!user?.isSeller) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4">
+        <div className="text-center space-y-3">
+          <p className="text-[var(--text-muted)]">You need a seller account to add products.</p>
+          <Link to="/become-seller" className="px-5 py-2.5 rounded-xl bg-violet-600 text-white text-sm font-medium">Become a Seller</Link>
+        </div>
+      </div>
+    );
+  }
+  return <SellerAddProduct key={user._id || user.id} user={user} />;
+}

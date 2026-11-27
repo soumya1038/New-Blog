@@ -84,9 +84,9 @@ export default function CatalogListingPreview({ draft, approved = false }) {
           {specifications?.length > 0 && <section className="space-y-2 border-t border-[var(--border-color)] pt-4">
             <h4 className="text-sm font-semibold">Specifications</h4>
             <dl className="grid gap-3 sm:grid-cols-2">
-              {specifications.map(({ key, label, value }) => <div key={key}>
+              {specifications.map(({ key, label, value, unit }) => <div key={key}>
                 <dt className="text-sm font-medium">{label}</dt>
-                <dd className="break-words text-sm text-[var(--text-secondary)]">{value}</dd>
+                <dd className="break-words text-sm text-[var(--text-secondary)]">{typeof value === 'boolean' ? (value ? 'Yes' : 'No') : unit ? `${value} ${unit}` : value}</dd>
               </div>)}
             </dl>
           </section>}

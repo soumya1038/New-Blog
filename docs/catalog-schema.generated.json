@@ -1,7 +1,7 @@
 {
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
-  "physicalPilotPolicyVersion": "physical-qc-v15",
+  "physicalPilotPolicyVersion": "physical-qc-v16",
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -43,9 +43,53 @@
           "legacyCategory": {
             "bsonType": "string"
           },
+          "templateKey": {
+            "bsonType": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "bookmark-v1",
+              "printed-book-v1",
+              "notebook-v1",
+              "cushion-cover-v1",
+              "wallet-v1",
+              null
+            ]
+          },
           "categoryAttributes": {
             "properties": {
               "material": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "craftTechnique": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "finish": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lengthMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "widthMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "care": {
                 "bsonType": [
                   "string",
                   "null"
@@ -84,6 +128,90 @@
               "pageCount": {
                 "bsonType": [
                   "number",
+                  "null"
+                ]
+              },
+              "binding": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "paperWeightGsm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pageLayout": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "coverType": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "heightMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "shape": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "size": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closure": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "insertIncluded": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              },
+              "liningMaterial": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cardSlots": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pocketCount": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "idWindow": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              },
+              "rfidProtection": {
+                "bsonType": [
+                  "bool",
                   "null"
                 ]
               },
@@ -169,6 +297,48 @@
                 ]
               },
               "packQuantity": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "design": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pageLayout": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "pattern": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "material": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closure": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cardSlots": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pocketCount": {
                 "bsonType": [
                   "number",
                   "null"
@@ -736,7 +906,14 @@
                   "enum": [
                     "size",
                     "color",
-                    "packQuantity"
+                    "packQuantity",
+                    "design",
+                    "pageLayout",
+                    "pattern",
+                    "material",
+                    "closure",
+                    "cardSlots",
+                    "pocketCount"
                   ]
                 },
                 "values": {
@@ -1142,9 +1319,53 @@
               "null"
             ]
           },
+          "templateKey": {
+            "bsonType": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "bookmark-v1",
+              "printed-book-v1",
+              "notebook-v1",
+              "cushion-cover-v1",
+              "wallet-v1",
+              null
+            ]
+          },
           "categoryAttributes": {
             "properties": {
               "material": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "craftTechnique": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "finish": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "lengthMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "widthMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "care": {
                 "bsonType": [
                   "string",
                   "null"
@@ -1183,6 +1404,90 @@
               "pageCount": {
                 "bsonType": [
                   "number",
+                  "null"
+                ]
+              },
+              "binding": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "paperWeightGsm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pageLayout": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "coverType": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "heightMm": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "shape": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "size": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "closure": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "insertIncluded": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              },
+              "liningMaterial": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "cardSlots": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "pocketCount": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "idWindow": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              },
+              "rfidProtection": {
+                "bsonType": [
+                  "bool",
                   "null"
                 ]
               },
@@ -1243,6 +1548,48 @@
                       ]
                     },
                     "packQuantity": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "design": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "pageLayout": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "pattern": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "material": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "closure": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "cardSlots": {
+                      "bsonType": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "pocketCount": {
                       "bsonType": [
                         "number",
                         "null"
@@ -1575,9 +1922,53 @@
                     "category": {
                       "bsonType": "string"
                     },
+                    "templateKey": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "bookmark-v1",
+                        "printed-book-v1",
+                        "notebook-v1",
+                        "cushion-cover-v1",
+                        "wallet-v1",
+                        null
+                      ]
+                    },
                     "categoryAttributes": {
                       "properties": {
                         "material": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "craftTechnique": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "finish": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "lengthMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "widthMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "care": {
                           "bsonType": [
                             "string",
                             "null"
@@ -1616,6 +2007,90 @@
                         "pageCount": {
                           "bsonType": [
                             "number",
+                            "null"
+                          ]
+                        },
+                        "binding": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "paperWeightGsm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "pageLayout": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "coverType": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "heightMm": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "shape": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "size": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "closure": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "insertIncluded": {
+                          "bsonType": [
+                            "bool",
+                            "null"
+                          ]
+                        },
+                        "liningMaterial": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "cardSlots": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "pocketCount": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "idWindow": {
+                          "bsonType": [
+                            "bool",
+                            "null"
+                          ]
+                        },
+                        "rfidProtection": {
+                          "bsonType": [
+                            "bool",
                             "null"
                           ]
                         },
@@ -1703,6 +2178,48 @@
                                 ]
                               },
                               "packQuantity": {
+                                "bsonType": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "design": {
+                                "bsonType": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "pageLayout": {
+                                "bsonType": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "pattern": {
+                                "bsonType": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "material": {
+                                "bsonType": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "closure": {
+                                "bsonType": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "cardSlots": {
+                                "bsonType": [
+                                  "number",
+                                  "null"
+                                ]
+                              },
+                              "pocketCount": {
                                 "bsonType": [
                                   "number",
                                   "null"
@@ -2432,9 +2949,53 @@
               "category": {
                 "bsonType": "string"
               },
+              "templateKey": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "bookmark-v1",
+                  "printed-book-v1",
+                  "notebook-v1",
+                  "cushion-cover-v1",
+                  "wallet-v1",
+                  null
+                ]
+              },
               "categoryAttributes": {
                 "properties": {
                   "material": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "craftTechnique": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "finish": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "lengthMm": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "widthMm": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "care": {
                     "bsonType": [
                       "string",
                       "null"
@@ -2473,6 +3034,90 @@
                   "pageCount": {
                     "bsonType": [
                       "number",
+                      "null"
+                    ]
+                  },
+                  "binding": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "paperWeightGsm": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "pageLayout": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "coverType": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "heightMm": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "shape": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "size": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "closure": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "insertIncluded": {
+                    "bsonType": [
+                      "bool",
+                      "null"
+                    ]
+                  },
+                  "liningMaterial": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "cardSlots": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "pocketCount": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "idWindow": {
+                    "bsonType": [
+                      "bool",
+                      "null"
+                    ]
+                  },
+                  "rfidProtection": {
+                    "bsonType": [
+                      "bool",
                       "null"
                     ]
                   },
@@ -2560,6 +3205,48 @@
                           ]
                         },
                         "packQuantity": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "design": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "pageLayout": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "pattern": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "material": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "closure": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "cardSlots": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "pocketCount": {
                           "bsonType": [
                             "number",
                             "null"
