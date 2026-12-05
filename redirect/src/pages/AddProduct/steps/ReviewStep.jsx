@@ -1,5 +1,5 @@
 import React from 'react';
-import { FaChevronDown, FaEye, FaImage } from 'react-icons/fa';
+import { FaChevronDown, FaImage } from 'react-icons/fa';
 import { TYPE_INFO, sectionCls } from '../constants';
 import { FieldError } from '../components/FormPrimitives';
 import { cleanBulletPoints, cleanFaqs, cleanSpecifications } from '../productFormUtils';
@@ -18,7 +18,7 @@ const Block = ({ title, children }) => (
   </div>
 );
 
-const ReviewStep = ({ form, images, fieldErrors, onOpenPreview }) => {
+const ReviewStep = ({ form, images, fieldErrors }) => {
   const specs = cleanSpecifications(form.specifications);
   const bullets = cleanBulletPoints(form.bulletPoints);
   const faqs = cleanFaqs(form.faqs);
@@ -27,12 +27,7 @@ const ReviewStep = ({ form, images, fieldErrors, onOpenPreview }) => {
 
   return (
     <div className={sectionCls}>
-      <div className="flex items-center justify-between gap-3">
-        <h2 className="font-bold text-[var(--text-primary)]">Review & Publish</h2>
-        <button type="button" onClick={onOpenPreview} className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-color)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:border-violet-400 hover:text-violet-600">
-          <FaEye size={11} /> Preview product page
-        </button>
-      </div>
+      <h2 className="font-bold text-[var(--text-primary)]">Review & Publish</h2>
       <FieldError message={fieldErrors.review} />
 
       <Block title="Overview">
@@ -46,7 +41,8 @@ const ReviewStep = ({ form, images, fieldErrors, onOpenPreview }) => {
 
       <Block title="Attributes">
         <div className="grid sm:grid-cols-2 gap-3 text-sm">
-          <SummaryTile label="Brand" value={form.brand || 'Not set'} />
+          <SummaryTile label="Brand" value={form.brand || '—'} />
+          <SummaryTile label="Search Tags" value={form.searchKeywords || '—'} />
           <SummaryTile label="Condition" value={form.condition} />
           <SummaryTile label="Country of origin" value={form.countryOfOrigin || 'Not set'} />
           <SummaryTile label="Identifier" value={form.identifierType !== 'None' ? `${form.identifierType}: ${form.identifierValue || '-'}` : 'None'} />
@@ -56,7 +52,9 @@ const ReviewStep = ({ form, images, fieldErrors, onOpenPreview }) => {
       </Block>
 
       <Block title="Images">
-        {images.length ? (
+        {hasVariants ? (
+          <p className="text-sm text-[var(--text-secondary)]">Each variant’s cover is shown below.</p>
+        ) : images.length ? (
           <div className="flex gap-2 overflow-x-auto">
             {images.map((image, index) => (
               <div key={index} className="relative h-16 w-16 shrink-0 rounded-xl overflow-hidden border border-[var(--border-color)]">

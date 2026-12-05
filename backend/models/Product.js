@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 
 const productSchema = new mongoose.Schema({
   sellerId:      { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
@@ -19,6 +20,7 @@ const productSchema = new mongoose.Schema({
   imagePublicIds:[{ type: String }],
   variantListings: [{
     id:             { type: String, trim: true },
+    active:         { type: Boolean },
     values:         { type: mongoose.Schema.Types.Mixed, default: {} },
     title:          { type: String, trim: true, default: '' },
     description:    { type: String, default: '' },
@@ -74,6 +76,7 @@ const productSchema = new mongoose.Schema({
     shippingZones:       [{ type: String }],            // ['India', 'Worldwide']
     shippingFee:         { type: Number, default: 0 },
     estimatedDeliveryDays:{ type: Number, default: 7 },
+    returnWindowDays:    { type: Number, min: MIN_RETURN_WINDOW_DAYS, validate: Number.isSafeInteger },
     variants: [{
       name:    { type: String },
       options: [{ type: String }],

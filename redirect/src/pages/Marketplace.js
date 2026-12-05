@@ -905,6 +905,11 @@ const Marketplace = () => {
 
   const addPreviewProductToCart = useCallback(async (product, { goToCheckout = false } = {}) => {
     if (!product || product.type === 'external') return false;
+    if (product.type === 'physical' && product.variantListings?.length) {
+      closeQuickPreview();
+      navigate(`/marketplace/${product.slug}`);
+      return false;
+    }
     setQuickPreviewBusy(true);
     try {
       if (user) {
@@ -919,7 +924,11 @@ const Marketplace = () => {
         navigate('/checkout');
       }
       return true;
-    } catch {
+    } catch (error) {
+      if (error.response?.data?.code === 'VARIANT_REQUIRED') {
+        closeQuickPreview();
+        navigate(`/marketplace/${product.slug}`);
+      }
       return false;
     } finally {
       setQuickPreviewBusy(false);

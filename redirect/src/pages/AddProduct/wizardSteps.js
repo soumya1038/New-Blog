@@ -6,8 +6,8 @@
 export const BASE_STEPS = [
   { id: 'basic', label: 'Basic Information', short: 'Basics' },
   { id: 'attributes', label: 'Item Attributes', short: 'Attributes' },
-  { id: 'images', label: 'Product Images', short: 'Images' },
   { id: 'variants', label: 'Variants', short: 'Variants', types: ['physical'] },
+  { id: 'images', label: 'Product Images', short: 'Images' },
   { id: 'details', label: 'Product Details', short: 'Details' },
   { id: 'pricing', label: 'Pricing', short: 'Pricing' },
   { id: 'marketing', label: 'Marketing & SEO', short: 'Marketing' },
@@ -48,10 +48,11 @@ export const FIELD_STEPS = {
   stock: 'details',
   weight: 'details',
   dimensions: 'details',
+  returnWindowDays: 'details',
   externalUrl: 'details',
   digitalFile: 'details',
 
-  price: 'pricing',
+  price: 'pricing', compareAtPrice: 'pricing',
 
   marketing: 'marketing',
   aplus: 'aplus',

@@ -7,7 +7,7 @@ export const FieldError = ({ id, message }) => (
 );
 
 export const InputField = ({ id, label, required, children, hint, action, error }) => (
-  <div>
+  <div data-listing-field={label}>
     <div className="mb-1 flex items-center justify-between gap-3">
       <label htmlFor={id} className="block text-sm font-medium text-[var(--text-secondary)]">
         {label} {required && <span className="text-red-500">*</span>}
@@ -16,7 +16,7 @@ export const InputField = ({ id, label, required, children, hint, action, error 
     </div>
     {children}
     <FieldError id={id && `${id}-error`} message={error} />
-    {hint && <p id={id && `${id}-hint`} className="text-xs text-[var(--text-muted)] mt-1">{hint}</p>}
+    {hint && <p data-listing-hint id={id && `${id}-hint`} className="text-xs text-[var(--text-muted)] mt-1">{hint}</p>}
   </div>
 );
 
@@ -24,6 +24,7 @@ export const SearchTagsField = ({ id, value, onChange, error }) => (
   <InputField
     id={id}
     label="Search Tags"
+    required
     hint="Separate alternate names and common spellings with commas. Use any language. Buyers cannot see these tags."
     error={error}
   >

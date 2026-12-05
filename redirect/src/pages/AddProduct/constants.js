@@ -4,6 +4,11 @@ export const CATEGORIES = [
   'Writing', 'Design', 'Photography', 'Music', 'Education',
   'Technology', 'Business', 'Art', 'Lifestyle', 'Other',
 ];
+export const LOCAL_HANDMADE_CATEGORY = 'Handmade and local goods';
+export const PHYSICAL_CATEGORIES = [
+  ...CATEGORIES, LOCAL_HANDMADE_CATEGORY, 'Books and stationery', 'Home decor',
+  'Clothing', 'Footwear', 'Electronics', 'Beauty and personal care', 'Food and beverages',
+];
 
 export const TYPE_INFO = {
   digital: {
@@ -37,6 +42,7 @@ export const CONDITION_OPTIONS = ['New', 'Renewed / Refurbished', 'Used - Like N
 export const IDENTIFIER_TYPES = ['None', 'UPC', 'EAN', 'ISBN', 'GTIN'];
 export const EXTERNAL_PLATFORMS = ['Amazon', 'Etsy', 'Gumroad', 'Flipkart', 'Other'];
 export const SHIPPING_ZONE_OPTIONS = ['India', 'Worldwide'];
+export const MIN_PHYSICAL_RETURN_WINDOW_DAYS = 7;
 export const CURRENCY_OPTIONS = ['INR', 'USD', 'EUR', 'GBP'];
 
 export const WARRANTY_PRESETS = [

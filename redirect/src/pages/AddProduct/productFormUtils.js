@@ -1,4 +1,4 @@
-import { MAX_BULLET_POINTS } from './constants';
+import { MAX_BULLET_POINTS, MIN_PHYSICAL_RETURN_WINDOW_DAYS } from './constants';
 
 export const createDefaultForm = () => ({
   // basic
@@ -46,6 +46,7 @@ export const createDefaultForm = () => ({
   dimensionW: '',
   dimensionH: '',
   estimatedDeliveryDays: 7,
+  returnWindowDays: MIN_PHYSICAL_RETURN_WINDOW_DAYS,
   shippingZones: ['India'],
 
   // variants (physical only)
@@ -170,36 +171,24 @@ export const hasProductWorkingInput = (form, images = [], digitalFile = null) =>
   );
 };
 
-// Pulls local File objects out of each variant combination's own image list
-// into a flat upload list (appended as `variantImages` in FormData), leaving
-// an { __upload: N } placeholder in the JSON payload for the backend to
-// resolve into a stored URL — same pattern as the A+ content image upload.
-export const serializeVariantsForUpload = (combinations) => {
+export const serializeVariantsForUpload = (combinations, { price, compareAtPrice, isFree }) => {
   const files = [];
-  let counter = 0;
-
-  const serialized = (combinations || []).map((combo) => {
-    const images = (combo.images || [])
-      .map((image) => {
-        if (!isBlobLike(image?.file)) return null;
-        const ref = { __upload: counter };
-        files.push(image.file);
-        counter += 1;
-        return ref;
-      })
-      .filter(Boolean);
-
+  const imageManifest = [];
+  const listings = combinations.map(combo => {
+    const variantImages = (combo.images || []).map(image => image.file).filter(isBlobLike);
+    files.push(...variantImages);
+    imageManifest.push({ variantId: combo.id, count: variantImages.length });
     return {
+      id: combo.id,
       sku: combo.sku || '',
-      price: combo.price || '',
+      price: isFree ? 0 : Number(combo.price === '' ? price : combo.price),
+      compareAtPrice: isFree || !compareAtPrice ? null : Number(compareAtPrice),
       stock: parseInt(combo.stock, 10) || 0,
       active: Boolean(combo.active),
       values: combo.values,
-      images,
     };
   });
-
-  return { combinations: serialized, files };
+  return { listings, imageManifest, files };
 };
 
 export const revokeVariantImages = (combinations) => {
@@ -247,6 +236,7 @@ export const getStepSignatures = (form, images = [], digitalFile = null) => ({
     dimensionW: String(form.dimensionW || '').trim(),
     dimensionH: String(form.dimensionH || '').trim(),
     estimatedDeliveryDays: String(form.estimatedDeliveryDays || '').trim(),
+    returnWindowDays: String(form.returnWindowDays || '').trim(),
     shippingZones: form.shippingZones || [],
     deliveryDays: String(form.deliveryDays || '').trim(),
     revisions: String(form.revisions || '').trim(),

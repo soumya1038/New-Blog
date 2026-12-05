@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useContext, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthContext }   from '../context/AuthContext';
 import api               from '../services/api';
 import { CouponInput }   from '../components/CouponInput';
@@ -10,6 +10,7 @@ import {
   writeCheckoutAddresses,
 } from '../utils/checkoutAddressStorage';
 import { getSafeImageUrl } from '../utils/safeMediaUrls';
+import { getCartProductId, getCartLineKey } from '../utils/cartLine';
 import { FaCheck, FaChevronDown, FaChevronUp, FaMapMarkerAlt, FaPlus, FaShieldAlt, FaShoppingBag, FaTrash } from 'react-icons/fa';
 import { HiMinus, HiPlus } from 'react-icons/hi';
 
@@ -42,14 +43,11 @@ const CheckoutConfirmationOverlay = () => (
   </div>
 );
 
-const getCartItemProductId = (item) => {
-  const product = item.productId;
-  return String((product && typeof product === 'object' ? product._id : product) || '');
-};
-
 const Checkout = () => {
   const { user }   = useContext(AuthContext);
   const navigate   = useNavigate();
+  const { state } = useLocation();
+  const suggestedCouponCode = /^[A-Z0-9][A-Z0-9_-]{2,79}$/.test(state?.couponCode || '') ? state.couponCode : '';
   const [cart,     setCart]     = useState({ items: [] });
   const [loading,  setLoading]  = useState(true);
   const [coupon,   setCoupon]   = useState(null);
@@ -110,8 +108,10 @@ const Checkout = () => {
     setCart(data.cart || { items: [] });
   };
 
-  const subtotal    = cart.items.reduce((s, i) => s + (i.productId?.price || i.priceSnapshot || 0) * i.qty, 0);
-  const shippingFee = hasPhysical ? cart.items.filter(i => i.productId?.type === 'physical').reduce((s, i) => s + (i.productId?.physical?.shippingFee || 0), 0) : 0;
+  const subtotal    = cart.items.reduce((s, i) => s + (i.productId?.price ?? i.priceSnapshot ?? 0) * i.qty, 0);
+  const physicalProducts = new Map(cart.items.filter(i => i.productId?.type === 'physical').map(i => [getCartProductId(i), i.productId]));
+  const shippingFee = [...physicalProducts.values()].reduce((sum, product) => sum + (product.physical?.shippingFee || 0), 0);
+  const hasUnavailableItems = cart.items.some(item => item.unavailable || !getCartProductId(item));
   const discount    = coupon?.discount || 0;
   const thresholdFreeShip = hasPhysical && subtotal >= FREE_SHIPPING_THRESHOLD;
   const freeShip    = coupon?.isFreeShipping || thresholdFreeShip;
@@ -197,12 +197,13 @@ const Checkout = () => {
     setShowAddressForm(false);
   };
 
-  const syncQty = async (productId, qty) => {
+  const syncQty = async (item, qty) => {
+    const productId = getCartProductId(item);
     if (!productId) return;
-    setCartUpdating(productId);
+    setCartUpdating(getCartLineKey(item));
     setError('');
     try {
-      await api.patch('/marketplace/cart/update', { productId, qty });
+      await api.patch('/marketplace/cart/update', { productId, qty, variantId: item.variantId });
       await fetchCart();
       window.dispatchEvent(new Event('cartUpdated'));
     } catch (err) {
@@ -214,32 +215,33 @@ const Checkout = () => {
   };
 
   const updateQty = (item, nextQty) => {
-    const productId = getCartItemProductId(item);
-    if (!productId) return;
+    if (!getCartProductId(item)) return;
+    const lineKey = getCartLineKey(item);
     const normalizedQty = Math.max(parseInt(nextQty, 10) || 1, 1);
     setCoupon(null);
     setError('');
     setCart(current => ({
       ...current,
       items: current.items.map(cartItem => (
-        getCartItemProductId(cartItem) === productId ? { ...cartItem, qty: normalizedQty } : cartItem
+        getCartLineKey(cartItem) === lineKey ? { ...cartItem, qty: normalizedQty } : cartItem
       )),
     }));
 
-    clearTimeout(qtyTimersRef.current[productId]);
-    qtyTimersRef.current[productId] = setTimeout(() => {
-      syncQty(productId, normalizedQty);
+    clearTimeout(qtyTimersRef.current[lineKey]);
+    qtyTimersRef.current[lineKey] = setTimeout(() => {
+      syncQty(item, normalizedQty);
     }, CART_QTY_SYNC_DELAY_MS);
   };
 
   const removeItem = async (item) => {
-    const productId = getCartItemProductId(item);
+    const productId = getCartProductId(item);
     if (!productId) return;
-    clearTimeout(qtyTimersRef.current[productId]);
-    setCartUpdating(productId);
+    const lineKey = getCartLineKey(item);
+    clearTimeout(qtyTimersRef.current[lineKey]);
+    setCartUpdating(lineKey);
     setError('');
     try {
-      await api.delete(`/marketplace/cart/${productId}`);
+      await api.delete(`/marketplace/cart/${productId}`, { params: { variantId: item.variantId } });
       setCoupon(null);
       await fetchCart();
       window.dispatchEvent(new Event('cartUpdated'));
@@ -250,7 +252,8 @@ const Checkout = () => {
   };
 
   const cartItems = cart.items.map(i => ({
-    productId: getCartItemProductId(i),
+    productId: getCartProductId(i),
+    variantId: i.variantId,
     qty:       i.qty,
   }));
 
@@ -416,8 +419,10 @@ const Checkout = () => {
 
             <div className="p-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)]">
               <h2 className="font-bold text-[var(--text-primary)] mb-3">Coupon Code</h2>
+              {suggestedCouponCode && !coupon && <p className="mb-2 text-sm text-[var(--text-secondary)]">Apply the suggested code to check it against your cart.</p>}
               <CouponInput
-                cartTotal={subtotal}
+                key={JSON.stringify(cartItems)}
+                initialCode={suggestedCouponCode}
                 cartItems={cartItems}
                 appliedCoupon={coupon}
                 onApply={setCoupon}
@@ -433,15 +438,15 @@ const Checkout = () => {
               <div className="space-y-3 mb-4">
                 {cart.items.map(item => {
                   const product = item.productId || {};
-                  const productId = getCartItemProductId(item);
-                  const price = product.price || item.priceSnapshot || 0;
+                  const lineKey = getCartLineKey(item);
+                  const price = product.price ?? item.priceSnapshot ?? 0;
                   const safeThumbnail = getSafeImageUrl(product.thumbnail || item.thumbnailSnapshot);
                   const isPhysical = product.type === 'physical';
                   const minQty = Math.max(parseInt(product.physical?.minimumOrderQuantity, 10) || 1, 1);
                   const maxQty = product.physical?.stock ?? 99;
-                  const updating = cartUpdating === productId;
+                  const updating = cartUpdating === lineKey;
                       return (
-                        <div key={item._id || productId} className="flex gap-2 items-center">
+                        <div key={lineKey} className="flex gap-2 items-center">
                           <img
                         src={safeThumbnail || '/image/lekhon_url.png'}
                         alt={product.title || item.titleSnapshot || "Cart item"}
@@ -452,12 +457,13 @@ const Checkout = () => {
                         <p className="text-xs font-medium text-[var(--text-primary)] truncate">
                           {product.title || item.titleSnapshot}
                         </p>
+                        {item.unavailable && <p className="text-xs text-red-600 dark:text-red-400">Selection or quantity unavailable. Adjust or remove this item.</p>}
                         {isPhysical ? (
                           <div className="flex items-center gap-2 mt-1.5">
                             <button
                               type="button"
-                              onClick={() => updateQty(item, item.qty - 1)}
-                              disabled={updating || item.qty <= minQty}
+                              onClick={() => updateQty(item, Math.min(item.qty - 1, maxQty))}
+                              disabled={updating || item.qty <= minQty || maxQty < minQty}
                               className="p-0.5 rounded-md border border-[var(--border-color)] hover:bg-[var(--bg-secondary)] disabled:opacity-40"
                               title="Decrease quantity"
                             >
@@ -467,7 +473,7 @@ const Checkout = () => {
                             <button
                               type="button"
                               onClick={() => updateQty(item, item.qty + 1)}
-                              disabled={updating || item.qty >= maxQty}
+                              disabled={updating || item.unavailable || item.qty >= maxQty}
                               className="p-0.5 rounded-md border border-[var(--border-color)] hover:bg-[var(--bg-secondary)] disabled:opacity-40"
                               title="Increase quantity"
                             >
@@ -545,7 +551,7 @@ const Checkout = () => {
               items={cartItems}
               shippingAddress={hasPhysical ? address : {}}
               couponCode={coupon?.code}
-              disabled={!addressComplete || Boolean(confirmingOrder)}
+              disabled={!addressComplete || Boolean(confirmingOrder) || hasUnavailableItems}
               onSuccess={handlePaymentSuccess}
               onFailure={(msg) => setError(msg)}
             />

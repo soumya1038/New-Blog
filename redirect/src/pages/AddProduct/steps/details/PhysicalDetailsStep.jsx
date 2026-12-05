@@ -1,5 +1,5 @@
 import React from 'react';
-import { SHIPPING_ZONE_OPTIONS, inputCls, sectionCls } from '../../constants';
+import { MIN_PHYSICAL_RETURN_WINDOW_DAYS, SHIPPING_ZONE_OPTIONS, inputCls, sectionCls } from '../../constants';
 import { FieldError, InputField } from '../../components/FormPrimitives';
 
 const PhysicalDetailsStep = ({ form, set, fieldErrors }) => {
@@ -46,6 +46,10 @@ const PhysicalDetailsStep = ({ form, set, fieldErrors }) => {
         </InputField>
       </div>
       <FieldError message={fieldErrors.dimensions} />
+
+      <InputField label="Return window" hint="Whole days after delivery. Applies to all variants of this listing." required error={fieldErrors.returnWindowDays}>
+        <input type="number" min={MIN_PHYSICAL_RETURN_WINDOW_DAYS} step="1" value={form.returnWindowDays} onChange={event => set('returnWindowDays', event.target.value)} className={inputCls} />
+      </InputField>
 
       <InputField label="Shipping Zones" hint="Shipping fee will be calculated by the shipping method later, not entered by the seller.">
         <div className="flex gap-3">

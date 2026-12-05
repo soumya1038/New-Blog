@@ -29,7 +29,7 @@ const PricingStep = ({ form, set, fieldErrors }) => {
               <input type="number" min="0" step="0.01" value={form.price} onChange={(event) => set('price', event.target.value)} placeholder="499" className={`${inputCls} pl-10`} />
             </div>
           </InputField>
-          <InputField label="Compare-at Price (MRP)" hint="Shows as strikethrough">
+          <InputField label="Compare-at Price (MRP)" hint="Shows as strikethrough" error={fieldErrors.compareAtPrice}>
             <div className="relative">
               <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm text-[var(--text-muted)] font-medium">{symbol}</span>
               <input type="number" min="0" step="0.01" value={form.compareAtPrice} onChange={(event) => set('compareAtPrice', event.target.value)} placeholder="999" className={`${inputCls} pl-10`} />

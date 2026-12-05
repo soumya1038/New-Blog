@@ -173,6 +173,7 @@ function AppContent() {
     const path = (location.pathname || '/').replace(/\/+$/, '');
     return path || '/';
   }, [location.pathname]);
+  const isSellerWorkspace = normalizedPath === '/seller/dashboard' || normalizedPath === '/seller/earnings';
   const isCatalogSellerListing = normalizedPath === '/seller/add-product' ||
     (process.env.NODE_ENV === 'development' && normalizedPath === '/seller/catalog-pilot');
   const runningNativeApp = useMemo(() => isNativeApp(), []);
@@ -517,7 +518,9 @@ function AppContent() {
       <div
         className={`min-h-screen lekhon-app-shell${showMobileBottomNav ? ' lekhon-app-shell--with-mobile-tabs' : ''}${isContentActionRoute ? ' lekhon-app-shell--content-actions' : ''}${isMobileImmersiveRoute ? ' lekhon-app-shell--immersive-view' : ''}`}
       >
-        {!hideGlobalChrome && <Navbar compactSellerListing={isCatalogSellerListing} />}
+        {!hideGlobalChrome && (isSellerWorkspace
+          ? <div className="md:hidden"><Navbar /></div>
+          : <Navbar compactSellerListing={isCatalogSellerListing} />)}
         {user && <GlobalGroupCallListener />}
         {!hideGlobalChrome && !isCatalogSellerListing && location.pathname !== '/chat' && (
           <ModernChatbotLauncher />
@@ -632,8 +635,8 @@ function AppContent() {
             <Route path="/marketplace/:slug" element={<ProductDetail />} />
             <Route path="/store/:username" element={<StorePage />} />
             <Route path="/become-seller" element={<BecomeASeller />} />
-            <Route path="/seller/dashboard" element={<SellerDashboard />} />
-            <Route path="/seller/earnings" element={<SellerEarnings />} />
+            <Route path="/seller/dashboard" element={<SellerDashboard key={user?._id || user?.id} />} />
+            <Route path="/seller/earnings" element={<SellerEarnings key={user?._id || user?.id} />} />
             <Route path="/seller/add-product" element={<AddProduct />} />
             <Route path="/seller/edit-product/:id" element={<EditProduct />} />
             {process.env.NODE_ENV === 'development' && <Route path="/seller/catalog-pilot" element={<CatalogPilot />} />}

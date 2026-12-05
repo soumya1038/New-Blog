@@ -5,7 +5,7 @@ import api from '../services/api';
 // Usage in OrderDetail.js:
 // <ReviewForm orderId={order._id} productId={item.productId?._id} productTitle={item.title} onSubmitted={() => refetch()} />
 
-const ReviewForm = ({ orderId, productId, productTitle, productImage, onSubmitted }) => {
+const ReviewForm = ({ orderId, productId, productTitle, productImage, purchasedVariants = [], onSubmitted }) => {
   const [rating,   setRating]   = useState(0);
   const [hovered,  setHovered]  = useState(0);
   const [title,    setTitle]    = useState('');
@@ -14,6 +14,7 @@ const ReviewForm = ({ orderId, productId, productTitle, productImage, onSubmitte
   const [loading,  setLoading]  = useState(false);
   const [error,    setError]    = useState('');
   const [done,     setDone]     = useState(false);
+  const [variantId, setVariantId] = useState(purchasedVariants[0]?.id || '');
 
   const handleSubmit = async () => {
     if (!rating) { setError('Please select a star rating.'); return; }
@@ -21,6 +22,7 @@ const ReviewForm = ({ orderId, productId, productTitle, productImage, onSubmitte
     try {
       const formData = new FormData();
       formData.append('orderId', orderId);
+      if (variantId) formData.append('variantId', variantId);
       formData.append('rating', rating);
       formData.append('title', title);
       formData.append('body', body);
@@ -59,12 +61,23 @@ const ReviewForm = ({ orderId, productId, productTitle, productImage, onSubmitte
         </p>
       </div>
 
+      {purchasedVariants.length > 1 && (
+        <label className="block text-sm text-[var(--text-secondary)]">
+          Purchased variant
+          <select value={variantId} onChange={event => setVariantId(event.target.value)} className="mt-1 block w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] px-3 py-2">
+            {purchasedVariants.map(variant => <option key={variant.id} value={variant.id}>{variant.label}</option>)}
+          </select>
+        </label>
+      )}
+
       {/* Star picker */}
       <div className="flex gap-1">
         {[1, 2, 3, 4, 5].map(star => (
           <button
             key={star}
             type="button"
+            aria-label={`Rate ${star} ${star === 1 ? 'star' : 'stars'}`}
+            aria-pressed={rating === star}
             onMouseEnter={() => setHovered(star)}
             onMouseLeave={() => setHovered(0)}
             onClick={() => setRating(star)}

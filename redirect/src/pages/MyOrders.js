@@ -88,7 +88,7 @@ const MyOrders = () => {
       await Promise.all((order.items || []).map(item => {
         const productId = item.productId?._id || item.productId;
         if (!productId || item.type === 'external') return null;
-        return api.post('/marketplace/cart/add', { productId, qty: item.qty || 1 });
+        return api.post('/marketplace/cart/add', { productId, qty: item.qty || 1, variantId: item.variantId });
       }).filter(Boolean));
       setOrders(list => list.filter(o => o._id !== order._id));
       window.dispatchEvent(new Event('cartUpdated'));

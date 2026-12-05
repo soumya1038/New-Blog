@@ -205,6 +205,7 @@ export function useProductWorkingCopy({ user, form, setForm, images, setImages, 
       if (!didSave) { setSaveState('idle'); return; }
       setSaveState('saved');
       feedbackTimerRef.current = setTimeout(() => { setSaveState('idle'); setSavedForStep(null); }, 2600);
+      return true;
     } catch (error) {
       setSaveState('idle');
       setMessage(error.message || 'Could not save on this device.');

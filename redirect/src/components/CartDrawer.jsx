@@ -6,16 +6,12 @@ import api                from '../services/api';
 import { AuthContext } from '../context/AuthContext';
 import { getGuestCart, removeGuestCartItem, updateGuestCartItem } from '../utils/guestCart';
 import { getSafeImageUrl } from '../utils/safeMediaUrls';
+import { getCartProductId, getCartLineKey } from '../utils/cartLine';
 
 const FREE_SHIPPING_THRESHOLD = 1000;
 const CART_QTY_SYNC_DELAY_MS = 2000;
 const testCartPath = '/catalog-pilot/buyer-preview/cart';
 const testCartMoney = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
-
-const getCartProductId = (item) => {
-  const product = item.productId;
-  return String((product && typeof product === 'object' ? product._id : product) || '');
-};
 
 const CartDrawer = ({ open, onClose }) => {
   const { user } = useContext(AuthContext);
@@ -64,16 +60,17 @@ const CartDrawer = ({ open, onClose }) => {
   };
   const showTestCart = process.env.NODE_ENV === 'development' && Boolean(user && !user.isGuest && user.role !== 'guest' && testCart);
 
-
   useEffect(() => () => {
     Object.values(qtyTimersRef.current).forEach(clearTimeout);
   }, []);
 
-  const syncQty = async (productId, qty) => {
-    setSyncingQty(current => ({ ...current, [productId]: true }));
+  const syncQty = async (item, qty) => {
+    const productId = getCartProductId(item);
+    const lineKey = getCartLineKey(item);
+    setSyncingQty(current => ({ ...current, [lineKey]: true }));
     try {
       if (user) {
-        await api.patch('/marketplace/cart/update', { productId, qty });
+        await api.patch('/marketplace/cart/update', { productId, qty, variantId: item.variantId });
         await fetchCart();
         window.dispatchEvent(new Event('cartUpdated'));
       } else {
@@ -82,31 +79,33 @@ const CartDrawer = ({ open, onClose }) => {
     } catch {
       await fetchCart();
     } finally {
-      setSyncingQty(current => ({ ...current, [productId]: false }));
+      setSyncingQty(current => ({ ...current, [lineKey]: false }));
     }
   };
 
-  const updateQty = (productId, qty) => {
+  const updateQty = (item, qty) => {
+    const lineKey = getCartLineKey(item);
     const normalizedQty = Math.max(parseInt(qty, 10) || 1, 1);
     setCart(current => ({
       ...current,
       items: current.items.map(item => (
-        getCartProductId(item) === String(productId) ? { ...item, qty: normalizedQty } : item
+        getCartLineKey(item) === lineKey ? { ...item, qty: normalizedQty } : item
       )),
     }));
 
-    clearTimeout(qtyTimersRef.current[productId]);
-    qtyTimersRef.current[productId] = setTimeout(() => {
-      syncQty(productId, normalizedQty);
+    clearTimeout(qtyTimersRef.current[lineKey]);
+    qtyTimersRef.current[lineKey] = setTimeout(() => {
+      syncQty(item, normalizedQty);
     }, CART_QTY_SYNC_DELAY_MS);
   };
 
-  const remove = async (productId) => {
-    clearTimeout(qtyTimersRef.current[productId]);
+  const remove = async (item) => {
+    const productId = getCartProductId(item);
+    clearTimeout(qtyTimersRef.current[getCartLineKey(item)]);
     setLoading(true);
     try {
       if (user) {
-        await api.delete(`/marketplace/cart/${productId}`);
+        await api.delete(`/marketplace/cart/${productId}`, { params: { variantId: item.variantId } });
         await fetchCart();
         window.dispatchEvent(new Event('cartUpdated'));
       } else {
@@ -126,7 +125,7 @@ const CartDrawer = ({ open, onClose }) => {
   };
 
   const subtotal = cart.items.reduce((sum, item) => {
-    const price = item.productId?.price || item.priceSnapshot || 0;
+    const price = item.productId?.price ?? item.priceSnapshot ?? 0;
     return sum + price * item.qty;
   }, 0);
   const hasPhysical = cart.items.some(item => item.productId?.type === 'physical');
@@ -189,15 +188,15 @@ const CartDrawer = ({ open, onClose }) => {
           ) : (
             cart.items.map((item) => {
               const p     = item.productId || {};
-              const price = p.price || item.priceSnapshot || 0;
-              const productId = p._id || getCartProductId(item);
+              const price = p.price ?? item.priceSnapshot ?? 0;
+              const lineKey = getCartLineKey(item);
               const minQty = Math.max(parseInt(p.physical?.minimumOrderQuantity, 10) || 1, 1);
               const maxQty = p.physical?.stock ?? 99;
               const itemTotal = price * item.qty;
-              const qtySyncing = Boolean(syncingQty[productId]);
+              const qtySyncing = Boolean(syncingQty[lineKey]);
               const safeThumbnail = getSafeImageUrl(p.thumbnail || item.thumbnailSnapshot);
               return (
-                <div key={item._id || p._id} className="flex gap-3">
+                <div key={lineKey} className="flex gap-3">
                   <img
                     src={safeThumbnail || '/image/lekhon_url.png'}
                     alt={p.title || item.titleSnapshot}
@@ -211,21 +210,22 @@ const CartDrawer = ({ open, onClose }) => {
                     <p className="text-sm font-bold text-violet-600 mt-0.5">
                       Rs. {price.toLocaleString('en-IN')}
                     </p>
+                    {item.unavailable && <p className="text-xs text-red-600 dark:text-red-400">Selection or quantity unavailable.</p>}
 
                     {/* Qty controls - physical only */}
                     {p.type === 'physical' && (
                       <div className="flex items-center gap-2 mt-1.5">
                         <button
-                          onClick={() => updateQty(productId, item.qty - 1)}
-                          disabled={qtySyncing || item.qty <= minQty}
+                          onClick={() => updateQty(item, Math.min(item.qty - 1, maxQty))}
+                          disabled={qtySyncing || item.qty <= minQty || maxQty < minQty}
                           className="p-0.5 rounded-md border border-[var(--border-color)] hover:bg-[var(--bg-secondary)] disabled:opacity-40"
                         >
                           <HiMinus size={12} />
                         </button>
                         <span className="text-sm w-4 text-center">{item.qty}</span>
                         <button
-                          onClick={() => updateQty(productId, item.qty + 1)}
-                          disabled={qtySyncing || item.qty >= maxQty}
+                          onClick={() => updateQty(item, item.qty + 1)}
+                          disabled={qtySyncing || item.unavailable || item.qty >= maxQty}
                           className="p-0.5 rounded-md border border-[var(--border-color)] hover:bg-[var(--bg-secondary)] disabled:opacity-40"
                         >
                           <HiPlus size={12} />
@@ -239,7 +239,7 @@ const CartDrawer = ({ open, onClose }) => {
                       Rs. {itemTotal.toLocaleString('en-IN')}
                     </p>
                     <button
-                      onClick={() => remove(productId)}
+                      onClick={() => remove(item)}
                       disabled={loading}
                       className="mt-1 inline-flex p-1.5 text-[var(--text-muted)] hover:text-red-500 transition-colors disabled:opacity-40"
                     >

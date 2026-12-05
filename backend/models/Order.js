@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 
 const orderSchema = new mongoose.Schema({
   orderNumber: { type: String, unique: true },   // LEK-2026-0001
@@ -8,13 +9,23 @@ const orderSchema = new mongoose.Schema({
 
   items: [{
     productId:  { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
+    variantId:  { type: String, maxlength: 120 },
     sellerId:   { type: mongoose.Schema.Types.ObjectId, ref: 'User',    required: true },
     type:       { type: String, enum: ['digital', 'physical', 'service'] },
     title:      { type: String },
     price:      { type: Number },
     qty:        { type: Number, default: 1 },
     subtotal:   { type: Number },
+    couponDiscountMinor: { type: Number, min: 0, validate: Number.isSafeInteger, immutable: true },
     thumbnail:  { type: String, default: '' },
+    returnPolicy: {
+      type: new mongoose.Schema({
+        version: { type: String, required: true },
+        profile: { type: String, enum: ['standard', 'perishable', 'hygiene', 'electronics', 'apparel'], required: true },
+        windowDays: { type: Number, min: MIN_RETURN_WINDOW_DAYS, validate: Number.isSafeInteger, required: true },
+      }, { _id: false }),
+      immutable: true,
+    },
   }],
 
   couponCode:     { type: String, default: '' },
@@ -68,6 +79,11 @@ const orderSchema = new mongoose.Schema({
 
   notes: { type: String, default: '' },
   inventoryReleased: { type: Boolean, default: false },
+  returnRefundCommittedMinor: { type: Number, min: 0, default: 0, select: false },
+  returnRefundCount: { type: Number, min: 0, default: 0, select: false },
+  returnReplacementCount: { type: Number, min: 0, default: 0, select: false },
+  fullRefundProcessingId: { type: String, select: false },
+  replacementForOrderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', immutable: true },
 }, { timestamps: true });
 
 // ── Auto order number ──────────────────────────────────────────────────────────
@@ -135,6 +151,7 @@ orderSchema.index({ 'items.sellerId': 1, createdAt: -1 });
 orderSchema.index({ buyerId: 1, status: 1, createdAt: -1 });
 orderSchema.index({ 'items.sellerId': 1, status: 1, createdAt: -1 });
 orderSchema.index({ status: 1, createdAt: -1 });
+orderSchema.index({ 'items.productId': 1, createdAt: -1 });
 orderSchema.index({ status: 1, 'payment.reservationExpiresAt': 1, 'payment.expiryCheckStartedAt': 1, _id: 1 });
 orderSchema.index({ status: 1, 'shipping.shippedAt': 1, _id: 1 });
 orderSchema.index({ 'payment.razorpayOrderId': 1 });

@@ -1,6 +1,9 @@
 import React, { useState, useEffect, useContext } from 'react';
-import { Link, useNavigate }  from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AuthContext }        from '../context/AuthContext';
+import { useCatalogPilotAvailability } from '../components/CatalogPilotLink';
+import CatalogTestEarnings from '../components/CatalogTestEarnings';
+import SellerDashboardLayout from '../components/SellerDashboardLayout';
 import api                    from '../services/api';
 import {
   FaWallet, FaArrowUp, FaClock, FaCheckCircle,
@@ -53,22 +56,27 @@ const ScrollableTable = ({ children, minWidth = 760 }) => (
 );
 
 const SellerEarnings = () => {
-  const { user }     = useContext(AuthContext);
+  const { user, loading: authLoading } = useContext(AuthContext);
   const navigate     = useNavigate();
   const [data,       setData]       = useState({ earnings: [], summary: null, total: 0 });
   const [payouts,    setPayouts]    = useState([]);
   const [loading,    setLoading]    = useState(true);
-  const [tab,        setTab]        = useState('earnings');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const pilotAvailable = useCatalogPilotAvailability(user?.isSeller ? user._id || user.id : null) === 'available';
+  const history = searchParams.get('history');
+  const tab = history === 'payouts' || (history === 'test' && pilotAvailable) ? history : 'earnings';
+  const setTab = key => setSearchParams(key === 'earnings' ? {} : { history: key });
   const [requesting, setRequesting] = useState(false);
   const [reqError,   setReqError]   = useState('');
   const [reqSuccess, setReqSuccess] = useState('');
   const [filter,     setFilter]     = useState('all');
 
   useEffect(() => {
+    if (authLoading) return;
     if (!user) { navigate('/login'); return; }
     if (!user.isSeller) { navigate('/become-seller'); return; }
     fetchAll();
-  }, [user, navigate]);
+  }, [authLoading, user, navigate]);
 
   const fetchAll = async () => {
     setLoading(true);
@@ -102,20 +110,21 @@ const SellerEarnings = () => {
     ? earnings
     : earnings.filter(e => e.status === filter);
 
-  if (loading) return (
-    <div className="min-h-screen flex items-center justify-center">
+  const busy = (
+    <div className="min-h-[55vh] flex items-center justify-center" role="status" aria-label="Loading seller earnings">
       <div className="animate-spin w-8 h-8 border-2 border-violet-500 border-t-transparent rounded-full" />
     </div>
   );
+  if (authLoading || !user?.isSeller) return busy;
 
-  return (
+  const content = loading ? busy : (
     <div className="lekhon-seller-page lekhon-seller-earnings min-h-screen bg-[var(--bg-primary)] py-8 px-4">
       <div className="lekhon-seller-content max-w-4xl mx-auto space-y-6">
 
         {/* Header */}
         <div className="flex items-center justify-between flex-wrap gap-3">
           <div>
-            <Link to="/seller/dashboard" className="text-xs text-[var(--text-muted)] hover:text-violet-500">← Seller Dashboard</Link>
+            <Link to="/seller/dashboard" className="md:hidden text-xs text-[var(--text-muted)] hover:text-violet-500">← Seller Dashboard</Link>
             <h1 className="text-2xl font-bold text-[var(--text-primary)] mt-0.5 flex items-center gap-2">
               <FaWallet className="text-violet-500" /> Earnings & Payouts
             </h1>
@@ -181,6 +190,7 @@ const SellerEarnings = () => {
           {[
             { key: 'earnings', label: 'Earnings History' },
             { key: 'payouts',  label: `Payouts (${payouts.length})` },
+            ...(pilotAvailable ? [{ key: 'test', label: 'Test Mode earnings' }] : []),
           ].map(t => (
             <button key={t.key} onClick={() => setTab(t.key)}
               className={`px-4 py-2.5 text-sm font-semibold border-b-2 transition-colors
@@ -191,6 +201,8 @@ const SellerEarnings = () => {
             </button>
           ))}
         </div>
+
+        {process.env.NODE_ENV === 'development' && tab === 'test' && <CatalogTestEarnings />}
 
         {/* ── EARNINGS TAB ──────────────────────────────────────────────────── */}
         {tab === 'earnings' && (
@@ -321,6 +333,7 @@ const SellerEarnings = () => {
       </div>
     </div>
   );
+  return <SellerDashboardLayout section="earnings" pilotAvailable={pilotAvailable} user={user}>{content}</SellerDashboardLayout>;
 };
 
 export default SellerEarnings;

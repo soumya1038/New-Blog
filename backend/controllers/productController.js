@@ -16,6 +16,9 @@ const { normalizeHttpUrl } = require('../utils/safeUrls');
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
 const { logWarn, sendSafeServerError } = require('../utils/safeErrorLog');
 const { hasUserId } = require('../utils/userVisibility');
+const { parseVariantId, resolvePurchaseVariant } = require('../utils/purchaseVariant');
+const { MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
+const { makeReturnPolicy } = require('../utils/orderReturnPolicy');
 const fs = require('fs');
 const path = require('path');
 const mongoose = require('mongoose');
@@ -168,10 +171,17 @@ const parseBooleanField = (value) => {
   return Boolean(value);
 };
 
-const buildValidationError = (message) => {
+const buildValidationError = (message, statusCode = 400) => {
   const error = new Error(message);
-  error.statusCode = 400;
+  error.statusCode = statusCode;
   return error;
+};
+
+const normalizeReturnWindow = (value) => {
+  if (!Number.isSafeInteger(value) || value < MIN_RETURN_WINDOW_DAYS) {
+    throw buildValidationError(`Enter a return window of at least ${MIN_RETURN_WINDOW_DAYS} whole days.`);
+  }
+  return value;
 };
 
 const normalizeBoundedOptionalText = (value, maxLength, fieldName) => {
@@ -310,20 +320,22 @@ const parseCartQuantity = (value, { allowZero = false } = {}) => {
 };
 const physicalMinimumQty = product => Math.max(1, Number(product?.physical?.minimumOrderQuantity) || 1);
 const physicalStockQty = product => Math.max(0, Number(product?.physical?.stock) || 0);
-const CART_PRODUCT_POPULATE_FIELDS = 'title slug thumbnail price type status physical.stock physical.minimumOrderQuantity physical.shippingFee isFree sellerId';
+const CART_PRODUCT_POPULATE_FIELDS = 'title slug thumbnail price type status physical.stock physical.minimumOrderQuantity physical.shippingFee isFree sellerId variantListings.id variantListings.active variantListings.title variantListings.values variantListings.price variantListings.stock variantListings.images';
+const cartLineMatch = (productId, variantId) => ({ productId, variantId: variantId || { $in: [null, ''] } });
 
-const buildCartItemSnapshot = (product, qty) => ({
+const buildCartItemSnapshot = (product, qty, variant) => ({
   productId: product._id,
+  ...(variant.id && { variantId: variant.id }),
   qty,
-  priceSnapshot: product.price,
-  titleSnapshot: product.title,
-  thumbnailSnapshot: product.thumbnail,
+  priceSnapshot: variant.price ?? product.price,
+  titleSnapshot: variant.title || product.title,
+  thumbnailSnapshot: variant.thumbnail || product.thumbnail,
 });
 
-const buildCartItemSnapshotSet = (product) => ({
-  'items.$.priceSnapshot': product.price,
-  'items.$.titleSnapshot': product.title,
-  'items.$.thumbnailSnapshot': product.thumbnail,
+const buildCartItemSnapshotSet = (product, variant) => ({
+  'items.$.priceSnapshot': variant.price ?? product.price,
+  'items.$.titleSnapshot': variant.title || product.title,
+  'items.$.thumbnailSnapshot': variant.thumbnail || product.thumbnail,
 });
 
 const ensureUserCart = async (userId) => {
@@ -340,8 +352,28 @@ const ensureUserCart = async (userId) => {
 
 const getPopulatedCartForUser = async (userId) => {
   const cart = await Cart.findOne({ userId })
-    .populate('items.productId', CART_PRODUCT_POPULATE_FIELDS);
-  return cart || { items: [], couponCode: '' };
+    .populate('items.productId', CART_PRODUCT_POPULATE_FIELDS)
+    .lean();
+  if (!cart) return { items: [], couponCode: '' };
+  for (const item of cart.items) {
+    const product = item.productId;
+    if (!product) continue;
+    const variant = resolvePurchaseVariant(product, item.variantId);
+    const { variantListings, ...publicProduct } = product;
+    item.productId = publicProduct;
+    item.unavailable = !variant || product.status !== 'active' || Boolean(variant.id && variant.stock < item.qty);
+    if (variant?.id) {
+      publicProduct.title = variant.title;
+      publicProduct.price = variant.price;
+      publicProduct.thumbnail = variant.thumbnail;
+      publicProduct.physical = { ...product.physical, stock: variant.stock };
+    } else if (item.variantId) {
+      publicProduct.title = item.titleSnapshot;
+      publicProduct.price = item.priceSnapshot;
+      publicProduct.thumbnail = item.thumbnailSnapshot;
+    }
+  }
+  return cart;
 };
 
 const parseImageListField = (value) => compactUnique(parseArrayField(value) || []);
@@ -1010,8 +1042,8 @@ exports.getProductBySlug = async (req, res) => {
     }
 
     const product = await Product.findOne({ slug, status: 'active' })
-      .populate('sellerId', 'username name profileImage isSeller isVerified createdAt bio')
-      .select('-digital.fileUrl -digital.filePublicId')
+      .populate('sellerId', 'username name profileImage isSeller isVerified createdAt bio sellerApprovedAt')
+      .select('+digital.filePublicId')
       .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
       .lean();
 
@@ -1025,13 +1057,7 @@ exports.getProductBySlug = async (req, res) => {
         logWarn('[marketplace] Product view increment failed:', error);
       });
 
-    // Fetch reviews for this product (latest 10)
-    const reviews = await Review.find({ productId: product._id })
-      .populate('buyerId', 'username name profileImage')
-      .sort({ createdAt: -1 })
-      .limit(10)
-      .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
-      .lean();
+    const reviews = await readPublicProductReviews({ productId: product._id });
 
     const ratingBuckets = await Review.aggregate([
       { $match: { productId: product._id } },
@@ -1056,12 +1082,31 @@ exports.getProductBySlug = async (req, res) => {
       : [];
 
     const publicProduct = sanitizePublicProduct(product, { includeDigitalPreview: true });
+    if (product.type === 'physical') publicProduct.returnPolicy = makeReturnPolicy(product);
+    if (product.type === 'digital') {
+      publicProduct.digital = {
+        ...publicProduct.digital,
+        downloadAvailable: Boolean(product.digital?.filePublicId),
+      };
+    }
     const sellerObjectId = product.sellerId?._id || product.sellerId;
     if (sellerObjectId && publicProduct.sellerId && typeof publicProduct.sellerId === 'object') {
       const storeSettings = await StoreSettings.findOne({ sellerId: sellerObjectId })
-        .select('stats.averageRating stats.ratingCount')
+        .select('storeName bio publicLocation stats.averageRating stats.ratingCount')
         .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
-        .lean();
+        .lean()
+        .catch(error => {
+          logWarn('[marketplace] Store profile lookup failed:', error);
+          return null;
+        });
+      publicProduct.sellerId.storeName = storeSettings?.storeName || '';
+      publicProduct.sellerId.storeBio = storeSettings?.bio || '';
+      publicProduct.sellerId.publicLocation = storeSettings?.publicLocation || '';
+      const approvedAt = product.sellerId.sellerApprovedAt;
+      if (approvedAt instanceof Date && Number.isFinite(approvedAt.getTime())) {
+        publicProduct.sellerId.sellingSince = approvedAt.getUTCFullYear();
+      }
+      delete publicProduct.sellerId.sellerApprovedAt;
       publicProduct.sellerId.storeRating = {
         averageRating: storeSettings?.stats?.averageRating || 0,
         ratingCount: storeSettings?.stats?.ratingCount || 0,
@@ -1096,8 +1141,10 @@ exports.getDeliveryEstimate = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Enter a valid 6 digit Indian pincode.' });
     }
 
+    const variantId = parseVariantId(req.query.variantId);
+    if (variantId === null) return res.status(400).json({ success: false, message: 'Invalid product variant.' });
     const product = await Product.findOne({ _id: req.params.id, status: 'active' })
-      .select('type physical')
+      .select('type physical variantListings.id variantListings.active variantListings.price variantListings.stock')
       .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
       .lean();
 
@@ -1109,22 +1156,84 @@ exports.getDeliveryEstimate = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Delivery estimate is available for physical products only.' });
     }
 
-    const estimatedDeliveryDays = Math.max(1, Number(product.physical?.estimatedDeliveryDays) || 7);
-    const shippingFee = Math.max(0, Number(product.physical?.shippingFee) || 0);
-    const stock = Number(product.physical?.stock) || 0;
+    const estimatedDeliveryDays = product.physical?.estimatedDeliveryDays;
+    const shippingFee = product.physical?.shippingFee;
+    const variant = resolvePurchaseVariant(product, variantId);
+    if (!variant) return res.status(409).json({ success: false, message: 'Choose an available variant to check delivery.' });
+    const stock = variant.stock ?? (Number(product.physical?.stock) || 0);
+    const stockAvailable = stock >= physicalMinimumQty(product);
 
     res.json({
       success: true,
       estimate: {
         pincode,
-        estimatedDeliveryDays,
-        shippingFee,
-        isFreeShipping: shippingFee === 0,
-        deliverable: stock > 0,
+        ...(variant.id && { variantId: variant.id }),
+        estimatedDeliveryDays: Number.isFinite(estimatedDeliveryDays) && estimatedDeliveryDays > 0 ? estimatedDeliveryDays : null,
+        shippingFee: Number.isFinite(shippingFee) && shippingFee >= 0 ? shippingFee : null,
+        stockAvailable,
+        serviceability: 'unverified',
+        deliverable: stockAvailable ? null : false,
       },
     });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Failed to load delivery estimate' });
+  }
+};
+
+exports.getFrequentlyBoughtTogether = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid product id.' });
+    }
+    const product = await Product.findOne({ _id: id, type: 'physical', status: 'active' })
+      .select('currency').maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS).lean();
+    if (!product) return res.json({ success: true, products: [] });
+
+    const since = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000);
+    const pairs = await Order.aggregate([
+      { $match: {
+        'items.productId': product._id,
+        status: { $in: ['paid', 'processing', 'shipped', 'delivered', 'completed'] },
+        createdAt: { $gte: since },
+      } },
+      { $sort: { createdAt: -1 } },
+      { $limit: 200 },
+      { $project: { buyerId: 1, companions: { $setDifference: ['$items.productId', [product._id]] } } },
+      { $unwind: '$companions' },
+      { $group: { _id: { productId: '$companions', buyerId: '$buyerId' }, orders: { $sum: 1 } } },
+      { $group: { _id: '$_id.productId', buyers: { $sum: 1 }, orders: { $sum: '$orders' } } },
+      { $match: { buyers: { $gte: 2 } } },
+      { $sort: { buyers: -1, orders: -1, _id: 1 } },
+      { $limit: 24 },
+    ]).option({ maxTimeMS: MARKETPLACE_QUERY_MAX_TIME_MS });
+    if (!pairs.length) return res.json({ success: true, products: [] });
+
+    const products = await Product.find({ _id: { $in: pairs.map(pair => pair._id) }, type: 'physical', status: 'active' })
+      .select('title slug thumbnail price currency physical.stock physical.minimumOrderQuantity variantListings.active variantListings.price variantListings.stock')
+      .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
+      .lean();
+    const byId = new Map(products.map(item => [String(item._id), item]));
+    const recommendations = [];
+    for (const pair of pairs) {
+      const item = byId.get(String(pair._id));
+      if (!item?.slug || (item.currency || 'INR') !== (product.currency || 'INR')) continue;
+      const minimumQuantity = physicalMinimumQty(item);
+      const hasVariants = Boolean(item.variantListings?.length);
+      const prices = hasVariants
+        ? item.variantListings.filter(variant => variant.active !== false && variant.stock >= minimumQuantity).map(variant => variant.price)
+        : physicalStockQty(item) >= minimumQuantity ? [item.price] : [];
+      const availablePrices = prices.filter(price => Number.isFinite(price) && price >= 0);
+      if (!availablePrices.length) continue;
+      recommendations.push({
+        _id: item._id, title: item.title, slug: item.slug, thumbnail: item.thumbnail,
+        price: Math.min(...availablePrices), hasVariants, minimumQuantity,
+      });
+      if (recommendations.length === 3) break;
+    }
+    return res.json({ success: true, products: recommendations });
+  } catch (error) {
+    return sendProductError(res, error);
   }
 };
 
@@ -1170,6 +1279,10 @@ exports.createProduct = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid product type.' });
     }
 
+    if (status === 'active' && !searchKeywords?.length) {
+      return res.status(400).json({ success: false, field: 'searchKeywords', message: 'Enter at least one Search Tag before publishing.' });
+    }
+
     if (type === 'external' && status !== 'draft' && !external?.url) {
       return res.status(400).json({ success: false, message: 'External products require a valid http or https URL.' });
     }
@@ -1196,7 +1309,13 @@ exports.createProduct = async (req, res) => {
     });
 
     if (type === 'digital') product.digital = normalizeDigitalDetails(digital || {}, {});
-    if (type === 'physical' && physical) product.physical = physical;
+    if (type === 'physical') {
+      product.physical = {
+        ...physical,
+        returnWindowDays: physical?.returnWindowDays === undefined
+          ? MIN_RETURN_WINDOW_DAYS : normalizeReturnWindow(physical.returnWindowDays),
+      };
+    }
     if (type === 'service'  && service)  product.service  = service;
     if (type === 'external' && external) product.external = external;
 
@@ -1216,6 +1335,9 @@ exports.createProduct = async (req, res) => {
     if (variantListings?.length) {
       const imageCounts = normalizeVariantImageManifest(variantImageManifest, variantListings);
       const expectedImageCount = imageCounts.reduce((total, count) => total + count, 0);
+      if (status === 'active' && variantListings.some((variant, index) => variant.active && imageCounts[index] === 0)) {
+        throw buildValidationError('Upload at least one image for every active variant.');
+      }
       if (variantImageFiles.length !== expectedImageCount) {
         throw buildValidationError('Variant images did not match the submitted variants.');
       }
@@ -1241,7 +1363,7 @@ exports.createProduct = async (req, res) => {
         };
       });
 
-      const defaultVariant = product.variantListings[0];
+      const defaultVariant = product.variantListings.find(variant => variant.active) || product.variantListings[0];
       product.images = defaultVariant.images || [];
       product.imagePublicIds = defaultVariant.imagePublicIds || [];
       product.thumbnail = product.images[0] || '';
@@ -1283,6 +1405,9 @@ exports.updateProduct = async (req, res) => {
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
     const body = normalizeProductBody(req.body);
     const requestedPrice = body.price !== undefined ? Number(body.price) : null;
+    if (body.status === 'active' && product.status !== 'active' && !(body.searchKeywords ?? product.searchKeywords)?.length) {
+      return res.status(400).json({ success: false, field: 'searchKeywords', message: 'Enter at least one Search Tag before publishing.' });
+    }
 
     if (product.type === 'external' && body.external !== undefined && !body.external?.url) {
       return res.status(400).json({ success: false, message: 'External products require a valid http or https URL.' });
@@ -1302,6 +1427,11 @@ exports.updateProduct = async (req, res) => {
       'status', 'videoUrl', 'seoTitle', 'seoDescription', 'decoration',
       'physical', 'service', 'external',
     ];
+    if (product.type === 'physical' && body.physical) {
+      body.physical.returnWindowDays = body.physical.returnWindowDays === undefined
+        ? product.physical?.returnWindowDays
+        : normalizeReturnWindow(body.physical.returnWindowDays);
+    }
     allowed.forEach(field => {
       if (body[field] !== undefined) product[field] = body[field];
     });
@@ -1540,17 +1670,56 @@ exports.retryBackgroundRemoval = async (req, res) => {
 //  REVIEWS
 // ─────────────────────────────────────────────────────────────────────────────
 
+const readPublicProductReviews = (filter, sort = { createdAt: -1, _id: -1 }) => Review.find(filter)
+  .select('-orderId')
+  .populate('buyerId', 'username name profileImage')
+  .sort(sort)
+  .limit(10)
+  .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
+  .lean();
+
+exports.getProductReviews = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { rating, filter = 'all', sort = 'recent' } = req.query;
+    const variantId = parseVariantId(req.query.variantId);
+    if (!mongoose.isValidObjectId(id) || variantId === null
+      || (rating !== undefined && !['1', '2', '3', '4', '5'].includes(rating))
+      || !['all', 'photos', 'critical', 'seller-reply'].includes(filter)
+      || !['recent', 'top'].includes(sort)) {
+      return res.status(400).json({ success: false, message: 'Invalid review filters.' });
+    }
+    if (!await Product.exists({ _id: id, status: 'active' }).maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)) {
+      return res.status(404).json({ success: false, message: 'Product not found.' });
+    }
+
+    const match = { productId: id };
+    if (rating) match.rating = Number(rating);
+    if (variantId) match.variantId = variantId;
+    if (filter === 'photos') match['images.0'] = { $exists: true };
+    if (filter === 'seller-reply') match.sellerReply = { $exists: true, $nin: ['', null] };
+    if (filter === 'critical') match.rating = { ...(rating && { $eq: Number(rating) }), $lte: 3 };
+    const order = sort === 'top' ? { rating: -1, createdAt: -1, _id: -1 } : { createdAt: -1, _id: -1 };
+    const reviews = await readPublicProductReviews(match, order);
+    return res.json({ success: true, reviews });
+  } catch (error) {
+    return sendProductError(res, error);
+  }
+};
+
 // POST /api/marketplace/:id/reviews
 exports.addReview = async (req, res) => {
   let uploadedReviewPublicIds = [];
   try {
     const { orderId, rating, title, body } = req.body;
     const productId = req.params.id;
+    const variantId = parseVariantId(req.body.variantId);
     const parsedRating = Number.parseInt(rating, 10);
 
     if (!mongoose.isValidObjectId(productId) || !mongoose.isValidObjectId(orderId)) {
       return res.status(400).json({ success: false, message: 'Invalid product or order id.' });
     }
+    if (variantId === null) return res.status(400).json({ success: false, message: 'Invalid product variant.' });
 
     if (!Number.isInteger(parsedRating) || parsedRating < 1 || parsedRating > 5) {
       return res.status(400).json({ success: false, message: 'Rating must be between 1 and 5.' });
@@ -1569,6 +1738,12 @@ exports.addReview = async (req, res) => {
       return res.status(403).json({ success: false, message: 'You can only review products you have purchased.' });
     }
 
+    const purchases = order.items.filter(item => String(item.productId) === String(productId).toLowerCase());
+    const purchase = variantId ? purchases.find(item => item.variantId === variantId) : purchases.length === 1 ? purchases[0] : null;
+    if (!purchase) {
+      return res.status(400).json({ success: false, message: 'Choose a variant purchased in this order.' });
+    }
+
     const exists = await Review.findOne({ orderId, productId });
     if (exists) return res.status(400).json({ success: false, message: 'You have already reviewed this product for this order.' });
 
@@ -1581,6 +1756,7 @@ exports.addReview = async (req, res) => {
       productId,
       buyerId:            req.user._id,
       orderId,
+      ...(purchase.variantId && { variantId: purchase.variantId, variantLabel: purchase.title }),
       rating:             parsedRating,
       title:              safeTitle,
       body:               safeBody,
@@ -1606,10 +1782,15 @@ exports.addReview = async (req, res) => {
     });
 
     await review.populate('buyerId', 'username name profileImage');
-    res.status(201).json({ success: true, review });
+    const publicReview = review.toObject();
+    delete publicReview.orderId;
+    res.status(201).json({ success: true, review: publicReview });
   } catch (error) {
     if (uploadedReviewPublicIds.length) {
       await destroyCloudinaryAssets({ imagePublicIds: uploadedReviewPublicIds });
+    }
+    if (error?.code === 11000) {
+      return res.status(400).json({ success: false, message: 'You have already reviewed this product for this order.' });
     }
     return sendProductError(res, error);
   }
@@ -1733,6 +1914,8 @@ exports.getCart = async (req, res) => {
 exports.addToCart = async (req, res) => {
   try {
     const { productId, qty = 1 } = req.body;
+    const variantId = parseVariantId(req.body.variantId);
+    if (variantId === null) return res.status(400).json({ success: false, message: 'Invalid product variant.' });
     if (!mongoose.isValidObjectId(productId)) {
       return res.status(400).json({ success: false, message: 'Invalid product id.' });
     }
@@ -1745,9 +1928,17 @@ exports.addToCart = async (req, res) => {
     if (product.type === 'external') {
       return res.status(400).json({ success: false, message: 'External products cannot be added to cart.' });
     }
+    const variant = resolvePurchaseVariant(product, variantId);
+    if (!variant) {
+      return res.status(409).json({
+        success: false,
+        code: variantId ? 'VARIANT_UNAVAILABLE' : 'VARIANT_REQUIRED',
+        message: variantId ? 'This variant is unavailable.' : 'Choose a variant on the product page.',
+      });
+    }
     const minimumOrderQuantity = product.type === 'physical' ? physicalMinimumQty(product) : 1;
     const effectiveQty = product.type === 'physical' ? requestedQty : 1;
-    const stockCap = product.type === 'physical' ? Math.min(physicalStockQty(product), MAX_CART_ITEM_QTY) : 1;
+    const stockCap = product.type === 'physical' ? Math.min(variant.stock ?? physicalStockQty(product), MAX_CART_ITEM_QTY) : 1;
     if (effectiveQty < minimumOrderQuantity) {
       return res.status(400).json({
         success: false,
@@ -1760,34 +1951,19 @@ exports.addToCart = async (req, res) => {
 
     await ensureUserCart(req.user._id);
 
-    const snapshotSet = buildCartItemSnapshotSet(product);
-    const existingFilter = product.type === 'physical'
-      ? {
-          userId: req.user._id,
-          items: {
-            $elemMatch: {
-              productId: product._id,
-              qty: { $lte: stockCap - effectiveQty },
-            },
-          },
-        }
-      : {
-          userId: req.user._id,
-          'items.productId': product._id,
-        };
+    const snapshotSet = buildCartItemSnapshotSet(product, variant);
+    const line = cartLineMatch(product._id, variantId);
+    const itemFilter = product.type === 'physical' ? { ...line, qty: { $lte: stockCap - effectiveQty } } : line;
+    const existingFilter = { userId: req.user._id, items: { $elemMatch: itemFilter } };
     const existingUpdate = product.type === 'physical'
       ? { $inc: { 'items.$.qty': effectiveQty }, $set: snapshotSet }
       : { $set: { ...snapshotSet, 'items.$.qty': 1 } };
 
     let updateResult = await Cart.updateOne(existingFilter, existingUpdate);
     if (updateResult.matchedCount === 0) {
-      if (product.type === 'physical' && await Cart.exists({ userId: req.user._id, 'items.productId': product._id })) {
-        return res.status(409).json({ success: false, message: `"${product.title}" does not have enough stock.` });
-      }
-
       const pushResult = await Cart.updateOne(
-        { userId: req.user._id, 'items.productId': { $ne: product._id } },
-        { $push: { items: buildCartItemSnapshot(product, effectiveQty) } }
+        { userId: req.user._id, items: { $not: { $elemMatch: line } } },
+        { $push: { items: buildCartItemSnapshot(product, effectiveQty, variant) } }
       );
 
       if (pushResult.matchedCount === 0) {
@@ -1805,10 +1981,62 @@ exports.addToCart = async (req, res) => {
   }
 };
 
+// This operation ensures quantities are in the cart, so a retry cannot increment them twice.
+exports.addCartSelection = async (req, res) => {
+  const { items } = req.body || {};
+  if (!Array.isArray(items) || items.length < 1 || items.length > 4) {
+    return res.status(400).json({ success: false, message: 'Select between one and four items.' });
+  }
+  const selections = items.map(item => ({
+    productId: item?.productId,
+    variantId: parseVariantId(item?.variantId),
+    qty: parseCartQuantity(item?.qty ?? 1),
+  }));
+  if (selections.some(item => !mongoose.isValidObjectId(item.productId) || item.variantId === null || !item.qty)) {
+    return res.status(400).json({ success: false, message: 'Invalid cart selection.' });
+  }
+  const ids = selections.map(item => String(item.productId).toLowerCase());
+  const keys = selections.map((item, index) => JSON.stringify([ids[index], item.variantId]));
+  if (new Set(keys).size !== selections.length) {
+    return res.status(400).json({ success: false, message: 'Each selection must be unique.' });
+  }
+
+  try {
+    await ensureUserCart(req.user._id);
+    await mongoose.connection.transaction(async session => {
+      const products = await Product.find({ _id: { $in: ids }, status: 'active', type: 'physical' })
+        .session(session).maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
+      const byId = new Map(products.map(product => [String(product._id), product]));
+      const cart = await Cart.findOne({ userId: req.user._id }).session(session);
+
+      for (const [index, selection] of selections.entries()) {
+        const product = byId.get(ids[index]);
+        const variant = product && resolvePurchaseVariant(product, selection.variantId);
+        if (!variant) throw buildValidationError('A selection is unavailable. Return to its product page to check your options.', 409);
+        const existing = cart.items.find(item => String(item.productId) === ids[index] && (item.variantId || '') === selection.variantId);
+        const qty = Math.max(selection.qty, existing?.qty || 0);
+        const stock = Math.min(variant.stock ?? physicalStockQty(product), MAX_CART_ITEM_QTY);
+        if (qty > stock || qty < physicalMinimumQty(product)) {
+          throw buildValidationError(`Check the available quantity for "${variant.title || product.title}".`, 409);
+        }
+        const snapshot = buildCartItemSnapshot(product, qty, variant);
+        if (existing) existing.set(snapshot);
+        else cart.items.push(snapshot);
+      }
+      await cart.save({ session });
+    });
+    return res.json({ success: true, cart: await getPopulatedCartForUser(req.user._id) });
+  } catch (error) {
+    return sendProductError(res, error);
+  }
+};
+
 // PATCH /api/marketplace/cart/update
 exports.updateCartItem = async (req, res) => {
   try {
     const { productId, qty } = req.body;
+    const variantId = parseVariantId(req.body.variantId);
+    if (variantId === null) return res.status(400).json({ success: false, message: 'Invalid product variant.' });
     if (!mongoose.isValidObjectId(productId)) {
       return res.status(400).json({ success: false, message: 'Invalid product id.' });
     }
@@ -1816,10 +2044,12 @@ exports.updateCartItem = async (req, res) => {
     if (requestedQty === null) {
       return res.status(400).json({ success: false, message: `Quantity must be a whole number from 0 to ${MAX_CART_ITEM_QTY}.` });
     }
+    const line = cartLineMatch(productId, variantId);
+    const lineFilter = { userId: req.user._id, items: { $elemMatch: line } };
     if (requestedQty < 1) {
       const updateResult = await Cart.updateOne(
-        { userId: req.user._id, 'items.productId': productId },
-        { $pull: { items: { productId } } }
+        lineFilter,
+        { $pull: { items: line } }
       );
       if (updateResult.matchedCount === 0) {
         return res.status(404).json({ success: false, message: 'Item not in cart.' });
@@ -1831,9 +2061,11 @@ exports.updateCartItem = async (req, res) => {
       if (!product || product.type === 'external') {
         return res.status(404).json({ success: false, message: 'Product not available.' });
       }
+      const variant = resolvePurchaseVariant(product, variantId);
+      if (!variant) return res.status(409).json({ success: false, message: 'This cart selection is unavailable.' });
       const minimumOrderQuantity = product.type === 'physical' ? physicalMinimumQty(product) : 1;
       const effectiveQty = product.type === 'physical' ? requestedQty : 1;
-      const stockCap = product.type === 'physical' ? Math.min(physicalStockQty(product), MAX_CART_ITEM_QTY) : 1;
+      const stockCap = product.type === 'physical' ? Math.min(variant.stock ?? physicalStockQty(product), MAX_CART_ITEM_QTY) : 1;
       if (effectiveQty < minimumOrderQuantity) {
         return res.status(400).json({
           success: false,
@@ -1844,11 +2076,11 @@ exports.updateCartItem = async (req, res) => {
         return res.status(409).json({ success: false, message: `"${product.title}" does not have enough stock.` });
       }
       const updateResult = await Cart.updateOne(
-        { userId: req.user._id, 'items.productId': product._id },
+        lineFilter,
         {
           $set: {
             'items.$.qty': effectiveQty,
-            ...buildCartItemSnapshotSet(product),
+            ...buildCartItemSnapshotSet(product, variant),
           },
         }
       );
@@ -1870,9 +2102,11 @@ exports.removeFromCart = async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.productId)) {
       return res.status(400).json({ success: false, message: 'Invalid product id.' });
     }
+    const variantId = parseVariantId(req.query.variantId);
+    if (variantId === null) return res.status(400).json({ success: false, message: 'Invalid product variant.' });
     await Cart.updateOne(
       { userId: req.user._id },
-      { $pull: { items: { productId: req.params.productId } } }
+      { $pull: { items: cartLineMatch(req.params.productId, variantId) } }
     );
     const cart = await getPopulatedCartForUser(req.user._id);
     res.json({ success: true, cart });

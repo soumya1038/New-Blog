@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FaChevronDown, FaChevronUp, FaCopy, FaImage, FaPlus, FaTimes } from 'react-icons/fa';
+import { FaChevronDown, FaChevronUp, FaImage, FaPlus, FaTimes } from 'react-icons/fa';
 import {
   MAX_PRODUCT_IMAGE_SIZE_BYTES,
   MAX_VARIANT_ATTRIBUTES,
@@ -11,10 +11,10 @@ import {
   sectionCls,
   uploadCls,
 } from '../constants';
-import { ChipListEditor, InputField, PresetSelect } from '../components/FormPrimitives';
+import { ChipListEditor, FieldError, InputField, PresetSelect } from '../components/FormPrimitives';
 import { buildVariantCombinations, createPreviewImage } from '../productFormUtils';
 
-const VariantsStep = ({ form, set, images }) => {
+const VariantsStep = ({ form, set, fieldErrors }) => {
   const attributes = form.variantAttributes || [];
   const combinations = form.variantCombinations || [];
   const [expandedId, setExpandedId] = useState(null);
@@ -64,8 +64,11 @@ const VariantsStep = ({ form, set, images }) => {
     updateCombination(combo.id, 'images', combo.images.filter((_, i) => i !== index));
   };
 
-  const copyMainImages = (combo) => {
-    updateCombination(combo.id, 'images', images.slice(0, MAX_VARIANT_IMAGES).map((image) => createPreviewImage(image.file)));
+  const moveComboImage = (combo, index, destination) => {
+    const ordered = [...combo.images];
+    const [photo] = ordered.splice(index, 1);
+    ordered.splice(destination, 0, photo);
+    updateCombination(combo.id, 'images', ordered);
   };
 
   const toggleEnabled = (enabled) => {
@@ -77,6 +80,7 @@ const VariantsStep = ({ form, set, images }) => {
     <div className={sectionCls}>
       <div>
         <h2 className="font-bold text-[var(--text-primary)]">Variants</h2>
+        <FieldError message={fieldErrors.variants} />
         <p className="text-xs text-[var(--text-muted)] mt-0.5">Sell this product in multiple options — like Size and Color — each with its own price, stock and photos.</p>
       </div>
 
@@ -168,18 +172,17 @@ const VariantsStep = ({ form, set, images }) => {
 
                         <InputField
                           label="Photos for this variant"
-                          hint={`Cover photo + up to ${MAX_VARIANT_IMAGES - 1} more. Falls back to the product's main photos if left empty.`}
-                          action={images.length > 0 && (
-                            <button type="button" onClick={() => copyMainImages(combo)} className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-violet-600 hover:underline">
-                              <FaCopy size={9} /> Copy product photos
-                            </button>
-                          )}
+                          hint={`Upload at least one photo per active variant, up to ${MAX_VARIANT_IMAGES}. The first photo is the cover.`}
                         >
                           <div className="grid grid-cols-4 gap-2">
                             {(combo.images || []).map((image, index) => (
                               <div key={index} className="relative aspect-square rounded-xl overflow-hidden border border-[var(--border-color)]/70 group">
                                 <img src={image.preview} alt="" className="h-full w-full object-cover" />
                                 {index === 0 && <span className="absolute top-1 left-1 text-[8px] bg-violet-600 text-white px-1 py-0.5 rounded font-semibold">Cover</span>}
+                                {index > 0 && <button type="button" className="absolute bottom-1 left-1 rounded bg-[var(--bg-card)] px-1 py-0.5 text-xs"
+                                  onClick={() => moveComboImage(combo, index, index - 1)} aria-label={`Move photo ${index + 1} earlier`}>←</button>}
+                                {index < combo.images.length - 1 && <button type="button" className="absolute bottom-1 right-1 rounded bg-[var(--bg-card)] px-1 py-0.5 text-xs"
+                                  onClick={() => moveComboImage(combo, index, index + 1)} aria-label={`Move photo ${index + 1} later`}>→</button>}
                                 <button type="button" onClick={() => removeComboImage(combo, index)} className="absolute top-1 right-1 p-1 rounded-full bg-red-500 text-white opacity-0 group-hover:opacity-100 transition-opacity" aria-label="Remove image">
                                   <FaTimes size={7} />
                                 </button>

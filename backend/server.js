@@ -40,6 +40,7 @@ const sellerRoutes = require('./routes/sellerRoutes');
 const productRoutes = require('./routes/productRoutes');
 const catalogPilotRoutes = require('./routes/catalogPilotRoutes');
 const orderRoutes = require('./routes/orderRoutes');
+const orderReturnRoutes = require('./routes/orderReturnRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const couponRoutes = require('./routes/couponRoutes');
 const earningsRoutes = require('./routes/earningsRoutes');
@@ -61,6 +62,7 @@ const publishScheduledContent = require('./jobs/publishScheduledContent');
 const cleanupExpiredGuests = require('./jobs/cleanupExpiredGuests');
 const { startPendingPaymentExpiryJob } = require('./jobs/expirePendingPayments');
 const { startCheckoutExpiry } = require('./services/catalogCheckoutService');
+const { startBackInStockAlerts } = require('./services/backInStockAlerts');
 const { getBackgroundQueueStatus, initializeBackgroundQueues } = require('./jobs/queueService');
 const { logWarn } = require('./utils/safeErrorLog');
 
@@ -428,9 +430,11 @@ if (process.env.NODE_ENV !== 'production') {
 
 // Public health endpoints for uptime probes and platform monitors
 app.get('/health', (req, res) => {
+  const commit = process.env.RENDER_GIT_COMMIT;
   res.status(200).json({
     status: 'ok',
     service: 'lekhon-backend',
+    ...(/^[a-f0-9]{40}$/.test(commit) && { commit }),
     timestamp: new Date().toISOString()
   });
 });
@@ -487,6 +491,7 @@ app.use('/api/seller', apiLimiter, earningsRoutes);
 app.use('/api/marketplace', apiLimiter, productRoutes);
 app.use('/api/catalog-pilot', apiLimiter, catalogPilotRoutes);
 app.use('/api/orders', apiLimiter, orderRoutes);
+app.use('/api/order-returns', apiLimiter, orderReturnRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/coupons', apiLimiter, couponRoutes);
 app.use('/api/price-changes', apiLimiter, priceChangeRoutes);
@@ -567,6 +572,7 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
 
     startPendingPaymentExpiryJob();
     startCheckoutExpiry();
+    startBackInStockAlerts(io);
 
     server.listen(process.env.PORT, '0.0.0.0', () => {
       console.log(`✅ Server running on port ${process.env.PORT}`);

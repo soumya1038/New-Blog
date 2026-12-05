@@ -14,9 +14,13 @@ const {
   normalizeCouponCode,
 } = require('../utils/couponRules');
 const { logError } = require('../utils/safeErrorLog');
+const { makeReturnPolicy } = require('../utils/orderReturnPolicy');
+const { allocateLineDiscounts } = require('../utils/orderReturnAmounts');
+const { reconcileRefundWebhook } = require('../services/orderReturnSettlement');
 const { runOnce } = require('../services/idempotencyService');
 const { refundExpiredCapturedPayment } = require('../services/paymentReservationService');
 const { getRazorpayProviderTimeoutMs, withProviderTimeout } = require('../utils/providerTimeouts');
+const { parseVariantId, resolvePurchaseVariant, inventoryMutation, orderProductQuantities } = require('../utils/purchaseVariant');
 
 const razorpay = () => new Razorpay({
   key_id:     process.env.RAZORPAY_KEY_ID,
@@ -142,6 +146,7 @@ const buildCheckoutRequestHash = ({ items, shippingAddress, couponCode, currency
     items: items.map(item => ({
       productId: String(item.productId || ''),
       qty: Number(item.qty ?? 1),
+      ...(item.variantId && { variantId: item.variantId }),
     })),
     shippingAddress,
     couponCode,
@@ -241,9 +246,8 @@ const restorePhysicalStock = async (items = [], session = null) => {
   for (const item of items.filter(i => i.type === 'physical')) {
     const qty = parseOrderQuantity(item.qty);
     if (!qty) continue;
-    await Product.findByIdAndUpdate(item.productId, {
-      $inc: { 'physical.stock': qty },
-    }, session ? { session } : undefined).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+    const [filter, update] = inventoryMutation(item.productId, item.variantId, qty);
+    await Product.updateOne(filter, update, session ? { session } : undefined).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
   }
 };
 
@@ -315,12 +319,12 @@ exports.createPaymentOrder = async (req, res) => {
   const session = await mongoose.startSession(); // for atomic stock reservation
   session.startTransaction();
   try {
-    const { items, shippingAddress, couponCode, currency = 'INR' } = req.body;
+    const { items: requestedItems, shippingAddress, couponCode, currency = 'INR' } = req.body;
     const orderCurrency = String(currency || 'INR').toUpperCase();
     const rawCouponCode = String(couponCode || '').trim();
     const normalizedCouponCode = rawCouponCode ? normalizeCouponCode(rawCouponCode) : '';
 
-    if (!Array.isArray(items) || !items.length) {
+    if (!Array.isArray(requestedItems) || !requestedItems.length) {
       await session.abortTransaction();
       return res.status(400).json({ success: false, message: 'Cart is empty.' });
     }
@@ -328,7 +332,7 @@ exports.createPaymentOrder = async (req, res) => {
       await session.abortTransaction();
       return res.status(400).json({ success: false, message: 'Invalid coupon.' });
     }
-    if (items.length > MAX_PAYMENT_ITEMS) {
+    if (requestedItems.length > MAX_PAYMENT_ITEMS) {
       await session.abortTransaction();
       return res.status(400).json({ success: false, message: `Too many items in one payment request. Please keep it under ${MAX_PAYMENT_ITEMS}.` });
     }
@@ -338,10 +342,20 @@ exports.createPaymentOrder = async (req, res) => {
     }
 
     // ── Fetch all products at current DB prices (never trust client) ──────────
-    const productIds = items.map(i => i.productId);
-    if (productIds.some(id => !mongoose.isValidObjectId(id))) {
+    const items = requestedItems.map(item => ({
+      productId: item?.productId,
+      qty: item?.qty,
+      variantId: parseVariantId(item?.variantId),
+    }));
+    if (items.some(item => !mongoose.isValidObjectId(item.productId) || item.variantId === null)) {
       await session.abortTransaction();
       return res.status(400).json({ success: false, message: 'Invalid product in cart.' });
+    }
+    const productIds = [...new Set(items.map(item => String(item.productId).toLowerCase()))];
+    const lineKeys = new Set(items.map(item => JSON.stringify([String(item.productId).toLowerCase(), item.variantId])));
+    if (lineKeys.size !== items.length) {
+      await session.abortTransaction();
+      return res.status(400).json({ success: false, message: 'Duplicate cart selection.' });
     }
 
     const idempotencyKey = normalizeIdempotencyKey(req.get('Idempotency-Key'));
@@ -390,7 +404,7 @@ exports.createPaymentOrder = async (req, res) => {
       .session(session)
       .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
 
-    if (dbProducts.length !== items.length) {
+    if (dbProducts.length !== productIds.length) {
       await session.abortTransaction();
       return res.status(400).json({ success: false, message: 'One or more products are unavailable.' });
     }
@@ -404,9 +418,15 @@ exports.createPaymentOrder = async (req, res) => {
 
     // ── ATOMIC stock check + reservation ─────────────────────────────────────
     // Uses findOneAndUpdate with $inc so two concurrent requests cannot both succeed
-    const normalizedQuantities = new Map();
+    const productsById = new Map(dbProducts.map(product => [String(product._id), product]));
+    const orderItems = [];
     for (const item of items) {
-      const p   = dbProducts.find(d => d._id.toString() === String(item.productId));
+      const p = productsById.get(String(item.productId).toLowerCase());
+      const variant = resolvePurchaseVariant(p, item.variantId);
+      if (!variant || p.type === 'external') {
+        await session.abortTransaction();
+        return res.status(409).json({ success: false, message: 'A cart selection is unavailable. Choose it again on the product page.' });
+      }
       const minimumQty = p.type === 'physical'
         ? Math.max(1, Number(p.physical?.minimumOrderQuantity) || 1)
         : 1;
@@ -415,35 +435,28 @@ exports.createPaymentOrder = async (req, res) => {
         await session.abortTransaction();
         return res.status(400).json({ success: false, message: `Invalid quantity for "${p.title}".` });
       }
-      normalizedQuantities.set(p._id.toString(), qty);
       if (p.type === 'physical') {
-        const updated = await Product.findOneAndUpdate(
-          { _id: p._id, 'physical.stock': { $gte: qty } }, // only succeeds if stock >= qty
-          { $inc: { 'physical.stock': -qty } },
-          { new: true, session }
-        ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-        if (!updated) {
+        const [filter, update] = inventoryMutation(p._id, variant.id, -qty);
+        const result = await Product.updateOne(filter, update, { session }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+        if (result.modifiedCount !== 1) {
           await session.abortTransaction();
           return res.status(409).json({ success: false, message: `"${p.title}" just went out of stock. Please refresh your cart.` });
         }
       }
-    }
-
-    // ── Build order items ─────────────────────────────────────────────────────
-    const orderItems = items.map(item => {
-      const p   = dbProducts.find(d => d._id.toString() === String(item.productId));
-      const qty = normalizedQuantities.get(p._id.toString()) || 1;
-      return {
+      const price = variant.price ?? p.price;
+      orderItems.push({
         productId:  p._id,
+        ...(variant.id && { variantId: variant.id }),
         sellerId:   p.sellerId,
         type:       p.type,
-        title:      p.title,
-        price:      p.price,
+        title:      variant.title || p.title,
+        price,
         qty,
-        subtotal:   Math.round(p.price * qty * 100) / 100,
-        thumbnail:  p.thumbnail,
-      };
-    });
+        subtotal:   Math.round(price * qty * 100) / 100,
+        thumbnail:  variant.thumbnail || p.thumbnail,
+        ...(p.type === 'physical' && { returnPolicy: makeReturnPolicy(p) }),
+      });
+    }
 
     let subtotal       = orderItems.reduce((s, i) => s + i.subtotal, 0);
     let shippingFee    = 0;
@@ -476,6 +489,8 @@ exports.createPaymentOrder = async (req, res) => {
 
       couponDiscount = application.discount;
       isFreeShipping = application.isFreeShipping;
+      allocateLineDiscounts(orderItems, couponDiscount, application.eligibleLineIndexes)
+        .forEach((discountMinor, index) => { orderItems[index].couponDiscountMinor = discountMinor; });
     }
 
     if (isFreeShipping || subtotal >= FREE_SHIPPING_THRESHOLD()) shippingFee = 0;
@@ -592,7 +607,7 @@ exports.createPaymentOrder = async (req, res) => {
       if (idempotencyKey && requestItems.length) {
         const checkoutKeyHash = sha256(`${req.user._id}:${idempotencyKey}`);
         const checkoutRequestHash = buildCheckoutRequestHash({
-          items: requestItems,
+          items: requestItems.map(item => ({ ...item, variantId: parseVariantId(item?.variantId) })),
           shippingAddress: sanitizeShippingAddress(req.body?.shippingAddress),
           couponCode: normalizeCouponCode(req.body?.couponCode || ''),
           currency: String(req.body?.currency || 'INR').toUpperCase(),
@@ -604,6 +619,9 @@ exports.createPaymentOrder = async (req, res) => {
           return sendExistingCheckoutResponse(res, existingOrder, checkoutRequestHash);
         }
       }
+    }
+    if (error?.hasErrorLabel?.('TransientTransactionError')) {
+      return res.status(409).json({ success: false, message: 'Availability changed during checkout. Refresh your cart and try again.' });
     }
     logError('[paymentController] createPaymentOrder:', error);
     res.status(500).json({ success: false, message: genericPaymentError });
@@ -858,8 +876,9 @@ exports.razorpayWebhook = async (req, res) => {
     }
 
     // ── COMPLETE refund webhook handling ──────────────────────────────────────
-    if (event.event === 'refund.created' || event.event === 'refund.processed') {
+    if (['refund.created', 'refund.processed', 'refund.failed'].includes(event.event)) {
       const refundEntity = event.payload?.refund?.entity || {};
+      if (await reconcileRefundWebhook(refundEntity)) return res.json({ success: true });
       const refundStatus = String(refundEntity.status || '').toLowerCase();
       if (event.event !== 'refund.processed' && refundStatus !== 'processed') {
         return res.json({ success: true });
@@ -896,6 +915,19 @@ exports.razorpayWebhook = async (req, res) => {
               return { ignored: true, reason: 'refund_mismatch', orderId: currentOrder._id.toString() };
             }
 
+            const claimed = await Order.updateOne({
+              _id: currentOrder._id,
+              status: { $in: [...REFUNDABLE_ORDER_STATUSES] },
+              returnRefundCommittedMinor: { $in: [0, null] },
+              returnRefundCount: { $in: [0, null] },
+              returnReplacementCount: { $in: [0, null] },
+              fullRefundProcessingId: { $in: [rzpRefundId, null] },
+            }, { $set: { fullRefundProcessingId: rzpRefundId } }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+            if (!claimed.matchedCount) {
+              console.warn('[paymentController] Full order refund needs reconciliation with existing return settlement:', currentOrder.orderNumber);
+              return { ignored: true, reason: 'item_return_reconciliation', orderId: currentOrder._id.toString() };
+            }
+
             const wasFulfilled = Boolean(currentOrder.payment?.paidAt) || FULFILLED_ORDER_STATUSES.has(currentOrder.status);
 
             // 1. Restore reserved physical stock exactly once across cancellation,
@@ -903,16 +935,16 @@ exports.razorpayWebhook = async (req, res) => {
             await releasePhysicalStockOnce(currentOrder);
             if (wasFulfilled) {
               // 2. Decrement sales counter
-              for (const item of currentOrder.items) {
+              for (const [productId, qty] of orderProductQuantities(currentOrder.items)) {
                 await runOnce({
-                  key: `razorpay:refund-sales:${rzpRefundId}:${item.productId}`,
+                  key: `razorpay:refund-sales:${rzpRefundId}:${productId}`,
                   scope: 'razorpay-refund-sales',
                   resourceType: 'Product',
-                  resourceId: item.productId.toString(),
+                  resourceId: productId,
                   handler: async () => {
-                    await Product.findByIdAndUpdate(item.productId, { $inc: { 'stats.sales': -item.qty } })
+                    await Product.findByIdAndUpdate(productId, { $inc: { 'stats.sales': -qty } })
                       .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-                    return { orderId: currentOrder._id.toString(), qty: item.qty };
+                    return { orderId: currentOrder._id.toString(), qty };
                   }
                 });
               }

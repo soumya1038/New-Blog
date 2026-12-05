@@ -1,26 +1,26 @@
-import React, { useState, useEffect, useContext, useCallback, useMemo } from 'react';
-import { Link, useNavigate }  from 'react-router-dom';
+import React, { useState, useEffect, useContext, useCallback, useMemo, useRef } from 'react';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { AuthContext }        from '../context/AuthContext';
 import api                    from '../services/api';
 import StarRating             from '../components/StarRating';
-import CatalogPilotLink       from '../components/CatalogPilotLink';
+import { useCatalogPilotAvailability } from '../components/CatalogPilotLink';
+import SellerDashboardLayout, { sellerDashboardPath, sellerSectionCommands, sellerSections, useViewport } from '../components/SellerDashboardLayout';
+import SellerRevenueTrend from '../components/SellerRevenueTrend';
 import { getSafeImageUrl }    from '../utils/safeMediaUrls';
 import {
-  FaPlus, FaStore, FaBoxOpen, FaChartLine, FaTag, FaCog,
+  FaPlus, FaStore, FaBoxOpen, FaChartLine, FaTag,
   FaEdit, FaArchive, FaCheck, FaTruck, FaEye, FaToggleOn, FaToggleOff, FaTrash,
-  FaWallet, FaRupeeSign, FaSearch, FaTimes, FaQuestionCircle,
+  FaRupeeSign, FaSearch, FaTimes, FaQuestionCircle,
 } from 'react-icons/fa';
 import { MdStorefront } from 'react-icons/md';
 
-const TABS = [
-  { id: 'overview',  label: 'Overview',  icon: FaChartLine  },
-  { id: 'products',  label: 'Products',  icon: FaBoxOpen    },
-  { id: 'price-changes', label: 'Price Changes', icon: FaRupeeSign },
-  { id: 'orders',    label: 'Orders',    icon: FaStore      },
-  { id: 'earnings',  label: 'Earnings',  icon: FaWallet,  link: '/seller/earnings' },
-  { id: 'coupons',   label: 'Coupons',   icon: FaTag        },
-  { id: 'settings',  label: 'Store',     icon: FaCog        },
-];
+const dashboardHelp = '/help/article/manage-your-seller-dashboard';
+const addProductPath = '/seller/add-product';
+const sellerOrdersPath = '/orders/seller/orders?limit=50';
+
+const getPhysicalStock = (product) => product.variantListings?.length
+  ? product.variantListings.reduce((total, variant) => total + (variant.active === false ? 0 : variant.stock ?? 0), 0)
+  : product.physical?.stock ?? 0;
 
 const STATUS_COLOR = {
   active:   'bg-green-100  text-green-700  dark:bg-green-900/30  dark:text-green-400',
@@ -91,9 +91,20 @@ const ScrollableTable = ({ children, minWidth = 760, className = '' }) => (
 );
 
 const SellerDashboard = () => {
-  const { user }   = useContext(AuthContext);
+  const { user, loading: authLoading } = useContext(AuthContext);
   const navigate   = useNavigate();
-  const [tab,      setTab]      = useState('overview');
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const desktop = useViewport('(min-width: 768px)');
+  const section = sellerSections.find(({ id, link }) => !link && id === searchParams.get('section')) || sellerSections[0];
+  const tab = section.id;
+  const setTab = (id) => {
+    if (tab === id) return;
+    const params = new URLSearchParams(searchParams);
+    if (id === 'overview') params.delete('section');
+    else params.set('section', id);
+    setSearchParams(params);
+  };
   const [stats,    setStats]    = useState(null);
   const [products, setProducts] = useState([]);
   const [orders,   setOrders]   = useState([]);
@@ -101,11 +112,18 @@ const SellerDashboard = () => {
   const [priceRequests, setPriceRequests] = useState([]);
   const [settings, setSettings] = useState({});
   const [loading,  setLoading]  = useState(true);
+  const [savedStoreName, setSavedStoreName] = useState(null);
+  const couponCode = useRef(null);
+  const storeName = useRef(null);
+  const consumedWorkspaceAction = useRef(null);
+  const isSeller = Boolean(user?.isSeller);
+  const pilotAvailable = useCatalogPilotAvailability(isSeller ? user?._id || user?.id : null) === 'available';
 
   // Ship modal state
   const [shipModal, setShipModal] = useState({ open: false, orderId: null });
   const [shipForm,  setShipForm]  = useState({ trackingNumber: '', courier: '' });
   const [restockModal, setRestockModal] = useState({ open: false, product: null, qty: '10' });
+  const [restockSaving, setRestockSaving] = useState(false);
   const [priceRequestModal, setPriceRequestModal] = useState({ open: false, product: null });
   const [priceRequestForm, setPriceRequestForm] = useState({ requestedPrice: '', reason: '' });
   const [productPickerOpen, setProductPickerOpen] = useState(false);
@@ -119,9 +137,10 @@ const SellerDashboard = () => {
   });
 
   useEffect(() => {
+    if (authLoading) return;
     if (!user) return navigate('/login');
     if (!user.isSeller) return navigate('/become-seller');
-  }, [user, navigate]);
+  }, [authLoading, user, navigate]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -129,22 +148,28 @@ const SellerDashboard = () => {
       const [statsRes, productsRes, ordersRes, couponsRes, storeRes, priceRequestsRes] = await Promise.allSettled([
         api.get('/seller/dashboard/stats'),
         api.get('/marketplace/seller/products?limit=50'),
-        api.get('/orders/seller/orders?limit=50'),
+        api.get(sellerOrdersPath),
         api.get('/coupons/seller?limit=100'),
         api.get('/seller/store/settings'),
         api.get('/price-changes/seller?limit=50'),
       ]);
-      if (statsRes.status    === 'fulfilled') setStats(statsRes.value.data.stats);
+      setStats(statsRes.status === 'fulfilled' ? statsRes.value.data.stats || null : null);
       if (productsRes.status === 'fulfilled') setProducts(productsRes.value.data.products || []);
       if (ordersRes.status   === 'fulfilled') setOrders(ordersRes.value.data.orders || []);
       if (couponsRes.status  === 'fulfilled') setCoupons(couponsRes.value.data.coupons || []);
-      if (storeRes.status    === 'fulfilled') setSettings(storeRes.value.data.settings || {});
+      if (storeRes.status === 'fulfilled') {
+        const nextSettings = storeRes.value.data.settings || {};
+        setSettings(nextSettings);
+        setSavedStoreName(nextSettings.storeName || null);
+      }
       if (priceRequestsRes.status === 'fulfilled') setPriceRequests(priceRequestsRes.value.data.requests || []);
     } catch {}
     setLoading(false);
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!authLoading && isSeller) load();
+  }, [authLoading, isSeller, load]);
 
   const getProductImage = (product) => getSafeImageUrl(product?.thumbnail || product?.images?.[0]);
 
@@ -190,14 +215,17 @@ const SellerDashboard = () => {
   };
 
   const restockProduct = async () => {
-    const qty = parseInt(restockModal.qty, 10);
-    if (!restockModal.product || !Number.isFinite(qty) || qty <= 0) return;
+    const qty = Number(restockModal.qty);
+    if (!restockModal.product || !Number.isSafeInteger(qty) || qty <= 0 || restockSaving) return;
+    setRestockSaving(true);
     try {
-      await api.post('/orders/seller/restock', { productId: restockModal.product._id, addStock: qty });
+      await api.post('/orders/seller/restock', { productId: restockModal.product._id, variantId: restockModal.variantId || undefined, addStock: qty });
       setRestockModal({ open: false, product: null, qty: '10' });
       load();
     } catch (e) {
       alert(e.response?.data?.message || 'Unable to restock product.');
+    } finally {
+      setRestockSaving(false);
     }
   };
 
@@ -274,10 +302,55 @@ const SellerDashboard = () => {
     }
   };
 
+  const openProductPicker = useCallback(() => {
+    setProductPickerQuery('');
+    setProductPickerOpen(true);
+  }, []);
+  const refreshOrders = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.get(sellerOrdersPath);
+      setOrders(data.orders || []);
+    } catch (error) {
+      alert(error.response?.data?.message || 'Unable to refresh orders.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  const runWorkspaceAction = useCallback((action) => {
+    switch (action) {
+      case 'choose-product': openProductPicker(); break;
+      case 'refresh-orders': refreshOrders(); break;
+      case 'create-coupon': couponCode.current?.focus(); break;
+      case 'edit-store': storeName.current?.focus(); break;
+      default: break;
+    }
+  }, [openProductPicker, refreshOrders]);
+
+  useEffect(() => {
+    const action = location.state?.sellerWorkspaceAction;
+    if (!action || authLoading || !isSeller || loading || sellerSectionCommands[tab]?.id !== action ||
+        consumedWorkspaceAction.current === location.key) return;
+    consumedWorkspaceAction.current = location.key;
+    navigate({ pathname: location.pathname, search: location.search, hash: location.hash }, { replace: true, state: null });
+    runWorkspaceAction(action);
+  }, [authLoading, isSeller, loading, location, navigate, runWorkspaceAction, tab]);
+  const saveStoreSettings = async () => {
+    try {
+      const { data } = await api.put('/seller/store/settings', settings);
+      setSavedStoreName(data.settings?.storeName ?? settings.storeName?.trim() ?? '');
+      alert('Store settings saved!');
+    } catch (error) {
+      alert(error.response?.data?.message || 'Unable to save store settings.');
+    }
+  };
+  const storePath = user?.username ? `/store/${encodeURIComponent(user.username)}` : null;
+  const storeLinkState = { fromSellerDashboard: true, sellerSection: tab };
+
   // ── Stat card ─────────────────────────────────────────────────────────────────
   const StatCard = ({ label, value, sub, icon: Icon, color }) => (
-    <div className={`p-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] flex items-start gap-4`}>
-      <div className={`p-3 rounded-xl ${color}`}>
+    <div className="seller-stat-card p-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] flex items-start gap-4">
+      <div className={`seller-stat-card-icon p-3 rounded-xl ${color}`}>
         <Icon size={20} className="text-white" />
       </div>
       <div>
@@ -288,16 +361,17 @@ const SellerDashboard = () => {
     </div>
   );
 
-  if (loading) return (
-    <div className="min-h-screen flex items-center justify-center">
+  const busy = (
+    <div className="min-h-[55vh] flex items-center justify-center" role="status" aria-label="Loading seller dashboard">
       <div className="animate-spin w-8 h-8 border-2 border-violet-500 border-t-transparent rounded-full" />
     </div>
   );
+  if (authLoading || !isSeller) return busy;
 
-  return (
+  const content = loading ? busy : (
     <div className="lekhon-seller-page lekhon-seller-dashboard min-h-screen bg-[var(--bg-primary)]">
       {/* ── Top header ───────────────────────────────────────────────────────── */}
-      <div className="lekhon-seller-header border-b border-[var(--border-color)] bg-[var(--bg-card)] px-4 py-4">
+      <div className="lekhon-seller-header md:hidden border-b border-[var(--border-color)] bg-[var(--bg-card)] px-4 py-4">
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="p-2 rounded-xl bg-amber-100 dark:bg-amber-900/30">
@@ -310,33 +384,33 @@ const SellerDashboard = () => {
           </div>
           <div className="flex flex-wrap justify-end gap-2">
             <Link
-              to="/help/article/manage-your-seller-dashboard"
+              to={dashboardHelp}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-color)] text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] transition-colors"
             >
               <FaQuestionCircle size={12} /> Help
             </Link>
-            <Link
-              to={`/store/${user?.username}`}
-              state={{ fromSellerDashboard: true }}
+            {storePath && <Link
+              to={storePath}
+              state={storeLinkState}
               className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[var(--border-color)] text-xs text-[var(--text-muted)] hover:bg-[var(--bg-secondary)] transition-colors"
             >
               <FaEye size={11} /> View Store
-            </Link>
+            </Link>}
             <Link
-              to="/seller/add-product"
+              to={addProductPath}
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold transition-colors"
             >
               <FaPlus size={11} /> Add Product
             </Link>
-            <CatalogPilotLink userId={user?._id || user?.id} />
+            {pilotAvailable && <Link to="/seller/catalog-pilot" className="inline-flex min-h-11 items-center px-3 text-sm font-semibold text-[var(--text-primary)] underline underline-offset-2">Catalog listing pilot</Link>}
           </div>
         </div>
       </div>
 
       {/* ── Tabs ─────────────────────────────────────────────────────────────── */}
-      <div className="lekhon-seller-tabs border-b border-[var(--border-color)] bg-[var(--bg-card)] px-4">
+      <div className="lekhon-seller-tabs md:hidden border-b border-[var(--border-color)] bg-[var(--bg-card)] px-4">
         <div className="max-w-6xl mx-auto flex gap-1 overflow-x-auto scrollbar-hide">
-          {TABS.map(t => {
+          {sellerSections.map(t => {
             const Icon = t.icon;
             if (t.link) {
               return (
@@ -366,16 +440,29 @@ const SellerDashboard = () => {
       </div>
 
       <div className="lekhon-seller-content max-w-6xl mx-auto px-4 py-6">
+        <h1 className="seller-workspace-page-title">{section.label}</h1>
 
         {/* ══ OVERVIEW ══════════════════════════════════════════════════════════ */}
         {tab === 'overview' && (
           <div className="space-y-6">
+            {stats?.pendingOrders > 0 && (
+              <section className="seller-workspace-attention" aria-labelledby="seller-dashboard-pending">
+                <div>
+                  <h2 id="seller-dashboard-pending" className="font-bold">Action required</h2>
+                  <p className="text-sm text-[var(--text-secondary)]">{stats.pendingOrders} {stats.pendingOrders === 1 ? 'order' : 'orders'} awaiting action</p>
+                </div>
+                <Link to={sellerDashboardPath('orders')}>View orders</Link>
+              </section>
+            )}
+            {!stats && <p role="status" className="text-sm text-[var(--text-secondary)]">Seller stats are unavailable.</p>}
             <div className="lekhon-seller-stat-grid grid grid-cols-2 md:grid-cols-4 gap-4">
-              <StatCard label="Total Revenue"   value={`₹${(stats?.totalRevenue || 0).toLocaleString('en-IN')}`} icon={FaChartLine} color="bg-violet-500" />
-              <StatCard label="Total Orders"    value={stats?.totalOrders    || 0} sub={`${stats?.pendingOrders || 0} pending`} icon={FaBoxOpen} color="bg-blue-500" />
-              <StatCard label="Active Products" value={stats?.activeProducts || 0} sub={`${stats?.totalProducts || 0} total`}   icon={FaStore}   color="bg-green-500" />
-              <StatCard label="Revenue (30d)"   value={`₹${Object.values(stats?.revenueByDay || {}).reduce((a, b) => a + b, 0).toLocaleString('en-IN')}`} icon={FaTag} color="bg-amber-500" />
+              <StatCard label="Total Revenue" value={stats && `₹${(stats.totalRevenue ?? 0).toLocaleString('en-IN')}`} icon={FaChartLine} color="bg-violet-500" />
+              <StatCard label="Total Orders" value={stats?.totalOrders} sub={stats && `${stats.pendingOrders ?? 0} pending`} icon={FaBoxOpen} color="bg-blue-500" />
+              <StatCard label="Active Products" value={stats?.activeProducts} sub={stats && `${stats.totalProducts ?? 0} total`} icon={FaStore} color="bg-green-500" />
+              <StatCard label="Revenue (30d)" value={stats && `₹${Object.values(stats.revenueByDay || {}).reduce((a, b) => a + b, 0).toLocaleString('en-IN')}`} icon={FaTag} color="bg-amber-500" />
             </div>
+
+            {desktop && stats && <SellerRevenueTrend revenueByDay={stats.revenueByDay} revenueWindow={stats.revenueWindow} />}
 
             {/* Recent orders */}
             <div>
@@ -392,17 +479,31 @@ const SellerDashboard = () => {
                   <tbody className="divide-y divide-[var(--border-color)]">
                     {orders.slice(0, 5).map(ord => (
                       <tr key={ord._id} className="hover:bg-[var(--bg-secondary)] transition-colors">
-                        <td data-label="Order" className="px-4 py-3 font-mono text-xs text-[var(--text-secondary)]">{ord.orderNumber}</td>
-                        <td className="px-4 py-3 text-[var(--text-primary)]">{ord.buyerId?.name || ord.buyerId?.username || '—'}</td>
-                        <td data-label="Items" className="px-4 py-3 text-[var(--text-muted)]">{ord.items?.length || 0}</td>
-                        <td className="px-4 py-3 font-semibold text-[var(--text-primary)]">₹{ord.total?.toLocaleString('en-IN')}</td>
+                        <td data-label="Order" className="px-4 py-3 font-mono text-xs text-[var(--text-secondary)]">
+                          <span className="lekhon-order-card-eyebrow">Order</span>
+                          <span className="lekhon-order-card-code">{ord.orderNumber}</span>
+                        </td>
+                        <td className="px-4 py-3 text-[var(--text-primary)]">
+                          <span className="lekhon-order-card-eyebrow">Buyer</span>
+                          <span className="lekhon-order-card-buyer">{ord.buyerId?.name || ord.buyerId?.username || '—'}</span>
+                        </td>
+                        <td data-label="Items" className="px-4 py-3 text-[var(--text-muted)]">
+                          <span className="lekhon-order-card-eyebrow">Items</span>
+                          <span className="lekhon-order-card-metric">{ord.items?.length || 0}</span>
+                        </td>
+                        <td className="px-4 py-3 font-semibold text-[var(--text-primary)]">
+                          <span className="lekhon-order-card-eyebrow">Total</span>
+                          <span className="lekhon-order-card-total">₹{ord.total?.toLocaleString('en-IN')}</span>
+                        </td>
                         <td className="px-4 py-3">
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${ORDER_STATUS_COLOR[ord.status] || 'bg-gray-100 text-gray-600'}`}>
+                          <span className={`lekhon-order-card-status px-2 py-0.5 rounded-full text-[10px] font-semibold ${ORDER_STATUS_COLOR[ord.status] || 'bg-gray-100 text-gray-600'}`}>
                             {ord.status}
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          <Link to={`/order/${ord._id}`} className="text-xs text-violet-600 hover:underline">View</Link>
+                          <Link to={`/order/${ord._id}`} className="lekhon-order-card-action text-xs text-violet-600 hover:underline">
+                            <FaEye size={11} /> View
+                          </Link>
                         </td>
                       </tr>
                     ))}
@@ -449,7 +550,7 @@ const SellerDashboard = () => {
                         {p.isFree ? <span className="text-green-500">Free</span> : `₹${p.price?.toLocaleString('en-IN')}`}
                       </td>
                       <td className="px-4 py-3 text-[var(--text-muted)]">
-                        {p.type === 'physical' ? (p.physical?.stock ?? 0) : '�'}
+                        {p.type === 'physical' ? getPhysicalStock(p) : '—'}
                       </td>
                       <td className="px-4 py-3 text-[var(--text-muted)]">{p.stats?.sales || 0}</td>
                       <td className="px-4 py-3">
@@ -481,6 +582,7 @@ const SellerDashboard = () => {
                                 setRestockModal({ open: true, product: p, qty: '10' });
                               }}
                               title="Restock"
+                              aria-label="Restock"
                               className="text-[var(--text-muted)] hover:text-green-500 text-xs"
                             >
                               +Stock
@@ -510,10 +612,7 @@ const SellerDashboard = () => {
                 </p>
               </div>
               <button
-                onClick={() => {
-                  setProductPickerQuery('');
-                  setProductPickerOpen(true);
-                }}
+                onClick={openProductPicker}
                 className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-xs font-semibold transition-colors"
               >
                 Choose Product
@@ -617,7 +716,9 @@ const SellerDashboard = () => {
                       <td className="px-4 py-3 text-[var(--text-muted)] text-xs">{new Date(ord.createdAt).toLocaleDateString('en-IN')}</td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
-                          <Link to={`/order/${ord._id}`} className="text-xs text-violet-600 hover:underline">View</Link>
+                          <Link to={`/order/${ord._id}`} className="lekhon-order-card-action text-xs text-violet-600 hover:underline">
+                            <FaEye size={11} /> View
+                          </Link>
                           {ord.status === 'paid' && ord.items?.some(i => i.type === 'physical') && (
                             <button
                               onClick={() => setShipModal({ open: true, orderId: ord._id })}
@@ -667,6 +768,7 @@ const SellerDashboard = () => {
                     <label className="block text-xs text-[var(--text-muted)] mb-1">{f.label}</label>
                     <input
                       type={f.type || 'text'}
+                      ref={f.key === 'code' ? couponCode : undefined}
                       value={couponForm[f.key]}
                       placeholder={f.placeholder}
                       onChange={e => setCouponForm(c => ({ ...c, [f.key]: e.target.value }))}
@@ -749,15 +851,17 @@ const SellerDashboard = () => {
           <div className="max-w-xl space-y-5">
             <h2 className="font-bold text-[var(--text-primary)]">Store Settings</h2>
             {[
-              { key: 'storeName', label: 'Store Name',    placeholder: 'My Awesome Store' },
-              { key: 'bio',       label: 'Store Bio',     placeholder: 'Tell buyers about your store…', multiline: true },
+              { key: 'storeName', label: 'Store Name', placeholder: 'My Awesome Store', maxLength: 80 },
+              { key: 'bio', label: 'Store Bio', placeholder: 'Tell buyers about your store…', multiline: true },
+              { key: 'publicLocation', label: 'Public shop location (optional)', placeholder: 'City, state, or country', maxLength: 80 },
             ].map(f => (
               <div key={f.key}>
-                <label className="block text-sm font-medium text-[var(--text-secondary)] mb-1">{f.label}</label>
+                <label htmlFor={`store-${f.key}`} className="block text-sm font-medium text-[var(--text-secondary)] mb-1">{f.label}</label>
                 {f.multiline
-                  ? <textarea rows={3} value={settings[f.key] || ''} onChange={e => setSettings(s => ({ ...s, [f.key]: e.target.value }))} placeholder={f.placeholder} className="w-full px-3 py-2.5 text-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-violet-500 resize-none" />
-                  : <input   value={settings[f.key] || ''} onChange={e => setSettings(s => ({ ...s, [f.key]: e.target.value }))} placeholder={f.placeholder} className="w-full px-3 py-2.5 text-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-violet-500" />
+                  ? <textarea id={`store-${f.key}`} rows={3} value={settings[f.key] || ''} onChange={e => setSettings(s => ({ ...s, [f.key]: e.target.value }))} placeholder={f.placeholder} className="w-full px-3 py-2.5 text-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-violet-500 resize-none" />
+                  : <input id={`store-${f.key}`} ref={f.key === 'storeName' ? storeName : undefined} maxLength={f.maxLength} value={settings[f.key] || ''} onChange={e => setSettings(s => ({ ...s, [f.key]: e.target.value }))} placeholder={f.placeholder} className="w-full px-3 py-2.5 text-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-violet-500" />
                 }
+                {f.key === 'publicLocation' && <p className="mt-1 text-xs text-[var(--text-muted)]">Shown to buyers on handmade and local listings. Enter a general area.</p>}
               </div>
             ))}
             <div>
@@ -775,7 +879,7 @@ const SellerDashboard = () => {
               ))}
             </div>
             <button
-              onClick={() => api.put('/seller/store/settings', settings).then(() => alert('Store settings saved!'))}
+              onClick={saveStoreSettings}
               className="px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-semibold text-sm transition-colors"
             >
               Save Settings
@@ -963,12 +1067,29 @@ const SellerDashboard = () => {
           <div className="bg-[var(--bg-card)] rounded-2xl border border-[var(--border-color)] p-6 w-full max-w-sm space-y-4">
             <h3 className="font-bold text-[var(--text-primary)]">Restock Product</h3>
             <p className="text-sm text-[var(--text-muted)] truncate">{restockModal.product?.title}</p>
+            {restockModal.product?.variantListings?.length > 0 && (
+              <label className="block text-xs text-[var(--text-muted)]">
+                Variant to restock
+                <select value={restockModal.variantId || ''} disabled={restockSaving}
+                  onChange={event => setRestockModal(current => ({ ...current, variantId: event.target.value }))}
+                  className="mt-1 w-full rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] px-3 py-2 text-sm text-[var(--text-primary)]">
+                  <option value="">Choose a variant</option>
+                  {restockModal.product.variantListings.filter(variant => variant.active !== false && variant.id).map(variant => (
+                    <option key={variant.id} value={variant.id}>
+                      {variant.title || Object.values(variant.values || {}).join(' / ') || variant.id} · {variant.stock ?? 0} in stock
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <div>
-              <label className="block text-xs text-[var(--text-muted)] mb-1">Quantity to add</label>
+              <label htmlFor="restock-quantity" className="block text-xs text-[var(--text-muted)] mb-1">Quantity to add</label>
               <input
+                id="restock-quantity"
                 type="number"
                 min="1"
                 value={restockModal.qty}
+                disabled={restockSaving}
                 onChange={e => setRestockModal(s => ({ ...s, qty: e.target.value }))}
                 className="w-full px-3 py-2.5 text-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-violet-500"
                 autoFocus
@@ -977,21 +1098,29 @@ const SellerDashboard = () => {
             <div className="flex gap-2 pt-1">
               <button
                 onClick={() => setRestockModal({ open: false, product: null, qty: '10' })}
+                disabled={restockSaving}
                 className="flex-1 py-2.5 rounded-xl border border-[var(--border-color)] text-[var(--text-muted)] text-sm"
               >
                 Cancel
               </button>
               <button
                 onClick={restockProduct}
-                className="flex-1 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 text-white font-semibold text-sm transition-colors"
+                disabled={restockSaving || Boolean(restockModal.product?.variantListings?.length && !restockModal.variantId)}
+                className="flex-1 py-2.5 rounded-xl bg-green-600 hover:bg-green-700 text-white font-semibold text-sm transition-colors disabled:opacity-50"
               >
-                Add Stock
+                {restockSaving ? 'Adding…' : 'Add Stock'}
               </button>
             </div>
           </div>
         </div>
       )}
     </div>
+  );
+  return (
+    <SellerDashboardLayout section={tab} onCommand={runWorkspaceAction} busy={loading} pilotAvailable={pilotAvailable}
+      user={user} savedStoreName={savedStoreName}>
+      {content}
+    </SellerDashboardLayout>
   );
 };
 

@@ -6,6 +6,7 @@ const { enqueueOrderFulfillment } = require('./marketplaceFulfillmentService');
 const { runOnce } = require('./idempotencyService');
 const { logError, logWarn } = require('../utils/safeErrorLog');
 const { getRazorpayProviderTimeoutMs, withProviderTimeout } = require('../utils/providerTimeouts');
+const { inventoryMutation } = require('../utils/purchaseVariant');
 
 const toPositiveInt = (value, fallback) => {
   const parsed = Number(value);
@@ -141,11 +142,8 @@ const expireClaimedOrder = async (orderId, claimTime) => {
       for (const item of order.items.filter(entry => entry.type === 'physical')) {
         const qty = Number(item.qty);
         if (!Number.isInteger(qty) || qty <= 0) continue;
-        await Product.findByIdAndUpdate(
-          item.productId,
-          { $inc: { 'physical.stock': qty } },
-          { session }
-        ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+        const [filter, update] = inventoryMutation(item.productId, item.variantId, qty);
+        await Product.updateOne(filter, update, { session }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
       }
     }
 

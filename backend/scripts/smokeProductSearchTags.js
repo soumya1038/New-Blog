@@ -60,6 +60,9 @@ test('manual Search Tags round-trip through the listing handlers and stay privat
     assert.equal(rejected.statusCode, 400);
     assert.equal(rejected.body.field, 'searchKeywords');
   }
+  const missing = await call(createProduct, { user, body: { ...body, status: 'active' } });
+  assert.equal(missing.statusCode, 400);
+  assert.equal(missing.body.field, 'searchKeywords');
   assert.deepEqual(writes, []);
 
   const expected = ['কলা', 'केला', 'कोला', 'बनानियो', 'Café'];

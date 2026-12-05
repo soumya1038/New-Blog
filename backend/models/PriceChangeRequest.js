@@ -89,6 +89,7 @@ priceChangeRequestSchema.pre('validate', function setRequestToken(next) {
 
 priceChangeRequestSchema.index({ sellerId: 1, status: 1, createdAt: -1 });
 priceChangeRequestSchema.index({ productId: 1, status: 1 });
+priceChangeRequestSchema.index({ productId: 1, sellerId: 1, status: 1, currency: 1, appliedAt: -1, _id: -1 });
 priceChangeRequestSchema.index(
   { sellerId: 1, productId: 1, status: 1 },
   { unique: true, partialFilterExpression: { status: 'pending' } }

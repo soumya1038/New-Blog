@@ -5,20 +5,23 @@ const fs = require('fs');
 const path = require('path');
 const { protect, optionalAuth, sellerAuth } = require('../middleware/auth');
 const { digitalFileUploadLimiter, mediaUploadLimiter } = require('../middleware/uploadLimiters');
+const { getPublicPriceHistory } = require('../controllers/priceChangeController');
+const { handleStockAlert } = require('../services/backInStockAlerts');
 const {
   createRedisBackedRateLimiter,
   getIpRateLimitKey,
+  getUserOrIpRateLimitKey,
   toPositiveInt,
 } = require('../utils/rateLimiterFactory');
 const {
   getProducts, getProductBySlug, getProductSuggestions, trackExternalClick,
   getMarketplacePersonalization, recordMarketplaceProductView,
-  getDeliveryEstimate,
+  getDeliveryEstimate, getFrequentlyBoughtTogether,
   createProduct, updateProduct, archiveProduct, getSellerProducts, getSellerProductById, uploadDigitalFile,
   retryBackgroundRemoval,
-  addReview, replyToReview,
+  addReview, getProductReviews, replyToReview,
   toggleWishlist, getWishlist,
-  getCart, addToCart, updateCartItem, removeFromCart, clearCart,
+  getCart, addToCart, addCartSelection, updateCartItem, removeFromCart, clearCart,
 } = require('../controllers/productController');
 
 const router  = express.Router();
@@ -33,6 +36,13 @@ const marketplaceExternalClickLimiter = createRedisBackedRateLimiter({
   prefix: 'marketplace-external-click',
   keyGenerator: getIpRateLimitKey,
   message: 'Too many marketplace click events. Please wait before trying again.',
+});
+const stockAlertWriteLimiter = createRedisBackedRateLimiter({
+  windowMs: 60 * 1000,
+  max: 30,
+  prefix: 'marketplace-stock-alert',
+  keyGenerator: getUserOrIpRateLimitKey,
+  message: 'Too many stock alert requests. Please wait before trying again.',
 });
 const upload  = multer({
   storage: multer.memoryStorage(),
@@ -123,6 +133,7 @@ router.post('/personalization/view', protect, recordMarketplaceProductView);
 // ── Cart (static paths — MUST be before /:slug) ───────────────────────────────
 router.get('/cart',               protect, getCart);
 router.post('/cart/add',          protect, addToCart);
+router.post('/cart/selection',    protect, addCartSelection);
 router.patch('/cart/update',      protect, updateCartItem);
 router.delete('/cart/:productId', protect, removeFromCart);
 router.delete('/cart',            protect, clearCart);
@@ -153,8 +164,15 @@ router.post('/seller/reviews/:id/reply', sellerAuth, replyToReview);
 
 // ── Dynamic single-product routes — AFTER all static routes ──────────────────
 router.get('/:id/delivery-estimate', optionalAuth, getDeliveryEstimate);
+router.get('/:id/frequently-bought-together', getFrequentlyBoughtTogether);
+router.get('/:id/price-history', getPublicPriceHistory);
+router.route('/:id/stock-alert')
+  .get(protect, handleStockAlert)
+  .put(protect, stockAlertWriteLimiter, handleStockAlert)
+  .delete(protect, stockAlertWriteLimiter, handleStockAlert);
 router.get('/:slug',          optionalAuth, getProductBySlug);
 router.post('/:id/click', marketplaceExternalClickLimiter, trackExternalClick);
+router.get('/:id/reviews',    getProductReviews);
 router.post('/:id/reviews',   protect, mediaUploadLimiter, upload.array('images', 4), addReview);
 
 module.exports = router;

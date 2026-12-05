@@ -3,9 +3,8 @@ import { useNavigate, Link } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import api from '../../services/api';
 import { useCatalogPilotAvailability } from '../../components/CatalogPilotLink';
-import { FaEye } from 'react-icons/fa';
 
-import { BADGE_OPTIONS, TYPE_INFO } from './constants';
+import { BADGE_OPTIONS, MIN_PHYSICAL_RETURN_WINDOW_DAYS, TYPE_INFO } from './constants';
 import { FIELD_STEPS, getStepIndex, getWizardSteps } from './wizardSteps';
 import {
   cleanBulletPoints,
@@ -25,7 +24,6 @@ import StepperNav from './components/StepperNav';
 import WizardActionBar from './components/WizardActionBar';
 import CameraCaptureModal from './components/CameraCaptureModal';
 import CancelConfirmModal from './components/CancelConfirmModal';
-import ProductPagePreview from './components/ProductPagePreviewModal';
 import ProductTypeChooser from './components/ProductTypeChooser';
 
 import BasicInfoStep from './steps/BasicInfoStep';
@@ -39,6 +37,26 @@ import APlusContentStep from './steps/aplus/APlusContentStep';
 import ReviewStep from './steps/ReviewStep';
 
 const MAX_PRODUCT_IMAGE_SIZE_BYTES = 4 * 1024 * 1024;
+
+const stepGuidance = {
+  basic: 'Use a clear title and describe what the buyer receives.',
+  attributes: 'Add facts that help shoppers recognize and find this product.',
+  images: 'Show the actual item clearly. The first image is the cover.',
+  variants: 'Add options buyers can choose. Each active variant has its own price, stock, and photos.',
+  details: 'Enter the details needed to deliver this product.',
+  pricing: 'Enter the amount the buyer pays. It must be at or below the MRP if you enter one.',
+  marketing: 'Add any optional details that help shoppers find the listing.',
+  aplus: 'Add optional rich content to tell shoppers more about the item.',
+  review: 'Check the values below before you publish the listing.',
+};
+
+const fieldExamples = {
+  'Product title': 'A5 hardbound ruled notebook',
+  'Search Tags': 'banana, কলা, केला',
+  'Selling Price': '₹499',
+  'Compare-at Price (MRP)': '₹599',
+  'Country of Origin': 'India',
+};
 
 const SellerAddProduct = ({ user }) => {
   const navigate = useNavigate();
@@ -60,12 +78,12 @@ const SellerAddProduct = ({ user }) => {
   const [highestStepIndex, setHighestStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
+  const [focusedField, setFocusedField] = useState(null);
   const [images, setImages] = useState([]);
   const [digitalFile, setDigitalFile] = useState(null);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [aiLoading, setAiLoading] = useState('');
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
-  const [previewOpen, setPreviewOpen] = useState(false);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraLoading, setCameraLoading] = useState(false);
   const [cameraError, setCameraError] = useState('');
@@ -102,10 +120,28 @@ const SellerAddProduct = ({ user }) => {
     currentStepIndex: currentIndex,
   });
   const selectedType = Object.hasOwn(TYPE_INFO, form.type) ? form.type : '';
+  const usesVariantGalleries = selectedType === 'physical' && form.variantsEnabled;
   const showTypeChooser = choosingType || !selectedType;
   const canUsePilot = restoreComplete && showTypeChooser && !hasSavedProgress &&
     !hasProductWorkingInput({ ...form, type: '' }, images, digitalFile);
   const pilotStatus = useCatalogPilotAvailability(canUsePilot ? (user._id || user.id) : null);
+  const hasListingInput = restoreComplete && hasProductWorkingInput({ ...form, type: '' }, images, digitalFile);
+
+  useEffect(() => {
+    if (!hasListingInput) return undefined;
+    const warn = event => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasListingInput]);
+
+  const describeField = event => {
+    const field = event.target.closest('[data-listing-field]');
+    const label = field?.dataset.listingField;
+    setFocusedField(label ? { stepId: currentStep.id, label, hint: field.querySelector('[data-listing-hint]')?.textContent } : null);
+  };
 
   useEffect(() => {
     if (restoreComplete && !showTypeChooser) editorHeading.current?.focus();
@@ -216,6 +252,9 @@ const SellerAddProduct = ({ user }) => {
       if (!form.title.trim()) return { field: 'title', message: 'Product title is required.' };
     }
     if (stepId === 'attributes') {
+      if (!form.searchKeywords.split(',').some(term => term.trim())) {
+        return { field: 'searchKeywords', message: 'Enter at least one Search Tag.' };
+      }
       if (!form.countryOfOrigin || !form.countryOfOrigin.trim()) {
         return { field: 'countryOfOrigin', message: 'Country of origin is required.' };
       }
@@ -223,8 +262,16 @@ const SellerAddProduct = ({ user }) => {
         return { field: 'identifierValue', message: `Enter the ${form.identifierType} value, or set Identifier Type to None.` };
       }
     }
-    if (stepId === 'images' && images.length === 0) {
+    if (stepId === 'images' && !usesVariantGalleries && images.length === 0) {
       return { field: 'images', message: 'At least one product image is required.' };
+    }
+    if (stepId === 'variants' && form.variantsEnabled) {
+      const active = form.variantCombinations.filter(combo => combo.active);
+      if (!active.length) return { field: 'variants', message: 'Enable at least one variant or turn off variants.' };
+      const missingPhoto = active.find(combo => !combo.images.length);
+      if (missingPhoto) {
+        return { field: 'variants', message: `Add a photo for ${Object.values(missingPhoto.values).join(' / ')}.` };
+      }
     }
     if (stepId === 'details') {
       if (form.type === 'digital' && !digitalFile) {
@@ -235,10 +282,22 @@ const SellerAddProduct = ({ user }) => {
         if (!stockManagedByVariants && !form.stock) return { field: 'stock', message: 'Stock quantity is required.' };
         if (!form.weight) return { field: 'weight', message: 'Weight is required for shipping.' };
         if (!form.dimensionL || !form.dimensionW || !form.dimensionH) return { field: 'dimensions', message: 'Length, width, and height are required for shipping.' };
+        const returnDays = Number(form.returnWindowDays);
+        if (!Number.isSafeInteger(returnDays) || returnDays < MIN_PHYSICAL_RETURN_WINDOW_DAYS) {
+          return { field: 'returnWindowDays', message: `Enter at least ${MIN_PHYSICAL_RETURN_WINDOW_DAYS} whole days.` };
+        }
       }
       if (form.type === 'external' && !form.externalUrl.trim()) return { field: 'externalUrl', message: 'External URL is required.' };
     }
-    if (stepId === 'pricing' && !form.isFree && !form.price) return { field: 'price', message: 'Price is required, or mark the product as free.' };
+    if (stepId === 'pricing' && !form.isFree) {
+      if (!form.price) return { field: 'price', message: 'Enter a selling price or mark the product as free.' };
+      const highestPrice = usesVariantGalleries
+        ? Math.max(Number(form.price), ...form.variantCombinations.map(combo => Number(combo.price || form.price)))
+        : Number(form.price);
+      if (form.compareAtPrice && highestPrice > Number(form.compareAtPrice)) {
+        return { field: 'compareAtPrice', message: 'Enter an MRP at or above the selling price.' };
+      }
+    }
     return null;
   };
 
@@ -376,7 +435,7 @@ const SellerAddProduct = ({ user }) => {
       }
 
       if (form.type === 'physical') {
-        const variantsEnabled = form.variantsEnabled && (form.variantCombinations || []).length > 0;
+        const variantsEnabled = usesVariantGalleries && form.variantCombinations.length > 0;
         const aggregateStock = variantsEnabled
           ? form.variantCombinations.filter((combo) => combo.active).reduce((sum, combo) => sum + (parseInt(combo.stock, 10) || 0), 0)
           : (parseInt(form.stock, 10) || 0);
@@ -389,13 +448,15 @@ const SellerAddProduct = ({ user }) => {
           dimensions: { l: parseFloat(form.dimensionL) || 0, w: parseFloat(form.dimensionW) || 0, h: parseFloat(form.dimensionH) || 0 },
           shippingFee: 0,
           estimatedDeliveryDays: parseInt(form.estimatedDeliveryDays, 10) || 7,
+          returnWindowDays: form.returnWindowDays === '' ? undefined : Number(form.returnWindowDays),
           shippingZones: form.shippingZones,
         }));
 
         if (variantsEnabled) {
-          const { combinations: serializedCombos, files: variantFiles } = serializeVariantsForUpload(form.variantCombinations);
-          fd.append('variants', JSON.stringify({ attributes: form.variantAttributes, combinations: serializedCombos }));
-          variantFiles.forEach((file) => fd.append('variantImages', file));
+          const { listings, imageManifest, files } = serializeVariantsForUpload(form.variantCombinations, form);
+          fd.append('variantListings', JSON.stringify(listings));
+          fd.append('variantImageManifest', JSON.stringify(imageManifest));
+          files.forEach(file => fd.append('variantImages', file));
         }
       }
 
@@ -412,7 +473,9 @@ const SellerAddProduct = ({ user }) => {
         fd.append('external', JSON.stringify({ url: form.externalUrl, platform: form.externalPlatform }));
       }
 
-      images.forEach((image) => fd.append('images', image.file));
+      if (!usesVariantGalleries || !form.variantCombinations.length) {
+        images.forEach(image => fd.append('images', image.file));
+      }
 
       const { data } = await api.post('/marketplace/seller/products', fd);
 
@@ -463,18 +526,25 @@ const SellerAddProduct = ({ user }) => {
     navigate('/seller/dashboard');
   };
 
+  const saveDeviceAndLeave = async () => {
+    if (await handleLocalSave()) navigate('/seller/dashboard');
+    else setCancelModalOpen(false);
+  };
+
   const stepProps = {
     form, set, fieldErrors, clearFieldError, aiLoading, runProductAi,
-    images, fileInputRef, cameraFileInputRef, onImageSelect: handleImageSelect, onRemoveImage: removeImage, onOpenCamera: openCamera,
+    images, fileInputRef, cameraFileInputRef, onImageSelect: handleImageSelect, onImageDrop: addImageFiles, onRemoveImage: removeImage, onOpenCamera: openCamera,
     digitalFile, digitalRef, onDigitalFile: handleDigitalFile,
-    onOpenPreview: () => setPreviewOpen(true),
   };
 
   const renderStep = () => {
     switch (currentStep.id) {
       case 'basic': return <BasicInfoStep {...stepProps} />;
       case 'attributes': return <AttributesStep {...stepProps} />;
-      case 'images': return <ImagesStep {...stepProps} />;
+      case 'images':
+        return usesVariantGalleries
+          ? <p className="rounded-xl border border-[var(--border-color)] p-4 text-sm">You added each gallery in Variants. The first active variant supplies the product cover.</p>
+          : <ImagesStep {...stepProps} />;
       case 'variants': return <VariantsStep {...stepProps} />;
       case 'details': return <DetailsStep {...stepProps} />;
       case 'pricing': return <PricingStep {...stepProps} />;
@@ -510,15 +580,16 @@ const SellerAddProduct = ({ user }) => {
   }
 
   const currentStepSignatures = getStepSignatures(form, images, digitalFile);
+  const fieldHelp = focusedField?.stepId === currentStep.id ? focusedField : null;
   const showLocalSaveSuccess = localSaveState === 'saved' && localSaveFeedbackStep === currentIndex;
   const isLocalSaving = localSaveState === 'saving' && localSaveFeedbackStep === currentIndex;
 
   return (
     <div className="lekhon-seller-page lekhon-product-wizard min-h-screen bg-[var(--bg-primary)] py-8 px-4">
-      <div className="lekhon-seller-content max-w-4xl mx-auto space-y-6">
+      <div className="lekhon-seller-content mx-auto max-w-7xl space-y-5">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <Link to="/seller/dashboard" className="text-xs text-[var(--text-muted)] hover:text-violet-500">Back to Seller Dashboard</Link>
+            <button type="button" onClick={handleCancel} className="text-xs text-[var(--text-muted)] hover:underline">Back to seller dashboard</button>
             <h1 ref={editorHeading} tabIndex={-1} className="mt-0.5 text-2xl font-bold text-[var(--text-primary)] focus:outline-none">Add New Product</h1>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
               <span className="text-[var(--text-secondary)]">{TYPE_INFO[selectedType].label}</span>
@@ -526,9 +597,6 @@ const SellerAddProduct = ({ user }) => {
             </div>
           </div>
           <div className="flex items-center gap-3 shrink-0">
-            <button type="button" onClick={() => setPreviewOpen(true)} className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-color)] px-3.5 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:border-violet-400 hover:text-violet-600">
-              <FaEye size={11} /> Preview
-            </button>
             <Link to="/help/article/add-and-save-product" className="text-xs font-bold text-[var(--brand-primary)] no-underline whitespace-nowrap">How saving works</Link>
           </div>
         </div>
@@ -539,34 +607,44 @@ const SellerAddProduct = ({ user }) => {
           </div>
         )}
 
-        <StepperNav
-          steps={steps}
-          activeIndex={currentIndex}
-          highestIndex={highestStepIndex}
-          onSelect={(index) => setActiveStepId(steps[index].id)}
-          hasStepError={hasStepError}
-          isStepSaved={(stepId) => isStepSaved(stepId, currentStepSignatures)}
-        />
+        <div className="grid items-start gap-4 md:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[11rem_minmax(0,1fr)_13rem] xl:grid-cols-[13rem_minmax(0,1fr)_15rem]">
+          <StepperNav
+            steps={steps}
+            activeIndex={currentIndex}
+            highestIndex={highestStepIndex}
+            onSelect={(index) => setActiveStepId(steps[index].id)}
+            hasStepError={hasStepError}
+            isStepSaved={(stepId) => isStepSaved(stepId, currentStepSignatures)}
+          />
+          <div className="min-w-0 space-y-4" onFocusCapture={describeField}>
+            {renderStep()}
 
-        {renderStep()}
-
-        <WizardActionBar
-          isFirstStep={currentIndex === 0}
-          isLastStep={currentIndex === steps.length - 1}
-          saving={saving}
-          uploadingFile={uploadingFile}
-          onCancel={handleCancel}
-          onPrev={goPrev}
-          onNext={goNext}
-          onLocalSave={handleLocalSave}
-          onSaveDraft={() => handleSave('draft')}
-          onPublish={() => handleSave('active')}
-          isLocalSaving={isLocalSaving}
-          showLocalSaveSuccess={showLocalSaveSuccess}
-        />
+            <WizardActionBar
+              isFirstStep={currentIndex === 0}
+              isLastStep={currentIndex === steps.length - 1}
+              saving={saving}
+              uploadingFile={uploadingFile}
+              onCancel={handleCancel}
+              onPrev={goPrev}
+              onNext={goNext}
+              onLocalSave={handleLocalSave}
+              onSaveDraft={() => handleSave('draft')}
+              onPublish={() => handleSave('active')}
+              isLocalSaving={isLocalSaving}
+              showLocalSaveSuccess={showLocalSaveSuccess}
+            />
+          </div>
+          <aside className="sticky top-16 hidden min-w-0 space-y-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 text-sm lg:block" aria-label="Field guidance">
+            <h2 className="font-semibold">Field guidance</h2>
+            <div aria-live="polite" className="space-y-2">
+              <p className="font-medium">{fieldHelp?.label || currentStep.label}</p>
+              <p className="text-[var(--text-secondary)]">{fieldHelp?.hint || stepGuidance[currentStep.id]}</p>
+              {fieldExamples[fieldHelp?.label] && <p className="text-[var(--text-secondary)]">Example <strong className="text-[var(--text-primary)]">{fieldExamples[fieldHelp.label]}</strong></p>}
+            </div>
+          </aside>
+        </div>
       </div>
 
-      {previewOpen && <ProductPagePreview form={form} images={images} onClose={() => setPreviewOpen(false)} />}
 
       <CameraCaptureModal
         open={cameraOpen}
@@ -579,7 +657,9 @@ const SellerAddProduct = ({ user }) => {
         onUseDevicePicker={() => { closeCamera(); cameraFileInputRef.current?.click(); }}
       />
 
-      <CancelConfirmModal open={cancelModalOpen} onKeepEditing={() => setCancelModalOpen(false)} onConfirmCancel={confirmCancel} />
+      <CancelConfirmModal open={cancelModalOpen} onKeepEditing={() => setCancelModalOpen(false)}
+        onSaveOnDevice={saveDeviceAndLeave} onSaveDraft={() => { setCancelModalOpen(false); handleSave('draft'); }}
+        onConfirmCancel={confirmCancel} busy={saving || isLocalSaving} />
     </div>
   );
 };

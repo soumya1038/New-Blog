@@ -3,7 +3,7 @@ import { FaCamera, FaImage, FaTimes } from 'react-icons/fa';
 import { MAX_PRODUCT_IMAGES, sectionCls, uploadCls } from '../constants';
 import { FieldError } from '../components/FormPrimitives';
 
-const ImagesStep = ({ images, fieldErrors, fileInputRef, cameraFileInputRef, onImageSelect, onRemoveImage, onOpenCamera }) => (
+const ImagesStep = ({ images, fieldErrors, fileInputRef, cameraFileInputRef, onImageSelect, onImageDrop, onRemoveImage, onOpenCamera }) => (
   <div className={sectionCls}>
     <h2 className="font-bold text-[var(--text-primary)]">Product Images <span className="text-red-500">*</span></h2>
     <p className="text-xs text-[var(--text-muted)]">At least 1 image required, up to {MAX_PRODUCT_IMAGES}, max 4MB each. First image is the thumbnail.</p>
@@ -19,19 +19,22 @@ const ImagesStep = ({ images, fieldErrors, fileInputRef, cameraFileInputRef, onI
           </button>
         </div>
       ))}
-      {images.length < MAX_PRODUCT_IMAGES && (
-        <div className={`aspect-square ${uploadCls} p-2 flex flex-col items-stretch justify-center gap-2`}>
-          <button type="button" onClick={() => fileInputRef.current?.click()} className="flex flex-1 flex-col items-center justify-center gap-1 rounded-xl hover:bg-[var(--bg-secondary)] transition-colors">
-            <FaImage size={18} />
-            <span className="text-[10px] font-semibold">Upload</span>
-          </button>
-          <button type="button" onClick={onOpenCamera} className="flex flex-1 flex-col items-center justify-center gap-1 rounded-xl hover:bg-[var(--bg-secondary)] transition-colors">
-            <FaCamera size={17} />
-            <span className="text-[10px] font-semibold">Camera</span>
-          </button>
-        </div>
-      )}
     </div>
+    {images.length < MAX_PRODUCT_IMAGES && (
+      <div className={`${uploadCls} flex flex-wrap items-center gap-3 p-4`}
+        onDragOver={event => event.preventDefault()} onDrop={event => {
+          event.preventDefault();
+          onImageDrop(event.dataTransfer.files);
+        }}>
+        <button type="button" onClick={() => fileInputRef.current?.click()} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold hover:bg-[var(--bg-secondary)]">
+          <FaImage aria-hidden="true" /> Upload photos
+        </button>
+        <button type="button" onClick={onOpenCamera} className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3 text-sm font-semibold hover:bg-[var(--bg-secondary)]">
+          <FaCamera aria-hidden="true" /> Take a photo
+        </button>
+        <span className="text-xs text-[var(--text-muted)]">Or drop image files here.</span>
+      </div>
+    )}
     <input ref={fileInputRef} type="file" accept="image/*" multiple onChange={onImageSelect} className="hidden" />
     <input ref={cameraFileInputRef} type="file" accept="image/*" capture="environment" onChange={onImageSelect} className="hidden" />
   </div>

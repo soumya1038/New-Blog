@@ -11,7 +11,8 @@ test('the listing wizard offers one manual Search Tags field', () => {
     fieldErrors: {},
   };
   const markup = renderToStaticMarkup(<><BasicInfoStep {...props} /><AttributesStep {...props} /></>);
-  expect(markup.match(/Search Tags/g)).toHaveLength(1);
+  expect(markup.match(/id="add-product-search-tags"/g)).toHaveLength(1);
+  expect(markup).toContain('>Search Tags ');
   expect(markup).toContain('কলা, केला');
   expect(markup).not.toMatch(/>Tags(?:<|\s)|Generate tags|Suggest keywords/);
 });

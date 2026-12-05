@@ -16,6 +16,7 @@ const PASSWORD_ATTEMPT_WINDOW_MS = 24 * 60 * 60 * 1000;
 const TWO_FACTOR_CHALLENGE_METHODS = ['sms', 'authenticator'];
 
 const ACTION_LABELS = {
+  admin_issue_item_return_refund: 'issue this item return refund',
   change_password: 'change your password',
   forgot_password: 'reset your password',
   change_email: 'change your email',
