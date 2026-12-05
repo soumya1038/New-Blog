@@ -653,7 +653,7 @@ describe('Help Center content governance', () => {
 
     [
       ['src/pages/Checkout.js', '/help/article/checkout-and-payment'],
-      ['src/pages/AddProduct.js', '/help/article/add-and-save-product'],
+      ['src/pages/AddProduct/index.jsx', '/help/article/add-and-save-product'],
       ['src/pages/BecomeASeller.js', '/help/article/apply-to-become-seller'],
       ['src/pages/Login.jsx', '/help/article/secure-a-compromised-account'],
       ['src/pages/Login.jsx', '/help/article/appeal-an-enforcement-or-seller-decision'],
