@@ -8,10 +8,12 @@ const privilege = (model, actions) => ({ resource: { db: rehearsalDb, collection
 
 const run = async () => {
   if (process.argv.includes('--print-roles')) {
-    const editable = [models.CatalogProduct, models.CatalogVariant, models.CatalogOffer, models.CatalogDraft];
+    const editable = [models.CatalogProduct, models.CatalogVariant, models.CatalogOffer, models.CatalogDraft,
+      models.CatalogCheckout, models.CatalogRegionalPromotion];
     const privileges = catalogModels.map(model => {
       if (model === models.LegacyCatalogLink) return privilege(model, ['listIndexes']);
       if (model === models.CatalogEvidenceReference) return privilege(model, ['find', 'listIndexes']);
+      if (model === models.CatalogCartSelection) return privilege(model, ['find', 'insert', 'update', 'remove', 'listIndexes']);
       const actions = ['find', 'insert', 'listIndexes'];
       if (editable.includes(model)) actions.push('update');
       return privilege(model, actions);

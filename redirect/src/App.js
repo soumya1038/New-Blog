@@ -65,7 +65,12 @@ const OrderSuccess = lazy(() => import('./pages/OrderSuccess'));
 const OrderDetail = lazy(() => import('./pages/OrderDetail'));
 const AddProduct = lazy(() => import('./pages/AddProduct'));
 const EditProduct = lazy(() => import('./pages/EditProduct'));
-const CatalogPilot = lazy(() => import('./pages/CatalogPilot'));
+const CatalogPilot = process.env.NODE_ENV === 'development'
+  ? lazy(() => import('./pages/CatalogPilot')) : null;
+const CatalogBuyerPreview = process.env.NODE_ENV === 'development'
+  ? lazy(() => import('./pages/CatalogBuyerPreview')) : null;
+const CatalogOfferCheckout = process.env.NODE_ENV === 'development'
+  ? lazy(() => import('./pages/CatalogOfferCheckout')) : null;
 const MyOrders = lazy(() => import('./pages/MyOrders'));
 const SellerEarnings = lazy(() => import('./pages/SellerEarnings'));
 const HelpCenter = lazy(() => import('./pages/HelpCenter'));
@@ -622,6 +627,8 @@ function AppContent() {
             <Route path="/auth/twitter/callback" element={<TwitterAuthCallback />} />
             <Route path="/auth/linkedin/callback" element={<LinkedInAuthCallback />} />
             <Route path="/marketplace" element={<Marketplace />} />
+            {process.env.NODE_ENV === 'development' && <Route path="/marketplace/catalog-preview/:listingId"
+              element={<RegisteredUserRoute><CatalogBuyerPreview /></RegisteredUserRoute>} />}
             <Route path="/marketplace/:slug" element={<ProductDetail />} />
             <Route path="/store/:username" element={<StorePage />} />
             <Route path="/become-seller" element={<BecomeASeller />} />
@@ -631,6 +638,8 @@ function AppContent() {
             <Route path="/seller/edit-product/:id" element={<EditProduct />} />
             {process.env.NODE_ENV === 'development' && <Route path="/seller/catalog-pilot" element={<CatalogPilot />} />}
             <Route path="/checkout" element={<Checkout />} />
+            {process.env.NODE_ENV === 'development' && <Route path="/checkout/offer-pilot/:listingId"
+              element={<RegisteredUserRoute><CatalogOfferCheckout /></RegisteredUserRoute>} />}
             <Route path="/my-orders" element={<MyOrders />} />
             <Route path="/order/:id/success" element={<OrderSuccess />} />
             <Route path="/order/:id" element={<OrderDetail />} />

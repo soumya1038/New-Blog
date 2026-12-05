@@ -165,6 +165,24 @@ The approved preview proves that the buyer fields it already has can come from t
 - **Delivery.** The listing design distinguishes self-ship and Shiprocket-assisted fulfillment. The current shipment job prepares records from an existing order and sets their initial state from provider configuration. This provides neither a verified pre-purchase destination check nor seller service levels. Confirm the source for dispatch and pincode coverage for each enabled fulfillment mode. D-011 still tracks seller fulfillment service levels. [Product listing design §9](Next%20Plans%20for%20Modify%20and%20New%20Implementation/lekhon-product-listing-architecture.md), [shipment preparation](../backend/services/shipmentWorkflowService.js), [decision register](help-center-planning/05-decision-register.md)
 - **Price history.** The listing design calls for `OfferPriceHistory` to record each price write. The current pilot stores the approved price and MRP. The planned history model has no runtime implementation in the inspected catalog code. Use the approved price for display and verify the source of any prior price before displaying an announced reduction. [Product listing design §14.6](Next%20Plans%20for%20Modify%20and%20New%20Implementation/lekhon-product-listing-architecture.md), [catalog models](../backend/models/catalogFoundation.js), [2026 Gazette amendment](https://consumeraffairs.gov.in/public/upload/files/E%20Commerce%20Amendment%20Rules%202026_1789128659.pdf)
 
+## Confirmed first Offer decisions
+
+Before approving the first live Offer, a marketplace admin confirms store eligibility and payout readiness. Use the approved seller application and current seller account status. Record the verification result and source references for the same seller and current payout destination. Keep private payout details in their source system.
+
+Check the buyer's delivery address against the listing's selling regions and any regions selected for the seller's Offer. An empty listing region selection allows India-wide sales. The listing uses one region setting across the calendar. The seller sets promotional regions on the individual Offer. Buyers can see an Offer from any region and can purchase under its terms from the selected areas within the listing's selling regions.
+
+Use the shipping method on the Offer or product to determine which delivery check applies.
+
+| Shipping method and scope | Delivery coverage at checkout |
+| --- | --- |
+| Seller-managed shipping | Match the destination to the seller's listing regions and, for a purchase under a seller Offer, its selected regions. Match exact PINs where the seller specified them. |
+| Platform partner shipping for the first-time Offer in the initial rollout | Check the destination PIN code against the list the marketplace admin maintains using coverage confirmed by the shipping partner. |
+| Platform partner shipping for other products | Check coverage directly with Shiprocket. This includes regular products with or without a promotional offer, and products applying Offers again. |
+
+For the first Offer, the reviewer verifies dispatch and coverage against the applicable configuration. At checkout, check coverage again for the buyer's selected address before accepting the order. A missing or inconclusive result leaves delivery unconfirmed. Verify the saved-list and direct-check paths with supported and unsupported destinations before enabling either in checkout. These decisions define the target behavior.
+
+The admin selects regions for a platform event. The promotion can be seen from any region. The discount applies only to eligible deliveries in the event regions. Other buyers can purchase where the seller delivers at the regular selling price with any independently eligible seller discount. See the regional pricing rules in the Offers Engine architecture.
+
 ## Before adopting this proposal
 
 1. Record the named policy owner, adopted rule version, approved item scope, effective dates, and accepted evidence or exemption basis for each rule. Confirm that the adopted rules apply on the actual release date. The three broad pilot categories are a starting scope for the review.

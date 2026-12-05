@@ -46,7 +46,15 @@ The pilot uses the backend process's `MONGODB_URI`. With the regular storefront 
 
 From the repository root, run `node backend/scripts/startCatalogPilotPreview.js` with `mongod` on your path, or add `--mongod <path>` to point to a local server executable. The preview binds to `127.0.0.1:60954` by default. Use `--port` if that port is in use. It builds the development frontend, provisions an authenticated temporary MongoDB replica set, and runs the real catalog API with SKU enforcement enabled. It prints separate synthetic seller and reviewer entry links. Open the two roles in separate tabs. Approvals still require registered synthetic evidence.
 
+After approval, select **Open buyer preview** in the approved listing. The direct development address is `/marketplace/catalog-preview/:listingId` using the approved Listing ID. Keep any registered rehearsal session open to view the price, terms and photos for the selected Offer.
+
 The preview does not load the storefront database configuration. It uses its own setup and restricted runtime accounts. Use `Ctrl+C` to stop a preview you started in a terminal. The temporary catalog is discarded on graceful shutdown. To pick up source changes, restart the preview and reload the browser.
+
+Add `--sandbox-payments` to load only the Razorpay Test Mode pair from `backend/.env` into the preview server after the frontend build. From a synthetic Offer with approved PIN-code coverage, add it to the test cart, reserve stock and choose **Pay with Razorpay Test Mode**. A capture received after the checkout ends appears for Test Mode review. Use the provider dashboard to inspect it. [Razorpay test payment details](https://razorpay.com/docs/payments/payments/test-card-details/)
+
+Add `--sandbox-shipping` to use Shiprocket sandbox credentials from `backend/.env`. Use a platform-shipped single Offer with verified packed weight. In the admin review, choose the regular product or repeat Offer shipping scenario. In the buyer preview, try a supported PIN, an unserved PIN and an invalid PIN. Set the scenario to first Offer on a separate fixture to verify the admin-approved PIN list.
+
+To rehearse regional pricing, approve a single Offer with a private floor. Use the seller's regional promotion settings to set a discount. Create a platform campaign in Catalog Review and join it as the seller. Try one destination inside the campaign regions and one outside them. Confirm the quoted breakdown before reserving stock. Edit the campaign before opening payment to exercise the stale-price message. Reprovision existing rehearsal databases for the promotion collection and scoped role.
 
 The preview launcher was verified beside the running storefront. The synthetic seller saved a draft and saw it after reloading. The reviewer signed in from another tab and reached the review queue. The preview API returned `401` without a seller session and rejected an unexpected Host header with `403`. The storefront continued to return `200` on Add New Product.
 

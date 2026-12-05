@@ -1,7 +1,7 @@
 const { spawn, execFileSync } = require('node:child_process');
 const { randomBytes } = require('node:crypto');
 const { once } = require('node:events');
-const { mkdtemp, mkdir, rm, writeFile } = require('node:fs/promises');
+const { mkdtemp, mkdir, readFile, rm, writeFile } = require('node:fs/promises');
 const { createServer } = require('node:net');
 const { tmpdir } = require('node:os');
 const { basename, dirname, join, resolve } = require('node:path');
@@ -78,6 +78,7 @@ async function prepareStorage(mongo, port) {
 
 function mountPreview(app, buildDir, accounts) {
   const { protect } = require('../middleware/auth');
+  app.use('/api/catalog-pilot/webhooks/razorpay', express.raw({ type: 'application/json', inflate: false }));
   app.use(express.json());
   app.get('/', (req, res) => res.redirect('/__preview/seller'));
   app.get('/__preview/:name', (req, res) => {
@@ -102,12 +103,32 @@ function mountPreview(app, buildDir, accounts) {
   app.use('/api/catalog-pilot', require('../routes/catalogPilotRoutes'));
   app.use(express.static(buildDir));
   app.get(['/seller/add-product', '/seller/catalog-pilot', '/admin/catalog-pilot'], (req, res) => res.sendFile(join(buildDir, 'index.html')));
+  app.get('/marketplace/catalog-preview/:listingId', (req, res) => res.sendFile(join(buildDir, 'index.html')));
+  app.get('/checkout/offer-pilot/:listingId', (req, res) => res.sendFile(join(buildDir, 'index.html')));
 }
 
 async function run() {
-  const { values } = parseArgs({ options: { port: { type: 'string', default: '60954' }, mongod: { type: 'string', default: 'mongod' } } });
+  const { values } = parseArgs({ options: {
+    port: { type: 'string', default: '60954' }, mongod: { type: 'string', default: 'mongod' },
+    'sandbox-payments': { type: 'boolean' }, 'sandbox-shipping': { type: 'boolean' },
+  } });
   const port = Number(values.port);
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('--port must be between 1024 and 65535.');
+  const providerEnv = {};
+  const localEnv = values['sandbox-payments'] || values['sandbox-shipping']
+    ? require('dotenv').parse(await readFile(resolve(__dirname, '../.env'))) : {};
+  if (values['sandbox-payments']) {
+    const { RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET } = localEnv;
+    if (!/^rzp_test_[A-Za-z0-9]+$/.test(RAZORPAY_KEY_ID || '') || !RAZORPAY_KEY_SECRET?.trim()) {
+      throw new Error('--sandbox-payments requires a Razorpay Test Mode key and secret in backend/.env.');
+    }
+    Object.assign(providerEnv, { RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, ...(RAZORPAY_WEBHOOK_SECRET && { RAZORPAY_WEBHOOK_SECRET }) });
+  }
+  if (values['sandbox-shipping']) {
+    const { SHIPROCKET_EMAIL, SHIPROCKET_PASSWORD } = localEnv;
+    if (!SHIPROCKET_EMAIL || !SHIPROCKET_PASSWORD) throw new Error('--sandbox-shipping requires the Shiprocket sandbox credentials in backend/.env.');
+    Object.assign(providerEnv, { CATALOG_SHIPROCKET_SANDBOX_ENABLED: 'true', SHIPROCKET_EMAIL, SHIPROCKET_PASSWORD });
+  }
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => req.get('host') === `${host}:${port}` ? next() : res.sendStatus(403));
@@ -115,10 +136,12 @@ async function run() {
   await once(server, 'listening');
   let root;
   let mongo;
+  let stopCheckoutExpiry;
   let closing;
   let ready = false;
   let stopRequested = false;
   const close = () => closing ??= (async () => {
+    stopCheckoutExpiry?.();
     server.closeAllConnections();
     await new Promise(resolveClose => server.close(resolveClose));
     await mongoose.disconnect();
@@ -154,9 +177,10 @@ async function run() {
     runNode(vite, ['build', '--mode', 'development', '--outDir', buildDir], { REACT_APP_API_URL: origin }, redirect);
     Object.assign(process.env, {
       NODE_ENV: 'development', CATALOG_PHYSICAL_PILOT_ENABLED: 'true', CATALOG_PILOT_SELLER_SKU_ENFORCED: 'true', JWT_SECRET: makeSecret(),
-    });
+    }, providerEnv);
     if (mongo.exitCode !== null || mongo.signalCode !== null) throw new Error('MongoDB stopped before the pilot was ready.');
     mountPreview(app, buildDir, accounts);
+    stopCheckoutExpiry = require('../services/catalogCheckoutService').startCheckoutExpiry();
     mongo.once('exit', () => {
       if (!closing) stop();
     });

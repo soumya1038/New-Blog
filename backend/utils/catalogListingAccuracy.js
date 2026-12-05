@@ -27,7 +27,12 @@ const listingAccuracySnapshot = ({ title, description, category, sellingPricePai
     title, description, category, sellingPricePaise, mrpPaise: mrpPaise ?? null, stock, sellerSku,
     returnWindowDays,
     origin: origin && { countryCode: origin.countryCode, importedStock: origin.importedStock },
-    delivery: delivery && { dispatchCountryCode: delivery.dispatchCountryCode, scope: delivery.scope },
+    delivery: delivery && {
+      dispatchCountryCode: delivery.dispatchCountryCode, scope: delivery.scope,
+      ...(delivery.method && { method: delivery.method, dispatchPincode: delivery.dispatchPincode,
+        destinationPincodes: delivery.destinationPincodes }),
+      ...(delivery.sellingStates?.length && { sellingStates: [...delivery.sellingStates].sort() }),
+    },
     packageContents: packageContents && packageContentsSnapshot(packageContents),
     photoIds: (photoIds || []).map(String),
     ...(variantGalleries !== undefined && { variantGalleries: variantGalleries.map(({ variantKey, photoIds }) => ({

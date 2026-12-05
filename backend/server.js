@@ -60,6 +60,7 @@ const cleanupExpiredMessages = require('./jobs/cleanupExpiredMessages');
 const publishScheduledContent = require('./jobs/publishScheduledContent');
 const cleanupExpiredGuests = require('./jobs/cleanupExpiredGuests');
 const { startPendingPaymentExpiryJob } = require('./jobs/expirePendingPayments');
+const { startCheckoutExpiry } = require('./services/catalogCheckoutService');
 const { getBackgroundQueueStatus, initializeBackgroundQueues } = require('./jobs/queueService');
 const { logWarn } = require('./utils/safeErrorLog');
 
@@ -214,6 +215,7 @@ app.use(cors({
   credentials: true 
 }));
 app.use('/api/payments/webhook/razorpay', express.raw({ type: 'application/json', limit: webhookRawBodyLimit }));
+app.use('/api/catalog-pilot/webhooks/razorpay', express.raw({ type: 'application/json', limit: webhookRawBodyLimit, inflate: false }));
 app.use(express.json({ limit: jsonBodyLimit }));
 app.use(express.urlencoded({
   extended: true,
@@ -564,6 +566,7 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
     }
 
     startPendingPaymentExpiryJob();
+    startCheckoutExpiry();
 
     server.listen(process.env.PORT, '0.0.0.0', () => {
       console.log(`✅ Server running on port ${process.env.PORT}`);

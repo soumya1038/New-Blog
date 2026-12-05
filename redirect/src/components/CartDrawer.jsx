@@ -9,6 +9,8 @@ import { getSafeImageUrl } from '../utils/safeMediaUrls';
 
 const FREE_SHIPPING_THRESHOLD = 1000;
 const CART_QTY_SYNC_DELAY_MS = 2000;
+const testCartPath = '/catalog-pilot/buyer-preview/cart';
+const testCartMoney = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 
 const getCartProductId = (item) => {
   const product = item.productId;
@@ -22,6 +24,8 @@ const CartDrawer = ({ open, onClose }) => {
   const [loading, setLoading] = useState(false);
   const [syncingQty, setSyncingQty] = useState({});
   const [loginPromptOpen, setLoginPromptOpen] = useState(false);
+  const [testSelection, setTestSelection] = useState(null);
+  const [testCartError, setTestCartError] = useState('');
   const qtyTimersRef = useRef({});
 
   const fetchCart = async () => {
@@ -36,6 +40,30 @@ const CartDrawer = ({ open, onClose }) => {
   };
 
   useEffect(() => { if (open) fetchCart(); }, [open, user]);
+  const buyerId = user?._id || user?.id;
+  useEffect(() => {
+    if (process.env.NODE_ENV !== 'development' || !open || !buyerId || user?.isGuest || user?.role === 'guest') return undefined;
+    const request = new AbortController();
+    setTestSelection(null);
+    setTestCartError('');
+    api.get(testCartPath, { signal: request.signal })
+      .then(({ data }) => { if (!request.signal.aborted) setTestSelection({ buyerId, cart: data.cart }); })
+      .catch(() => {});
+    return () => request.abort();
+  }, [open, buyerId, user?.isGuest, user?.role]);
+
+  const testCart = testSelection?.buyerId === buyerId && testSelection?.cart;
+  const removeTestCart = async () => {
+    setTestCartError('');
+    try {
+      const { data } = await api.delete(`${testCartPath}/${testCart.selectionId}`);
+      setTestSelection({ buyerId, cart: data.cart });
+    } catch {
+      setTestCartError('Unable to remove the test Offer. Try again.');
+    }
+  };
+  const showTestCart = process.env.NODE_ENV === 'development' && Boolean(user && !user.isGuest && user.role !== 'guest' && testCart);
+
 
   useEffect(() => () => {
     Object.values(qtyTimersRef.current).forEach(clearTimeout);
@@ -126,7 +154,7 @@ const CartDrawer = ({ open, onClose }) => {
           <h2 className="font-bold text-[var(--text-primary)] flex items-center gap-2">
             <FaShoppingBag className="text-violet-500" /> Cart
             <span className="text-xs bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300 px-1.5 py-0.5 rounded-full font-semibold">
-              {cart.items.length}
+              {cart.items.length + Number(showTestCart)}
             </span>
           </h2>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--bg-secondary)] text-[var(--text-muted)]">
@@ -136,7 +164,17 @@ const CartDrawer = ({ open, onClose }) => {
 
         {/* Items */}
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
-          {cart.items.length === 0 ? (
+          {showTestCart && <section aria-label="Test cart" className="space-y-2 rounded-lg border border-[var(--border-color)] p-3">
+            <h3 className="text-sm font-semibold">Test Offer</h3>
+            <p className="break-words">{testCart.title}</p>
+            <p className="text-sm">{testCart.quantity} units · {testCartMoney.format(testCart.quantity * testCart.unitPricePaise / 100)}</p>
+            {testCartError && <p role="alert" className="text-sm">{testCartError}</p>}
+            <div className="flex flex-wrap gap-3 text-sm">
+              <Link className="inline-flex min-h-11 items-center underline" to={`/checkout/offer-pilot/${testCart.offerId}`} onClick={onClose}>Test checkout</Link>
+              <button type="button" className="min-h-11 underline" onClick={removeTestCart}>Remove test Offer</button>
+            </div>
+          </section>}
+          {cart.items.length === 0 && !showTestCart ? (
             <div className="flex flex-col items-center justify-center h-full gap-3 text-[var(--text-muted)]">
               <FaShoppingBag size={44} className="opacity-30" />
               <p className="text-sm">Your cart is empty</p>

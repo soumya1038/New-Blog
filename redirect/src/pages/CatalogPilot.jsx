@@ -3,6 +3,7 @@ import { Link, useBlocker, useNavigate } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
 import CatalogListingPreview, { deliveryScopes, packageKinds } from '../components/CatalogListingPreview';
 import CatalogPhotoImage from '../components/CatalogPhotoImage';
+import CatalogPromotionSettings from '../components/CatalogPromotionSettings';
 import api from '../services/api';
 import { SearchTagsField } from './AddProduct/components/FormPrimitives';
 import { inputCls } from './AddProduct/constants';
@@ -19,6 +20,7 @@ const emptyForm = {
   attributesCategory: '', categoryAttributes: {},
   variantsCategory: '', variantValues: {}, variantEntries: {}, customVariantAxes: [],
   originCountry: '', importedStock: '', dispatchCountry: '', deliveryScope: '',
+  deliveryMethod: '', dispatchPincode: '', destinationPincodes: '', sellingStates: [],
   packageContents: { kind: '', components: [] },
   photos: [], photoGalleryOrder: {},
 };
@@ -46,6 +48,8 @@ const evidenceFields = [
   { name: 'deliveryEvidence', kind: 'delivery', label: 'Verified dispatch and delivery scope reference' },
   { name: 'contentsEvidence', kind: 'package_contents', label: 'Verified package contents reference' },
 ];
+const deliveryMethods = { seller_managed: 'Ship it myself', platform_partner: 'Use Lekhon’s shipping partner' };
+const pinCodeList = value => value.split(/[\s,]+/).filter(Boolean);
 const sellerGrid = 'grid items-start gap-5 md:grid-cols-[minmax(0,1fr)_minmax(0,2.25fr)_minmax(0,1fr)] xl:gap-7';
 const emptyComponent = { name: '', category: '', quantity: '', countryCode: '', importedStock: '' };
 const secondary = 'min-h-11 rounded-lg border border-[var(--border-color)] px-4 text-sm font-semibold disabled:opacity-50';
@@ -99,6 +103,10 @@ const toForm = (draft) => ({
   importedStock: draft.origin?.importedStock == null ? '' : String(draft.origin.importedStock),
   dispatchCountry: draft.delivery?.dispatchCountryCode || '',
   deliveryScope: draft.delivery?.scope || '',
+  deliveryMethod: draft.delivery?.method || '',
+  dispatchPincode: draft.delivery?.dispatchPincode || '',
+  destinationPincodes: draft.delivery?.destinationPincodes?.join(', ') || '',
+  sellingStates: draft.delivery?.sellingStates || [],
   photos: (draft.photoIds || []).map(id => ({ id, ...draft.photoDetails?.find(photo => photo.photoId === id) })),
   photoGalleryOrder: Object.fromEntries((draft.variantGalleries || []).map(({ variantKey, photoIds }) => [variantKey, photoIds])),
   packageContents: {
@@ -125,7 +133,7 @@ function ListingField({ label, name, multiline = false, error, help, ...props })
   );
 }
 
-function OfferFields({ values, change, minimumDays, section, errors, prefix = '' }) {
+function OfferFields({ values, change, minimumDays, section, errors, prefix = '', fixedSku = false }) {
   const fields = [
     ['sellerSku', 'Seller SKU', { required: true, maxLength: 80 }],
     ['price', 'Selling price (₹)', { required: true, inputMode: 'decimal', pattern: '\\d+(\\.\\d{1,2})?' }],
@@ -134,10 +142,44 @@ function OfferFields({ values, change, minimumDays, section, errors, prefix = ''
     ['stock', 'Stock quantity', { required: true, type: 'number', min: 0, step: 1 }],
     ['returnWindowDays', 'Return window (days after delivery)', { type: 'number', min: minimumDays, placeholder: `Default: ${minimumDays} days`, step: 1 }],
   ];
-  return (section === 'pricing' ? fields.slice(0, 4) : fields.slice(4)).map(([name, label, props]) => (
+  return (section === 'pricing' ? fields.slice(fixedSku ? 1 : 0, 4) : fields.slice(4)).map(([name, label, props]) => (
     <ListingField key={name} name={prefix + name} help={name} label={label} error={errors[prefix + name]}
       value={values[name] ?? ''} onChange={event => change(name, event.target.value)} {...props} />
   ));
+}
+
+function OfferRevisionForm({ draft, minimumDays, busy, save }) {
+  const [values, setValues] = useState(() => formOffer(draft));
+  const [errors, setErrors] = useState({});
+  const locked = Date.parse(draft.campaignLockUntil) > Date.now();
+  const change = (field, value) => {
+    setValues(current => ({ ...current, [field]: value }));
+    setErrors(current => ({ ...current, [field]: undefined }));
+  };
+  return (
+    <form noValidate className="space-y-3 rounded-xl border border-[var(--border-color)] p-4" onSubmit={event => {
+      event.preventDefault();
+      if (locked) return;
+      const invalid = offerErrors(values, minimumDays);
+      setErrors(invalid);
+      if (Object.keys(invalid).length) return;
+      save(offerPayload(values), event.nativeEvent.submitter?.value === 'submit');
+    }}>
+      <h3 className="font-semibold">Revise this Offer</h3>
+      <p className="text-sm text-[var(--text-secondary)]">A reviewer must approve these terms before they replace the published version.</p>
+      <p className="text-sm text-[var(--text-secondary)]">Current published stock <strong>{draft.publishedStock}</strong></p>
+      {locked && <p role="status" className="text-sm">Offer terms are locked until {new Date(draft.campaignLockUntil).toLocaleString()}.</p>}
+      {draft.proposalStockStale && <p className="text-sm text-amber-700 dark:text-amber-300">Published stock has changed. Check the proposed stock before saving.</p>}
+      <fieldset disabled={busy || locked} className="grid min-w-0 gap-3 sm:grid-cols-2">
+        <OfferFields values={values} change={change} minimumDays={minimumDays} section="pricing" errors={errors} fixedSku />
+        <OfferFields values={values} change={change} minimumDays={minimumDays} section="inventory" errors={errors} />
+      </fieldset>
+      <div className="flex flex-wrap gap-2">
+        <button className={secondary} type="submit" disabled={busy || locked}>Save revision</button>
+        <button className={primary} type="submit" value="submit" disabled={busy || locked}>Submit Offer revision</button>
+      </div>
+    </form>
+  );
 }
 
 function InventoryMeasurements({ values, change, errors, prefix = '', sources = [] }) {
@@ -218,14 +260,21 @@ function PackageContentsFields({ contents, change, componentLimit }) {
   );
 }
 
-function ReviewForm({ submit, busy, canApprove, evidenceOptions }) {
+function ReviewForm({ submit, busy, canApprove, evidenceOptions, delivery, maxPincodes }) {
   const [selection, setOutcome] = useState(canApprove ? 'approved' : 'required');
   const outcome = selection === 'approved' && !canApprove ? 'required' : selection;
+  const isPartner = delivery?.method === 'platform_partner';
+  const [partnerDirect, setPartnerDirect] = useState(false);
   return (
     <form className="space-y-4 border-t border-[var(--border-color)] pt-4"
       onSubmit={event => {
         event.preventDefault();
-        submit(Object.fromEntries(new FormData(event.currentTarget)));
+        const { storeEligible, payoutReady, deliveryVerified, partnerPincodes, ...decision } = Object.fromEntries(new FormData(event.currentTarget));
+        if (outcome === 'approved' && delivery?.method) {
+          decision.pinChecks = { storeEligible: storeEligible === 'on', payoutReady: payoutReady === 'on', deliveryVerified: deliveryVerified === 'on',
+            ...(isPartner && (partnerDirect ? { partnerDirect: true } : { destinationPincodes: pinCodeList(partnerPincodes) })) };
+        }
+        submit(decision);
       }}
     >
       <label className="block space-y-1.5 text-sm font-medium">
@@ -256,6 +305,26 @@ function ReviewForm({ submit, busy, canApprove, evidenceOptions }) {
             </select>
           </label>
         ))}
+        {delivery?.method && <fieldset className="space-y-3 border-t border-[var(--border-color)] pt-3">
+          <legend className="text-sm font-semibold">Store and delivery checks</legend>
+          <p className="break-words text-sm">{deliveryMethods[delivery.method]} · Dispatch PIN {delivery.dispatchPincode}</p>
+          <p className="text-sm">Selling regions · {delivery.sellingStates?.length ? delivery.sellingStates.join(', ') : 'All of India'}</p>
+          {isPartner ? <>
+            <label className="block space-y-1.5 text-sm font-medium">
+              <span>Shipping scenario</span>
+              <select className={inputCls} value={partnerDirect ? 'direct' : 'first'} onChange={event => setPartnerDirect(event.target.value === 'direct')}>
+                <option value="first">First Offer · approved PIN list</option>
+                <option value="direct">Regular product or repeat Offer · Shiprocket sandbox</option>
+              </select>
+            </label>
+            {!partnerDirect && <ListingField label="Partner-confirmed destination PIN codes" name="partnerPincodes" multiline rows={3}
+              placeholder="For example, 700001, 700002" maxLength={maxPincodes * 8} required />}
+          </> : delivery.destinationPincodes?.length > 0 &&
+            <p className="break-words text-sm">Seller’s destination PIN codes {delivery.destinationPincodes.join(', ')}</p>}
+          <label className="flex items-start gap-2 text-sm"><input name="storeEligible" type="checkbox" required /> I confirmed the store is eligible</label>
+          <label className="flex items-start gap-2 text-sm"><input name="payoutReady" type="checkbox" required /> I confirmed payout readiness</label>
+          <label className="flex items-start gap-2 text-sm"><input name="deliveryVerified" type="checkbox" required /> I verified the dispatch and delivery settings</label>
+        </fieldset>}
       </> : <ListingField key={outcome} label={outcome === 'required' ? 'Compliance hold reason' : 'What should the seller change?'}
         name="reason" required maxLength={500} multiline rows={3} />}
       <button className={primary} type="submit" disabled={busy}>{reviewActions[outcome]}</button>
@@ -383,6 +452,7 @@ function Workspace({ review, userId }) {
   const collection = review ? '/reviews' : '/drafts';
   const workingCopyId = `catalog-pilot:${userId}`;
   const [page, setPage] = useState(null);
+  const [reviewQueue, setReviewQueue] = useState('submitted');
   const [pageError, setPageError] = useState('');
   const [draft, setDraft] = useState(null);
   const [form, setForm] = useState(emptyForm);
@@ -412,7 +482,8 @@ function Workspace({ review, userId }) {
   const pending = useRef(false);
   const allowDashboardExit = useRef(false);
   const requestId = useRef(null);
-  const editable = !review && (!draft || ['draft', 'rejected'].includes(draft.status));
+  const singlePublishedOffer = Boolean(draft?.llid && !draft.variantOffers?.length);
+  const editable = !review && !singlePublishedOffer && (!draft || ['draft', 'rejected'].includes(draft.status));
   const stage = sellerSteps[step].id;
   const atReview = editable && stage === 'review';
   const blocker = useBlocker(({ currentLocation, nextLocation }) => editable && !allowDashboardExit.current &&
@@ -473,7 +544,7 @@ function Workspace({ review, userId }) {
     setPageError('');
     try {
       const { data } = await api.get(`${endpoint}${collection}`, {
-        params: before ? { before } : undefined, signal,
+        params: { before, ...(review && { status: reviewQueue }) }, signal,
       });
       if (!signal?.aborted) setPage(data.page);
     } catch (err) {
@@ -491,7 +562,7 @@ function Workspace({ review, userId }) {
     return () => controller.abort();
     // The workspace is keyed by role and user.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reviewQueue]);
 
   useEffect(() => {
     if (review) return undefined;
@@ -550,7 +621,7 @@ function Workspace({ review, userId }) {
         ...current,
         items: current.items.flatMap(item => {
           if (item.id !== selected.id) return [item];
-          if (review && selected.status !== 'submitted') return [];
+          if (review && selected.status !== reviewQueue) return [];
           return [{ id: selected.id, title: selected.title, status: selected.status }];
         }),
       }));
@@ -565,7 +636,9 @@ function Workspace({ review, userId }) {
     try { await action(); }
     catch (err) {
       const field = err.response?.data?.field;
-      if (['searchKeywords', 'photos', 'variants'].includes(field)) {
+      if (singlePublishedOffer) {
+        setError(message(err));
+      } else if (['searchKeywords', 'photos', 'variants'].includes(field)) {
         const [targetStage, name] = field === 'photos' ? ['images', 'catalog-add-photos']
           : field === 'variants' ? ['variants', 'catalog-variant-list'] : ['tags', 'catalog-pilot-search-tags'];
         showError(targetStage, name, message(err));
@@ -878,6 +951,17 @@ function Workspace({ review, userId }) {
       if (id === 'inventory' && form.dispatchCountry.trim() && !/^[A-Za-z]{2}$/.test(form.dispatchCountry.trim())) {
         all.dispatchCountry = 'Enter a two-letter dispatch code, such as IN for India.';
       }
+      if (id === 'inventory' && !variantAxes.length && form.deliveryMethod) {
+        const pincode = /^[1-9][0-9]{5}$/;
+        const destinations = pinCodeList(form.destinationPincodes);
+        if ((!incomplete || form.dispatchPincode) && !pincode.test(form.dispatchPincode.trim())) {
+          all.dispatchPincode = 'Enter a six-digit Indian dispatch PIN code.';
+        }
+        if (form.deliveryMethod === 'seller_managed' && (destinations.length > page.maxOfferPincodes ||
+          destinations.some(value => !pincode.test(value)) || new Set(destinations).size !== destinations.length)) {
+          all.destinationPincodes = `Enter up to ${page.maxOfferPincodes} distinct six-digit PIN codes.`;
+        }
+      }
       const first = Object.keys(all)[0];
       if (first) {
         goTo(id);
@@ -937,7 +1021,15 @@ function Workspace({ review, userId }) {
         ])) }),
         searchKeywords: form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean),
         origin: { countryCode: form.originCountry.trim() || null, importedStock: form.importedStock ? form.importedStock === 'true' : null },
-        delivery: { dispatchCountryCode: form.dispatchCountry.trim() || null, scope: form.deliveryScope || null },
+        delivery: {
+          dispatchCountryCode: form.dispatchCountry.trim() || null, scope: form.deliveryScope || null,
+          method: !variantAxes.length && form.deliveryMethod ? form.deliveryMethod : null,
+          ...(!variantAxes.length && form.deliveryMethod && {
+            dispatchPincode: form.dispatchPincode.trim() || undefined,
+            sellingStates: form.sellingStates || [],
+            ...(form.deliveryMethod === 'seller_managed' && { destinationPincodes: pinCodeList(form.destinationPincodes) }),
+          }),
+        },
         packageContents: {
           kind: form.packageContents.kind || null,
           components: form.packageContents.kind === 'bundle' ? form.packageContents.components.map(component => ({
@@ -1012,6 +1104,17 @@ function Workspace({ review, userId }) {
     setNotice(review ? 'Decision recorded.' : 'Draft submitted for review.');
     await refresh();
   });
+  const saveOfferRevision = (terms, submit) => perform(async () => {
+    const path = `${endpoint}/drafts/${draft.id}`;
+    const { data } = await api.put(`${path}/offer-revision`, { ...terms, revision: draft.revision, publishedStock: draft.publishedStock });
+    selectDraft(data.draft);
+    if (submit) {
+      const result = await api.post(`${path}/submit`, { revision: data.draft.revision });
+      selectDraft(result.data.draft);
+    }
+    setNotice(submit ? 'Offer revision submitted for review.' : 'Offer revision saved.');
+    await refresh();
+  });
   const field = (name, label, props = {}) => (
     <ListingField name={name} label={label} error={errors[name]} value={form[name]} onChange={event => update(name, event.target.value)} {...props} />
   );
@@ -1019,6 +1122,7 @@ function Workspace({ review, userId }) {
   const summaryVariants = atReview ? enabledVariants : draft?.variantOffers?.map(row => ({
     key: row.key, options: row.options, offer: { ...formOffer(row), llid: row.llid },
   })) || [];
+  const previewListingId = draft?.llid || draft?.variantOffers?.find(row => row.llid)?.llid;
 
   const outsidePhotos = variantAxes.length ? photosOutsideGalleries(form, enabledVariants) : [];
   const outsideSummaryPhotos = summary && summaryVariants.length ? photosOutsideGalleries(summary, summaryVariants) : [];
@@ -1068,6 +1172,7 @@ function Workspace({ review, userId }) {
           <p className="mt-2 max-w-xl text-sm text-[var(--text-secondary)]">Local catalog testing. Pilot listings are visible only to their seller and reviewers.</p>
         </header>
       </>}
+      {review && page && <div className="mb-5"><CatalogPromotionSettings regions={page.deliveryStates || []} /></div>}
       <div className={review ? 'grid items-start gap-7 lg:grid-cols-[minmax(210px,0.7fr)_minmax(0,2fr)]' : sellerGrid}>
         <aside aria-label={review ? 'Submitted listing queue' : 'Listing workspace'} className="min-w-0">
           {!review && <header className="mb-4 space-y-2">
@@ -1095,12 +1200,23 @@ function Workspace({ review, userId }) {
           </nav>}
           <section aria-labelledby="catalog-draft-list-title">
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-            <h2 id="catalog-draft-list-title" className="text-base font-semibold">{review ? 'Awaiting review' : 'Your drafts'}</h2>
+            <h2 id="catalog-draft-list-title" className="text-base font-semibold">{review ? 'Catalog review' : 'Your drafts'}</h2>
             <button className={secondary} type="button" disabled={busy} onClick={() => perform(() => refresh())}>Refresh list</button>
           </div>
+          {review && <label className="mb-3 block space-y-1 text-sm font-medium">
+            <span>Review queue</span>
+            <select className={inputCls} value={reviewQueue} disabled={busy} onChange={event => {
+              selectDraft(null);
+              setPage(null);
+              setReviewQueue(event.target.value);
+            }}>
+              <option value="submitted">Awaiting review</option>
+              <option value="approved">Approved listings</option>
+            </select>
+          </label>}
           {pageError && <p role="alert" className="my-2 text-sm text-red-600 dark:text-red-400">{pageError}</p>}
           {!page && !pageError && <p role="status" className="text-sm">Loading…</p>}
-          {page?.items.length === 0 && <p className="py-4 text-sm text-[var(--text-secondary)]">{review ? 'No submitted listings.' : 'No pilot drafts yet.'}</p>}
+          {page?.items.length === 0 && <p className="py-4 text-sm text-[var(--text-secondary)]">{review ? 'No listings in this queue.' : 'No pilot drafts yet.'}</p>}
           <ul className={`divide-y divide-[var(--border-color)] border-y border-[var(--border-color)] ${review ? '' : 'max-h-28 overflow-y-auto md:max-h-none md:overflow-visible'}`}>
             {page?.items.map(item => (
               <li key={item.id}>
@@ -1147,6 +1263,35 @@ function Workspace({ review, userId }) {
           {review && !draft && <p className="text-sm text-[var(--text-secondary)]">Select a submitted listing to review it.</p>}
           {review && draft?.status === 'submitted' && <CatalogListingPreview key={`preview-${draft.id}:${draft.revision}`} draft={draft} />}
           {review && draft?.status === 'approved' && <CatalogListingPreview key={`preview-${draft.id}:${draft.revision}`} draft={draft} approved />}
+          {review && singlePublishedOffer && draft.status === 'approved' && (
+            <form key={`hold-${draft.id}:${draft.revision}`} className="space-y-3 rounded-xl border border-[var(--border-color)] p-4"
+              onSubmit={event => {
+                event.preventDefault();
+                transition({ outcome: 'required', reason: new FormData(event.currentTarget).get('publicationHoldReason') });
+              }}>
+              <ListingField name="publicationHoldReason" label="Reason to pause publication" multiline required maxLength={500} disabled={busy} />
+              <button className={secondary} type="submit" disabled={busy}>Record publication hold</button>
+            </form>
+          )}
+          {draft?.publicationHeld && <p role="status" className="text-sm font-medium text-amber-700 dark:text-amber-300">Buyer preview paused by a compliance hold.</p>}
+          {draft?.verifiedDelivery && <section className="space-y-1 rounded-lg border border-[var(--border-color)] p-3 text-sm" aria-label="Approved delivery coverage">
+            <h3 className="font-semibold">Approved delivery coverage</h3>
+            <p>{deliveryMethods[draft.verifiedDelivery.method]} · Dispatch PIN {draft.verifiedDelivery.dispatchPincode}</p>
+            <p>Selling regions · {draft.verifiedDelivery.sellingStates?.length ? draft.verifiedDelivery.sellingStates.join(', ') : 'All of India'}</p>
+            <p className="break-words">{draft.verifiedDelivery.partnerDirect ? 'Shiprocket checks the destination at checkout' :
+              draft.verifiedDelivery.destinationPincodes?.length
+                ? `Destination PIN codes ${draft.verifiedDelivery.destinationPincodes.join(', ')}` : 'Seller-managed delivery'}</p>
+          </section>}
+          {previewListingId && !draft.publicationHeld && (draft.status === 'approved' || draft.revisingOffer) && (
+            <Link className={`${secondary} inline-flex items-center`} to={`/marketplace/catalog-preview/${previewListingId}`}>Open buyer preview</Link>
+          )}
+          {!review && singlePublishedOffer && draft.status !== 'submitted' && page && (
+            <OfferRevisionForm key={`${draft.id}:${draft.revision}`} draft={draft}
+              minimumDays={page.minimumReturnWindowDays} busy={busy} save={saveOfferRevision} />
+          )}
+          {!review && singlePublishedOffer && draft.loid && draft.verifiedDelivery && !draft.publicationHeld && page &&
+            <CatalogPromotionSettings key={draft.loid} offerId={draft.loid} regions={page.deliveryStates || []}
+              onLockChange={campaignLockUntil => setDraft(current => current?.id === draft.id ? { ...current, campaignLockUntil } : current)} />}
           {editable && page && (
             <form id="physical-add-product" ref={formRef} noValidate className="space-y-4" onFocusCapture={onFocus}
               onSubmit={atReview ? event => { event.preventDefault(); transition(); } : advance}>
@@ -1288,6 +1433,36 @@ function Workspace({ review, userId }) {
                       {Object.entries(deliveryScopes).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                     </select>
                   </label>
+                  {!variantAxes.length && <>
+                    <label className="block space-y-1.5 text-sm font-medium">
+                      <span>Shipping method for PIN-code review</span>
+                      <select className={inputCls} value={form.deliveryMethod} onChange={event => update('deliveryMethod', event.target.value)}>
+                        <option value="">Select a shipping method</option>
+                        {Object.entries(deliveryMethods).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                      </select>
+                    </label>
+                    {form.deliveryMethod && field('dispatchPincode', 'Dispatch PIN code', { maxLength: 6, inputMode: 'numeric' })}
+                    {form.deliveryMethod && <details className="space-y-2 rounded-lg border border-[var(--border-color)] p-3">
+                      <summary className="cursor-pointer text-sm font-medium">Selling regions · {form.sellingStates?.length
+                        ? `${form.sellingStates.length} selected` : 'All of India'}</summary>
+                      <p className="text-sm text-[var(--text-secondary)]">Choose the states and union territories where this listing can be sold.</p>
+                      <fieldset className="grid max-h-56 gap-2 overflow-y-auto px-1 py-2 sm:grid-cols-2">
+                        <legend className="sr-only">Selling regions</legend>
+                        {(page.deliveryStates || []).map(state => <label key={state} className="flex min-h-7 items-start gap-2 text-sm">
+                          <input type="checkbox" className="mt-1" checked={form.sellingStates?.includes(state) ?? false}
+                            onChange={event => update('sellingStates', event.target.checked
+                              ? [...(form.sellingStates || []), state] : form.sellingStates.filter(value => value !== state))} />
+                          {state}
+                        </label>)}
+                      </fieldset>
+                    </details>}
+                    {form.deliveryMethod === 'seller_managed' && <>
+                      {field('destinationPincodes', 'Destination PIN codes (optional)', {
+                        multiline: true, rows: 3, maxLength: page.maxOfferPincodes * 8, placeholder: 'For example, 700001, 700002',
+                      })}
+                      <p className="text-sm text-[var(--text-secondary)]">Use PINs to narrow delivery within your selling regions.</p>
+                    </>}
+                  </>}
                 </div>}
                 {stage === 'images' && <div id="catalog-add-photos" tabIndex={-1} className="space-y-5">
                   <p className="text-sm text-[var(--text-secondary)]">
@@ -1379,6 +1554,9 @@ function Workspace({ review, userId }) {
               ))}
               <ReviewFields entries={[
                 ['Dispatch country code', summary.dispatchCountry], ['Delivery scope', deliveryScopes[summary.deliveryScope]],
+                ...(summary.deliveryMethod ? [['Shipping method', deliveryMethods[summary.deliveryMethod]], ['Dispatch PIN code', summary.dispatchPincode],
+                  ['Selling regions', summary.sellingStates?.length ? summary.sellingStates.join(', ') : 'All of India'],
+                  ['Seller’s destination PIN codes', summary.destinationPincodes]] : []),
               ]} />
             </section>
             <section className="space-y-2">
@@ -1448,7 +1626,8 @@ function Workspace({ review, userId }) {
           {review && draft?.status === 'submitted' && !draft.qcPolicyPending && <>
             {declarationsReady && !hasEvidence && <p className="text-sm">Registered evidence is missing for this revision.</p>}
             <ReviewForm key={`${draft.id}:${draft.revision}`} submit={transition} busy={busy}
-              canApprove={declarationsReady && hasEvidence} evidenceOptions={evidenceOptions} />
+              canApprove={declarationsReady && hasEvidence} evidenceOptions={evidenceOptions}
+              delivery={draft.delivery} maxPincodes={page?.maxOfferPincodes} />
           </>}
         </section>
         {editable && page && <aside aria-label="Field guidance" className="sticky top-16 hidden min-w-0 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-3 md:block xl:p-4">

@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
-const { createHash } = require('node:crypto');
+const { createHash, createHmac, randomUUID } = require('node:crypto');
 const { once } = require('node:events');
 const { mkdtempSync, writeFileSync, unlinkSync, rmdirSync } = require('node:fs');
 const { tmpdir } = require('node:os');
@@ -18,6 +18,7 @@ const models = require('../models/catalogFoundation');
 const { planLegacyProduct, assessLegacyPublication, rehearseLegacyProduct, newIdentity } = require('../services/catalogFoundationService');
 const { POLICY_VERSION, PILOT_POLICY_VERSION, MAX_BUNDLE_COMPONENTS, ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, isRolloutCategory } = require('../utils/catalogQcPolicy');
 const { isCatalogRehearsalUri } = require('../utils/catalogStorage');
+const { normalizeDistrict, resolveDeliveryRegion } = require('../utils/catalogPostalDirectory');
 const { buildCatalogVariantOptions } = require('../utils/catalogVariantOptions');
 const { summarizeSellerSkus } = require('./auditCatalogSellerSkus');
 const registerSellerEligibilityFixture = require('./catalogSellerEligibilityFixture');
@@ -96,9 +97,9 @@ test('legacy Product and catalog models have distinct names and MongoDB collecti
   assert.equal(Product.collection.name, 'products');
   assert.equal(mongoose.model('Product'), Product);
   assert.deepEqual(Object.values(models).map(model => model.modelName), [
-    'CatalogProduct', 'CatalogVariant', 'CatalogOffer', 'LegacyCatalogLink', 'CatalogListing', 'CatalogDraft', 'CatalogQcDecision', 'CatalogPhoto', 'CatalogEvidenceReference',
+    'CatalogProduct', 'CatalogVariant', 'CatalogOffer', 'LegacyCatalogLink', 'CatalogListing', 'CatalogDraft', 'CatalogQcDecision', 'CatalogPhoto', 'CatalogEvidenceReference', 'CatalogRegionalPromotion', 'CatalogCheckout', 'CatalogCartSelection',
   ]);
-  assert.equal(new Set([Product, ...Object.values(models)].map(model => model.collection.name)).size, 10);
+  assert.equal(new Set([Product, ...Object.values(models)].map(model => model.collection.name)).size, Object.keys(models).length + 1);
 });
 
 test('only the three approved physical categories are in rollout', () => {
@@ -198,7 +199,7 @@ test('catalog rehearsal preserves legacy references and commits or rolls back as
   const setupUri = process.env.CATALOG_PILOT_SETUP_MONGODB_URI || uri;
   assert.ok(isCatalogRehearsalUri(setupUri) && new URL(setupUri).host === new URL(uri).host);
   const setupResult = setupCli(setupUri).trim();
-  assert.equal(setupResult, 'Catalog storage is ready (9 collections).');
+  assert.equal(setupResult, 'Catalog storage is ready (12 collections).');
   assert.equal(setupCli(setupUri).trim(), setupResult);
   t.diagnostic(setupResult);
 
@@ -331,7 +332,9 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   const [seller, otherSeller, admin, nextAdmin, formerPilotSeller] = [true, true, false, false, true].map(isSeller => ({
     _id: new mongoose.Types.ObjectId(), role: isSeller ? 'user' : 'admin', isSeller, isActive: true, isVerified: true, isGuest: false, authVersion: 0,
   }));
-  await User.collection.insertMany([seller, otherSeller, admin, nextAdmin, formerPilotSeller]);
+  const buyer = { ...otherSeller, _id: new mongoose.Types.ObjectId(), isSeller: false };
+  const guest = { ...buyer, _id: new mongoose.Types.ObjectId(), isGuest: true };
+  await User.collection.insertMany([seller, otherSeller, admin, nextAdmin, formerPilotSeller, buyer, guest]);
   const { createDraft, submitDraft } = require('../services/catalogDraftService');
   const earlierApprovals = [];
   for (const version of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]) {
@@ -515,6 +518,7 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   };
   const accessToken = (user) => jwt.sign({ id: String(user._id), authVersion: 0, tokenType: 'access' }, process.env.JWT_SECRET);
   const app = express();
+  app.use('/catalog-pilot/webhooks/razorpay', express.raw({ type: 'application/json', inflate: false }));
   app.use(express.json()).use('/catalog-pilot', require('../routes/catalogPilotRoutes'));
   app.use((error, req, res, next) => res.status(500).json({ success: false, message: 'Test server error' }));
   const server = app.listen(0, '127.0.0.1');
@@ -976,9 +980,43 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(previewPhoto.headers.get('content-type'), 'image/webp');
   assert.deepEqual(Buffer.from(await previewPhoto.arrayBuffer()), webpPhoto);
   const storedProducts = fixtureWriter.db().collection(CatalogProduct.collection.name);
+  const buyerPath = `/buyer-preview/${published.llid}`;
+  const buyerResponse = await send('GET', buyerPath, buyer);
+  assert.equal(buyerResponse.status, 200);
+  assert.equal(buyerResponse.headers.get('cache-control'), 'private, no-store');
+  assert.equal(buyerResponse.headers.get('x-robots-tag'), 'noindex');
+  const { preview: buyerPreview } = await buyerResponse.json();
+  assert.equal(buyerPreview.productId, published.lpin);
+  assert.equal(buyerPreview.listingId, published.llid);
+  assert.deepEqual(buyerPreview.offers, [{
+    listingId: published.llid, offerId: published.loid, variantId: published.lvid, options: {},
+    currency: 'INR', sellingPricePaise: 11999, mrpPaise: ready.mrpPaise, returnWindowDays: 14, inStock: true,
+    photos: [{ id: secondPhoto, alt: 'Listing photo 1' }, { id: replacementPhoto, alt: 'Listing photo 2' }],
+  }]);
+  for (const privateField of ['draftId', 'searchKeywords', 'sellerSku', 'floorPricePaise', 'linkedEvidence', 'approval', 'stock', '_id']) {
+    assert.ok(!JSON.stringify(buyerPreview).includes(`"${privateField}":`));
+  }
+  assert.equal((await request('GET', buyerPath)).status, 401);
+  assert.equal((await request('GET', buyerPath, guest)).status, 403);
+  assert.equal((await request('GET', '/buyer-preview/malformed', buyer)).status, 404);
+  assert.equal((await request('GET', `/buyer-preview/${earlierApprovals[0].listing.publicId}`, buyer)).status, 404);
+  assert.equal((await request('GET', `${buyerPath}/photos/${firstPhoto}`, buyer)).status, 404);
+  assert.equal((await send('POST', buyerPath, buyer, {})).status, 404);
+  process.env.NODE_ENV = 'production';
+  assert.equal((await request('GET', buyerPath, buyer)).status, 404);
+  process.env.NODE_ENV = 'test';
+  const users = fixtureWriter.db().collection(User.collection.name);
+  await users.updateOne({ _id: seller._id }, { $set: { isSeller: false } });
+  assert.equal((await request('GET', buyerPath, buyer)).status, 404);
+  await users.updateOne({ _id: seller._id }, { $set: { isSeller: true } });
+  await storedOffers.updateOne({ _id: storedDraft.offerId }, { $set: { stock: 0 } });
+  assert.equal((await request('GET', buyerPath, buyer)).preview.offers[0].inStock, false);
+  await storedOffers.updateOne({ _id: storedDraft.offerId }, { $set: { stock: input.stock } });
   await storedProducts.updateOne({ _id: storedDraft.productId }, { $set: { title: 'Synthetic title edited after review' } });
   await storedOffers.updateOne({ _id: storedDraft.offerId }, { $set: { sellingPricePaise: 500, returnWindowDays: 21 } });
   assert.deepEqual((await request('GET', approvedPreviewPath, admin)).preview, preview);
+  assert.equal((await request('GET', buyerPath, buyer)).status, 404);
+  assert.equal((await request('GET', `${buyerPath}/photos/${secondPhoto}`, buyer)).status, 404);
   await storedProducts.updateOne({ _id: storedDraft.productId }, { $set: { title: preview.title } });
   await storedOffers.updateOne({ _id: storedDraft.offerId }, { $set: { sellingPricePaise: preview.sellingPricePaise, returnWindowDays: 14 } });
   t.diagnostic('The admin-only approved preview used frozen listing fields and gallery photos, and excluded private evidence.');
@@ -1618,6 +1656,26 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   assert.equal(wizardPreview.preview.variantOffers[0].floorPricePaise, undefined);
   assert.equal(wizardPreview.preview.variantOffers[0].options[customKey], 'Brushed');
   assert.deepEqual(wizardPreview.preview.variantOffers[0].customOptionLabels, [{ key: customKey, label: 'Surface finish' }]);
+  const bluePublished = wizardApproval.draft.variantOffers.find(offer => offer.key === blue.key);
+  const redPublished = wizardApproval.draft.variantOffers.find(offer => offer.key === red.key);
+  const wizardBuyerPath = `/buyer-preview/${bluePublished.llid}`;
+  const wizardBuyer = await request('GET', wizardBuyerPath, buyer);
+  assert.equal(wizardBuyer.status, 200, JSON.stringify(wizardBuyer));
+  const blueOffer = wizardBuyer.preview.offers.find(offer => offer.listingId === bluePublished.llid);
+  const redOffer = wizardBuyer.preview.offers.find(offer => offer.listingId === redPublished.llid);
+  assert.equal(blueOffer.offerId, bluePublished.loid);
+  assert.equal(redOffer.offerId, redPublished.loid);
+  assert.deepEqual(blueOffer.photos.map(photo => photo.id), [blueCover, bluePhoto]);
+  assert.deepEqual(redOffer.photos.map(photo => photo.id), [redPhoto]);
+  assert.deepEqual(blueOffer.customOptionLabels, [{ key: customKey, label: 'Surface finish' }]);
+  assert.equal(blueOffer.floorPricePaise, undefined);
+  assert.equal((await request('GET', `${wizardBuyerPath}/photos/${redPhoto}`, buyer)).status, 404);
+  const buyerPhoto = await send('GET', `${wizardBuyerPath}/photos/${blueCover}`, buyer);
+  assert.equal(buyerPhoto.status, 200);
+  assert.equal(buyerPhoto.headers.get('content-type'), 'image/jpeg');
+  assert.equal(buyerPhoto.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(Buffer.from(await buyerPhoto.arrayBuffer()), jpegPhoto);
+  t.diagnostic('Buyer preview resolves exact offers, omits private data, and serves only photos assigned to the selected listing.');
   const oldInput = { ...wizardInput, clientRequestId: 'wizard-shared-gallery-fixture', searchKeywords: ['wallet'],
     variantOffers: wizardInput.variantOffers.map((row, index) => ({ ...row, sellerSku: `WALLET-SHARED-${index}` })) };
   const legacyVariantPhotos = async () => {
@@ -1655,6 +1713,851 @@ test('seller and admin HTTP routes save, review and publish one physical listing
   });
   assert.equal(detachedGallery.status, 200, JSON.stringify(detachedGallery));
   assert.deepEqual(detachedGallery.draft.variantGalleries.map(row => row.photoIds), [[sharedDetail.photoId], []]);
+
+  const beforeRevision = await CatalogOffer.findById(storedDraft.offerId).lean();
+  const revisionPath = `${draftRoute}/offer-revision`;
+  const terms = { sellingPricePaise: 12345, mrpPaise: 15000, floorPricePaise: 9999, stock: 4, returnWindowDays: 21, publishedStock: beforeRevision.stock };
+  assert.equal((await request('PUT', revisionPath, otherSeller, { ...terms, revision: published.revision })).status, 404);
+  assert.equal((await request('PUT', revisionPath, seller, { ...terms, revision: published.revision - 1 })).status, 409);
+  assert.equal((await request('PUT', revisionPath, seller, { ...terms, floorPricePaise: 13000, revision: published.revision })).status, 400);
+  assert.equal((await request('PUT', revisionPath, seller, { ...terms, publishedStock: beforeRevision.stock + 1, revision: published.revision })).status, 409);
+  const staged = await request('PUT', revisionPath, seller, { ...terms, revision: published.revision });
+  assert.equal(staged.status, 200, JSON.stringify(staged));
+  assert.equal(staged.draft.llid, published.llid);
+  assert.equal(staged.draft.loid, published.loid);
+  assert.equal(staged.draft.status, 'draft');
+  assert.equal(staged.draft.sellingPricePaise, terms.sellingPricePaise);
+  assert.equal((await CatalogOffer.findById(storedDraft.offerId).lean()).sellingPricePaise, beforeRevision.sellingPricePaise);
+  assert.equal((await request('PUT', draftRoute, seller, { ...input, revision: staged.draft.revision })).status, 409);
+  assert.equal((await request('GET', buyerPath, buyer)).preview.offers[0].sellingPricePaise, beforeRevision.sellingPricePaise);
+  await storedOffers.updateOne({ _id: storedDraft.offerId }, { $inc: { stock: 1 } });
+  const staleProposal = (await request('GET', draftRoute, seller)).draft;
+  assert.equal(staleProposal.publishedStock, beforeRevision.stock + 1);
+  assert.equal(staleProposal.proposalStockStale, true);
+  assert.equal((await request('POST', `${draftRoute}/submit`, seller, { revision: staged.draft.revision })).status, 409);
+  await storedOffers.updateOne({ _id: storedDraft.offerId }, { $inc: { stock: -1 } });
+  const submittedRevision = await request('POST', `${draftRoute}/submit`, seller, { revision: staged.draft.revision });
+  assert.equal(submittedRevision.status, 200, JSON.stringify(submittedRevision));
+  const rejectedRevision = await request('POST', reviewRoute, admin, {
+    outcome: 'rejected', reason: 'Confirm the proposed return window.', revision: submittedRevision.draft.revision,
+  });
+  assert.equal(rejectedRevision.status, 200, JSON.stringify(rejectedRevision));
+  assert.equal((await request('GET', buyerPath, buyer)).status, 200);
+  assert.equal((await CatalogQcDecision.findById((await models.CatalogDraft.findById(initial.id)).lastDecisionId)).offerRevision.returnWindowDays, 21);
+
+  const corrected = await request('PUT', revisionPath, seller, { ...terms, revision: rejectedRevision.draft.revision });
+  const resubmitted = await request('POST', `${draftRoute}/submit`, seller, { revision: corrected.draft.revision });
+  assert.equal(resubmitted.status, 200, JSON.stringify(resubmitted));
+  const changedApproval = await approvalFor(resubmitted.draft);
+  await storedOffers.updateOne({ _id: storedDraft.offerId }, { $inc: { stock: 1 } });
+  assert.equal((await request('POST', reviewRoute, admin, changedApproval)).status, 409);
+  await storedOffers.updateOne({ _id: storedDraft.offerId }, { $inc: { stock: -1 } });
+  const revisionHold = await request('POST', reviewRoute, admin, {
+    outcome: 'required', reason: 'Check the current compliance record.', revision: resubmitted.draft.revision,
+  });
+  assert.equal(revisionHold.status, 200, JSON.stringify(revisionHold));
+  assert.equal(revisionHold.draft.publicationHeld, true);
+  assert.equal((await request('GET', buyerPath, buyer)).status, 404);
+  assert.equal((await request('GET', `${buyerPath}/photos/${secondPhoto}`, buyer)).status, 404);
+  assert.equal((await request('GET', approvedPreviewPath, admin)).status, 200);
+  assert.equal((await request('PUT', revisionPath, seller, { ...terms, revision: revisionHold.draft.revision })).status, 409);
+  assert.equal((await request('POST', reviewRoute, admin, { ...changedApproval, revision: revisionHold.draft.revision })).status, 409);
+  const replacementApproval = await approvalFor(revisionHold.draft);
+  const rejectedWrite = t.mock.method(CatalogListing.collection, 'insertOne', async () => { throw Error('Synthetic Listing write failure'); });
+  assert.equal((await request('POST', reviewRoute, admin, replacementApproval)).status, 500);
+  rejectedWrite.mock.restore();
+  assert.equal((await CatalogOffer.findById(storedDraft.offerId).lean()).sellingPricePaise, beforeRevision.sellingPricePaise);
+  const revisionsApproved = await Promise.all([1, 2].map(() => request('POST', reviewRoute, admin, replacementApproval)));
+  assert.ok(revisionsApproved.every(result => result.status === 200), JSON.stringify(revisionsApproved));
+  const newDraft = revisionsApproved[0].draft;
+  assert.notEqual(newDraft.llid, published.llid);
+  assert.equal(newDraft.llid, revisionsApproved[1].draft.llid);
+  assert.equal(newDraft.loid, published.loid);
+  assert.equal(newDraft.lpin, published.lpin);
+  assert.equal(newDraft.lvid, published.lvid);
+  assert.equal(newDraft.publicationHeld, false);
+  assert.deepEqual((await CatalogListing.find({ offerId: storedDraft.offerId }).sort('version').lean()).map(row => [row.publicId, row.version]),
+    [[published.llid, 1], [newDraft.llid, 2]]);
+  const newBuyerPath = `/buyer-preview/${newDraft.llid}`;
+  const replacement = await request('GET', newBuyerPath, buyer);
+  assert.equal(replacement.status, 200, JSON.stringify(replacement));
+  assert.equal(replacement.preview.offers[0].sellingPricePaise, terms.sellingPricePaise);
+  assert.equal(replacement.preview.offers[0].returnWindowDays, terms.returnWindowDays);
+  assert.equal(replacement.preview.offers[0].floorPricePaise, undefined);
+  assert.equal((await CatalogOffer.findById(storedDraft.offerId).lean()).stock, terms.stock);
+  assert.equal((await request('GET', buyerPath, buyer)).status, 404);
+  assert.ok((await request('GET', '/reviews?status=approved', admin)).page.items.some(row => row.id === newDraft.id));
+  const immediateHold = await request('POST', reviewRoute, admin, {
+    outcome: 'required', reason: 'Published Offer needs a fresh compliance check.', revision: newDraft.revision,
+  });
+  assert.equal(immediateHold.status, 200, JSON.stringify(immediateHold));
+  assert.equal(immediateHold.draft.publicationHeld, true);
+  assert.equal((await request('GET', newBuyerPath, buyer)).status, 404);
+  assert.equal((await request('GET', '/reviews', admin)).page.items.find(row => row.id === newDraft.id).status, 'submitted');
+  const releasedHold = await request('POST', reviewRoute, admin, await approvalFor(immediateHold.draft));
+  assert.equal(releasedHold.status, 200, JSON.stringify(releasedHold));
+  assert.equal(releasedHold.draft.publicationHeld, false);
+  assert.equal(releasedHold.draft.loid, published.loid);
+  assert.equal(await CatalogListing.countDocuments({ offerId: storedDraft.offerId }), 3);
+  assert.equal((await request('GET', `/buyer-preview/${releasedHold.draft.llid}`, buyer)).status, 200);
+
+  const pinChecks = { storeEligible: true, payoutReady: true, deliveryVerified: true };
+  const deliveryBase = { ...input.delivery, dispatchPincode: '700001' };
+  const pincodes = ['700002', '700003'];
+  const selfDelivery = { ...deliveryBase, method: 'seller_managed', destinationPincodes: [...pincodes].reverse() };
+  const partnerDelivery = { ...deliveryBase, method: 'platform_partner' };
+  const restrictedStates = ['Uttar Pradesh', 'West Bengal'];
+  assert.equal((await request('POST', '/drafts', seller, { ...input, delivery: { ...selfDelivery, dispatchPincode: '000001' } })).status, 400);
+  assert.equal((await request('POST', '/drafts', seller, { ...input, delivery: { ...selfDelivery, destinationPincodes: [pincodes[0], pincodes[0]] } })).status, 400);
+  assert.equal((await request('POST', '/drafts', seller, { ...input, delivery: { ...partnerDelivery, destinationPincodes: pincodes } })).status, 400);
+  const badState = await request('POST', '/drafts', seller, { ...input, delivery: { ...selfDelivery, sellingStates: ['Unknown state'] } });
+  assert.equal(badState.status, 400);
+  assert.equal(badState.field, 'sellingStates');
+  for (const { delivery, scenario } of [
+    { delivery: selfDelivery, scenario: 'seller-list' },
+    { delivery: partnerDelivery, scenario: 'first-partner' },
+    { delivery: { ...selfDelivery, destinationPincodes: [] }, scenario: 'seller-india' },
+    { delivery: partnerDelivery, scenario: 'direct-partner' },
+    { delivery: { ...selfDelivery, destinationPincodes: [], sellingStates: [...restrictedStates].reverse() }, scenario: 'seller-states' },
+  ]) {
+    const panIndia = scenario === 'seller-india';
+    const direct = scenario === 'direct-partner';
+    const regional = scenario === 'seller-states';
+    const termsWithDelivery = { ...input, clientRequestId: `pin-coverage-${scenario}`, sellerSku: `PIN-${scenario}`, delivery,
+      ...(regional && { sellingPricePaise: 100000, mrpPaise: 120000, floorPricePaise: 60000 }),
+      title: delivery.method === 'seller_managed' ? 'Seller-shipped bookmark' : 'Partner-shipped bookmark',
+      itemMeasurements: fixtureItemMeasurements, packageMeasurements: fixturePackageMeasurements };
+    const pinCreated = await request('POST', '/drafts', seller, termsWithDelivery);
+    assert.equal(pinCreated.status, 200, JSON.stringify(pinCreated));
+    const images = await Promise.all([
+      upload(pinCreated.draft, seller, 'pincodes-photo-front', pngPhoto, 'image/png', 'Front of bookmark'),
+      upload(pinCreated.draft, seller, 'pincodes-photo-back', webpPhoto, 'image/webp', 'Back of bookmark'),
+    ]);
+    assert.ok(images.every(result => result.status === 200), JSON.stringify(images));
+    const photoDetails = images.map(({ photo }, index) => ({ photoId: photo.id, alt: index === 0 ? 'Front of bookmark' : 'Back of bookmark' }));
+    const pinSaved = await request('PUT', `/drafts/${pinCreated.draft.id}`, seller, {
+      ...termsWithDelivery, revision: pinCreated.draft.revision, photoIds: photoDetails.map(photo => photo.photoId), photoDetails,
+    });
+    assert.equal(pinSaved.status, 200, JSON.stringify(pinSaved));
+    const pinDraft = pinSaved.draft;
+    const pinSubmitted = await request('POST', `/drafts/${pinDraft.id}/submit`, seller, { revision: pinDraft.revision });
+    assert.equal(pinSubmitted.status, 200, JSON.stringify(pinSubmitted));
+    const pinReview = `/reviews/${pinDraft.id}`;
+    const pinApproval = await approvalFor(pinSubmitted.draft);
+    const platform = delivery.method === 'platform_partner';
+    const checks = platform ? { ...pinChecks, ...(direct ? { partnerDirect: true } : { destinationPincodes: [...pincodes].reverse() }) } : pinChecks;
+    assert.equal((await request('POST', pinReview, seller, { ...pinApproval, pinChecks: checks })).status, 403);
+    assert.equal((await request('POST', pinReview, admin, pinApproval)).status, 409);
+    assert.equal((await request('POST', pinReview, admin, { ...pinApproval, pinChecks: { ...checks, payoutReady: false } })).status, 400);
+    const wrongPins = !platform || direct ? { ...checks, destinationPincodes: pincodes } : pinChecks;
+    assert.equal((await request('POST', pinReview, admin, { ...pinApproval, pinChecks: wrongPins })).status, 400);
+
+    if (platform) {
+      await users.updateOne({ _id: seller._id }, { $set: { isVerified: false } });
+      const ineligible = await request('POST', pinReview, admin, { ...pinApproval, pinChecks: checks });
+      await users.updateOne({ _id: seller._id }, { $set: { isVerified: true } });
+      assert.equal(ineligible.status, 409);
+    } else if (!panIndia) {
+      const fixtureDrafts = fixtureWriter.db().collection(models.CatalogDraft.collection.name);
+      const filter = { _id: new mongoose.Types.ObjectId(pinDraft.id) };
+      const path = regional ? 'delivery.sellingStates' : 'delivery.destinationPincodes';
+      await fixtureDrafts.updateOne(filter, { $set: { [path]: regional ? ['Delhi'] : ['700004'] } });
+      const staleCoverage = await request('POST', pinReview, admin, { ...pinApproval, pinChecks: checks });
+      await fixtureDrafts.updateOne(filter, { $set: { [path]: regional ? restrictedStates : pincodes } });
+      assert.equal(staleCoverage.status, 409);
+    }
+    const payload = { ...pinApproval, pinChecks: checks };
+    const approvalResults = await Promise.all([request('POST', pinReview, admin, payload), request('POST', pinReview, admin, payload)]);
+    assert.ok(approvalResults.every(result => result.status === 200), JSON.stringify(approvalResults));
+    const [first, retry] = approvalResults;
+    assert.equal(first.draft.llid, retry.draft.llid);
+    assert.deepEqual(first.draft.verifiedDelivery.destinationPincodes, direct ? undefined : panIndia || regional ? [] : pincodes);
+    const stored = await models.CatalogDraft.findById(pinDraft.id).lean();
+    const qc = await CatalogQcDecision.findById(stored.lastDecisionId).lean();
+    const pinListing = await CatalogListing.findById(stored.listingId).lean();
+    assert.equal(qc.policyVersion, regional ? 'physical-qc-v22' : direct || panIndia ? 'physical-qc-v21' : 'physical-qc-v20');
+    assert.equal(qc.storeAndPayoutConfirmed, true);
+    assert.equal(qc.linkedEvidence.length, 6);
+    assert.deepEqual(qc.verifiedDelivery, pinListing.verifiedDelivery);
+    assert.equal(qc.verifiedDelivery.method, delivery.method);
+    assert.equal(qc.verifiedDelivery.dispatchPincode, delivery.dispatchPincode);
+    assert.equal(qc.verifiedDelivery.partnerDirect, direct ? true : undefined);
+    const buyerRecord = await request('GET', `/buyer-preview/${first.draft.llid}`, buyer);
+    assert.equal(buyerRecord.status, 200);
+    assert.deepEqual(buyerRecord.preview.delivery, { dispatchCountryCode: 'IN', scope: 'domestic_only',
+      ...(regional && { sellingStates: restrictedStates }) });
+    assert.equal(buyerRecord.preview.verifiedDelivery, undefined);
+    assert.equal(buyerRecord.preview.checkoutAvailable, true);
+    const checkoutPath = `/buyer-preview/${first.draft.llid}/checkout`;
+    const orderInput = { offerId: first.draft.loid, unitPricePaise: termsWithDelivery.sellingPricePaise, pincode: pincodes[0], quantity: 1 };
+    const begin = (actor, changes = {}, addressChanges = {}, listingId = first.draft.llid) => {
+      const { pincode = orderInput.pincode, district, ...checkoutChanges } = changes;
+      let state = 'West Bengal';
+      try { state = resolveDeliveryRegion(pincode, normalizeDistrict(district)).state; }
+      catch { /* Exercise the API's own validation for invalid and ambiguous PINs. */ }
+      return request('POST', `/buyer-preview/${listingId}/checkout`, actor, {
+        ...orderInput, requestId: randomUUID(), ...checkoutChanges,
+        deliveryAddress: { name: 'Fixture Buyer', phone: '+91 90000 90000', addressLine1: '10 Fixture Road',
+          city: 'Fixture City', country: 'IN', pincode, district, state, ...addressChanges },
+      });
+    };
+    const finish = (id, action, actor = buyer) => request('POST', `/buyer-preview/checkouts/${id}/finish`, actor, { action });
+    const available = async () => (await CatalogOffer.findById(pinListing.offerId).lean()).stock;
+    assert.equal((await begin(null)).status, 401);
+    assert.equal((await begin(guest)).status, 403);
+    assert.equal((await begin(seller)).status, 403);
+    assert.equal((await begin(buyer, { pincode: '12-345' })).status, 400);
+    if (!panIndia && !direct) assert.equal((await begin(buyer, { pincode: '999999' })).status, 409);
+    assert.equal((await begin(buyer, { offerId: published.loid })).status, 409);
+    const stalePrice = await begin(buyer, { unitPricePaise: 1 });
+    assert.equal(stalePrice.status, 409);
+    assert.equal(stalePrice.replacementListingId, first.draft.llid);
+    assert.equal(await available(), termsWithDelivery.stock);
+
+    if (regional) {
+      const missing = await request('POST', checkoutPath, buyer, { ...orderInput, requestId: randomUUID() });
+      assert.equal(missing.status, 400);
+      assert.equal(missing.field, 'deliveryAddress');
+      assert.equal((await begin(buyer, {}, { phone: '123' })).field, 'phone');
+      assert.equal((await begin(buyer, {}, { addressLine1: '   ' })).field, 'addressLine1');
+      const stateMismatch = await begin(buyer, { pincode: '110001' }, { state: 'West Bengal' });
+      assert.equal(stateMismatch.status, 400);
+      assert.equal(stateMismatch.field, 'state');
+      assert.equal(await available(), termsWithDelivery.stock);
+
+      const availableInRegion = await begin(buyer, { pincode: '700001' });
+      assert.equal(availableInRegion.status, 200, JSON.stringify(availableInRegion));
+      assert.equal(availableInRegion.checkout.destinationState, 'West Bengal');
+      assert.equal((await finish(availableInRegion.checkout.requestId, 'cancelled')).checkout.status, 'cancelled');
+      const outside = await begin(buyer, { pincode: '110001', state: 'West Bengal' });
+      assert.equal(outside.status, 409);
+      assert.equal(outside.field, 'pincode');
+
+      const ambiguous = await begin(buyer, { pincode: '244923' });
+      assert.equal(ambiguous.status, 400);
+      assert.equal(ambiguous.field, 'district');
+      assert.deepEqual(ambiguous.districtOptions, [
+        { district: 'Rampur', state: 'Uttar Pradesh' },
+        { district: 'Udam Singh Nagar', state: 'Uttarakhand' },
+      ]);
+      assert.equal((await begin(buyer, { pincode: '244923', district: 'Kolkata' })).status, 400);
+      assert.equal((await begin(buyer, { pincode: '244923', district: 'Udam Singh Nagar' })).status, 409);
+      assert.equal(await available(), termsWithDelivery.stock);
+
+      const requestId = randomUUID();
+      const details = { pincode: '244923', district: 'Rampur', requestId };
+      const hold = await begin(buyer, details);
+      assert.equal(hold.status, 200, JSON.stringify(hold));
+      assert.equal(hold.checkout.destinationState, 'Uttar Pradesh');
+      assert.equal(hold.checkout.destinationRegion, undefined);
+      assert.equal(hold.checkout.deliveryAddress, undefined);
+      assert.deepEqual((await begin(buyer, { ...details, district: '  RAMPUR  ' })).checkout, hold.checkout);
+      assert.equal((await begin(buyer, { ...details, district: 'Udam Singh Nagar' })).status, 409);
+      assert.equal((await begin(buyer, details, { addressLine1: '11 Fixture Road' })).status, 409);
+      assert.equal(await available(), termsWithDelivery.stock - 1);
+      assert.equal((await finish(requestId, 'completed')).checkout.destinationState, 'Uttar Pradesh');
+      const storedAddress = await models.CatalogCheckout.findOne({ buyerId: buyer._id, requestId }).select('+destinationRegion').lean();
+      assert.match(storedAddress.destinationRegion.addressFingerprint, /^[a-f0-9]{64}$/);
+      assert.equal(JSON.stringify(storedAddress).includes('Fixture Road'), false);
+      assert.equal(JSON.stringify(storedAddress).includes('9000090000'), false);
+      const legacyRequestId = randomUUID();
+      const legacyFingerprint = createHash('sha256').update(JSON.stringify([
+        first.draft.llid, first.draft.loid, 1, '244923', orderInput.unitPricePaise, ['district', 'rampur'],
+      ])).digest('hex');
+      const { state, district, directoryVersion } = storedAddress.destinationRegion;
+      await fixtureWriter.db().collection(models.CatalogCheckout.collection.name).insertOne({
+        ...storedAddress, _id: new mongoose.Types.ObjectId(), requestId: legacyRequestId,
+        fingerprint: legacyFingerprint, destinationPincode: '244923', destinationRegion: { state, district, directoryVersion },
+      });
+      const legacyReplay = await request('POST', checkoutPath, buyer, { ...orderInput, requestId: legacyRequestId,
+        pincode: '244923', district: 'Rampur' });
+      assert.equal(legacyReplay.checkout.status, 'completed');
+      t.diagnostic('The regional listing bound seller restrictions to the reviewed revision and resolved an ambiguous PIN by district before reserving stock.');
+
+      const stockBeforePromotion = await available();
+      const promotionPath = `/offers/${first.draft.loid}/promotion`;
+      const joinPath = `/offers/${first.draft.loid}/campaign-participation`;
+      const window = { startsAt: new Date(Date.now() - 60000).toISOString(), endsAt: new Date(Date.now() + 3600000).toISOString() };
+      const campaign = { ...window, name: 'West Bengal campaign', kind: 'percent', value: 5000,
+        commissionBasisPoints: 1000, states: ['West Bengal'] };
+      const sellerTerms = { ...window, kind: 'percent', value: 1000, states: restrictedStates };
+      assert.equal((await request('PUT', '/campaign', seller, { revision: 0, terms: campaign })).status, 403);
+      assert.equal((await request('PUT', '/campaign', admin, { revision: 0, terms: campaign })).campaign.revision, 1);
+      assert.equal((await request('PUT', promotionPath, otherSeller, { revision: 0, terms: sellerTerms })).status, 404);
+      assert.equal((await request('PUT', promotionPath, seller, { revision: 0, terms: { ...sellerTerms, value: 5000 } })).status, 409);
+      assert.equal((await request('PUT', promotionPath, seller, { revision: 0, terms: sellerTerms })).promotion.revision, 1);
+
+      const westBengal = { pincode: '700001' };
+      const uttarPradesh = { pincode: '244923', district: 'Rampur' };
+      const unjoined = await begin(buyer, westBengal);
+      assert.equal(unjoined.priceQuote.unitPricePaise, 90000);
+      assert.equal((await request('PUT', joinPath, seller, { revision: 1, campaignRevision: 1 })).promotion.acceptedCampaignRevision, 1);
+      const revisionPath = `/drafts/${first.draft.id}/offer-revision`;
+      const stage = async (floorPricePaise) => {
+        const { draft } = await request('GET', `/drafts/${first.draft.id}`, seller);
+        return request('PUT', revisionPath, seller, {
+          revision: draft.revision, publishedStock: draft.publishedStock, stock: draft.publishedStock,
+          sellingPricePaise: 100000, mrpPaise: 120000, floorPricePaise,
+        });
+      };
+      assert.equal((await stage(80000)).status, 409);
+      assert.equal((await request('PUT', promotionPath, seller, { revision: 2, terms: sellerTerms })).status, 409);
+      assert.equal((await request('PUT', promotionPath, seller, { revision: 2, terms: null })).status, 409);
+      assert.equal((await request('PUT', joinPath, seller, { revision: 2, campaignRevision: null })).status, 409);
+      assert.equal((await request('PUT', joinPath, seller, { revision: 2, campaignRevision: 1 })).promotion.revision, 2);
+      const visible = await request('GET', `/buyer-preview/${first.draft.llid}`, otherSeller);
+      assert.equal(visible.preview.platformPromotion.name, campaign.name);
+      assert.equal(visible.preview.offers[0].floorPricePaise, undefined);
+      const outsideEvent = await begin(buyer, uttarPradesh);
+      assert.equal(outsideEvent.priceQuote.unitPricePaise, 90000);
+      assert.deepEqual(outsideEvent.priceQuote.discountBreakdown, [{ source: 'sellerCoupon', unitDiscountPaise: 10000 }]);
+
+      const cartRoute = '/buyer-preview/cart';
+      const cartInput = { offerId: first.draft.loid, listingId: first.draft.llid, quantity: 2 };
+      const cart = (await request('PUT', cartRoute, buyer, cartInput)).cart;
+      const item = { ...westBengal, quantity: 2, cartSelectionId: cart.selectionId };
+      const quote = await begin(buyer, item);
+      assert.equal(quote.status, 409, JSON.stringify(quote));
+      assert.deepEqual(quote.priceQuote.discountBreakdown,
+        [{ source: 'sellerCoupon', unitDiscountPaise: 10000 }, { source: 'platformEvent', unitDiscountPaise: 30000 }]);
+      assert.equal(quote.priceQuote.unitPricePaise, 60000);
+      const wrongRegion = await begin(buyer, { ...item, ...uttarPradesh, pricingFingerprint: quote.priceQuote.fingerprint });
+      assert.equal(wrongRegion.priceQuote.unitPricePaise, 90000);
+      const changedStreet = await begin(buyer, { ...item, pricingFingerprint: quote.priceQuote.fingerprint }, { addressLine1: '11 Fixture Road' });
+      assert.equal(changedStreet.status, 409);
+      assert.equal(changedStreet.priceQuote.unitPricePaise, 60000);
+      assert.notEqual(changedStreet.priceQuote.fingerprint, quote.priceQuote.fingerprint);
+      assert.equal(await available(), stockBeforePromotion);
+      const pricedHold = await begin(buyer, { ...item, pricingFingerprint: quote.priceQuote.fingerprint });
+      assert.equal(pricedHold.status, 200, JSON.stringify(pricedHold));
+      assert.equal(pricedHold.checkout.unitPricePaise, 60000);
+      assert.equal(await available(), stockBeforePromotion - 2);
+
+      const gateway = require('../services/catalogSandboxGateway');
+      const key = t.mock.method(gateway, 'sandboxKeyId', () => 'rzp_test_PromotionFixture');
+      let endCampaignDuringCreate = false;
+      const order = t.mock.method(gateway, 'createOrRecoverOrder', async terms => {
+        assert.equal(terms.amount, 140000);
+        if (endCampaignDuringCreate) {
+          assert.equal((await request('PUT', '/campaign', admin, { revision: 2, terms: null })).campaign.revision, 3);
+          return 'order_RegionalPromotionRaceFixture';
+        }
+        return 'order_RegionalPromotionFixture';
+      });
+      const captured = t.mock.method(gateway, 'capturedPayment', async ({ amount }) => {
+        assert.equal(amount, 140000);
+        return 'pay_RegionalPromotionFixture';
+      });
+      try {
+        const fixed = { ...campaign, kind: 'amount', value: 20000 };
+        assert.equal((await request('PUT', '/campaign', admin, { revision: 1, terms: fixed })).campaign.revision, 2);
+        assert.equal((await request('PUT', '/campaign', admin, { revision: 1, terms: campaign })).status, 409);
+        const staleOrder = await request('POST', `/buyer-preview/checkouts/${pricedHold.checkout.requestId}/sandbox/order`, buyer);
+        assert.equal(staleOrder.status, 409, JSON.stringify(staleOrder));
+        assert.equal(order.mock.callCount(), 0);
+        assert.equal((await finish(pricedHold.checkout.requestId, 'cancelled')).checkout.status, 'cancelled');
+        assert.equal(await available(), stockBeforePromotion);
+        assert.equal((await begin(buyer, item)).priceQuote.unitPricePaise, 90000);
+
+        assert.equal((await request('PUT', joinPath, seller, { revision: 2, campaignRevision: 2 })).promotion.acceptedCampaignRevision, 2);
+        const inFlightQuote = (await begin(buyer, item)).priceQuote;
+        const inFlightHold = await begin(buyer, { ...item, pricingFingerprint: inFlightQuote.fingerprint });
+        assert.equal(inFlightHold.status, 200, JSON.stringify(inFlightHold));
+        const inFlightPath = `/buyer-preview/checkouts/${inFlightHold.checkout.requestId}/sandbox`;
+        endCampaignDuringCreate = true;
+        assert.equal((await request('POST', `${inFlightPath}/order`, buyer)).status, 409);
+        endCampaignDuringCreate = false;
+        const captureBeforeReady = await request('POST', `${inFlightPath}/verify`, buyer);
+        assert.equal(captureBeforeReady.checkout.status, 'cancelled');
+        assert.equal(captureBeforeReady.checkout.sandboxReviewRequired, true);
+        assert.equal(await available(), stockBeforePromotion);
+
+        assert.equal((await request('PUT', '/campaign', admin, { revision: 3, terms: fixed })).campaign.revision, 4);
+        assert.equal((await request('PUT', joinPath, seller, { revision: 3, campaignRevision: 4 })).promotion.acceptedCampaignRevision, 4);
+        const fixedQuote = (await begin(buyer, item)).priceQuote;
+        assert.equal(fixedQuote.unitPricePaise, 70000);
+        const fixedHold = await begin(buyer, { ...item, pricingFingerprint: fixedQuote.fingerprint });
+        assert.equal(fixedHold.status, 200, JSON.stringify(fixedHold));
+        const paymentPath = `/buyer-preview/checkouts/${fixedHold.checkout.requestId}/sandbox`;
+        const opened = await request('POST', `${paymentPath}/order`, buyer);
+        assert.equal(opened.payment.amount, 140000);
+        assert.equal(order.mock.callCount(), 2);
+        assert.equal((await request('PUT', '/campaign', admin, { revision: 4, terms: null })).campaign.revision, 5);
+        const paid = await request('POST', `${paymentPath}/verify`, buyer);
+        assert.equal(paid.checkout.status, 'completed');
+        assert.equal(paid.checkout.unitPricePaise, 70000);
+        assert.deepEqual(paid.checkout.discountBreakdown, fixedQuote.discountBreakdown);
+        assert.equal(paid.checkout.sandboxPayment, undefined);
+        await request('POST', `${paymentPath}/verify`, buyer);
+        const earnings = await request('GET', '/seller-earnings', seller);
+        const matchingEarnings = earnings.earnings.filter(row => row.offerId === first.draft.loid);
+        assert.equal(matchingEarnings.length, 1);
+        const [earning] = matchingEarnings;
+        assert.equal(earning.grossPaise, 140000);
+        assert.equal(earning.sellerDiscountPaise, 20000);
+        assert.equal(earning.eventDiscountPaise, 40000);
+        assert.equal(earning.eventCommissionPaise, 4000);
+        assert.equal(earning.netPaise, 140000 - earning.platformFeePaise - earning.gatewayFeePaise - 4000);
+        assert.equal((await request('GET', '/seller-earnings', buyer)).status, 403);
+        const checkRefund = `/seller-earnings/${earning.id}/check-refund`;
+        assert.equal((await request('POST', checkRefund, otherSeller)).status, 404);
+        let refunded = false;
+        const refundCheck = t.mock.method(gateway, 'hasFullProcessedRefund', async () => refunded);
+        try {
+          assert.equal((await request('POST', checkRefund, seller)).status, 409);
+          refunded = true;
+          const reversals = await Promise.all([request('POST', checkRefund, seller), request('POST', checkRefund, seller)]);
+          assert.ok(reversals.every(result => result.earning?.reversedAt));
+          assert.deepEqual(reversals[0].earning, reversals[1].earning);
+          assert.equal(reversals[0].earning.netPaise, earning.netPaise);
+          assert.equal((await request('GET', '/seller-earnings', seller)).earnings.filter(row => row.offerId === first.draft.loid).length, 1);
+        } finally {
+          refundCheck.mock.restore();
+        }
+        assert.equal(await available(), stockBeforePromotion - 2);
+        assert.equal((await request('GET', cartRoute, buyer)).cart, null);
+      } finally {
+        key.mock.restore();
+        order.mock.restore();
+        captured.mock.restore();
+      }
+      const staged = await stage(80000);
+      assert.equal(staged.status, 200, JSON.stringify(staged));
+      const submitPath = `/drafts/${first.draft.id}/submit`;
+      const startCampaign = async (revision, sellerRevision) => {
+        assert.equal((await request('PUT', '/campaign', admin, { revision, terms: campaign })).status, 200);
+        assert.equal((await request('PUT', joinPath, seller, { revision: sellerRevision, campaignRevision: revision + 1 })).status, 200);
+      };
+      const endCampaign = async (revision) => {
+        assert.equal((await request('PUT', '/campaign', admin, { revision, terms: null })).status, 200);
+      };
+      await startCampaign(5, 4);
+      assert.equal((await request('POST', submitPath, seller, { revision: staged.draft.revision })).status, 409);
+      await endCampaign(6);
+      const submitted = await request('POST', submitPath, seller, { revision: staged.draft.revision });
+      assert.equal(submitted.status, 200, JSON.stringify(submitted));
+      const nextApproval = { ...await approvalFor(submitted.draft), pinChecks: checks };
+      await startCampaign(7, 5);
+      const lockedApproval = await request('POST', pinReview, admin, nextApproval);
+      assert.equal(lockedApproval.status, 409);
+      assert.match(lockedApproval.message, /active platform sale/);
+      await endCampaign(8);
+      const approved = await request('POST', pinReview, admin, nextApproval);
+      assert.equal(approved.status, 200, JSON.stringify(approved));
+      await startCampaign(9, 6);
+      const higherFloorCheckout = await request('POST', `/buyer-preview/${approved.draft.llid}/checkout`, buyer, {
+        ...orderInput, requestId: randomUUID(),
+        deliveryAddress: { name: 'Fixture Buyer', phone: '9000090000', addressLine1: '10 Fixture Road',
+          city: 'Kolkata', state: 'West Bengal', country: 'IN', pincode: '700001' },
+      });
+      assert.equal(higherFloorCheckout.priceQuote.unitPricePaise, 80000);
+      assert.deepEqual(higherFloorCheckout.priceQuote.discountBreakdown,
+        [{ source: 'sellerCoupon', unitDiscountPaise: 10000 }, { source: 'platformEvent', unitDiscountPaise: 10000 }]);
+      await endCampaign(10);
+      t.diagnostic('Test earnings counted the event commission once, isolated seller access, and recorded one confirmed refund reversal on retry.');
+      t.diagnostic('An active sale blocked Offer revisions, seller discount edits and withdrawal. The ₹800 floor limited the two discounts to ₹100 each.');
+      t.diagnostic('Regional promotions enforced seller opt-in and the floor, repriced stale reservations before payment, and preserved the charged breakdown after a campaign ended.');
+      continue;
+    }
+
+    if (panIndia) {
+      const hold = await begin(buyer, { pincode: '110001' });
+      assert.equal(hold.status, 200, JSON.stringify(hold));
+      assert.equal((await finish(hold.checkout.requestId, 'cancelled')).checkout.status, 'cancelled');
+      assert.equal(await available(), termsWithDelivery.stock);
+      continue;
+    }
+
+    if (direct) {
+      const shiprocket = require('../services/catalogShiprocketSandbox');
+      let unavailable = true;
+      let covered = true;
+      const coverage = t.mock.method(shiprocket, 'checkCoverage', async ({ pickup, destination, weightGrams }) => {
+        assert.equal(pickup, delivery.dispatchPincode);
+        assert.equal(weightGrams, fixturePackageMeasurements.weightGrams);
+        if (unavailable) throw Object.assign(new Error('Test courier outage.'), { statusCode: 503 });
+        return covered && destination === '110001';
+      });
+      try {
+        let response = await begin(buyer, { pincode: '110001', partnerCoverageCheckedAt: new Date() });
+        assert.equal(response.status, 503);
+        assert.equal(await available(), termsWithDelivery.stock);
+        unavailable = false;
+        assert.equal((await begin(buyer, { pincode: '999999' })).status, 409);
+        const checkedBeforeUnsupported = coverage.mock.callCount();
+        assert.equal((await begin(buyer, { pincode: '737120' })).status, 409);
+        assert.equal(coverage.mock.callCount(), checkedBeforeUnsupported + 1);
+        assert.equal(await available(), termsWithDelivery.stock);
+
+        const chosen = await request('PUT', '/buyer-preview/cart', buyer, { listingId: first.draft.llid, offerId: first.draft.loid, quantity: 1 });
+        assert.equal(chosen.status, 200, JSON.stringify(chosen));
+        const requestId = randomUUID();
+        const details = { pincode: '110001', requestId, cartSelectionId: chosen.cart.selectionId };
+        response = await begin(buyer, details);
+        assert.equal(response.status, 200, JSON.stringify(response));
+        assert.equal(response.checkout.partnerCoverageCheckedAt, undefined);
+        const callsAfterReserve = coverage.mock.callCount();
+        assert.deepEqual((await begin(buyer, details)).checkout, response.checkout);
+        assert.equal(coverage.mock.callCount(), callsAfterReserve);
+        assert.equal(await available(), termsWithDelivery.stock - 1);
+
+        const paymentGateway = require('../services/catalogSandboxGateway');
+        const key = t.mock.method(paymentGateway, 'sandboxKeyId', () => 'rzp_test_DeliveryFixture');
+        const order = t.mock.method(paymentGateway, 'createOrRecoverOrder', async () => 'order_DeliveryFixture');
+        const orderPath = `/buyer-preview/checkouts/${requestId}/sandbox/order`;
+        try {
+          unavailable = true;
+          assert.equal((await request('POST', orderPath, buyer)).status, 503);
+          unavailable = false;
+          covered = false;
+          assert.equal((await request('POST', orderPath, buyer)).status, 409);
+          assert.equal(order.mock.callCount(), 0);
+          covered = true;
+          assert.equal((await request('POST', orderPath, buyer)).status, 200);
+          assert.equal(order.mock.callCount(), 1);
+        } finally {
+          key.mock.restore();
+          order.mock.restore();
+        }
+        assert.equal((await finish(requestId, 'cancelled')).checkout.status, 'cancelled');
+        assert.equal(await available(), termsWithDelivery.stock);
+      } finally {
+        coverage.mock.restore();
+      }
+      t.diagnostic('Checkout tested pan-India seller shipping and direct partner coverage before stock reservation and payment.');
+      continue;
+    }
+
+    const requestId = randomUUID();
+    const attempts = await Promise.all([begin(buyer, { requestId }), begin(buyer, { requestId })]);
+    assert.ok(attempts.every(row => row.status === 200), JSON.stringify(attempts));
+    assert.deepEqual(attempts[0].checkout, attempts[1].checkout);
+    assert.equal(attempts[0].checkout.destinationPincode, undefined);
+    assert.equal(await available(), termsWithDelivery.stock - 1);
+    assert.equal((await begin(buyer, { requestId, quantity: 2 })).status, 409);
+    assert.equal((await begin(buyer)).status, 409);
+    assert.equal((await finish(requestId, 'cancelled', otherSeller)).status, 404);
+    assert.equal((await request('GET', `/buyer-preview/checkouts/${requestId}`, otherSeller)).status, 404);
+    const cancellations = await Promise.all([finish(requestId, 'cancelled'), finish(requestId, 'cancelled')]);
+    assert.ok(cancellations.every(row => row.checkout?.status === 'cancelled'));
+    assert.equal(await available(), termsWithDelivery.stock);
+    assert.equal((await begin(buyer, { requestId })).checkout.status, 'cancelled');
+    if (platform) {
+      assert.equal((await request('POST', pinReview, admin, { ...payload, pinChecks: { ...checks, destinationPincodes: ['700004'] } })).status, 409);
+      const cartRoute = '/buyer-preview/cart';
+      const cartInput = { listingId: first.draft.llid, offerId: first.draft.loid, quantity: 2, unitPricePaise: 1 };
+      const saveCart = () => request('PUT', cartRoute, buyer, cartInput);
+      assert.equal((await request('PUT', cartRoute, seller, cartInput)).status, 403);
+      assert.equal((await request('PUT', cartRoute, guest, cartInput)).status, 403);
+      const firstSelection = await saveCart();
+      assert.equal(firstSelection.status, 200, JSON.stringify(firstSelection));
+      assert.equal(firstSelection.cart.unitPricePaise, orderInput.unitPricePaise);
+      assert.equal(await available(), termsWithDelivery.stock);
+      assert.deepEqual((await request('GET', cartRoute, buyer)).cart, firstSelection.cart);
+      assert.equal((await request('GET', cartRoute, otherSeller)).cart, null);
+      const heldCart = await begin(buyer, { cartSelectionId: firstSelection.cart.selectionId, quantity: 2 });
+      assert.equal(heldCart.status, 200, JSON.stringify(heldCart));
+      assert.equal(await available(), termsWithDelivery.stock - 2);
+      const secondSelection = await saveCart();
+      assert.equal(secondSelection.status, 200, JSON.stringify(secondSelection));
+      assert.notEqual(secondSelection.cart.selectionId, firstSelection.cart.selectionId);
+      assert.equal((await request('DELETE', `${cartRoute}/${firstSelection.cart.selectionId}`, buyer)).cart.selectionId, secondSelection.cart.selectionId);
+      assert.equal((await finish(heldCart.checkout.requestId, 'completed')).checkout.status, 'completed');
+      assert.equal((await request('GET', cartRoute, buyer)).cart.selectionId, secondSelection.cart.selectionId);
+      assert.equal((await begin(buyer, { cartSelectionId: firstSelection.cart.selectionId, quantity: 2 })).status, 409);
+      assert.equal((await begin(buyer, { cartSelectionId: secondSelection.cart.selectionId })).status, 409);
+      const secondHold = await begin(buyer, { cartSelectionId: secondSelection.cart.selectionId, quantity: 2 });
+      assert.equal(secondHold.status, 200, JSON.stringify(secondHold));
+      assert.equal((await finish(secondHold.checkout.requestId, 'failed')).checkout.status, 'failed');
+      assert.deepEqual((await request('GET', cartRoute, buyer)).cart, secondSelection.cart);
+      const lastAttempt = await begin(buyer, { cartSelectionId: secondSelection.cart.selectionId, quantity: 2 });
+      assert.equal(lastAttempt.status, 200, JSON.stringify(lastAttempt));
+      assert.equal((await finish(lastAttempt.checkout.requestId, 'completed')).checkout.status, 'completed');
+      assert.equal((await request('GET', cartRoute, buyer)).cart, null);
+      t.diagnostic('The test cart uses the approved price, reserves only on checkout, and removes only the completed cart selection.');
+
+      const provider = require('razorpay/dist/api').prototype;
+      const previousKey = process.env.RAZORPAY_KEY_ID;
+      const previousSecret = process.env.RAZORPAY_KEY_SECRET;
+      const previousWebhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET;
+      const fakeKey = 'rzp_test_CatalogFixture';
+      const webhookSecret = 'synthetic catalog webhook secret';
+      const orderId = 'order_CatalogFixture';
+      const lateOrderId = 'order_CatalogLateFixture';
+      const amount = orderInput.unitPricePaise * 2;
+      let providerOrder;
+      let receiptReads = 0;
+      const post = t.mock.method(provider, 'post', async ({ url, data }) => {
+        assert.equal(url, '/orders');
+        assert.equal(data.amount, amount);
+        assert.match(data.receipt, /^lkh_[a-f0-9]{24}$/);
+        if (!providerOrder) {
+          providerOrder = { ...data, id: orderId };
+          throw Object.assign(new Error('Test provider response lost.'), { statusCode: 503 });
+        }
+        assert.notEqual(data.receipt, providerOrder.receipt);
+        return { ...data, id: lateOrderId };
+      });
+      const payment = { id: 'pay_CatalogFixture', order_id: orderId, status: 'captured', amount, currency: 'INR' };
+      const lateCapture = { ...payment, id: 'pay_CatalogLateFixture', order_id: lateOrderId };
+      let providerPayment = { ...payment, status: 'authorized' };
+      let providerRefunds = [];
+      let refundLookupUnavailable = false;
+      const get = t.mock.method(provider, 'get', async ({ url, data }) => {
+        if (url === '/orders') {
+          assert.equal(data.receipt, providerOrder.receipt);
+          receiptReads += 1;
+          return { items: receiptReads === 1 ? [] : [providerOrder] };
+        }
+        if (url === `/payments/${payment.id}/refunds`) {
+          if (refundLookupUnavailable) throw new Error('Synthetic provider outage');
+          return { items: providerRefunds };
+        }
+        if (url === `/payments/${lateCapture.id}`) return lateCapture;
+        assert.equal(url, `/payments/${payment.id}`);
+        return providerPayment;
+      });
+      const notify = (event, entity, validSignature = true, refund) => {
+        const body = JSON.stringify({ event, payload: { payment: { entity }, ...(refund && { refund: { entity: refund } }) } }, null, 2);
+        const signature = validSignature ? createHmac('sha256', webhookSecret).update(body).digest('hex') : '0'.repeat(64);
+        return fetch(`http://127.0.0.1:${server.address().port}/catalog-pilot/webhooks/razorpay`, {
+          method: 'POST',
+          signal: AbortSignal.timeout(10000),
+          headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': signature },
+          body,
+        });
+      };
+      const refund = { id: 'rfnd_CatalogFixture', payment_id: payment.id, status: 'processed', currency: 'INR', amount };
+      const partialRefund = { ...refund, amount: amount / 2 };
+      const partialPayment = { ...payment, captured: true, amount_refunded: partialRefund.amount };
+      const refundedPayment = { ...partialPayment, status: 'refunded', amount_refunded: amount };
+      const notifyRefund = (event = 'refund.processed', testPayment = refundedPayment, testRefund = refund, validSignature = true) =>
+        notify(event, testPayment, validSignature, testRefund);
+      try {
+        const stockBeforeCapture = await available();
+        const selection = (await saveCart()).cart;
+        const sandboxHold = (await begin(buyer, { cartSelectionId: selection.selectionId, quantity: 2 })).checkout;
+        const sandboxRoute = `/buyer-preview/checkouts/${sandboxHold.requestId}/sandbox`;
+        process.env.RAZORPAY_KEY_ID = 'rzp_live_Fixture';
+        process.env.RAZORPAY_KEY_SECRET = 'synthetic sandbox secret';
+        process.env.RAZORPAY_WEBHOOK_SECRET = webhookSecret;
+        assert.equal((await request('POST', `${sandboxRoute}/order`, buyer)).status, 503);
+        assert.equal((await notify('payment.captured', payment)).status, 404);
+        assert.equal(post.mock.callCount(), 0);
+        process.env.RAZORPAY_KEY_ID = fakeKey;
+        assert.equal((await request('POST', `${sandboxRoute}/order`, otherSeller)).status, 404);
+        assert.equal((await request('POST', `${sandboxRoute}/order`, buyer)).status, 503);
+        assert.equal((await finish(sandboxHold.requestId, 'completed')).status, 409);
+        assert.equal((await request('POST', `${sandboxRoute}/order`, buyer)).status, 503);
+        assert.equal(await available(), stockBeforeCapture - 2);
+        const opened = await request('POST', `${sandboxRoute}/order`, buyer);
+        assert.equal(opened.status, 200, JSON.stringify(opened));
+        assert.equal(opened.payment.orderId, orderId);
+        assert.equal(opened.payment.amount, orderInput.unitPricePaise * 2);
+        assert.deepEqual((await request('POST', `${sandboxRoute}/order`, buyer)).payment, opened.payment);
+        assert.equal(post.mock.callCount(), 1);
+        assert.equal(receiptReads, 2);
+        assert.equal((await request('POST', `${sandboxRoute}/verify`, buyer, { callback: {
+          razorpay_order_id: orderId, razorpay_payment_id: 'pay_CatalogFixture', razorpay_signature: '0'.repeat(64),
+        } })).status, 400);
+        assert.equal((await notify('payment.captured', payment, false)).status, 400);
+        assert.equal((await notify('payment.captured', { ...payment, order_id: 'order_UnknownFixture' })).status, 200);
+        assert.equal((await notify('payment.captured', { ...payment, amount: amount + 1 })).status, 400);
+        assert.equal((await notify('payment.captured', payment)).status, 409);
+        assert.equal((await request('GET', `/buyer-preview/checkouts/${sandboxHold.requestId}`, buyer)).checkout.status, 'reserved');
+        assert.equal((await notifyRefund()).status, 503);
+
+        providerPayment = payment;
+        const paid = await Promise.all([notify('payment.captured', payment), notify('payment.captured', payment)]);
+        assert.ok(paid.every(response => response.status === 200), JSON.stringify(paid.map(response => response.status)));
+        assert.equal((await notify('payment.authorized', { ...payment, status: 'authorized' })).status, 200);
+        assert.equal((await request('POST', `${sandboxRoute}/verify`, buyer)).checkout.status, 'completed');
+        assert.equal((await request('GET', cartRoute, buyer)).cart, null);
+        const stockAfterCapture = await available();
+        assert.equal(stockAfterCapture, stockBeforeCapture - 2);
+        const readEarning = async () => (await request('GET', '/seller-earnings', seller)).earnings.find(row => row.offerId === first.draft.loid);
+        assert.ok(await readEarning());
+        assert.equal((await notifyRefund('refund.created')).status, 200);
+        assert.equal((await notifyRefund('refund.failed')).status, 200);
+        assert.equal((await notifyRefund('refund.processed', refundedPayment, refund, false)).status, 400);
+        assert.equal((await notifyRefund('refund.processed', refundedPayment, { ...refund, payment_id: 'pay_UnrelatedFixture' })).status, 400);
+        assert.equal((await notifyRefund('refund.processed', { ...refundedPayment, order_id: 'order_UnrelatedFixture' })).status, 200);
+        providerPayment = partialPayment;
+        assert.equal((await notifyRefund('refund.processed', partialPayment, partialRefund)).status, 200);
+        assert.equal((await readEarning()).reversedAt, undefined);
+        assert.equal((await notifyRefund()).status, 503);
+        providerPayment = refundedPayment;
+        providerRefunds = [partialRefund, { ...partialRefund, id: 'rfnd_SecondFixture', status: 'pending' }];
+        assert.equal((await notifyRefund('refund.processed', refundedPayment, partialRefund)).status, 503);
+        refundLookupUnavailable = true;
+        assert.equal((await notifyRefund()).status, 503);
+        assert.equal((await readEarning()).reversedAt, undefined);
+        refundLookupUnavailable = false;
+        providerRefunds[1].status = 'processed';
+        const checkRefund = `/seller-earnings/${(await readEarning()).id}/check-refund`;
+        const [firstDelivery, repeatDelivery, manualCheck] = await Promise.all([
+          notifyRefund('refund.processed', refundedPayment, providerRefunds[1]),
+          notifyRefund('refund.processed', refundedPayment, providerRefunds[1]),
+          request('POST', checkRefund, seller),
+        ]);
+        assert.equal(firstDelivery.status, 200);
+        assert.equal(repeatDelivery.status, 200);
+        const reversed = await readEarning();
+        assert.ok(reversed.reversedAt);
+        assert.deepEqual(manualCheck.earning, reversed);
+        const providerReads = get.mock.callCount();
+        assert.equal((await notifyRefund('refund.processed', partialPayment, partialRefund)).status, 200);
+        assert.deepEqual(await readEarning(), reversed);
+        assert.equal(get.mock.callCount(), providerReads);
+        assert.equal(await available(), stockAfterCapture);
+        t.diagnostic('Signed refund webhooks retried unsettled captures and provider failures, ignored partial refunds, and shared a single reversal with manual checks.');
+
+        const lateSelection = (await saveCart()).cart;
+        const lateHold = (await begin(buyer, { cartSelectionId: lateSelection.selectionId, quantity: 2 })).checkout;
+        const lateRoute = `/buyer-preview/checkouts/${lateHold.requestId}/sandbox`;
+        assert.equal((await request('POST', `${lateRoute}/order`, buyer)).status, 200);
+        await fixtureWriter.db().collection(models.CatalogCheckout.collection.name)
+          .updateOne({ requestId: lateHold.requestId }, { $set: { expiresAt: new Date(0) } });
+        assert.equal((await notify('payment.captured', lateCapture)).status, 200);
+        const latePayment = await request('POST', `${lateRoute}/verify`, buyer);
+        assert.equal(latePayment.checkout.status, 'expired');
+        assert.equal(latePayment.checkout.sandboxReviewRequired, true);
+        assert.equal(await available(), stockAfterCapture);
+        assert.equal((await request('GET', cartRoute, buyer)).cart.selectionId, lateSelection.selectionId);
+        assert.equal((await request('DELETE', `${cartRoute}/${lateSelection.selectionId}`, buyer)).status, 200);
+      } finally {
+        post.mock.restore();
+        get.mock.restore();
+        if (previousKey === undefined) delete process.env.RAZORPAY_KEY_ID;
+        else process.env.RAZORPAY_KEY_ID = previousKey;
+        if (previousSecret === undefined) delete process.env.RAZORPAY_KEY_SECRET;
+        else process.env.RAZORPAY_KEY_SECRET = previousSecret;
+        if (previousWebhookSecret === undefined) delete process.env.RAZORPAY_WEBHOOK_SECRET;
+        else process.env.RAZORPAY_WEBHOOK_SECRET = previousWebhookSecret;
+      }
+      t.diagnostic('Razorpay retried the lost-order receipt lookup without a second create or reservation. Signed webhook duplicates settled once without browser verification. Late capture left released stock available.');
+      continue;
+    }
+
+    const cancelledBeforeWrite = t.mock.method(models.CatalogCheckout.collection, 'insertOne', async () => { throw Error('Synthetic checkout write failure'); });
+    const failedWrite = await begin(buyer);
+    cancelledBeforeWrite.mock.restore();
+    assert.equal(failedWrite.status, 500);
+    assert.equal(await available(), termsWithDelivery.stock);
+    const failedPayment = (await begin(buyer)).checkout;
+    assert.equal((await finish(failedPayment.requestId, 'failed')).checkout.status, 'failed');
+    assert.equal((await finish(failedPayment.requestId, 'failed')).checkout.status, 'failed');
+    assert.equal(await available(), termsWithDelivery.stock);
+
+    await storedOffers.updateOne({ _id: pinListing.offerId }, { $set: { stock: 1 } });
+    const competing = await Promise.all([begin(buyer), begin(otherSeller)]);
+    assert.deepEqual(competing.map(row => row.status).sort(), [200, 409]);
+    assert.equal(await available(), 0);
+    const winning = competing.find(row => row.status === 200).checkout;
+    const winningBuyer = competing[0].status === 200 ? buyer : otherSeller;
+    const rawCheckouts = fixtureWriter.db().collection(models.CatalogCheckout.collection.name);
+    await rawCheckouts.updateOne({ requestId: winning.requestId }, { $set: { expiresAt: new Date(0) } });
+    const { sweepExpiredCheckouts } = require('../services/catalogCheckoutService');
+    await Promise.all([sweepExpiredCheckouts(), sweepExpiredCheckouts()]);
+    assert.equal((await finish(winning.requestId, 'completed', winningBuyer)).checkout.status, 'expired');
+    assert.equal(await available(), 1);
+
+    const expiredForRetry = (await begin(buyer)).checkout;
+    await rawCheckouts.updateOne({ requestId: expiredForRetry.requestId }, { $set: { expiresAt: new Date(0) } });
+    const reserveAgain = await begin(buyer);
+    assert.equal(reserveAgain.status, 200, JSON.stringify(reserveAgain));
+    assert.equal(await available(), 0);
+    const completed = reserveAgain.checkout;
+    assert.equal((await finish(completed.requestId, 'completed')).checkout.status, 'completed');
+    assert.equal((await finish(completed.requestId, 'cancelled')).checkout.status, 'completed');
+    assert.equal(await available(), 0);
+
+    await storedOffers.updateOne({ _id: pinListing.offerId }, { $set: { stock: 2 } });
+    const saved = await request('PUT', '/buyer-preview/cart', buyer, {
+      listingId: first.draft.llid, offerId: orderInput.offerId, quantity: 1,
+    });
+    assert.equal(saved.status, 200, JSON.stringify(saved));
+    const selectionId = saved.cart.selectionId;
+    const readOfferCart = () => request('GET', '/buyer-preview/cart/checkout', buyer);
+    assert.equal((await readOfferCart()).state, 'current');
+    assert.equal(await available(), 2);
+    const openCheckout = (await begin(buyer, { cartSelectionId: selectionId })).checkout;
+    assert.equal((await readOfferCart()).cart.lastCheckoutRequestId, openCheckout.requestId);
+    const { promise: checkoutAtFence, resolve: reachedFence } = Promise.withResolvers();
+    const { promise: checkoutCanProceed, resolve: resumeCheckout } = Promise.withResolvers();
+    const writeDraft = models.CatalogDraft.collection.updateOne.bind(models.CatalogDraft.collection);
+    const pauseCheckout = t.mock.method(models.CatalogDraft.collection, 'updateOne', async (...args) => {
+      if (args[1].$inc?.checkoutWriteVersion) {
+        reachedFence();
+        await checkoutCanProceed;
+      }
+      return writeDraft(...args);
+    });
+    const competingHold = begin(otherSeller);
+    await Promise.race([checkoutAtFence, competingHold.then(result => assert.fail(JSON.stringify(result)))]);
+    let held;
+    try {
+      held = await request('POST', pinReview, admin, { outcome: 'required', reason: 'Synthetic checkout hold', revision: first.draft.revision });
+    } finally {
+      resumeCheckout();
+      pauseCheckout.mock.restore();
+    }
+    assert.equal(held.status, 200, JSON.stringify(held));
+    const pausedCart = await readOfferCart();
+    assert.equal(pausedCart.state, 'unavailable');
+    assert.equal(pausedCart.cart.selectionId, selectionId);
+    assert.equal((await competingHold).status, 409);
+    assert.equal((await begin(otherSeller)).status, 409);
+    assert.equal((await finish(openCheckout.requestId, 'completed')).status, 409);
+    assert.equal((await finish(openCheckout.requestId, 'cancelled')).checkout.status, 'cancelled');
+    assert.equal(await available(), 2);
+    const reset = await request('POST', pinReview, admin, { outcome: 'rejected', reason: 'Synthetic price change', revision: held.draft.revision });
+    assert.equal(reset.status, 200, JSON.stringify(reset));
+    const proposal = await request('PUT', `/drafts/${pinDraft.id}/offer-revision`, seller, {
+      revision: reset.draft.revision, publishedStock: 2, stock: 2, sellingPricePaise: orderInput.unitPricePaise + 500,
+      mrpPaise: termsWithDelivery.mrpPaise, returnWindowDays: 7,
+    });
+    assert.equal(proposal.status, 200, JSON.stringify(proposal));
+    const ready = await request('POST', `/drafts/${pinDraft.id}/submit`, seller, { revision: proposal.draft.revision });
+    assert.equal(ready.status, 200, JSON.stringify(ready));
+    const changed = await request('POST', pinReview, admin, { ...await approvalFor(ready.draft), pinChecks: checks });
+    assert.equal(changed.status, 200, JSON.stringify(changed));
+    const replaced = await begin(buyer);
+    assert.equal(replaced.status, 409);
+    assert.equal(replaced.replacementListingId, changed.draft.llid);
+    const updatedTerms = await readOfferCart();
+    assert.equal(updatedTerms.state, 'changed');
+    assert.equal(updatedTerms.cart.unitPricePaise, orderInput.unitPricePaise);
+    assert.equal(updatedTerms.cart.offerId, orderInput.offerId);
+    assert.equal(updatedTerms.offer.listingId, changed.draft.llid);
+    assert.equal(updatedTerms.offer.offerId, orderInput.offerId);
+    assert.equal(updatedTerms.offer.returnWindowDays, 7);
+    assert.equal(updatedTerms.offer.unitPricePaise, orderInput.unitPricePaise + 500);
+    const confirmPath = `/buyer-preview/cart/${selectionId}/confirm-offer`;
+    const confirmation = { listingId: changed.draft.llid, unitPricePaise: updatedTerms.offer.unitPricePaise };
+    assert.equal((await request('POST', confirmPath, otherSeller, confirmation)).status, 409);
+    assert.equal((await request('POST', confirmPath, buyer, { ...confirmation, unitPricePaise: 1 })).status, 409);
+    assert.equal((await begin(buyer, { cartSelectionId: selectionId, unitPricePaise: confirmation.unitPricePaise }, {}, changed.draft.llid)).status, 409);
+    assert.equal(await available(), 2);
+    const confirmed = await request('POST', confirmPath, buyer, confirmation);
+    assert.equal(confirmed.status, 200, JSON.stringify(confirmed));
+    assert.equal(confirmed.cart.selectionId, selectionId);
+    assert.equal(confirmed.cart.offerId, orderInput.offerId);
+    assert.equal(confirmed.state, 'current');
+    assert.equal(await available(), 2);
+    assert.equal((await request('POST', confirmPath, buyer, confirmation)).cart.selectionId, selectionId);
+    const newCheckout = await begin(buyer, { cartSelectionId: selectionId, unitPricePaise: confirmation.unitPricePaise }, {}, changed.draft.llid);
+    assert.equal(newCheckout.status, 200, JSON.stringify(newCheckout));
+    assert.equal(newCheckout.checkout.offerId, orderInput.offerId);
+    assert.equal(newCheckout.checkout.unitPricePaise, confirmation.unitPricePaise);
+    assert.equal(await available(), 1);
+    assert.equal((await finish(newCheckout.checkout.requestId, 'cancelled')).checkout.status, 'cancelled');
+    assert.equal(await available(), 2);
+  }
+  t.diagnostic('Checkout validated both PIN lists, denied out-of-scope access and stale selections, rolled back failed writes, and kept stock correct across concurrent attempts, duplicate finishes, expiry and a publication hold.');
+  t.diagnostic('Saved carts kept the same seller Offer across an approved revision, required the buyer to confirm its terms, and reserved stock only at checkout.');
+  t.diagnostic('First Offer reviews captured verified seller or admin PIN coverage, blocked missing confirmations and ineligible sellers, and preserved one immutable decision on retry.');
+  t.diagnostic('Offer revisions kept the published terms until approval, rejected stale stock and evidence, rolled back partial writes, preserved IDs and history, and enforced immediate publication holds.');
   t.diagnostic('An older shared photo kept both memberships after migration, and removing it from one gallery preserved the other.');
   t.diagnostic('Custom option names are frozen in the reviewed snapshot. Renaming and reordering preserve offer and variant identities.');
   t.diagnostic('Updated wizard required private price order, alt text, distinct photos, per-variant coverage and Search Tags. Variant gallery membership and order were enforced and audited, and each Listing and its private preview kept its own cover.');

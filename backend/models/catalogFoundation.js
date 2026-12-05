@@ -1,10 +1,12 @@
 const { Schema, model } = require('mongoose');
-const { DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
+const { DELIVERY_SCOPES, DELIVERY_METHODS, MAX_OFFER_PINCODES, OFFER_PINCODE, PACKAGE_KINDS,
+  MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 const { ORIGIN_SOURCE_TYPES, CONTENTS_SOURCE_TYPES } = require('../utils/catalogPhysicalVerification');
 const { categoryAttributeTemplates, physicalTemplates } = require('../utils/catalogCategoryAttributes');
 const { categoryVariantOptions, MAX_CUSTOM_OPTION_NAME_LENGTH, customOptionKeyPattern, isCustomOptionKey, MAX_VARIANT_AXES, MAX_VARIANT_COMBINATIONS, MAX_OPTION_LENGTH } = require('../utils/catalogVariantOptions');
 const { measurementKeys, validMeasurement } = require('../utils/catalogMeasurements');
 const { SELLER_SKU_INDEX } = require('../utils/catalogSellerSku');
+const { deliveryStates } = require('../utils/catalogPostalDirectory');
 
 const options = { timestamps: true, autoCreate: false, autoIndex: false };
 const objectId = Schema.Types.ObjectId;
@@ -24,7 +26,14 @@ const physicalOrigin = new Schema({
 const physicalDelivery = new Schema({
   dispatchCountryCode: { type: String, match: /^[A-Z]{2}$/ },
   scope: { type: String, enum: [...DELIVERY_SCOPES, null] },
+  method: { type: String, enum: DELIVERY_METHODS },
+  dispatchPincode: { type: String, match: OFFER_PINCODE },
+  destinationPincodes: { type: [{ type: String, match: OFFER_PINCODE }], default: undefined,
+    validate: values => values.length <= MAX_OFFER_PINCODES && new Set(values).size === values.length },
+  sellingStates: { type: [{ type: String, enum: deliveryStates }], default: undefined,
+    validate: values => values.length <= deliveryStates.length && new Set(values).size === values.length },
 }, { _id: false });
+const verifiedPhysicalDelivery = physicalDelivery.clone().add({ partnerDirect: { type: Boolean, validate: value => value === true } });
 const bundleComponent = new Schema({
   name: { type: String, maxlength: 120 },
   category: { type: String, maxlength: 80 },
@@ -156,6 +165,7 @@ const listing = new Schema({
   photoDetails: { ...photoDetails, immutable: true },
   origin: { type: physicalOrigin, immutable: true },
   delivery: { type: physicalDelivery, immutable: true },
+  verifiedDelivery: { type: verifiedPhysicalDelivery, immutable: true },
   packageContents: { type: physicalPackage, immutable: true },
   approval: {
     source: { type: String, enum: ['legacy_active', 'pilot_qc'], required: true, immutable: true },
@@ -165,6 +175,15 @@ const listing = new Schema({
   },
 }, options);
 listing.index({ offerId: 1, version: 1 }, { unique: true });
+
+const offerRevision = new Schema({
+  sellingPricePaise: { ...nonnegativeInteger, required: true },
+  mrpPaise: optionalPaise,
+  floorPricePaise: optionalFloor,
+  stock: { ...nonnegativeInteger, required: true },
+  baseStock: { ...nonnegativeInteger, required: true },
+  returnWindowDays: { ...returnWindowDays, required: true },
+}, { _id: false });
 
 const draft = new Schema({
   sellerId: { type: objectId, ref: 'User', required: true, immutable: true },
@@ -187,6 +206,9 @@ const draft = new Schema({
   packageContents: physicalPackage,
   listingId: { type: String, ref: 'CatalogListing' },
   listingIds: { type: [{ type: String, ref: 'CatalogListing' }], default: undefined, validate: ids => ids.length <= MAX_VARIANT_COMBINATIONS },
+  offerRevision,
+  publicationHoldDecisionId: { type: objectId, ref: 'CatalogQcDecision' },
+  checkoutWriteVersion: nonnegativeInteger,
   lastDecisionId: { type: objectId, ref: 'CatalogQcDecision' },
   decisions: { type: [{
     _id: false,
@@ -298,6 +320,7 @@ const qcDecision = new Schema({
   templateKey,
   categoryAttributes: categoryAttributesSchema,
   variantOffers: variantOfferSnapshot,
+  offerRevision,
   photoDetails,
   variantGalleries,
   photoIds: { type: [{ type: objectId, ref: 'CatalogPhoto' }], default: undefined },
@@ -305,6 +328,8 @@ const qcDecision = new Schema({
   originEvidence: String,
   delivery: physicalDelivery,
   deliveryEvidence: String,
+  verifiedDelivery: { type: verifiedPhysicalDelivery, immutable: true },
+  storeAndPayoutConfirmed: { type: Boolean, immutable: true },
   packageContents: physicalPackage,
   contentsEvidence: String,
   linkedEvidence: { type: [new Schema({
@@ -344,6 +369,100 @@ const evidenceReference = new Schema({
 }, options);
 evidenceReference.index({ draftId: 1, revision: 1, kind: 1 }, { unique: true });
 
+const promotionTerms = new Schema({
+  name: { type: String, maxlength: 80 },
+  kind: { type: String, enum: ['percent', 'amount'], required: true },
+  value: { ...nonnegativeInteger, min: 1, required: true },
+  minimumBasisPoints: { ...nonnegativeInteger, max: 10000 },
+  commissionBasisPoints: { ...nonnegativeInteger, max: 10000 },
+  states: [{ type: String, enum: deliveryStates }],
+  startsAt: { type: Date, required: true },
+  endsAt: { type: Date, required: true },
+}, { _id: false });
+const regionalPromotion = new Schema({
+  _id: { type: String, required: true },
+  revision: { ...nonnegativeInteger, min: 1, required: true },
+  terms: { type: promotionTerms, default: null },
+  acceptedCampaignRevision: { ...nonnegativeInteger, min: 1 },
+}, options);
+
+const checkoutPricing = new Schema({
+  fingerprint: { type: String, match: /^[a-f0-9]{64}$/, required: true },
+  baseUnitPricePaise: { ...nonnegativeInteger, required: true },
+  campaignCommissionBasisPoints: { ...nonnegativeInteger, max: 10000 },
+  discountBreakdown: [{
+    _id: false,
+    source: { type: String, enum: ['sellerCoupon', 'platformEvent'], required: true },
+    unitDiscountPaise: { ...nonnegativeInteger, min: 1, required: true },
+    revision: { ...nonnegativeInteger, min: 1, required: true },
+  }],
+}, { _id: false });
+
+const sandboxEarning = new Schema({
+  sellerId: { type: objectId, ref: 'User', required: true },
+  grossPaise: { ...nonnegativeInteger, required: true },
+  sellerDiscountPaise: { ...nonnegativeInteger, required: true },
+  eventDiscountPaise: { ...nonnegativeInteger, required: true },
+  eventCommissionPaise: { ...nonnegativeInteger, required: true },
+  platformFeePaise: { ...nonnegativeInteger, required: true },
+  gatewayFeePaise: { ...nonnegativeInteger, required: true },
+  netPaise: { ...nonnegativeInteger, required: true },
+  postedAt: Date,
+  reversedAt: Date,
+}, { _id: false });
+
+const checkout = new Schema({
+  buyerId: { type: objectId, ref: 'User', required: true, immutable: true },
+  requestId: { type: String, required: true, immutable: true },
+  fingerprint: { type: String, required: true, immutable: true, select: false },
+  cartSelectionId: { type: String, immutable: true },
+  offerId: ref('CatalogOffer'),
+  listingId: ref('CatalogListing'),
+  publicOfferId: { type: String, required: true, immutable: true },
+  publicListingId: { type: String, required: true, immutable: true },
+  destinationPincode: { type: String, required: true, match: OFFER_PINCODE, immutable: true, select: false },
+  destinationRegion: { type: new Schema({
+    state: { type: String, enum: deliveryStates, required: true },
+    district: { type: String, maxlength: 100 },
+    directoryVersion: { type: String, match: /^[a-f0-9]{64}$/, required: true },
+    addressFingerprint: { type: String, match: /^[a-f0-9]{64}$/ },
+  }, { _id: false }), immutable: true, select: false },
+  partnerCoverageCheckedAt: { type: Date, select: false },
+  quantity: { ...nonnegativeInteger, min: 1, required: true, immutable: true },
+  unitPricePaise: { ...nonnegativeInteger, required: true, immutable: true },
+  pricing: { type: checkoutPricing, immutable: true, select: false },
+  status: { type: String, enum: ['reserved', 'completed', 'cancelled', 'failed', 'expired'], required: true },
+  expiresAt: { type: Date, required: true, immutable: true },
+  sandboxPayment: { type: new Schema({
+    startedAt: { type: Date, required: true },
+    keyId: { type: String, required: true, match: /^rzp_test_[A-Za-z0-9]+$/ },
+    orderId: { type: String, match: /^order_[A-Za-z0-9]+$/ },
+    readyAt: Date,
+    capturedPaymentId: { type: String, match: /^pay_[A-Za-z0-9]+$/ },
+    earning: sandboxEarning,
+  }, { _id: false }) },
+}, options);
+checkout.index({ buyerId: 1, requestId: 1 }, { unique: true });
+checkout.index({ buyerId: 1, offerId: 1 }, { unique: true, partialFilterExpression: { status: 'reserved' } });
+checkout.index({ status: 1, expiresAt: 1 });
+checkout.index({ 'sandboxPayment.orderId': 1 }, {
+  unique: true, partialFilterExpression: { 'sandboxPayment.orderId': { $type: 'string' } },
+});
+checkout.index({ 'sandboxPayment.earning.sellerId': 1, 'sandboxPayment.earning.postedAt': -1, _id: -1 }, {
+  partialFilterExpression: { 'sandboxPayment.earning.postedAt': { $type: 'date' } },
+});
+
+const cartSelection = new Schema({
+  _id: { type: objectId, ref: 'User', required: true },
+  selectionId: { type: String, required: true },
+  listingId: { type: String, required: true },
+  offerId: { type: String, required: true },
+  title: { type: String, required: true, maxlength: 200 },
+  quantity: { ...nonnegativeInteger, min: 1, max: 10, required: true },
+  unitPricePaise: { ...nonnegativeInteger, required: true },
+  lastCheckoutRequestId: String,
+}, options);
+
 module.exports = {
   CatalogProduct: model('CatalogProduct', product),
   CatalogVariant: model('CatalogVariant', variant),
@@ -354,4 +473,7 @@ module.exports = {
   CatalogQcDecision: model('CatalogQcDecision', qcDecision),
   CatalogPhoto: model('CatalogPhoto', photo),
   CatalogEvidenceReference: model('CatalogEvidenceReference', evidenceReference),
+  CatalogRegionalPromotion: model('CatalogRegionalPromotion', regionalPromotion),
+  CatalogCheckout: model('CatalogCheckout', checkout),
+  CatalogCartSelection: model('CatalogCartSelection', cartSelection),
 };
