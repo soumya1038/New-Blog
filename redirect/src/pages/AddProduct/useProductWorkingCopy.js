@@ -14,6 +14,7 @@ import {
   isBlobLike,
   rehydrateImageList,
 } from './productFormUtils';
+import { LISTING_WIZARD_VERSION, restoreListingProgress } from './wizardSteps';
 import { rehydrateAplusModulePreviews } from './aplus/aplusSerialization';
 
 export const getProductWorkingCopyId = (user) => {
@@ -135,16 +136,19 @@ export function useProductWorkingCopy({ user, form, setForm, images, setImages, 
         images: rehydrateImageList(combo.images),
       }));
       setForm(restoredForm);
-      if (record.activeStepId) setActiveStepId(record.activeStepId);
-      if (typeof record.highestStepIndex === 'number') setHighestStepIndex(record.highestStepIndex);
+      const progress = restoreListingProgress(record, restoredForm.type);
+      setActiveStepId(progress.stepId);
+      setHighestStepIndex(progress.highestIndex);
 
-      const restoredImages = rehydrateImageList((record.imageFiles || []).filter(isBlobLike).slice(0, 8));
+      const storedPhotos = record.imageFiles || [];
+      const restoredImages = rehydrateImageList(storedPhotos
+        .map(photo => isBlobLike(photo) ? { file: photo, alt: '' } : photo)
+        .filter(photo => isBlobLike(photo?.file)).slice(0, 8));
       setImages(restoredImages);
       if (isBlobLike(record.digitalFile)) setDigitalFile(record.digitalFile);
 
-      const completedSteps = record.completedSteps || getCompletedSteps(restoredForm, restoredImages, record.digitalFile);
-      const stepSignatures = (legacyTags === undefined && record.stepSignatures) ||
-        getStepSignatures(restoredForm, restoredImages, record.digitalFile);
+      const completedSteps = getCompletedSteps(restoredForm, restoredImages, record.digitalFile);
+      const stepSignatures = getStepSignatures(restoredForm, restoredImages, record.digitalFile);
       setSavedStepIds(new Set(completedSteps));
       setSavedStepSignatures(stepSignatures);
       setMessage('Restored saved info from this device.');
@@ -165,7 +169,7 @@ export function useProductWorkingCopy({ user, form, setForm, images, setImages, 
     await cleanupExpiredProductWorkingCopies();
     await deleteProductWorkingCopy(LOCAL_WORKING_COPY_ID);
 
-    const savedImages = images.map((image) => image.file).filter(isBlobLike);
+    const savedImages = images.filter(image => isBlobLike(image.file)).map(({ file, alt }) => ({ file, alt }));
     const savedDigitalFile = isBlobLike(digitalFile) ? digitalFile : null;
 
     if (!hasProductWorkingInput(form, savedImages, savedDigitalFile)) {
@@ -181,6 +185,7 @@ export function useProductWorkingCopy({ user, form, setForm, images, setImages, 
 
     await saveProductWorkingCopy(workingCopyId, {
       form,
+      wizardVersion: LISTING_WIZARD_VERSION,
       activeStepId,
       highestStepIndex,
       imageFiles: savedImages,

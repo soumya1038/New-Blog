@@ -17,6 +17,7 @@ const productSchema = new mongoose.Schema({
   tags:          [{ type: String }],
   searchKeywords: { type: [String], default: undefined, select: false },
   images:        [{ type: String }],   // Cloudinary public URLs
+  imageAltTexts: { type: [String], default: undefined },
   imagePublicIds:[{ type: String }],
   variantListings: [{
     id:             { type: String, trim: true },
@@ -31,6 +32,7 @@ const productSchema = new mongoose.Schema({
     compareAtPrice: { type: Number, min: 0, default: null },
     stock:          { type: Number, min: 0, default: 0 },
     images:         [{ type: String }],
+    imageAltTexts:  { type: [String], default: undefined },
     imagePublicIds: [{ type: String }],
     seoTitle:       { type: String, default: '' },
     seoDescription: { type: String, default: '' },

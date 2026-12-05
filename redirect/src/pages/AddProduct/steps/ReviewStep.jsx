@@ -1,119 +1,132 @@
 import React from 'react';
-import { FaChevronDown, FaImage } from 'react-icons/fa';
 import { TYPE_INFO, sectionCls } from '../constants';
 import { FieldError } from '../components/FormPrimitives';
 import { cleanBulletPoints, cleanFaqs, cleanSpecifications } from '../productFormUtils';
 
-const SummaryTile = ({ label, value }) => (
-  <div className="p-3 rounded-xl bg-[var(--bg-secondary)]">
-    <p className="text-xs text-[var(--text-muted)]">{label}</p>
-    <p className="font-semibold text-[var(--text-primary)] break-words">{value}</p>
-  </div>
-);
+const valueOrDash = value => Array.isArray(value) ? value.filter(Boolean).join(', ') || '—' : String(value ?? '').trim() || '—';
 
-const Block = ({ title, children }) => (
-  <div className="space-y-2">
-    <h3 className="text-sm font-bold text-[var(--text-primary)]">{title}</h3>
-    {children}
-  </div>
-);
+function Fields({ rows }) {
+  return (
+    <dl className="divide-y divide-[var(--border-color)] border-y border-[var(--border-color)] text-sm">
+      {rows.map(([label, value]) => (
+        <div key={label} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 py-2">
+          <dt className="font-medium text-[var(--text-secondary)]">{label}</dt>
+          <dd className="break-words whitespace-pre-wrap">{valueOrDash(value)}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
-const ReviewStep = ({ form, images, fieldErrors }) => {
-  const specs = cleanSpecifications(form.specifications);
-  const bullets = cleanBulletPoints(form.bulletPoints);
-  const faqs = cleanFaqs(form.faqs);
-  const combinations = form.variantCombinations || [];
-  const hasVariants = form.type === 'physical' && form.variantsEnabled && combinations.length > 0;
+function Block({ title, step, onEdit, children }) {
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="text-sm font-semibold">{title}</h3>
+        <button type="button" className="min-h-9 text-sm underline" onClick={() => onEdit(step)} aria-label={`Edit ${title.toLowerCase()}`}>Edit</button>
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function PhotoReview({ photos }) {
+  return photos.length ? (
+    <ol className="space-y-2 text-sm">
+      {photos.map((photo, index) => (
+        <li key={photo.preview} className="flex items-center gap-3">
+          <img src={photo.preview} alt="" className="h-12 w-12 shrink-0 rounded-md object-cover" />
+          <div><p className="font-medium">{index === 0 ? 'Cover photo' : `Photo ${index + 1}`}</p>
+            <p className="break-words text-[var(--text-secondary)]">{valueOrDash(photo.alt)}</p></div>
+        </li>
+      ))}
+    </ol>
+  ) : <p className="text-sm text-[var(--text-secondary)]">—</p>;
+}
+
+export default function ReviewStep({ form, images, digitalFile, fieldErrors, onEdit }) {
+  const specifications = cleanSpecifications(form.specifications);
+  const photosByVariant = form.type === 'physical' && form.variantsEnabled ? form.variantCombinations : [];
+  const money = value => String(value ?? '').trim() ? `${form.currency} ${value}` : null;
+  const amount = form.isFree ? 'Free' : money(form.price);
 
   return (
     <div className={sectionCls}>
-      <h2 className="font-bold text-[var(--text-primary)]">Review & Publish</h2>
+      <h2 className="font-bold">Review and publish</h2>
       <FieldError message={fieldErrors.review} />
-
-      <Block title="Overview">
-        <div className="grid sm:grid-cols-2 gap-3 text-sm">
-          <SummaryTile label="Type" value={TYPE_INFO[form.type]?.label || 'Not selected'} />
-          <SummaryTile label="Title" value={form.title || 'Untitled'} />
-          <SummaryTile label="Price" value={form.isFree ? 'Free' : `${form.currency} ${form.price || 0}`} />
-          <SummaryTile label="Categories" value={form.category?.length ? form.category.join(', ') : 'None'} />
-        </div>
+      <Block title="Type and category" step="category" onEdit={onEdit}>
+        <Fields rows={[[ 'Product type', TYPE_INFO[form.type]?.label ], [ 'Categories', form.category ]]} />
       </Block>
-
-      <Block title="Attributes">
-        <div className="grid sm:grid-cols-2 gap-3 text-sm">
-          <SummaryTile label="Brand" value={form.brand || '—'} />
-          <SummaryTile label="Search Tags" value={form.searchKeywords || '—'} />
-          <SummaryTile label="Condition" value={form.condition} />
-          <SummaryTile label="Country of origin" value={form.countryOfOrigin || 'Not set'} />
-          <SummaryTile label="Identifier" value={form.identifierType !== 'None' ? `${form.identifierType}: ${form.identifierValue || '-'}` : 'None'} />
-          <SummaryTile label="Warranty" value={form.warranty || 'Not set'} />
-          <SummaryTile label="Bullet points" value={`${bullets.length} added`} />
-        </div>
+      <Block title="Product details" step="basic" onEdit={onEdit}>
+        <Fields rows={[
+          ['Title', form.title], ['Description', form.description], ['Brand', form.brand],
+          ['Manufacturer', form.manufacturer], ['Model', form.modelNumber], ['Condition', form.condition],
+          ['Bullet points', cleanBulletPoints(form.bulletPoints).join('\n')],
+          ['Identifier', form.identifierType === 'None' ? null : form.identifierValue],
+          ['Country of origin', form.countryOfOrigin], ['Warranty', form.warranty], ['Safety warning', form.safetyWarning],
+        ]} />
       </Block>
-
-      <Block title="Images">
-        {hasVariants ? (
-          <p className="text-sm text-[var(--text-secondary)]">Each variant’s cover is shown below.</p>
-        ) : images.length ? (
-          <div className="flex gap-2 overflow-x-auto">
-            {images.map((image, index) => (
-              <div key={index} className="relative h-16 w-16 shrink-0 rounded-xl overflow-hidden border border-[var(--border-color)]">
-                <img src={image.preview} alt="" className="h-full w-full object-cover" />
-                {index === 0 && <span className="absolute bottom-0 inset-x-0 bg-violet-600 text-white text-[8px] text-center font-semibold py-0.5">Cover</span>}
+      <Block title="Specifications" step="specifications" onEdit={onEdit}>
+        {specifications.length ? (
+          <dl className="divide-y divide-[var(--border-color)] border-y border-[var(--border-color)] text-sm">
+            {specifications.map(({ key, value }, index) => (
+              <div key={index} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 py-2">
+                <dt className="break-words font-medium text-[var(--text-secondary)]">{valueOrDash(key)}</dt>
+                <dd className="break-words">{valueOrDash(value)}</dd>
               </div>
             ))}
-          </div>
-        ) : (
-          <p className="text-xs text-red-500 flex items-center gap-1.5"><FaImage size={11} /> No images added yet</p>
-        )}
+          </dl>
+        ) : <Fields rows={[[ 'Specifications', null ]]} />}
       </Block>
-
+      <Block title="Pricing" step="pricing" onEdit={onEdit}>
+        <Fields rows={[[ 'Selling price', amount ], [ 'MRP', money(form.compareAtPrice) ]]} />
+      </Block>
+      <Block title={form.type === 'physical' ? 'Inventory and delivery' : 'Delivery details'} step="details" onEdit={onEdit}>
+        {form.type === 'physical' && <Fields rows={[
+          ['Stock quantity', photosByVariant.length ? null : form.stock], ['SKU', form.sku],
+          ['Minimum order quantity', form.minimumOrderQuantity], ['Weight (g)', form.weight],
+          ['Length (cm)', form.dimensionL], ['Width (cm)', form.dimensionW], ['Height (cm)', form.dimensionH],
+          ['Handling days', form.estimatedDeliveryDays], ['Return window (days)', form.returnWindowDays], ['Shipping zones', form.shippingZones],
+        ]} />}
+        {form.type === 'digital' && <Fields rows={[[ 'Download', digitalFile?.name ], [ 'Maximum downloads', form.maxDownloads ]]} />}
+        {form.type === 'service' && <Fields rows={[
+          ['Delivery days', form.deliveryDays], ['Revisions', form.revisions], ['Includes', form.includes], ['Excludes', form.excludes],
+        ]} />}
+        {form.type === 'external' && <Fields rows={[[ 'Product URL', form.externalUrl ], [ 'Platform', form.externalPlatform ]]} />}
+      </Block>
       {form.type === 'physical' && (
-        <Block title="Variants">
-          {hasVariants ? (
-            <details className="rounded-xl border border-[var(--border-color)] overflow-hidden">
-              <summary className="cursor-pointer list-none flex items-center justify-between px-4 py-2.5 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-secondary)]">
-                {combinations.filter((c) => c.active).length} active variant{combinations.length === 1 ? '' : 's'} across {(form.variantAttributes || []).map((a) => a.name).join(' & ')}
-                <FaChevronDown size={11} className="text-[var(--text-muted)]" />
-              </summary>
-              <div className="border-t border-[var(--border-color)] divide-y divide-[var(--border-color)]">
-                {combinations.map((combo) => (
-                  <div key={combo.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
-                    <div className="h-9 w-9 shrink-0 rounded-lg overflow-hidden bg-[var(--bg-secondary)] grid place-items-center">
-                      {combo.images?.[0]?.preview ? <img src={combo.images[0].preview} alt="" className="h-full w-full object-cover" /> : <FaImage size={11} className="text-[var(--text-muted)] opacity-40" />}
-                    </div>
-                    <span className="flex-1 font-medium text-[var(--text-primary)]">{Object.values(combo.values).join(' / ')}</span>
-                    <span className="text-[var(--text-muted)]">{combo.stock || 0} in stock</span>
-                    <span className="text-[var(--text-muted)]">{combo.price ? `Rs. ${combo.price}` : 'Base price'}</span>
-                    {!combo.active && <span className="text-[10px] font-semibold text-red-500">Inactive</span>}
-                  </div>
-                ))}
-              </div>
-            </details>
-          ) : (
-            <p className="text-xs text-[var(--text-muted)]">Single SKU — no variants configured.</p>
-          )}
+        <Block title="Variants" step="variants" onEdit={onEdit}>
+          {photosByVariant.length ? photosByVariant.map(combo => (
+            <div key={combo.id} className="space-y-1">
+              <h4 className="text-sm font-medium">{Object.values(combo.values).join(' / ')}</h4>
+              <Fields rows={[
+                ['Status', combo.active ? 'Active' : 'Inactive'], ['SKU', combo.sku],
+                ['Selling price', form.isFree ? 'Free' : money(combo.price) || amount], ['Stock quantity', combo.stock],
+              ]} />
+            </div>
+          )) : <Fields rows={[[ 'Variants', 'One product without variants' ]]} />}
         </Block>
       )}
-
-      <Block title="Marketing">
-        <div className="grid sm:grid-cols-2 gap-3 text-sm">
-          <SummaryTile label="Promo banner" value={form.promoBanner || 'None'} />
-          <SummaryTile label="Badges" value={form.badges?.length ? form.badges.join(', ') : 'None'} />
-          <SummaryTile label="Specifications" value={`${specs.length} rows`} />
-          <SummaryTile label="FAQs" value={`${faqs.length} added`} />
-        </div>
+      <Block title="Images" step="images" onEdit={onEdit}>
+        {photosByVariant.length ? photosByVariant.map(combo => (
+          <div key={combo.id} className="space-y-2">
+            <h4 className="text-sm font-medium">{Object.values(combo.values).join(' / ')}</h4>
+            <PhotoReview photos={combo.images} />
+          </div>
+        )) : <PhotoReview photos={images} />}
       </Block>
-
-      <Block title="A+ Content">
-        <SummaryTile label={(form.aplusTier === 'premium' ? 'Premium' : 'Basic') + ' canvas'} value={(form.aplusModules || []).length ? `${form.aplusModules.length} modules` : 'Not added'} />
+      <Block title="Rich Content" step="aplus" onEdit={onEdit}>
+        <Fields rows={[
+          ['A+ modules', form.aplusModules.length ? form.aplusModules.length : null],
+          ['SEO title', form.seoTitle], ['SEO description', form.seoDescription],
+          ['Promo banner', form.promoBanner], ['Badges', form.badges],
+          ['FAQs', cleanFaqs(form.faqs).map(({ question, answer }) => `${question}
+${answer}`).join('\n\n')],
+        ]} />
       </Block>
-
-      <p className="text-xs text-[var(--text-muted)]">
-        Save as draft if you want to review the AI text or images later. Publish makes the product visible in the marketplace.
-      </p>
+      <Block title="Search Tags" step="tags" onEdit={onEdit}>
+        <Fields rows={[[ 'Search Tags', form.searchKeywords ]]} />
+      </Block>
     </div>
   );
-};
-
-export default ReviewStep;
+}

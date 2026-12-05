@@ -63,6 +63,11 @@ test('manual Search Tags round-trip through the listing handlers and stay privat
   const missing = await call(createProduct, { user, body: { ...body, status: 'active' } });
   assert.equal(missing.statusCode, 400);
   assert.equal(missing.body.field, 'searchKeywords');
+  const unmatchedPhotoAlt = await call(createProduct, {
+    user, body: { ...body, searchKeywords: ['banana'], imageAltTexts: ['Unmatched photo'] },
+  });
+  assert.equal(unmatchedPhotoAlt.statusCode, 400);
+  assert.equal(unmatchedPhotoAlt.body.field, 'images');
   assert.deepEqual(writes, []);
 
   const expected = ['কলা', 'केला', 'कोला', 'बनानियो', 'Café'];

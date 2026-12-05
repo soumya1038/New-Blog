@@ -280,6 +280,21 @@ const normalizeVariantImageManifest = (value, variants = []) => {
   });
 };
 
+const normalizeImageAltTexts = (input, count, status) => {
+  if (input === undefined) return undefined;
+  const altTexts = parseArrayField(input);
+  if (!Array.isArray(altTexts) || altTexts.length !== count) {
+    throw Object.assign(buildValidationError('Photo descriptions must match the uploaded photos.'), { field: 'images' });
+  }
+  return altTexts.map(value => {
+    const valid = typeof value === 'string' && value.length <= 250 && !/[\x00-\x1f\x7f]/.test(value);
+    if (!valid || (status === 'active' && !value.trim())) {
+      throw Object.assign(buildValidationError('Enter a short alt text description for each photo.'), { field: 'images' });
+    }
+    return value.trim();
+  });
+};
+
 const uploadBufferToCloudinary = (file, folder) => {
   const signatureError = getImageSignatureValidationError(file, PRODUCT_IMAGE_SIGNATURE_MIME_TYPES);
   if (signatureError) {
@@ -1322,6 +1337,11 @@ exports.createProduct = async (req, res) => {
     const productImageFiles = getUploadedFiles(req, 'images');
     const variantImageFiles = getUploadedFiles(req, 'variantImages');
     const aplusImageFiles = getUploadedFiles(req, 'aplusImages');
+    const productAltTexts = normalizeImageAltTexts(req.body?.imageAltTexts, productImageFiles.length, status);
+    const imageCounts = variantListings?.length ? normalizeVariantImageManifest(variantImageManifest, variantListings) : [];
+    const manifestByVariant = new Map((variantImageManifest || []).map(entry => [String(entry?.variantId || ''), entry]));
+    const variantAltTexts = (variantListings || []).map((variant, index) =>
+      normalizeImageAltTexts(manifestByVariant.get(variant.id)?.altTexts, imageCounts[index], status));
 
     const aplusUploads = await Promise.all(
       aplusImageFiles.map((file) => uploadBufferToCloudinary(file, 'lekhon/products'))
@@ -1333,7 +1353,6 @@ exports.createProduct = async (req, res) => {
     );
 
     if (variantListings?.length) {
-      const imageCounts = normalizeVariantImageManifest(variantImageManifest, variantListings);
       const expectedImageCount = imageCounts.reduce((total, count) => total + count, 0);
       if (status === 'active' && variantListings.some((variant, index) => variant.active && imageCounts[index] === 0)) {
         throw buildValidationError('Upload at least one image for every active variant.');
@@ -1359,12 +1378,15 @@ exports.createProduct = async (req, res) => {
         return {
           ...variant,
           images: variantUploads.map((upload) => upload.secure_url).filter(Boolean),
+          imageAltTexts: variantAltTexts[index] && variantUploads.flatMap((upload, i) =>
+            upload.secure_url ? [variantAltTexts[index][i]] : []),
           imagePublicIds: variantUploads.map((upload) => upload.public_id).filter(Boolean),
         };
       });
 
       const defaultVariant = product.variantListings.find(variant => variant.active) || product.variantListings[0];
       product.images = defaultVariant.images || [];
+      product.imageAltTexts = defaultVariant.imageAltTexts;
       product.imagePublicIds = defaultVariant.imagePublicIds || [];
       product.thumbnail = product.images[0] || '';
     } else if (productImageFiles.length > 0) {
@@ -1372,6 +1394,8 @@ exports.createProduct = async (req, res) => {
         productImageFiles.map((file) => uploadBufferToCloudinary(file, 'lekhon/products'))
       );
       product.images    = uploads.map(r => r.secure_url).filter(Boolean);
+      product.imageAltTexts = productAltTexts && uploads.flatMap((upload, index) =>
+        upload.secure_url ? [productAltTexts[index]] : []);
       product.imagePublicIds = uploads.map(r => r.public_id).filter(Boolean);
       uploadedImagePublicIds = compactUnique([...uploadedImagePublicIds, ...product.imagePublicIds]);
       product.thumbnail = product.images[0] || '';
@@ -1441,6 +1465,7 @@ exports.updateProduct = async (req, res) => {
 
     const previousThumbnail = product.thumbnail;
     const previousImages = product.images || [];
+    const previousAlts = product.imageAltTexts;
     const previousTransparentPublicId = product.transparentThumbnailPublicId ||
       (product.transparentThumbnail ? extractCloudinaryPublicId(product.transparentThumbnail) : '');
 
@@ -1474,6 +1499,10 @@ exports.updateProduct = async (req, res) => {
       product.thumbnail = kept[0] || '';
     }
 
+    if (previousAlts?.length && (productImageFiles.length || req.body.existingImages !== undefined)) {
+      const altByUrl = new Map(previousImages.map((url, index) => [url, previousAlts[index]]));
+      product.imageAltTexts = product.images.map(url => altByUrl.get(url) || '');
+    }
     const removedImageUrls = previousImages.filter(url => !(product.images || []).includes(url));
     const thumbnailChanged = product.thumbnail !== previousThumbnail;
 

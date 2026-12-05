@@ -72,13 +72,14 @@ export const createDefaultForm = () => ({
 export const createPreviewImage = (file) => ({
   file,
   preview: URL.createObjectURL(file),
+  alt: '',
 });
 
 // After restoring File objects from IndexedDB, blob: preview URLs need to be
 // regenerated (they don't survive a page/session boundary).
 export const rehydrateImageList = (images) =>
   (images || []).map((image) =>
-    (isBlobLike(image?.file) && !image.preview) ? { file: image.file, preview: URL.createObjectURL(image.file) } : image
+    isBlobLike(image?.file) ? { ...image, preview: URL.createObjectURL(image.file) } : image
   );
 
 export const isBlobLike = (value) => typeof Blob !== 'undefined' && value instanceof Blob;
@@ -175,9 +176,11 @@ export const serializeVariantsForUpload = (combinations, { price, compareAtPrice
   const files = [];
   const imageManifest = [];
   const listings = combinations.map(combo => {
-    const variantImages = (combo.images || []).map(image => image.file).filter(isBlobLike);
-    files.push(...variantImages);
-    imageManifest.push({ variantId: combo.id, count: variantImages.length });
+    const photos = (combo.images || []).filter(image => isBlobLike(image.file));
+    files.push(...photos.map(photo => photo.file));
+    imageManifest.push({
+      variantId: combo.id, count: photos.length, altTexts: photos.map(photo => String(photo.alt || '').trim()),
+    });
     return {
       id: combo.id,
       sku: combo.sku || '',
@@ -196,33 +199,31 @@ export const revokeVariantImages = (combinations) => {
 };
 
 export const getStepSignatures = (form, images = [], digitalFile = null) => ({
+  category: JSON.stringify({ type: form.type, category: form.category || [] }),
+  specifications: JSON.stringify(cleanSpecifications(form.specifications)),
+  tags: String(form.searchKeywords || '').trim(),
   basic: JSON.stringify({
-    type: form.type,
     title: String(form.title || '').trim(),
     description: String(form.description || '').trim(),
-    specifications: cleanSpecifications(form.specifications),
-    category: form.category || [],
-  }),
-  attributes: JSON.stringify({
     brand: String(form.brand || '').trim(),
     manufacturer: String(form.manufacturer || '').trim(),
     modelNumber: String(form.modelNumber || '').trim(),
     bulletPoints: cleanBulletPoints(form.bulletPoints),
     identifierType: form.identifierType,
     identifierValue: String(form.identifierValue || '').trim(),
-    searchKeywords: String(form.searchKeywords || '').trim(),
     condition: form.condition,
     warranty: String(form.warranty || '').trim(),
     countryOfOrigin: String(form.countryOfOrigin || '').trim(),
     safetyWarning: String(form.safetyWarning || '').trim(),
   }),
-  images: images.map(getFileSignature).filter(Boolean).join('|'),
+  images: JSON.stringify((form.type === 'physical' && form.variantsEnabled
+    ? form.variantCombinations.map(combo => [combo.id, ...combo.images.map(photo => [getFileSignature(photo), photo.alt])])
+    : images.map(photo => [getFileSignature(photo), photo.alt]))),
   variants: JSON.stringify({
     enabled: Boolean(form.variantsEnabled),
     attributes: form.variantAttributes || [],
     combinations: (form.variantCombinations || []).map((combo) => ({
-      ...combo,
-      images: (combo.images || []).map(getFileSignature).filter(Boolean),
+      id: combo.id, values: combo.values, active: combo.active,
     })),
   }),
   details: JSON.stringify({
@@ -237,6 +238,7 @@ export const getStepSignatures = (form, images = [], digitalFile = null) => ({
     dimensionH: String(form.dimensionH || '').trim(),
     estimatedDeliveryDays: String(form.estimatedDeliveryDays || '').trim(),
     returnWindowDays: String(form.returnWindowDays || '').trim(),
+    variantInventory: (form.variantCombinations || []).map(({ id, stock, sku }) => ({ id, stock, sku })),
     shippingZones: form.shippingZones || [],
     deliveryDays: String(form.deliveryDays || '').trim(),
     revisions: String(form.revisions || '').trim(),
@@ -250,15 +252,14 @@ export const getStepSignatures = (form, images = [], digitalFile = null) => ({
     price: String(form.price || '').trim(),
     compareAtPrice: String(form.compareAtPrice || '').trim(),
     currency: form.currency,
+    variantPrices: (form.variantCombinations || []).map(({ id, price }) => ({ id, price })),
   }),
-  marketing: JSON.stringify({
+  aplus: JSON.stringify({
     seoTitle: String(form.seoTitle || '').trim(),
     seoDescription: String(form.seoDescription || '').trim(),
     promoBanner: String(form.promoBanner || '').trim(),
     badges: form.badges || [],
     faqs: cleanFaqs(form.faqs),
-  }),
-  aplus: JSON.stringify({
     tier: form.aplusTier,
     moduleCount: (form.aplusModules || []).length,
     modules: (form.aplusModules || []).map((module) => module.id),
@@ -270,11 +271,11 @@ export const getCompletedSteps = (form, images = [], digitalFile = null) => {
 
   if (hasText(form.type) && hasText(form.title)) completed.push('basic');
 
-  if (hasText(form.brand) || cleanBulletPoints(form.bulletPoints).length > 0) {
-    completed.push('attributes');
-  }
+  if (form.type && (form.type !== 'physical' || form.category?.length)) completed.push('category');
+  if (cleanSpecifications(form.specifications).length) completed.push('specifications');
+  if (hasText(form.searchKeywords)) completed.push('tags');
 
-  if (images.length > 0) completed.push('images');
+  if (images.length > 0 || form.variantCombinations?.some(combo => combo.images.length)) completed.push('images');
 
   if (form.type === 'physical' && form.variantsEnabled && (form.variantCombinations || []).length > 0) {
     completed.push('variants');
@@ -296,10 +297,10 @@ export const getCompletedSteps = (form, images = [], digitalFile = null) => {
   if (form.isFree || hasText(form.price)) completed.push('pricing');
 
   if (hasText(form.promoBanner) || hasText(form.seoTitle) || hasText(form.seoDescription) || (form.badges || []).length > 0 || cleanFaqs(form.faqs).length > 0) {
-    completed.push('marketing');
+    completed.push('aplus');
   }
 
-  if ((form.aplusModules || []).length > 0) completed.push('aplus');
+  if ((form.aplusModules || []).length > 0 && !completed.includes('aplus')) completed.push('aplus');
 
   return completed;
 };
