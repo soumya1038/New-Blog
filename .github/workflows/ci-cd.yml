@@ -196,6 +196,20 @@ jobs:
           npm run smoke:chat-outbox-backlog-integration
           npm run smoke:chat-outbox-competing-workers
 
+      - name: Verify APIE and existing catalog acceptance on MongoDB
+        env:
+          CATALOG_APIE_TEST_URI: mongodb://127.0.0.1:27017/lekhon_catalog_rehearsal?directConnection=true
+          CATALOG_APIE_REQUIRE_INTEGRATION: "true"
+          CATALOG_REHEARSAL_MONGODB_URI: mongodb://127.0.0.1:27017/lekhon_catalog_rehearsal?directConnection=true
+          VARIANT_PURCHASE_TEST_URI: mongodb://127.0.0.1:27017/?directConnection=true
+        run: |
+          node scripts/generateCatalogSchema.js --check
+          node --test scripts/smokeApieFoundation.js
+          docker exec lekhon-ci-mongo mongosh --quiet --eval +            'assert.commandWorked(db.getSiblingDB("lekhon_catalog_rehearsal").dropDatabase())'
+          node --test scripts/smokeCatalogFoundation.js scripts/smokeProductSearchTags.js
+          docker exec lekhon-ci-mongo mongosh --quiet --eval +            'assert.commandWorked(db.getSiblingDB("lekhon_catalog_rehearsal").dropDatabase())'
+          node --test scripts/smokeCatalogSkuReservations.js scripts/smokeVariantPurchases.js scripts/smokePaymentProviderGuards.js
+
       - name: Verify chat capability integrations on MongoDB
         timeout-minutes: 4
         run: npm run smoke:chat-capability-matrix

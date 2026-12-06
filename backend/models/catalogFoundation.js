@@ -110,7 +110,8 @@ const variantGalleries = { type: [new Schema({
 const product = new Schema({
   ...identity(),
   type: { type: String, enum: ['physical'], required: true },
-  title: { type: String, required: true },
+  apieManaged: { type: Boolean, immutable: true },
+  title: { type: String, required() { return this.apieManaged !== true; } },
   description: String,
   legacyCategory: { type: String, required: true },
   templateKey,
@@ -190,6 +191,8 @@ const draft = new Schema({
   clientRequestId: { type: String, required: true, immutable: true },
   createFingerprint: { type: String, required: true, immutable: true, select: false },
   productId: ref('CatalogProduct'),
+  apieSchemaId: { type: objectId, ref: 'CatalogSchemaVersion', immutable: true },
+  apieCompilationId: { type: objectId, ref: 'CatalogCompilation' },
   variantId: { type: String, ref: 'CatalogVariant' },
   offerId: { type: String, ref: 'CatalogOffer' },
   requiresMeasurements: Boolean,
@@ -225,6 +228,9 @@ const draft = new Schema({
 draft.index({ sellerId: 1, clientRequestId: 1 }, { unique: true });
 draft.index({ sellerId: 1, _id: -1 });
 draft.index({ status: 1, _id: -1 });
+draft.index({ apieSchemaId: 1, status: 1 }, {
+  name: 'catalog_apie_schema_drafts', partialFilterExpression: { apieSchemaId: { $type: 'objectId' } },
+});
 
 const eligibilitySource = new Schema({
   sourceRecordId: { type: objectId, required: true },
@@ -366,6 +372,15 @@ const evidenceReference = new Schema({
   draftId: { type: objectId, ref: 'CatalogDraft', required: true, immutable: true },
   revision: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
   label: { type: String, required: true, trim: true, maxlength: 120, immutable: true },
+  apieReview: { type: new Schema({
+    sellerId: { type: objectId, required: true },
+    claimId: { type: objectId, required: true },
+    sourceHash: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
+    status: { type: String, required: true, enum: ['accepted', 'rejected', 'revoked', 'pending'] },
+    reviewerId: objectId,
+    reviewedAt: Date,
+    expiresAt: Date,
+  }, { _id: false }), immutable: true },
 }, options);
 evidenceReference.index({ draftId: 1, revision: 1, kind: 1 }, { unique: true });
 
@@ -463,7 +478,7 @@ const cartSelection = new Schema({
   lastCheckoutRequestId: String,
 }, options);
 
-module.exports = {
+const baseModels = {
   CatalogProduct: model('CatalogProduct', product),
   CatalogVariant: model('CatalogVariant', variant),
   CatalogOffer: model('CatalogOffer', offer),
@@ -476,4 +491,79 @@ module.exports = {
   CatalogRegionalPromotion: model('CatalogRegionalPromotion', regionalPromotion),
   CatalogCheckout: model('CatalogCheckout', checkout),
   CatalogCartSelection: model('CatalogCartSelection', cartSelection),
+};
+
+const fixed = type => ({ type, required: true, immutable: true });
+const schemaVersion = new Schema({
+  categoryKey: fixed(String),
+  version: fixed(Number),
+  payload: fixed(Schema.Types.Mixed),
+  payloadHash: fixed(String),
+}, options);
+schemaVersion.index({ categoryKey: 1, version: 1 }, { unique: true });
+
+// Write this singleton during both activation and submission to serialize them.
+const schemaHead = new Schema({
+  _id: { type: String, required: true },
+  schemaId: { type: objectId, required: true },
+  fence: nonnegativeInteger,
+}, options);
+
+const schemaAuditEvent = new Schema({
+  categoryKey: fixed(String),
+  schemaId: fixed(objectId),
+  previousSchemaId: { type: objectId, immutable: true },
+  actorRef: fixed(String),
+  affectedDrafts: fixed(Number),
+}, options);
+schemaAuditEvent.index({ categoryKey: 1, _id: -1 });
+
+const claim = new Schema({
+  draftId: fixed(objectId),
+  sellerId: fixed(objectId),
+  schemaId: fixed(objectId),
+  revision: fixed(Number),
+  field: fixed(String),
+  variantId: { type: String, immutable: true },
+  source: { ...fixed(String), enum: ['seller_confirmed', 'document_supported', 'inferred'] },
+  actorRef: fixed(String),
+  value: { type: Schema.Types.Mixed, immutable: true },
+  withdrawn: { type: Boolean, immutable: true },
+  supersedes: { type: objectId, immutable: true },
+  sourceHash: { type: String, immutable: true },
+  sourceVersion: { type: String, immutable: true },
+  sourceLocation: { type: String, immutable: true },
+  evidenceId: { type: objectId, immutable: true },
+}, options);
+claim.index({ draftId: 1, sellerId: 1, revision: 1, _id: 1 });
+
+const compilation = new Schema({
+  draftId: fixed(objectId),
+  sellerId: fixed(objectId),
+  schemaId: fixed(objectId),
+  draftRevision: fixed(Number),
+  submittedRevision: fixed(Number),
+  snapshotHash: fixed(String),
+  result: fixed(Schema.Types.Mixed),
+}, { ...options, minimize: false });
+compilation.index({ draftId: 1, draftRevision: 1 }, { unique: true });
+
+const mutation = new Schema({
+  sellerId: fixed(objectId),
+  resource: fixed(String),
+  operation: fixed(String),
+  requestId: fixed(String),
+  payloadHash: fixed(String),
+  result: fixed(Schema.Types.Mixed),
+}, options);
+mutation.index({ sellerId: 1, resource: 1, operation: 1, requestId: 1 }, { unique: true });
+
+module.exports = {
+  ...baseModels,
+  CatalogSchemaVersion: model('CatalogSchemaVersion', schemaVersion),
+  CatalogSchemaHead: model('CatalogSchemaHead', schemaHead),
+  CatalogSchemaAuditEvent: model('CatalogSchemaAuditEvent', schemaAuditEvent),
+  CatalogClaim: model('CatalogClaim', claim),
+  CatalogCompilation: model('CatalogCompilation', compilation),
+  CatalogApieMutation: model('CatalogApieMutation', mutation),
 };

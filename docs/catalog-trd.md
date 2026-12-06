@@ -2,6 +2,8 @@
 
 ## Top pending PDP integration
 
+The [APIE Phase 1 backend](apie-integration/IMPLEMENTATION_PLAN.md) compiles new Handmade bookmark drafts and freezes their submissions in isolated development/test storage. Approved Listing creation and the native buyer Offer path remain separate milestones.
+
 **Fixed-price bundles.** Frequently bought together is already routed through `GET /api/marketplace/:id/frequently-bought-together` and `POST /api/marketplace/cart/selection`. Those endpoints recommend and add separately priced items. The buyer-facing catalog still needs live seller Offer IDs and a stock reservation path for named component Offers before fixed-price bundle routes can serve buyers. The pilot package-content declaration is used for QC and does not supply live component Offer IDs.
 
 ### Fixed-price bundle API contract

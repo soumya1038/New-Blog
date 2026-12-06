@@ -1,8 +1,10 @@
 const models = require('../models/catalogFoundation');
 
 const rehearsalDb = 'lekhon_catalog_rehearsal';
-const isCatalogPilotEnabled = (connection) => process.env.CATALOG_PHYSICAL_PILOT_ENABLED === 'true' &&
+const isCatalogRehearsalConnection = connection =>
   ['development', 'test'].includes(process.env.NODE_ENV) && connection.host === '127.0.0.1' && connection.name === rehearsalDb;
+const isCatalogPilotEnabled = connection =>
+  process.env.CATALOG_PHYSICAL_PILOT_ENABLED === 'true' && isCatalogRehearsalConnection(connection);
 const isCatalogRehearsalUri = (uri) => {
   if (!uri) return false;
   try {
@@ -21,14 +23,19 @@ const requireReplicaSetPrimary = async (db) => {
   if (!topology.setName || !topology.isWritablePrimary) throw new Error('Catalog requires a replica-set primary.');
 };
 
-const requireCatalogIndexes = async (db) => {
-  for (const model of Object.values(models)) {
+const apieModels = new Set([models.CatalogSchemaVersion, models.CatalogSchemaHead, models.CatalogSchemaAuditEvent,
+  models.CatalogClaim, models.CatalogCompilation, models.CatalogApieMutation]);
+const isApieModel = model => apieModels.has(model);
+const catalogIndexes = (model, includeApie) => model.schema.indexes()
+  .filter(([, opts]) => includeApie || opts.name !== 'catalog_apie_schema_drafts');
+const requireCatalogIndexes = async (db, { includeApie = false } = {}) => {
+  for (const model of Object.values(models).filter(model => includeApie || !isApieModel(model))) {
     const collection = model.collection.name;
     const actual = await db.collection(collection).listIndexes({ timeoutMS: 5000 }).toArray().catch(error => {
       if (error.code === 26) return [];
       throw error;
     });
-    const expected = [[{ _id: 1 }, {}], ...model.schema.indexes()];
+    const expected = [[{ _id: 1 }, {}], ...catalogIndexes(model, includeApie)];
     for (const [keys, options] of expected) {
       if (!actual.some(index => JSON.stringify(index.key) === JSON.stringify(keys) &&
         Boolean(index.unique) === Boolean(options.unique) && !index.sparse &&
@@ -40,4 +47,5 @@ const requireCatalogIndexes = async (db) => {
   }
 };
 
-module.exports = { rehearsalDb, isCatalogRehearsalUri, isCatalogPilotEnabled, requireReplicaSetPrimary, requireCatalogIndexes };
+module.exports = { rehearsalDb, isCatalogRehearsalUri, isCatalogPilotEnabled, requireReplicaSetPrimary, requireCatalogIndexes,
+  isApieModel, catalogIndexes, isCatalogRehearsalConnection };
