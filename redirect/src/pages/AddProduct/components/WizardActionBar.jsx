@@ -5,7 +5,7 @@ const action = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-l
 const primary = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-violet-700 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-800 disabled:opacity-50';
 
 export default function WizardActionBar({
-  isFirstStep, isLastStep, canSkip, returnToReview, saving, uploadingFile,
+  isFirstStep, isLastStep, saving, uploadingFile,
   onCancel, onPrev, onNext, onLocalSave, onSaveDraft, onPublish,
   isLocalSaving, showLocalSaveSuccess,
 }) {
@@ -42,7 +42,7 @@ export default function WizardActionBar({
           </div>
         </details>
         <button className={primary} type="button" disabled={busy} onClick={isLastStep ? onPublish : onNext}>
-          {uploadingFile ? 'Uploading file…' : saving ? 'Saving…' : isLastStep ? 'Publish' : returnToReview ? 'Back to review' : canSkip ? 'Skip for now' : 'Continue'}
+          {uploadingFile ? 'Uploading file…' : saving ? 'Saving…' : isLastStep ? 'Publish' : 'Continue'}
         </button>
       </div>
     </div>

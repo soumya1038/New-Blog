@@ -2524,10 +2524,6 @@ const ProductDetail = () => {
     return [...new Set(images.length ? images : productImages)];
   }, [hasNativeVariantListings, productImages, selectedVariant?.images]);
   const activeImage = selectedVariantImages[activeImg] || selectedVariantImages[0] || '';
-  const variantPhotoIndex = (selectedVariant?.images || []).findIndex(url => getSafeImageUrl(url) === activeImage);
-  const productPhotoIndex = (product?.images || []).findIndex(url => getSafeImageUrl(url) === activeImage);
-  const activeImageAlt = selectedVariant?.imageAltTexts?.[variantPhotoIndex] ||
-    product?.imageAltTexts?.[productPhotoIndex] || selectedVariant?.title || product?.title || '';
 
   const qtyMax = product?.type === 'physical'
     ? Math.max(1, Math.min(10, Number(selectedVariant?.stock ?? product?.physical?.stock ?? 10)))
@@ -3101,7 +3097,7 @@ const ProductDetail = () => {
               >
                 {activeImage ? (
                   <>
-                    <img src={activeImage} alt={activeImageAlt} className={`h-full w-full object-cover${canOfferStockAlert ? ' opacity-70' : ''}`} referrerPolicy="no-referrer" />
+                    <img src={activeImage} alt={displayTitle} className={`h-full w-full object-cover${canOfferStockAlert ? ' opacity-70' : ''}`} referrerPolicy="no-referrer" />
                     <span className="absolute right-3 top-3 grid h-10 w-10 place-items-center rounded-full border border-white/30 bg-black/45 text-white opacity-90 shadow-lg transition-transform group-hover:scale-105">
                       <FaExpand size={14} />
                     </span>
@@ -3829,7 +3825,7 @@ const ProductDetail = () => {
               >
                 <img
                   src={activeImage}
-                  alt={activeImageAlt}
+                  alt={displayTitle}
                   className={`max-h-full max-w-full object-contain transition-transform ${imageViewerZoomed ? 'scale-[1.85] duration-75 ease-out lg:scale-[3]' : 'scale-100 duration-200'}`}
                   referrerPolicy="no-referrer"
                   style={{ transformOrigin: `${imageViewerZoomFocus.x}% ${imageViewerZoomFocus.y}%` }}

@@ -7,11 +7,11 @@ const PhysicalDetailsStep = ({ form, set, fieldErrors }) => {
 
   return (
     <div className={sectionCls}>
-      <h2 className="font-bold text-[var(--text-primary)]">Inventory and delivery</h2>
+      <h2 className="font-bold text-[var(--text-primary)]">Physical Product Details</h2>
 
       {stockManagedByVariants && (
         <p className="text-xs rounded-lg bg-violet-50 dark:bg-violet-900/20 text-violet-700 dark:text-violet-300 px-3 py-2">
-          Enter the available stock and SKU for each variant below.
+          Stock and SKU are managed per-variant in the Variants step.
         </p>
       )}
 

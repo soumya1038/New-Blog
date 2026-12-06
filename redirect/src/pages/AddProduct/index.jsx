@@ -4,7 +4,7 @@ import { AuthContext } from '../../context/AuthContext';
 import api from '../../services/api';
 import { useCatalogPilotAvailability } from '../../components/CatalogPilotLink';
 
-import { BADGE_OPTIONS, MAX_PRODUCT_IMAGES, MAX_VARIANT_IMAGES, MIN_PHYSICAL_RETURN_WINDOW_DAYS, TYPE_INFO } from './constants';
+import { BADGE_OPTIONS, MIN_PHYSICAL_RETURN_WINDOW_DAYS, TYPE_INFO } from './constants';
 import { FIELD_STEPS, getStepIndex, getWizardSteps } from './wizardSteps';
 import {
   cleanBulletPoints,
@@ -29,8 +29,7 @@ import ProductTypeChooser from './components/ProductTypeChooser';
 import BasicInfoStep from './steps/BasicInfoStep';
 import AttributesStep from './steps/AttributesStep';
 import ImagesStep from './steps/ImagesStep';
-import VariantsStep, { VariantOfferFields } from './steps/VariantsStep';
-import { CategoryStep, SpecificationsStep, SearchTagsStep } from './steps/ListingDetailsSteps';
+import VariantsStep from './steps/VariantsStep';
 import DetailsStep from './steps/DetailsStep';
 import PricingStep from './steps/PricingStep';
 import MarketingStep from './steps/MarketingStep';
@@ -40,15 +39,14 @@ import ReviewStep from './steps/ReviewStep';
 const MAX_PRODUCT_IMAGE_SIZE_BYTES = 4 * 1024 * 1024;
 
 const stepGuidance = {
-  category: 'Choose the categories where shoppers should find this product.',
   basic: 'Use a clear title and describe what the buyer receives.',
-  specifications: 'Add concrete details like material, dimensions, or capacity.',
+  attributes: 'Add facts that help shoppers recognize and find this product.',
   images: 'Show the actual item clearly. The first image is the cover.',
   variants: 'Add options buyers can choose. Each active variant has its own price, stock, and photos.',
   details: 'Enter the details needed to deliver this product.',
   pricing: 'Enter the amount the buyer pays. It must be at or below the MRP if you enter one.',
+  marketing: 'Add any optional details that help shoppers find the listing.',
   aplus: 'Add optional rich content to tell shoppers more about the item.',
-  tags: 'Use alternate names and common spellings, in any language.',
   review: 'Check the values below before you publish the listing.',
 };
 
@@ -64,7 +62,7 @@ const SellerAddProduct = ({ user }) => {
   const navigate = useNavigate();
   const editorHeading = useRef(null);
 
-  const cameraTarget = useRef(null);
+  const fileInputRef = useRef();
   const cameraFileInputRef = useRef();
   const digitalRef = useRef();
   const videoRef = useRef();
@@ -75,13 +73,12 @@ const SellerAddProduct = ({ user }) => {
   const variantCombinationsRef = useRef([]);
 
   const [form, setForm] = useState(createDefaultForm);
-  const [activeStepId, setActiveStepId] = useState('category');
+  const [activeStepId, setActiveStepId] = useState('basic');
   const [choosingType, setChoosingType] = useState(false);
   const [highestStepIndex, setHighestStepIndex] = useState(0);
   const [saving, setSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [focusedField, setFocusedField] = useState(null);
-  const [returnToReview, setReturnToReview] = useState(false);
   const [images, setImages] = useState([]);
   const [digitalFile, setDigitalFile] = useState(null);
   const [uploadingFile, setUploadingFile] = useState(false);
@@ -187,39 +184,23 @@ const SellerAddProduct = ({ user }) => {
     if (['dimensionL', 'dimensionW', 'dimensionH'].includes(key)) clearFieldError('dimensions');
   };
 
-  const galleryFor = variantId => variantId
-    ? form.variantCombinations.find(combo => combo.id === variantId)?.images || []
-    : images;
+  const addImageFiles = (selectedFiles) => {
+    const filesToReview = Array.from(selectedFiles || []);
+    if (!filesToReview.length) return;
 
-  const updateGallery = (variantId, gallery) => {
-    if (variantId) {
-      set('variantCombinations', form.variantCombinations.map(combo => combo.id === variantId ? { ...combo, images: gallery } : combo));
-    } else {
-      setImages(gallery);
-    }
-    clearFieldError('images');
+    const validFiles = filesToReview.filter((file) => file.size <= MAX_PRODUCT_IMAGE_SIZE_BYTES);
+    const remainingSlots = Math.max(0, 8 - images.length);
+    const files = validFiles.slice(0, remainingSlots);
+    const skippedCount = filesToReview.length - files.length;
+    const newImages = files.map(createPreviewImage);
+
+    setImages((prev) => [...prev, ...newImages].slice(0, 8));
+    if (skippedCount > 0) setFieldMessage('images', `${skippedCount} image(s) were too large or exceeded the 8 image limit and were skipped.`);
+    else clearFieldError('images');
   };
 
-  const addImageFiles = (selectedFiles, variantId) => {
-    const selected = Array.from(selectedFiles || []);
-    if (!selected.length) return;
-    const gallery = galleryFor(variantId);
-    const limit = variantId ? MAX_VARIANT_IMAGES : MAX_PRODUCT_IMAGES;
-    const total = variantId ? form.variantCombinations.reduce((count, combo) => count + (combo.images?.length || 0), 0) : gallery.length;
-    const remaining = Math.max(0, Math.min(limit - gallery.length, MAX_PRODUCT_IMAGES - total));
-    const allowed = selected.filter(file => /^image\//.test(file.type) && file.size <= MAX_PRODUCT_IMAGE_SIZE_BYTES).slice(0, remaining);
-    updateGallery(variantId, [...gallery, ...allowed.map(createPreviewImage)]);
-    if (allowed.length < selected.length) {
-      setFieldMessage('images', 'Some photos could not be added. Use image files up to 4 MB and keep the listing to eight photos.');
-    }
-  };
-
-  const handleCameraFile = event => {
-    cameraTarget.current?.(event.target.files);
-    cameraTarget.current = null;
-    event.target.value = '';
-  };
-
+  const handleImageSelect = (event) => { addImageFiles(event.target.files || []); event.target.value = ''; };
+  const removeImage = (index) => { URL.revokeObjectURL(images[index].preview); setImages((prev) => prev.filter((_, i) => i !== index)); };
   const handleDigitalFile = (event) => { const file = event.target.files?.[0]; if (file) setDigitalFile(file); };
 
   const getCameraErrorMessage = (error) => {
@@ -231,8 +212,8 @@ const SellerAddProduct = ({ user }) => {
     return error.message || 'Unable to access camera.';
   };
 
-  const openCamera = async onPhoto => {
-    cameraTarget.current = onPhoto;
+  const openCamera = async () => {
+    if (images.length >= 8) { setFieldMessage('images', 'You can upload up to 8 product images.'); return; }
     setCameraOpen(true);
     setCameraLoading(true);
     setCameraError('');
@@ -240,10 +221,6 @@ const SellerAddProduct = ({ user }) => {
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera is not supported in this browser.');
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
-      if (cameraTarget.current !== onPhoto) {
-        stream.getTracks().forEach(track => track.stop());
-        return;
-      }
       cameraStreamRef.current = stream;
       if (videoRef.current) videoRef.current.srcObject = stream;
     } catch (error) {
@@ -253,13 +230,7 @@ const SellerAddProduct = ({ user }) => {
     }
   };
 
-  const closeCamera = () => {
-    cameraTarget.current = null;
-    stopCamera();
-    setCameraOpen(false);
-    setCameraLoading(false);
-    setCameraError('');
-  };
+  const closeCamera = () => { stopCamera(); setCameraOpen(false); setCameraLoading(false); setCameraError(''); };
 
   const captureCameraImage = () => {
     const video = videoRef.current;
@@ -270,25 +241,20 @@ const SellerAddProduct = ({ user }) => {
     canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
     canvas.toBlob((blob) => {
       if (!blob) { setCameraError('Could not capture the photo. Please try again.'); return; }
-      cameraTarget.current?.([new File([blob], `product-photo-${Date.now()}.jpg`, { type: 'image/jpeg' })]);
-      cameraTarget.current = null;
+      addImageFiles([new File([blob], `product-photo-${Date.now()}.jpg`, { type: 'image/jpeg' })]);
       closeCamera();
     }, 'image/jpeg', 0.9);
   };
 
-  const validateTitle = () => form.title.trim() ? null : { field: 'title', message: 'Enter a product title.' };
-
   const validateStep = (stepId = currentStep.id) => {
-    if (stepId === 'category') {
-      if (!form.type) return { field: 'type', message: 'Select a product type.' };
-      if (form.type === 'physical' && !form.category.length) return { field: 'category', message: 'Select at least one category.' };
-    }
-    if (stepId === 'tags' && !form.searchKeywords.split(',').some(term => term.trim())) {
-      return { field: 'searchKeywords', message: 'Enter at least one Search Tag.' };
-    }
     if (stepId === 'basic') {
-      const invalidTitle = validateTitle();
-      if (invalidTitle) return invalidTitle;
+      if (!form.type) return { field: 'type', message: 'Please select a product type.' };
+      if (!form.title.trim()) return { field: 'title', message: 'Product title is required.' };
+    }
+    if (stepId === 'attributes') {
+      if (!form.searchKeywords.split(',').some(term => term.trim())) {
+        return { field: 'searchKeywords', message: 'Enter at least one Search Tag.' };
+      }
       if (!form.countryOfOrigin || !form.countryOfOrigin.trim()) {
         return { field: 'countryOfOrigin', message: 'Country of origin is required.' };
       }
@@ -296,24 +262,15 @@ const SellerAddProduct = ({ user }) => {
         return { field: 'identifierValue', message: `Enter the ${form.identifierType} value, or set Identifier Type to None.` };
       }
     }
-    if (stepId === 'variants' && usesVariantGalleries) {
-      if (!form.variantCombinations.some(combo => combo.active)) {
-        return { field: 'variants', message: 'Enable at least one variant or turn off variants.' };
-      }
-      if (form.variantCombinations.length > 8) return { field: 'variants', message: 'Keep up to eight variants.' };
+    if (stepId === 'images' && !usesVariantGalleries && images.length === 0) {
+      return { field: 'images', message: 'At least one product image is required.' };
     }
-    if (stepId === 'images') {
-      const galleries = usesVariantGalleries
-        ? form.variantCombinations.filter(combo => combo.active).map(combo => ({
-            photos: combo.images, name: Object.values(combo.values).join(' / '),
-          }))
-        : [{ photos: images, name: 'the product' }];
-      const empty = galleries.find(({ photos }) => !photos.length);
-      if (empty) return { field: 'images', message: `Add at least one photo for ${empty.name}.` };
-      const usedPhotos = usesVariantGalleries ? form.variantCombinations.flatMap(combo => combo.images) : images;
-      if (usedPhotos.length > MAX_PRODUCT_IMAGES) return { field: 'images', message: 'Keep up to eight photos on this listing.' };
-      if (usedPhotos.some(photo => !photo.alt?.trim())) {
-        return { field: 'images', message: 'Enter alt text for each photo before continuing.' };
+    if (stepId === 'variants' && form.variantsEnabled) {
+      const active = form.variantCombinations.filter(combo => combo.active);
+      if (!active.length) return { field: 'variants', message: 'Enable at least one variant or turn off variants.' };
+      const missingPhoto = active.find(combo => !combo.images.length);
+      if (missingPhoto) {
+        return { field: 'variants', message: `Add a photo for ${Object.values(missingPhoto.values).join(' / ')}.` };
       }
     }
     if (stepId === 'details') {
@@ -335,7 +292,7 @@ const SellerAddProduct = ({ user }) => {
     if (stepId === 'pricing' && !form.isFree) {
       if (!form.price) return { field: 'price', message: 'Enter a selling price or mark the product as free.' };
       const highestPrice = usesVariantGalleries
-        ? Math.max(Number(form.price), ...form.variantCombinations.filter(combo => combo.active).map(combo => Number(combo.price || form.price)))
+        ? Math.max(Number(form.price), ...form.variantCombinations.map(combo => Number(combo.price || form.price)))
         : Number(form.price);
       if (form.compareAtPrice && highestPrice > Number(form.compareAtPrice)) {
         return { field: 'compareAtPrice', message: 'Enter an MRP at or above the selling price.' };
@@ -356,20 +313,12 @@ const SellerAddProduct = ({ user }) => {
     const message = validateStep();
     if (message) { setFieldMessage(message.field, message.message); return; }
     clearStepErrors(currentStep.id);
-    if (returnToReview) {
-      setReturnToReview(false);
-      setActiveStepId('review');
-      return;
-    }
     const nextIndex = Math.min(currentIndex + 1, steps.length - 1);
     setActiveStepId(steps[nextIndex].id);
     setHighestStepIndex((prev) => Math.max(prev, nextIndex));
   };
 
-  const goPrev = () => {
-    setReturnToReview(false);
-    setActiveStepId(steps[Math.max(currentIndex - 1, 0)].id);
-  };
+  const goPrev = () => setActiveStepId(steps[Math.max(currentIndex - 1, 0)].id);
 
   const buildAiProduct = () => ({
     type: form.type,
@@ -431,7 +380,7 @@ const SellerAddProduct = ({ user }) => {
   };
 
   const handleSave = async (publishStatus) => {
-    const validation = publishStatus === 'draft' ? validateTitle() : validateAll();
+    const validation = publishStatus === 'draft' ? validateStep('basic') : validateAll();
     if (validation) {
       const failedIndex = validation.index ?? getStepIndex(steps, 'basic');
       setActiveStepId(steps[failedIndex].id);
@@ -525,7 +474,6 @@ const SellerAddProduct = ({ user }) => {
       }
 
       if (!usesVariantGalleries || !form.variantCombinations.length) {
-        fd.append('imageAltTexts', JSON.stringify(images.map(image => (image.alt || '').trim())));
         images.forEach(image => fd.append('images', image.file));
       }
 
@@ -546,9 +494,9 @@ const SellerAddProduct = ({ user }) => {
       navigate('/seller/dashboard', { state: { toast: publishStatus === 'active' ? 'Product published!' : 'Draft saved.' } });
     } catch (err) {
       const { field, message } = err.response?.data || {};
-      if (['searchKeywords', 'images'].includes(field)) {
-        setActiveStepId(FIELD_STEPS[field]);
-        setFieldMessage(field, message);
+      if (field === 'searchKeywords') {
+        setActiveStepId('attributes');
+        setFieldMessage('searchKeywords', message);
       } else {
         setFieldMessage('review', message || 'Failed to save product. Please try again.');
       }
@@ -571,7 +519,7 @@ const SellerAddProduct = ({ user }) => {
     setImages([]);
     setDigitalFile(null);
     setForm(createDefaultForm());
-    setActiveStepId('category');
+    setActiveStepId('basic');
     setHighestStepIndex(0);
     setCancelModalOpen(false);
     await clearWorkingCopy();
@@ -585,49 +533,24 @@ const SellerAddProduct = ({ user }) => {
 
   const stepProps = {
     form, set, fieldErrors, clearFieldError, aiLoading, runProductAi,
-    images,
+    images, fileInputRef, cameraFileInputRef, onImageSelect: handleImageSelect, onImageDrop: addImageFiles, onRemoveImage: removeImage, onOpenCamera: openCamera,
     digitalFile, digitalRef, onDigitalFile: handleDigitalFile,
-  };
-
-  const renderGallery = (variantId, name) => {
-    const gallery = galleryFor(variantId);
-    const updateAlt = (index, alt) => updateGallery(variantId, gallery.map((image, i) => i === index ? { ...image, alt } : image));
-    const remove = index => {
-      URL.revokeObjectURL(gallery[index].preview);
-      updateGallery(variantId, gallery.filter((_, i) => i !== index));
-    };
-    const move = (index, destination) => {
-      const next = [...gallery];
-      const [image] = next.splice(index, 1);
-      next.splice(destination, 0, image);
-      updateGallery(variantId, next);
-    };
-    return <ImagesStep key={variantId || 'default'} title={name} images={gallery}
-      maxImages={variantId ? MAX_VARIANT_IMAGES : MAX_PRODUCT_IMAGES} onOpenCamera={openCamera}
-      onAdd={files => addImageFiles(files, variantId)} onRemove={remove} onMove={move} onAltChange={updateAlt} />;
   };
 
   const renderStep = () => {
     switch (currentStep.id) {
-      case 'category': return <CategoryStep {...stepProps} onChangeType={() => setChoosingType(true)} />;
-      case 'basic': return <><BasicInfoStep {...stepProps} /><AttributesStep {...stepProps} /></>;
-      case 'specifications': return <SpecificationsStep {...stepProps} />;
-      case 'variants': return <VariantsStep {...stepProps} onOptionError={message => setFieldMessage('variants', message)} />;
-      case 'pricing': return <><PricingStep {...stepProps} />{usesVariantGalleries && !form.isFree && <VariantOfferFields {...stepProps} section="pricing" />}</>;
-      case 'details': return <><DetailsStep {...stepProps} />{usesVariantGalleries && <VariantOfferFields {...stepProps} section="inventory" />}</>;
-      case 'images': return <>
-        {fieldErrors.images && <p role="alert" className="text-sm font-medium text-red-600 dark:text-red-300">{fieldErrors.images}</p>}
-        {usesVariantGalleries
-          ? form.variantCombinations.filter(combo => combo.active || combo.images.length).map(combo =>
-              renderGallery(combo.id, `${Object.values(combo.values).join(' / ')}${combo.active ? '' : ' (inactive)'}`))
-          : renderGallery()}
-      </>;
-      case 'aplus': return <><APlusContentStep {...stepProps} /><MarketingStep {...stepProps} /></>;
-      case 'tags': return <SearchTagsStep {...stepProps} />;
-      case 'review': return <ReviewStep {...stepProps} onEdit={step => {
-        setReturnToReview(true);
-        setActiveStepId(step);
-      }} />;
+      case 'basic': return <BasicInfoStep {...stepProps} />;
+      case 'attributes': return <AttributesStep {...stepProps} />;
+      case 'images':
+        return usesVariantGalleries
+          ? <p className="rounded-xl border border-[var(--border-color)] p-4 text-sm">You added each gallery in Variants. The first active variant supplies the product cover.</p>
+          : <ImagesStep {...stepProps} />;
+      case 'variants': return <VariantsStep {...stepProps} />;
+      case 'details': return <DetailsStep {...stepProps} />;
+      case 'pricing': return <PricingStep {...stepProps} />;
+      case 'marketing': return <MarketingStep {...stepProps} />;
+      case 'aplus': return <APlusContentStep {...stepProps} />;
+      case 'review': return <ReviewStep {...stepProps} />;
       default: return null;
     }
   };
@@ -642,8 +565,7 @@ const SellerAddProduct = ({ user }) => {
     }
     if (type !== selectedType) {
       set('type', type);
-      setActiveStepId('category');
-      setReturnToReview(false);
+      setActiveStepId('basic');
       setHighestStepIndex(0);
       setFieldErrors({});
     }
@@ -671,6 +593,7 @@ const SellerAddProduct = ({ user }) => {
             <h1 ref={editorHeading} tabIndex={-1} className="mt-0.5 text-2xl font-bold text-[var(--text-primary)] focus:outline-none">Add New Product</h1>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
               <span className="text-[var(--text-secondary)]">{TYPE_INFO[selectedType].label}</span>
+              <button type="button" className="font-semibold underline underline-offset-2" onClick={() => setChoosingType(true)}>Change product type</button>
             </div>
           </div>
           <div className="flex items-center gap-3 shrink-0">
@@ -684,12 +607,12 @@ const SellerAddProduct = ({ user }) => {
           </div>
         )}
 
-        <div className="grid items-start gap-4 md:grid-cols-[9rem_minmax(0,1fr)_10rem] lg:grid-cols-[11rem_minmax(0,1fr)_13rem] xl:grid-cols-[13rem_minmax(0,1fr)_15rem]">
+        <div className="grid items-start gap-4 md:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[11rem_minmax(0,1fr)_13rem] xl:grid-cols-[13rem_minmax(0,1fr)_15rem]">
           <StepperNav
             steps={steps}
             activeIndex={currentIndex}
             highestIndex={highestStepIndex}
-            onSelect={index => { setReturnToReview(false); setActiveStepId(steps[index].id); }}
+            onSelect={(index) => setActiveStepId(steps[index].id)}
             hasStepError={hasStepError}
             isStepSaved={(stepId) => isStepSaved(stepId, currentStepSignatures)}
           />
@@ -699,8 +622,6 @@ const SellerAddProduct = ({ user }) => {
             <WizardActionBar
               isFirstStep={currentIndex === 0}
               isLastStep={currentIndex === steps.length - 1}
-              canSkip={currentStep.id === 'aplus' && !returnToReview && !form.aplusModules.length}
-              returnToReview={returnToReview}
               saving={saving}
               uploadingFile={uploadingFile}
               onCancel={handleCancel}
@@ -713,7 +634,7 @@ const SellerAddProduct = ({ user }) => {
               showLocalSaveSuccess={showLocalSaveSuccess}
             />
           </div>
-          <aside className="sticky top-16 hidden min-w-0 space-y-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 text-sm md:block" aria-label="Field guidance">
+          <aside className="sticky top-16 hidden min-w-0 space-y-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 text-sm lg:block" aria-label="Field guidance">
             <h2 className="font-semibold">Field guidance</h2>
             <div aria-live="polite" className="space-y-2">
               <p className="font-medium">{fieldHelp?.label || currentStep.label}</p>
@@ -725,7 +646,6 @@ const SellerAddProduct = ({ user }) => {
       </div>
 
 
-      <input ref={cameraFileInputRef} type="file" accept="image/*" capture="environment" onChange={handleCameraFile} className="hidden" />
       <CameraCaptureModal
         open={cameraOpen}
         loading={cameraLoading}
@@ -734,12 +654,7 @@ const SellerAddProduct = ({ user }) => {
         canvasRef={canvasRef}
         onClose={closeCamera}
         onCapture={captureCameraImage}
-        onUseDevicePicker={() => {
-          const addToGallery = cameraTarget.current;
-          closeCamera();
-          cameraTarget.current = addToGallery;
-          cameraFileInputRef.current?.click();
-        }}
+        onUseDevicePicker={() => { closeCamera(); cameraFileInputRef.current?.click(); }}
       />
 
       <CancelConfirmModal open={cancelModalOpen} onKeepEditing={() => setCancelModalOpen(false)}
