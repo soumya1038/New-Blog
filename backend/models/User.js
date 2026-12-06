@@ -113,8 +113,8 @@ const userSchema = new mongoose.Schema({
   mutedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
   mutedStoryUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
   hiddenStoryUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
-  lastSeen: { type: Date, default: Date.now },
-  lastActive: { type: Date, default: Date.now },
+  lastSeen: { type: Date, default: null, select: false },
+  lastActive: { type: Date, default: Date.now, select: false },
   statuses: [{
     contentType: { type: String, enum: ['story', 'post'], default: 'story' },
     text: { type: String, default: '' },

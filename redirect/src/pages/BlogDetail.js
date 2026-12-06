@@ -39,6 +39,7 @@ import {
   removeSavedContentMeta,
   saveSavedContentMeta,
 } from '../utils/savedItemsStorage';
+import { isRegisteredUser, requestLoginRequired } from '../utils/authRequired';
 import {
   SAFE_EMBED_IFRAME_ALLOW,
   SAFE_EMBED_IFRAME_SANDBOX,
@@ -643,15 +644,21 @@ const BlogDetail = () => {
   const readerScrollRef = useRef(null);
   const commentsRef = useRef(null);
   const contentId = blog?._id || id;
+  const canUseAuthActions = isRegisteredUser(user);
+  const requireLogin = (message) => requestLoginRequired({ message });
 
   useEffect(() => {
     if (!contentId) return;
+    if (!canUseAuthActions) {
+      setSavedBlog(false);
+      return;
+    }
     setSavedBlog(isSavedContentMeta({
       type: 'blog',
       userKey: getSavedUserKey(user),
       id: contentId,
     }));
-  }, [contentId, user?._id]);
+  }, [canUseAuthActions, contentId, user]);
 
   useEffect(() => {
     if (!contentId) return;
@@ -852,8 +859,8 @@ const BlogDetail = () => {
   };
 
   const handleLike = async () => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to like this blog.');
       return;
     }
     try {
@@ -871,8 +878,8 @@ const BlogDetail = () => {
 
   const handleComment = async (e) => {
     e.preventDefault();
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to comment on this blog.');
       return;
     }
     try {
@@ -886,8 +893,8 @@ const BlogDetail = () => {
   };
 
   const handleReply = async (parentCommentId, content, replyToUserId) => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to reply to comments.');
       return;
     }
     try {
@@ -908,8 +915,8 @@ const BlogDetail = () => {
   };
 
   const handleLikeComment = async (commentId) => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to react to comments.');
       return;
     }
     try {
@@ -934,8 +941,8 @@ const BlogDetail = () => {
   };
 
   const handleDislikeComment = async (commentId) => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to react to comments.');
       return;
     }
     try {
@@ -1125,6 +1132,10 @@ const BlogDetail = () => {
 
   const handleSaveBlog = () => {
     if (!contentId) return;
+    if (!canUseAuthActions) {
+      requireLogin('Login to save this blog.');
+      return;
+    }
     const savedUserKey = getSavedUserKey(user);
     const nextSaved = !savedBlog;
     setSavedBlog(nextSaved);
@@ -1193,8 +1204,8 @@ const BlogDetail = () => {
   ];
 
   const handleRepost = () => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to repost this blog.');
       return;
     }
     navigate('/create', {
@@ -1210,8 +1221,8 @@ const BlogDetail = () => {
   };
 
   const handleFollow = async () => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to follow this author.');
       return;
     }
     if (!blog?.author?._id || blog.author._id === user._id || isFollowing) return;
@@ -1250,6 +1261,10 @@ const BlogDetail = () => {
   };
 
   const scrollToComments = () => {
+    if (!canUseAuthActions) {
+      requireLogin('Login to comment on this blog.');
+      return;
+    }
     const commentsSection = commentsRef.current || document.getElementById('comments-section');
     if (commentsSection) {
       const reader = readerScrollRef.current;

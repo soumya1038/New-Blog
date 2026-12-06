@@ -40,6 +40,7 @@ export default function CatalogListingPreview({ draft, approved = false }) {
     ['Country of origin', country(origin?.countryCode)],
     ['Dispatch country', country(delivery?.dispatchCountryCode)],
     ['Delivery area', deliveryScopes[delivery?.scope] || missing],
+    ...(delivery?.sellingStates?.length ? [['Selling regions', delivery.sellingStates.join(', ')]] : []),
     ['Package type', packageKinds[packageContents?.kind] || missing],
     ...(returnWindowDays == null || variantOffers?.length ? [] : [['Return window', `${returnWindowDays} days after delivery`]]),
   ];

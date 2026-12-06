@@ -1,31 +1,43 @@
 // ════════════════════════════════════════════════════════════════════
 // CouponInput.jsx
 // ════════════════════════════════════════════════════════════════════
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FaTag, FaTimes } from 'react-icons/fa';
 import api from '../services/api';
 
-export const CouponInput = ({ cartTotal, cartItems = [], onApply, onRemove, appliedCoupon }) => {
-  const [code,    setCode]    = useState('');
+export const CouponInput = ({ cartItems = [], onApply, onRemove, appliedCoupon, initialCode = '', buttonLabel = 'Apply' }) => {
+  const [code,    setCode]    = useState(initialCode);
   const [loading, setLoading] = useState(false);
   const [error,   setError]   = useState('');
+  const requestRef = useRef(null);
+  useEffect(() => () => requestRef.current?.abort(), []);
 
   const handleApply = async () => {
-    if (!code.trim()) return;
+    if (!code.trim() || requestRef.current) return;
+    const controller = new AbortController();
+    requestRef.current = controller;
     setLoading(true);
     setError('');
     try {
       const { data } = await api.post('/coupons/validate', {
         code:      code.trim(),
-        cartTotal,
         cartItems,
+      }, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      onApply({
+        code: data.coupon.code,
+        source: data.coupon.source,
+        eligibleSubtotal: data.eligibleSubtotal,
+        discount: data.discount,
+        isFreeShipping: data.isFreeShipping,
       });
-      onApply({ code: data.coupon.code, discount: data.discount, isFreeShipping: data.isFreeShipping });
       setCode('');
     } catch (err) {
-      setError(err.response?.data?.message || 'Invalid coupon');
+      if (!controller.signal.aborted) setError(err.response?.data?.message || 'Invalid coupon');
+    } finally {
+      requestRef.current = null;
+      if (!controller.signal.aborted) setLoading(false);
     }
-    setLoading(false);
   };
 
   if (appliedCoupon) {
@@ -44,7 +56,9 @@ export const CouponInput = ({ cartTotal, cartItems = [], onApply, onRemove, appl
           )}
         </div>
         <button
+          type="button"
           onClick={onRemove}
+          aria-label="Remove coupon"
           className="text-green-600 dark:text-green-400 hover:text-red-500 transition-colors"
         >
           <FaTimes size={12} />
@@ -61,21 +75,30 @@ export const CouponInput = ({ cartTotal, cartItems = [], onApply, onRemove, appl
           <input
             type="text"
             value={code}
+            maxLength={80}
+            disabled={loading}
+            aria-label="Coupon code"
             onChange={e => { setCode(e.target.value.toUpperCase()); setError(''); }}
-            onKeyDown={e => e.key === 'Enter' && handleApply()}
+            onKeyDown={event => {
+              if (event.key === 'Enter') {
+                event.preventDefault();
+                handleApply();
+              }
+            }}
             placeholder="Enter coupon code"
             className="w-full pl-8 pr-3 py-2 text-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-violet-500 uppercase"
           />
         </div>
         <button
+          type="button"
           onClick={handleApply}
           disabled={loading || !code.trim()}
           className="px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-medium transition-colors disabled:opacity-50"
         >
-          {loading ? '...' : 'Apply'}
+          {loading ? 'Checking…' : buttonLabel}
         </button>
       </div>
-      {error && <p className="text-xs text-red-500 pl-1">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-500 pl-1">{error}</p>}
     </div>
   );
 };

@@ -48,6 +48,7 @@ export const FIELD_STEPS = {
   stock: 'details',
   weight: 'details',
   dimensions: 'details',
+  returnWindowDays: 'details',
   externalUrl: 'details',
   digitalFile: 'details',
 

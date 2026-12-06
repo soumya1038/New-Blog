@@ -69,7 +69,7 @@ const RazorpayButton = ({
       const { data } = await api.post(
         '/payments/create-order',
         {
-          items: items.map(i => ({ productId: i.productId || i._id, qty: i.qty || 1 })),
+          items: items.map(i => ({ productId: i.productId || i._id, qty: i.qty || 1, variantId: i.variantId })),
           shippingAddress: shippingAddress || {},
           couponCode: couponCode || '',
           currency: 'INR',

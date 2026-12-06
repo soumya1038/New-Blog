@@ -46,7 +46,8 @@ const trackActivity = async (req, res, next) => {
             { lastActive: { $exists: false } }
           ]
         },
-        { $set: { lastActive: now } }
+        { $set: { lastActive: now } },
+        { timestamps: false }
       ).maxTimeMS(TRACK_ACTIVITY_QUERY_MAX_TIME_MS);
     } catch (error) {
       logError('Error tracking activity:', error);

@@ -11,6 +11,8 @@ import GuestInfoModal from '../components/GuestInfoModal';
 import { requestSocialAuthUrl } from '../utils/socialAuth';
 import { API_BASE_URL } from '../utils/apiBaseUrl';
 import TelegramLoginButton from '../components/TelegramLoginButton';
+import AuthVersionBadge from '../components/AuthVersionBadge';
+import { cancelLoginIntro, requestLoginIntro } from '../utils/loginIntro';
 
 const API = API_BASE_URL;
 
@@ -719,11 +721,13 @@ const Register = () => {
 
   const handleGuestContinue = (u) => { setGuestUsername(u); setShowGuestModal(false); setShowGuestInfoModal(true); };
   const handleGuestLogin = async () => {
+    requestLoginIntro();
     try {
       const { data } = await axios.post(`${API}/api/auth/guest-login`, { username: guestUsername });
       completeLogin(data, false);
       setShowGuestInfoModal(false); navigate('/home', { replace: true });
     } catch(err) {
+      cancelLoginIntro();
       setError(err.response?.data?.message || t('Guest login failed'));
       setShowGuestInfoModal(false);
     }
@@ -1140,6 +1144,7 @@ const Register = () => {
                   </button>
                 </>
               )}
+              <AuthVersionBadge C={C} />
             </div>
           </div>
         </main>

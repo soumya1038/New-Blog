@@ -1,0 +1,9 @@
+import React from 'react';
+import { FiSend, FiX } from 'react-icons/fi';
+
+const ChatAlbumPreview = ({ items, caption, uploading, onCaptionChange, onCancel, onSend, t }) => {
+  if (!items?.length) return null;
+  return <div className="sticky bottom-0 z-50 border-t border-[var(--border-default)] bg-[var(--surface-card)] p-4"><div className="mb-3 flex items-center justify-between"><div><p className="font-semibold text-[var(--text-primary)]">{t('Media album')}</p><p className="text-xs text-[var(--text-secondary)]">{items.length} {t('items')} · {t('all items must pass security processing')}</p></div><button onClick={onCancel} disabled={uploading} aria-label={t('Cancel album')} className="p-2"><FiX /></button></div><div className="grid max-h-64 grid-cols-3 gap-2 overflow-y-auto">{items.map((item, index) => <div key={`${item.file.name}-${index}`} className="relative aspect-square overflow-hidden rounded-lg bg-[var(--background-secondary)]">{item.file.type.startsWith('video/') ? <video src={item.previewUrl} muted className="h-full w-full object-cover" /> : <img src={item.previewUrl} alt={item.file.name} className="h-full w-full object-cover" />}</div>)}</div><div className="mt-3 flex gap-2"><input value={caption} onChange={event => onCaptionChange(event.target.value)} maxLength={200} placeholder={t('Add a caption...')} className="flex-1 rounded-full border border-[var(--border-default)] bg-[var(--surface-card)] px-4 py-2 text-[var(--text-primary)]" /><button onClick={onSend} disabled={uploading} className="rounded-full bg-blue-600 p-3 text-white disabled:opacity-50" aria-label={t('Send album')}>{uploading ? <span className="block h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" /> : <FiSend />}</button></div></div>;
+};
+
+export default ChatAlbumPreview;

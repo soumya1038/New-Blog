@@ -4,8 +4,6 @@ Last updated: 2026-04-25
 
 Master context for ongoing organic editor evolution:
 - `docs/ORGANIC_TEMPLATE_EDITOR_CONTEXT.md`
-Historical refinements changelog:
-- `docs/CUSTOM_TEMPLATE_REFINEMENTS_CHANGELOG.md`
 
 ## Goal
 - Make `Use This Template` persist custom templates in the database for the logged-in user.
@@ -83,5 +81,3 @@ Historical refinements changelog:
 - Studio now hides direct grid sliders (`columns`, `rows`, `row-height`) from user-facing controls; internal grid values remain persisted and runtime-safe.
 - Custom media caption rendering suppresses duplicated deck/meta text to avoid noisy messages below images.
 - Shape tooling is border-handle based in engine, with production UI gating controlled separately.
-- Historical implementation details are maintained in the dedicated changelog:
-  - `docs/CUSTOM_TEMPLATE_REFINEMENTS_CHANGELOG.md`

@@ -5,14 +5,15 @@ const Article = require('../models/Article');
 const Short = require('../models/Short');
 const Comment = require('../models/Comment');
 const Notification = require('../models/Notification');
+const BackInStockAlert = require('../models/BackInStockAlert');
 const Message = require('../models/Message');
+const MessagePollVote = require('../models/MessagePollVote');
 const Order = require('../models/Order');
 const Shipment = require('../models/Shipment');
 const SellerEarning = require('../models/SellerEarning');
 const Payout = require('../models/Payout');
 const Cart = require('../models/Cart');
 const CallLog = require('../models/CallLog');
-const Group = require('../models/Group');
 const GroupCall = require('../models/GroupCall');
 const Coupon = require('../models/Coupon');
 const Product = require('../models/Product');
@@ -24,6 +25,39 @@ const TwoFactorChallenge = require('../models/TwoFactorChallenge');
 const SupportRequest = require('../models/SupportRequest');
 const Review = require('../models/Review');
 const StatusView = require('../models/StatusView');
+const ConversationTopicDraft = require('../models/ConversationTopicDraft');
+const ConversationTopicPreference = require('../models/ConversationTopicPreference');
+const ScheduledChannelPost = require('../models/ScheduledChannelPost');
+const { pendingTombstoneMedia, cleanupTombstoneMedia } = require('../services/messageMediaCleanupService');
+const { removeUserChannelEngagement } = require('../services/channelEngagementService');
+const { removeUserChannelRichPostData } = require('../services/channelRichPostService');
+const { removeUserChannelAccessData } = require('../services/channelAccessService');
+const { removeUserChannelDiscussionData } = require('../services/channelDiscussionService');
+const { removeUserChannelModerationData } = require('../services/channelModerationService');
+const { removeUserDirectCallData } = require('../services/directCallSessionService');
+const { removeUserGroupCallRoomData } = require('../services/groupCallRoomService');
+const {
+  removeUserChannelLiveStreamData,
+} = require('../services/channelLiveStreamService');
+const {
+  assertUserOwnsNoBots,
+  removeUserBotData,
+} = require('../services/botFoundationService');
+const {
+  removeUserBotInstallationData,
+} = require('../services/botInstallationService');
+const {
+  removeUserBotDirectChatData,
+} = require('../services/botDirectChatService');
+const {
+  removeUserBotCallbackData,
+} = require('../services/botCallbackService');
+const {
+  removeUserBotInlineData,
+} = require('../services/botInlineQueryService');
+const {
+  removeUserBotGovernanceData,
+} = require('../services/botGovernanceService');
 const cloudinary = require('./cloudinary');
 const {
   compactCloudinaryPublicIds,
@@ -33,6 +67,12 @@ const {
 const { invalidateCacheByPrefixes } = require('./cacheStore');
 const { enqueueSearchIndexRefresh } = require('../jobs/queueService');
 const { logError, logWarn } = require('./safeErrorLog');
+const { removeUserFromGroups } = require('../services/groupMembershipFoundationService');
+const { assertUserOwnsNoGroups } = require('../services/groupModerationService');
+const {
+  assertUserOwnsNoChannels,
+  removeUserFromChannels,
+} = require('../services/channelFoundationService');
 
 const toIdString = (value) => value?.toString?.() || String(value || '');
 const toPositiveInt = (value, fallback) => {
@@ -279,13 +319,28 @@ const cleanupOwnedContent = ({ Model, userId, relationField }) =>
 const cleanupAccountMessages = (userId) =>
   processQueryInChunks({
     Model: Message,
-    filter: { $or: [{ sender: userId }, { receiver: userId }] },
-    select: '_id cloudinaryPublicId',
+    filter: {
+      $or: [
+        { sender: userId, channel: null },
+        { receiver: userId },
+      ],
+    },
+    select: '_id cloudinaryPublicId mediaAsset deletedForEveryone',
     handler: async (messages) => {
-      await deleteMessageMedia(messages);
+      for (const message of messages) {
+        if (message.deletedForEveryone && (message.cloudinaryPublicId || message.mediaAsset)) {
+          await cleanupTombstoneMedia(message._id);
+        }
+      }
+      await deleteMessageMedia(messages.filter(message => !message.deletedForEveryone));
+      const ids = messages.map(message => message._id);
       await withAccountCleanupMaxTime(Message.deleteMany({
-        _id: { $in: messages.map((message) => message._id) },
+        _id: { $in: ids },
+        $nor: [pendingTombstoneMedia],
       }));
+      if (await withAccountCleanupMaxTime(Message.exists({ _id: { $in: ids }, ...pendingTombstoneMedia }))) {
+        throw new Error('Account message media cleanup is pending');
+      }
     },
   });
 
@@ -394,6 +449,9 @@ const cleanupUserAccountData = async (userOrId, { deleteUser = false } = {}) => 
   }
 
   const userId = user._id;
+  await assertUserOwnsNoGroups({ userId });
+  await assertUserOwnsNoChannels({ userId });
+  await assertUserOwnsNoBots({ userId });
   const storeSettings = await withAccountCleanupMaxTime(StoreSettings.findOne({ sellerId: userId }).select('bannerPublicId').lean());
 
   await deleteCloudinaryPublicIds([
@@ -423,7 +481,10 @@ const cleanupUserAccountData = async (userOrId, { deleteUser = false } = {}) => 
     () => withAccountCleanupMaxTime(Comment.deleteMany({ author: userId })),
     () => withAccountCleanupMaxTime(Comment.updateMany({}, { $pull: { likes: userId, dislikes: userId } })),
     () => withAccountCleanupMaxTime(Comment.updateMany({ replyTo: userId }, { $unset: { replyTo: '' } })),
-    () => withAccountCleanupMaxTime(Notification.deleteMany({ recipient: userId })),
+    async () => {
+      await withAccountCleanupMaxTime(BackInStockAlert.deleteMany({ recipient: userId }));
+      await withAccountCleanupMaxTime(Notification.deleteMany({ recipient: userId }));
+    },
     () => withAccountCleanupMaxTime(Notification.deleteMany({ sender: userId })),
     () => withAccountCleanupMaxTime(Message.updateMany(
       {},
@@ -435,6 +496,7 @@ const cleanupUserAccountData = async (userOrId, { deleteUser = false } = {}) => 
         }
       }
     )),
+    () => withAccountCleanupMaxTime(MessagePollVote.deleteMany({ user: userId })),
     // `views` is a numeric counter on these content models, not a per-user array.
     // Only remove the deleted user's id from fields that actually store user ids.
     () => withAccountCleanupMaxTime(Blog.updateMany({}, { $pull: { likes: userId } })),
@@ -444,6 +506,13 @@ const cleanupUserAccountData = async (userOrId, { deleteUser = false } = {}) => 
     () => withAccountCleanupMaxTime(CallLog.deleteMany({ $or: [{ caller: userId }, { receiver: userId }] })),
     () => withAccountCleanupMaxTime(TwoFactorChallenge.deleteMany({ user: userId })),
     () => withAccountCleanupMaxTime(StatusView.deleteMany({ $or: [{ statusOwnerId: userId }, { viewerId: userId }] })),
+    () => withAccountCleanupMaxTime(ConversationTopicDraft.deleteMany({ owner: userId })),
+    () => withAccountCleanupMaxTime(ConversationTopicPreference.deleteMany({ user: userId })),
+    () => withAccountCleanupMaxTime(ScheduledChannelPost.deleteMany({ createdBy: userId })),
+    () => withAccountCleanupMaxTime(Message.updateMany(
+      { sender: userId, channel: { $type: 'objectId' } },
+      { $set: { channelAuthorProfileVisible: false } }
+    )),
     () => withAccountCleanupMaxTime(TemplatePreset.deleteMany({ owner: userId })),
     () => withAccountCleanupMaxTime(Coupon.deleteMany({ createdBy: userId })),
     () => withAccountCleanupMaxTime(Coupon.updateMany({}, { $pull: { usedBy: { userId } } })),
@@ -463,17 +532,22 @@ const cleanupUserAccountData = async (userOrId, { deleteUser = false } = {}) => 
       }
     )),
     () => withAccountCleanupMaxTime(SupportRequest.updateMany({ assignedTo: userId }, { $set: { assignedTo: null } })),
-    () => withAccountCleanupMaxTime(Group.updateMany(
-      {},
-      {
-        $pull: {
-          members: userId,
-          admins: userId,
-          coAdmins: userId,
-          unreadCount: { user: userId }
-        }
-      }
-    )),
+    () => removeUserFromGroups({ userId }),
+    () => removeUserFromChannels({ userId }),
+    () => removeUserChannelEngagement({ userId }),
+    () => removeUserChannelRichPostData({ userId }),
+    () => removeUserChannelAccessData({ userId }),
+    () => removeUserChannelDiscussionData({ userId }),
+    () => removeUserChannelModerationData({ userId }),
+    () => removeUserDirectCallData({ userId }),
+    () => removeUserGroupCallRoomData({ userId }),
+    () => removeUserChannelLiveStreamData({ userId }),
+    () => removeUserBotData({ userId }),
+    () => removeUserBotInstallationData({ userId }),
+    () => removeUserBotDirectChatData({ userId }),
+    () => removeUserBotCallbackData({ userId }),
+    () => removeUserBotInlineData({ userId }),
+    () => removeUserBotGovernanceData({ userId }),
     () => withAccountCleanupMaxTime(GroupCall.updateMany({}, { $pull: { participants: { user: userId } } })),
     () => withAccountCleanupMaxTime(GroupCall.deleteMany({ initiator: userId })),
     () => withAccountCleanupMaxTime(User.updateMany({ verifiedBy: userId }, { $unset: { verifiedBy: '' } })),

@@ -11,7 +11,11 @@ const toPositiveInt = (value, fallback) => {
 const getIpRateLimitKey = (req) => `ip:${ipKeyGenerator(req.ip || '')}`;
 
 const getUserOrIpRateLimitKey = (req) =>
-  req.user?._id ? `user:${req.user._id}` : getIpRateLimitKey(req);
+  req.user?._id
+    ? `user:${req.user._id}`
+    : req.bot?.botId
+      ? `bot:${req.bot.botId}`
+      : getIpRateLimitKey(req);
 
 const getRetryAfterSeconds = (req, fallbackMs) => {
   const resetTime = req.rateLimit?.resetTime;

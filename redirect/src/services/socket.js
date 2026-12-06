@@ -1,8 +1,11 @@
 import { io } from 'socket.io-client';
-import { getAuthToken } from '../utils/authSession';
+import { getAuthToken, getAuthTokenSubject } from '../utils/authSession';
 import { getSocketBaseUrl } from '../utils/apiBaseUrl';
+import chatSyncService from './chatSync';
+import { getChatDeviceId } from '../utils/chatDevice';
 
 const SOCKET_URL = getSocketBaseUrl();
+const CHAT_REPLAY_REPAIR_ENABLED = process.env.REACT_APP_CHAT_REPLAY_REPAIR_ENABLED === 'true';
 
 class SocketService {
   constructor() {
@@ -16,15 +19,16 @@ class SocketService {
 
   connect(userId) {
     const token = this.getToken();
-    if (!token) return null;
-    if (this.socket && this.userId && this.userId !== userId) {
+    if (!userId || getAuthTokenSubject(token) !== String(userId)) return null;
+    if (this.socket && (this.userId !== userId || this.socket.auth?.token !== token)) {
       this.disconnect();
     }
 
     this.userId = userId;
+    chatSyncService.setUser(userId, token);
     if (!this.socket) {
       const socketOptions = {
-        auth: { token },
+        auth: { token, deviceId: getChatDeviceId() },
         reconnection: true,
         reconnectionDelay: 1000,
         reconnectionDelayMax: 5000,
@@ -33,23 +37,39 @@ class SocketService {
       };
       this.socket = SOCKET_URL ? io(SOCKET_URL, socketOptions) : io(socketOptions);
 
-      this.socket.on('connect', () => {
+      const socket = this.socket;
+      const isCurrent = () => this.socket === socket && this.getToken() === token;
+
+      socket.on('connect', () => {
+        if (!isCurrent()) return;
         // console.log('✅ Socket connected:', this.socket.id);
-        this.socket.emit('user:online', this.userId);
+        socket.emit('user:online', userId);
         if (this.currentRoute) {
-          this.socket.emit('route:change', this.currentRoute);
+          socket.emit('route:change', this.currentRoute);
         }
+        chatSyncService.registerDevice()
+          .then(device => device && isCurrent() && chatSyncService.sync())
+          .catch(() => {});
+      });
+
+      socket.on('chat:sync:available', ({ cursor } = {}, acknowledge) => {
+        if (!isCurrent()) return;
+        if (typeof acknowledge === 'function') {
+          acknowledge({ status: 'received' });
+        }
+        chatSyncService.sync(cursor).catch(() => {});
       });
 
       this.socket.on('disconnect', (reason) => {
         // console.log('❌ Socket disconnected:', reason);
       });
 
-      this.socket.on('reconnect', (attemptNumber) => {
+      socket.on('reconnect', (attemptNumber) => {
+        if (!isCurrent()) return;
         // console.log('🔄 Socket reconnected after', attemptNumber, 'attempts');
-        this.socket.emit('user:online', this.userId);
+        socket.emit('user:online', userId);
         if (this.currentRoute) {
-          this.socket.emit('route:change', this.currentRoute);
+          socket.emit('route:change', this.currentRoute);
         }
       });
 
@@ -62,6 +82,7 @@ class SocketService {
 
   updateRoute(route) {
     this.currentRoute = route;
+    if (CHAT_REPLAY_REPAIR_ENABLED) chatSyncService.setReplayRepairActive(route === '/chat');
     if (this.socket && this.socket.connected) {
       this.socket.emit('route:change', route);
     }
@@ -72,6 +93,8 @@ class SocketService {
       this.socket.disconnect();
       this.socket = null;
     }
+    this.userId = null;
+    chatSyncService.clearUser();
   }
 
   getSocket() {

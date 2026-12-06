@@ -5,7 +5,7 @@ import api from '../../services/api';
 import { useCatalogPilotAvailability } from '../../components/CatalogPilotLink';
 import { FaEye } from 'react-icons/fa';
 
-import { BADGE_OPTIONS, TYPE_INFO } from './constants';
+import { BADGE_OPTIONS, MIN_PHYSICAL_RETURN_WINDOW_DAYS, TYPE_INFO } from './constants';
 import { FIELD_STEPS, getStepIndex, getWizardSteps } from './wizardSteps';
 import {
   cleanBulletPoints,
@@ -235,6 +235,10 @@ const SellerAddProduct = ({ user }) => {
         if (!stockManagedByVariants && !form.stock) return { field: 'stock', message: 'Stock quantity is required.' };
         if (!form.weight) return { field: 'weight', message: 'Weight is required for shipping.' };
         if (!form.dimensionL || !form.dimensionW || !form.dimensionH) return { field: 'dimensions', message: 'Length, width, and height are required for shipping.' };
+        const returnDays = Number(form.returnWindowDays);
+        if (!Number.isSafeInteger(returnDays) || returnDays < MIN_PHYSICAL_RETURN_WINDOW_DAYS) {
+          return { field: 'returnWindowDays', message: `Enter at least ${MIN_PHYSICAL_RETURN_WINDOW_DAYS} whole days.` };
+        }
       }
       if (form.type === 'external' && !form.externalUrl.trim()) return { field: 'externalUrl', message: 'External URL is required.' };
     }
@@ -389,6 +393,7 @@ const SellerAddProduct = ({ user }) => {
           dimensions: { l: parseFloat(form.dimensionL) || 0, w: parseFloat(form.dimensionW) || 0, h: parseFloat(form.dimensionH) || 0 },
           shippingFee: 0,
           estimatedDeliveryDays: parseInt(form.estimatedDeliveryDays, 10) || 7,
+          returnWindowDays: form.returnWindowDays === '' ? undefined : Number(form.returnWindowDays),
           shippingZones: form.shippingZones,
         }));
 

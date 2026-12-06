@@ -13,6 +13,7 @@ const sanitizeMessageMediaForDelivery = (message) => {
   delete safe.cloudinaryFormat;
   delete safe.cleanupStartedAt;
 
+  if (safe.deletedForEveryone) safe.mediaAsset = null;
   if (safe.type === 'voice') safe.voiceUrl = '';
   if (safe.type === 'image' || safe.type === 'document') safe.fileUrl = '';
   if (safe.replyTo && typeof safe.replyTo === 'object') {

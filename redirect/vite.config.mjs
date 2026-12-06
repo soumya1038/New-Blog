@@ -4,7 +4,7 @@ import { transform } from 'esbuild';
 import { defineConfig, loadEnv, normalizePath } from 'vite';
 
 const require = createRequire(import.meta.url);
-const { allowedClientEnvKeys, scrubClientEnv } = require('./scripts/scrubClientEnv');
+const { allowedClientEnvKeys, publicChatFlagEnvKeys, scrubClientEnv } = require('./scripts/scrubClientEnv');
 const srcJsFileRE = /\/src\/.*\.js$/;
 
 const jsxInJsPlugin = () => ({
@@ -43,7 +43,8 @@ const buildClientEnvDefinitions = (mode) => {
   };
 
   allowedClientEnvKeys.forEach((key) => {
-    definitions[`process.env.${key}`] = JSON.stringify(env[key] || '');
+    const value = publicChatFlagEnvKeys.has(key) ? String(env[key] === 'true') : env[key] || '';
+    definitions[`process.env.${key}`] = JSON.stringify(value);
   });
 
   return definitions;

@@ -5,6 +5,21 @@ const mongoose = require('mongoose');
 const { enqueueEmailJob } = require('../jobs/queueService');
 const { isEmailNotificationEnabled } = require('../utils/emailPreferences');
 const { logError } = require('../utils/safeErrorLog');
+const { hashDeviceId } = require('../utils/deviceIdentity');
+const {
+  acceptDirectCall,
+  beginDirectCallReconnect,
+  cancelDirectCall,
+  endDirectCall,
+  getDirectCallForParticipant,
+  rejectDirectCall,
+  setConnectedDirectCall,
+} = require('../services/directCallSessionService');
+const { isChatPhase5FeatureEnabled } = require('../utils/chatFeatureFlags');
+const {
+  getTurnConfigurationStatus,
+  issueTurnCredentials,
+} = require('../services/turnCredentialService');
 
 const DEFAULT_ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
@@ -63,16 +78,101 @@ const serializeCallLog = (callLog) => {
   return value;
 };
 
+const getRequestDeviceHash = req => hashDeviceId(
+  req.body?.deviceId || req.get('X-Chat-Device-ID')
+);
+
+const sendDirectCallError = (res, error) => {
+  const statusCode = Number(error?.statusCode) || 500;
+  return res.status(statusCode >= 400 && statusCode <= 599 ? statusCode : 500).json({
+    message: statusCode >= 500 ? 'Direct call request failed' : error.message,
+    ...(error?.code ? { code: error.code } : {}),
+  });
+};
+
+const runDirectCallTransition = handler => async (req, res) => {
+  try {
+    const result = await handler({
+      callId: req.params.callId,
+      actorId: req.user._id,
+      actorDeviceIdHash: getRequestDeviceHash(req),
+      expectedVersion: req.body?.expectedVersion,
+      reason: req.body?.reason,
+    });
+    return res.json(result);
+  } catch (error) {
+    logError('Direct call transition error:', error);
+    return sendDirectCallError(res, error);
+  }
+};
+
+exports.getDirectCallSession = async (req, res) => {
+  try {
+    return res.json({
+      call: await getDirectCallForParticipant({
+        callId: req.params.callId,
+        userId: req.user._id,
+      }),
+    });
+  } catch (error) {
+    logError('Get direct call session error:', error);
+    return sendDirectCallError(res, error);
+  }
+};
+
+exports.acceptDirectCallSession = runDirectCallTransition(acceptDirectCall);
+exports.rejectDirectCallSession = runDirectCallTransition(rejectDirectCall);
+exports.cancelDirectCallSession = runDirectCallTransition(cancelDirectCall);
+exports.connectDirectCallSession = runDirectCallTransition(setConnectedDirectCall);
+exports.reconnectDirectCallSession = runDirectCallTransition(beginDirectCallReconnect);
+exports.endDirectCallSession = runDirectCallTransition(endDirectCall);
+
 exports.getIceServers = async (req, res) => {
   try {
+    if (isChatPhase5FeatureEnabled('directCallRelay')) {
+      const issued = await issueTurnCredentials({
+        userId: req.user._id,
+        requestedRegion: req.query?.region,
+      });
+      res.set('Cache-Control', 'no-store, private');
+      res.set('Pragma', 'no-cache');
+      return res.json({
+        ...issued,
+        turnEnabled: true,
+      });
+    }
     const turnServer = buildEphemeralTurnServer(req.user._id);
-    res.json({
+    return res.json({
       iceServers: turnServer ? [...DEFAULT_ICE_SERVERS, turnServer] : DEFAULT_ICE_SERVERS,
       turnEnabled: Boolean(turnServer),
     });
   } catch (error) {
     logError('Get ICE servers error:', error);
-    res.status(500).json({ message: 'Failed to load ICE server configuration' });
+    if (error?.retryAfterSeconds) {
+      res.set('Retry-After', String(error.retryAfterSeconds));
+    }
+    const statusCode = Number(error?.statusCode) || 500;
+    return res.status(statusCode).json({
+      message: statusCode >= 500
+        ? 'Failed to load ICE server configuration'
+        : error.message,
+      ...(error?.code ? { code: error.code } : {}),
+    });
+  }
+};
+
+exports.getTurnStatus = async (req, res) => {
+  try {
+    return res.json({ relay: getTurnConfigurationStatus() });
+  } catch (error) {
+    logError('Get TURN configuration status error:', error);
+    const statusCode = Number(error?.statusCode) || 500;
+    return res.status(statusCode).json({
+      message: statusCode >= 500
+        ? 'Failed to inspect TURN configuration'
+        : error.message,
+      ...(error?.code ? { code: error.code } : {}),
+    });
   }
 };
 

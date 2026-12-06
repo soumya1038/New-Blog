@@ -1,5 +1,5 @@
 import React, { useState, useContext, useEffect, useRef } from 'react';
-import { Link }         from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { FaHeart, FaRegHeart, FaShoppingBag, FaShoppingCart, FaExternalLinkAlt } from 'react-icons/fa';
 import { MdVerified }   from 'react-icons/md';
 import { AuthContext }  from '../context/AuthContext';
@@ -22,6 +22,7 @@ const isProductWishlisted = (product = {}) => Boolean(product.isWishlisted || pr
 
 const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, className = '' }) => {
   const { user }           = useContext(AuthContext);
+  const navigate = useNavigate();
   const [wishlisted, setWishlisted] = useState(() => isProductWishlisted(product));
   const [cartLoading, setCartLoading] = useState(false);
   const longPressTimerRef = useRef(null);
@@ -51,6 +52,10 @@ const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, class
   const handleAddToCart = async (e) => {
     e.preventDefault();
     if (product.type === 'external') return;
+    if (product.type === 'physical' && product.variantListings?.length) {
+      navigate(`/marketplace/${product.slug}`);
+      return;
+    }
     setCartLoading(true);
     try {
       if (user) {
@@ -60,7 +65,9 @@ const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, class
         addGuestCartItem(product, 1);
       }
       onAddToCart && onAddToCart(product);
-    } catch {}
+    } catch (error) {
+      if (error.response?.data?.code === 'VARIANT_REQUIRED') navigate(`/marketplace/${product.slug}`);
+    }
     setCartLoading(false);
   };
 

@@ -31,6 +31,7 @@ const sellerEarningSchema = new mongoose.Schema({
   // Hold period — platform holds for N days after delivery before releasing
   holdUntil:    { type: Date, default: null },
   availableAt:  { type: Date, default: null },
+  returnRefundHolds: { type: Number, min: 0, default: 0 },
 
   // Payout info (populated when paid_out)
   payoutId:         { type: mongoose.Schema.Types.ObjectId, ref: 'Payout', default: null },

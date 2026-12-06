@@ -246,9 +246,10 @@ exports.requestPayout = async (req, res) => {
   try {
     const sellerId = req.user._id;
 
-    const availableCount = await SellerEarning.countDocuments({ sellerId, status: 'available' })
+    const payoutEligible = { sellerId, status: 'available', returnRefundHolds: { $in: [0, null] } };
+    const availableCount = await SellerEarning.countDocuments(payoutEligible)
       .maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
-    const available = await SellerEarning.find({ sellerId, status: 'available' })
+    const available = await SellerEarning.find(payoutEligible)
       .select('_id netAmount')
       .sort({ createdAt: 1, _id: 1 })
       .limit(MAX_PAYOUT_EARNING_BATCH)
@@ -292,7 +293,7 @@ exports.requestPayout = async (req, res) => {
 
     // Mark earnings as processing
     const claimResult = await SellerEarning.updateMany(
-      { _id: { $in: earningIds }, sellerId, status: 'available' },
+      { ...payoutEligible, $or: available.map(({ _id, netAmount }) => ({ _id, netAmount })) },
       { status: 'processing', payoutId: payout._id }
     ).maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
     const claimedCount = claimResult.modifiedCount ?? claimResult.nModified ?? 0;

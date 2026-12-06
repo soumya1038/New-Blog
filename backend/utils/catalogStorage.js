@@ -1,6 +1,8 @@
 const models = require('../models/catalogFoundation');
 
 const rehearsalDb = 'lekhon_catalog_rehearsal';
+const isCatalogPilotEnabled = (connection) => process.env.CATALOG_PHYSICAL_PILOT_ENABLED === 'true' &&
+  ['development', 'test'].includes(process.env.NODE_ENV) && connection.host === '127.0.0.1' && connection.name === rehearsalDb;
 const isCatalogRehearsalUri = (uri) => {
   if (!uri) return false;
   try {
@@ -38,4 +40,4 @@ const requireCatalogIndexes = async (db) => {
   }
 };
 
-module.exports = { rehearsalDb, isCatalogRehearsalUri, requireReplicaSetPrimary, requireCatalogIndexes };
+module.exports = { rehearsalDb, isCatalogRehearsalUri, isCatalogPilotEnabled, requireReplicaSetPrimary, requireCatalogIndexes };

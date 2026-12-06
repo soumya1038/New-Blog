@@ -55,3 +55,38 @@ self.addEventListener('fetch', (event) => {
     );
   }
 });
+
+self.addEventListener('push', (event) => {
+  let incoming = {};
+  try { incoming = event.data?.json() || {}; } catch (_) { incoming = {}; }
+  const data = {
+    type: 'chat.message',
+    route: '/chat',
+    conversationId: String(incoming.conversationId || ''),
+    messageId: String(incoming.messageId || ''),
+    sequence: String(incoming.sequence || '0')
+  };
+  event.waitUntil(self.registration.showNotification('New message', {
+    body: 'Open Lekhon to view it',
+    tag: `chat:${data.conversationId}`,
+    renotify: true,
+    data,
+    actions: [{ action: 'open', title: 'Open' }, { action: 'mark_read', title: 'Mark as read' }]
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const query = new URLSearchParams({ conversationId: String(data.conversationId || '') });
+  if (event.action === 'mark_read') {
+    query.set('pushAction', 'mark_read');
+    query.set('sequence', String(data.sequence || '0'));
+  }
+  const target = `/chat?${query.toString()}`;
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(clients => {
+    const client = clients.find(candidate => 'focus' in candidate);
+    if (client) { client.navigate?.(target); return client.focus(); }
+    return self.clients.openWindow?.(target);
+  }));
+});

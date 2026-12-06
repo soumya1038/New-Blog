@@ -4,6 +4,8 @@ const reviewSchema = new mongoose.Schema({
   productId:         { type: mongoose.Schema.Types.ObjectId, ref: 'Product', required: true },
   buyerId:           { type: mongoose.Schema.Types.ObjectId, ref: 'User',    required: true },
   orderId:           { type: mongoose.Schema.Types.ObjectId, ref: 'Order',   required: true },
+  variantId:         { type: String, maxlength: 120 },
+  variantLabel:      { type: String, maxlength: 500 },
   rating:            { type: Number, required: true, min: 1, max: 5 },
   title:             { type: String, default: '', maxlength: Number(process.env.REVIEW_TITLE_MAX_LENGTH) || 100 },
   body:              { type: String, default: '', maxlength: Number(process.env.REVIEW_BODY_MAX_LENGTH) || 1000 },

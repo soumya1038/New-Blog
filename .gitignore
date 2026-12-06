@@ -86,9 +86,13 @@ frontend/.env
 # Keep existing history, but ignore new documentation/script changes going forward.
 # The Help Center planning pack is intentionally version-controlled.
 docs/*
+!docs/telegram-like-chat-master-roadmap.md
+!docs/telegram-chat-implementation/
+!docs/telegram-chat-implementation/**
 !docs/help-center-planning/
 !docs/help-center-planning/**
 !docs/mobile-app-implementation-guidelines.md
+!docs/returns-workflow.md
 scripts/
 !scripts/
 scripts/*

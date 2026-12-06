@@ -1,4 +1,7 @@
 const Message = require('../models/Message');
+const Conversation = require('../models/Conversation');
+const ConversationMember = require('../models/ConversationMember');
+const DeviceSession = require('../models/DeviceSession');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const CallLog = require('../models/CallLog');
@@ -16,6 +19,49 @@ const {
 const { incrementGroupUnreadCounts } = require('../utils/groupUnreadCounts');
 const { isAccessTokenCurrent, verifyAccessToken } = require('../middleware/auth');
 const { getLiveKitProviderTimeoutMs, withProviderTimeout } = require('../utils/providerTimeouts');
+const {
+  sendDirectTextCommand,
+  sendGroupTextCommand,
+  sendTopicTextCommand,
+  normalizeClientMessageId,
+} = require('../services/orderedMessageCommandService');
+const { orderedTextSendRetry } = require('../utils/orderedTextSendRetry');
+const { publishChannelTextPost } = require('../services/channelPostService');
+const { hashDeviceId } = require('../utils/deviceIdentity');
+const { TOPIC_ACTION_FIELDS, hasTopicScope, requireTopicMessageAccess } = require('../services/chatTopicVisibilityService');
+const { unexpiredMedia } = require('../services/chatMediaReadService');
+const { runTransactionWithRetry } = require('../utils/chatTransaction');
+const { buildDirectConversationKey } = require('../utils/conversationIdentity');
+const { getChatLastSeenBucket, recordChatLastSeen } = require('../services/chatPresenceService');
+const { PRESENCE_IN_FLIGHT_LIMIT } = require('../services/realtimeInfrastructure');
+const { isSocketSessionFresh, revalidateSocketSessions, socketAuthVersionRoom, SOCKET_AUTH_RECHECK_MS } = require('../services/chatSocketSessionService');
+const {
+  isOrderedChatEnabled,
+  isChatPhase2FeatureEnabled,
+  isChatPhase3FeatureEnabled,
+  isChatPhase4FeatureEnabled,
+  isChatPhase5FeatureEnabled,
+} = require('../utils/chatFeatureFlags');
+const { resolveLinkPreview } = require('../services/linkPreviewResolver');
+const {
+  featureEnabled: groupPermissionsEnabled,
+  requireGroupPermission,
+} = require('../services/groupModerationService');
+const { getGroupPresenceAudience } = require('../services/groupExperienceService');
+const {
+  broadcastToActiveConversationMembers,
+} = require('../services/groupRealtimeFanoutService');
+const {
+  acceptDirectCall,
+  authorizeDirectCallSignaling,
+  beginDirectCallReconnect,
+  cancelDirectCall,
+  endDirectCall,
+  initiateDirectCall,
+  listDirectCallDeviceState,
+  rejectDirectCall,
+  setConnectedDirectCall,
+} = require('../services/directCallSessionService');
 
 const isSameId = (left, right) => String(left || '') === String(right || '');
 const isValidObjectId = (value) => mongoose.Types.ObjectId.isValid(String(value || ''));
@@ -32,6 +78,18 @@ const SOCKET_MARK_READ_BATCH_LIMIT = parsePositiveInt(process.env.SOCKET_MARK_RE
 const SOCKET_ROOM_NAME_MAX_LENGTH = parsePositiveInt(process.env.SOCKET_ROOM_NAME_MAX_LENGTH, 120);
 const SOCKET_ROUTE_MAX_LENGTH = parsePositiveInt(process.env.SOCKET_ROUTE_MAX_LENGTH, 120);
 const SOCKET_QUERY_MAX_TIME_MS = Math.max(100, Number(process.env.SOCKET_QUERY_MAX_TIME_MS) || 5000);
+const SOCKET_MAX_WRITE_BUFFER_PACKETS = Math.min(
+  parsePositiveInt(process.env.SOCKET_MAX_WRITE_BUFFER_PACKETS, 1000),
+  10000
+);
+const SOCKET_BACKPRESSURE_CHECK_MS = Math.max(
+  250,
+  Math.min(parsePositiveInt(process.env.SOCKET_BACKPRESSURE_CHECK_MS, 1000), 10000)
+);
+const SOCKET_PRESENCE_REFRESH_CONCURRENCY = Math.min(
+  parsePositiveInt(process.env.SOCKET_PRESENCE_REFRESH_CONCURRENCY, 100),
+  PRESENCE_IN_FLIGHT_LIMIT
+);
 const LIVEKIT_PROVIDER_TIMEOUT_MS = getLiveKitProviderTimeoutMs();
 const SOCKET_AUTH_TOKEN_MAX_LENGTH = Math.min(
   parsePositiveInt(process.env.AUTH_BEARER_TOKEN_MAX_LENGTH, 4096),
@@ -55,6 +113,60 @@ const SOCKET_CALL_INITIATE_MAX_AGE_MS = Math.min(
   60 * 60
 ) * 1000;
 const directCallSessions = new Map();
+
+const startSharedSocketMonitors = (io, presenceStore) => {
+  const backpressureMonitor = setInterval(() => {
+    for (const socket of io.sockets.sockets.values()) {
+      if (!isSocketSessionFresh(socket)) {
+        socket.disconnect(true);
+        continue;
+      }
+      const pendingPackets = socket.conn?.writeBuffer?.length || 0;
+      if (pendingPackets > SOCKET_MAX_WRITE_BUFFER_PACKETS) {
+        logSocketError(
+          'Socket disconnected after write-buffer limit:',
+          new Error(`pendingPackets=${pendingPackets}`)
+        );
+        socket.disconnect(true);
+      }
+    }
+  }, SOCKET_BACKPRESSURE_CHECK_MS);
+  backpressureMonitor.unref?.();
+
+  let authRecheckRunning = false;
+  const authRecheckMonitor = setInterval(async () => {
+    if (authRecheckRunning) return;
+    authRecheckRunning = true;
+    try {
+      await revalidateSocketSessions(io, SOCKET_QUERY_MAX_TIME_MS);
+    } catch {
+      console.warn('[chat-auth] Socket session recheck unavailable');
+    } finally {
+      authRecheckRunning = false;
+    }
+  }, SOCKET_AUTH_RECHECK_MS);
+  authRecheckMonitor.unref?.();
+
+  if (!presenceStore) return;
+  let presenceRefreshRunning = false;
+  const presenceRefreshMonitor = setInterval(async () => {
+    if (presenceRefreshRunning) return;
+    presenceRefreshRunning = true;
+    try {
+      const sockets = Array.from(io.sockets.sockets.values())
+        .filter(socket => socket.presenceRegistered && socket.userId);
+      for (let start = 0; start < sockets.length; start += SOCKET_PRESENCE_REFRESH_CONCURRENCY) {
+        const batch = sockets.slice(start, start + SOCKET_PRESENCE_REFRESH_CONCURRENCY);
+        await Promise.allSettled(batch.map(socket => (
+          presenceStore.markOnline(socket.userId, socket.id)
+        )));
+      }
+    } finally {
+      presenceRefreshRunning = false;
+    }
+  }, presenceStore.refreshIntervalMs || 45 * 1000);
+  presenceRefreshMonitor.unref?.();
+};
 
 const formatErrorLogMessage = (error) => {
   const message = error && typeof error === 'object'
@@ -229,8 +341,11 @@ const isDirectCallParticipant = (left, right) => Boolean(getDirectCallSession(le
 const SOCKET_EVENT_LIMITS = {
   default: { limit: 120, windowMs: 60 * 1000 },
   'user:online': { limit: 20, windowMs: 60 * 1000 },
+  'presence:lookup': { limit: 12, windowMs: 60 * 1000 },
   'message:send': { limit: 60, windowMs: 60 * 1000 },
   'message:send:group': { limit: 60, windowMs: 60 * 1000 },
+  'message:send:topic': { limit: 60, windowMs: 60 * 1000 },
+  'channel:post:publish': { limit: 30, windowMs: 60 * 1000 },
   'message:read': { limit: 240, windowMs: 60 * 1000 },
   'messages:mark-read': { limit: 120, windowMs: 60 * 1000 },
   'message:react': { limit: 120, windowMs: 60 * 1000 },
@@ -240,12 +355,18 @@ const SOCKET_EVENT_LIMITS = {
   'route:change': { limit: 120, windowMs: 60 * 1000 },
   'typing:start': { limit: 180, windowMs: 60 * 1000 },
   'typing:stop': { limit: 180, windowMs: 60 * 1000 },
+  'group:presence:start': { limit: 180, windowMs: 60 * 1000 },
+  'group:presence:stop': { limit: 180, windowMs: 60 * 1000 },
   'call:ice-candidate': { limit: 900, windowMs: 60 * 1000 },
   'call:offer': { limit: 60, windowMs: 60 * 1000 },
   'call:answer': { limit: 60, windowMs: 60 * 1000 },
   'call:initiate': { limit: 30, windowMs: 60 * 1000 },
   'call:accept': { limit: 120, windowMs: 60 * 1000 },
   'call:reject': { limit: 120, windowMs: 60 * 1000 },
+  'call:cancel': { limit: 120, windowMs: 60 * 1000 },
+  'call:connected': { limit: 120, windowMs: 60 * 1000 },
+  'call:reconnect': { limit: 120, windowMs: 60 * 1000 },
+  'call:sync': { limit: 30, windowMs: 60 * 1000 },
   'call:end': { limit: 120, windowMs: 60 * 1000 },
   'groupcall:start': { limit: 20, windowMs: 60 * 1000 },
   'groupcall:join': { limit: 60, windowMs: 60 * 1000 },
@@ -311,7 +432,6 @@ const markUserSocketOnline = (onlineUsers, userId, socketId) => {
   const userKey = String(userId);
   const existing = onlineUsers.get(userKey) || {};
   const socketIds = new Set(getOnlineSocketIds(existing));
-  const wasOffline = socketIds.size === 0;
   socketIds.add(socketId);
 
   const currentRoutes = getOnlineRouteMap(existing);
@@ -324,7 +444,6 @@ const markUserSocketOnline = (onlineUsers, userId, socketId) => {
     currentRoutes,
   });
 
-  return wasOffline;
 };
 
 const setOnlineUserRoute = (onlineUsers, userId, socketId, route) => {
@@ -387,13 +506,43 @@ const removeOnlineUserSocket = (onlineUsers, userId, socketId) => {
 
 const emitToOnlineUser = (io, onlineUsers, userId, eventName, payload) => {
   const socketIds = getOnlineSocketIds(onlineUsers.get(String(userId)));
-  if (socketIds.length === 0) return false;
+  io.to(`user:${String(userId)}`).emit(eventName, payload);
+  return socketIds.length > 0;
+};
 
-  socketIds.forEach((socketId) => {
-    io.to(socketId).emit(eventName, payload);
+const getOnlineCallDeviceTargets = (io, onlineUsers, userId) => {
+  const seenDeviceHashes = new Set();
+  const targets = [];
+  for (const socketId of getOnlineSocketIds(onlineUsers.get(String(userId)))) {
+    const targetSocket = io.sockets.sockets.get(socketId);
+    const deviceIdHash = targetSocket?.deviceIdHash;
+    if (!deviceIdHash || seenDeviceHashes.has(deviceIdHash)) continue;
+    seenDeviceHashes.add(deviceIdHash);
+    targets.push({ socketId, deviceIdHash });
+  }
+  return targets;
+};
+
+const emitToCallDeviceTargets = (io, targets, eventName, payload) => {
+  targets.forEach(target => io.to(target.socketId).emit(eventName, payload));
+};
+
+const emitDirectCallCommandError = (socket, error) => {
+  socket.emit('call:error', {
+    error: Number(error?.statusCode) >= 500
+      ? 'Direct call request failed'
+      : (error?.message || 'Direct call request failed'),
+    ...(error?.code ? { code: error.code } : {}),
+    ...(error?.retryAfterSeconds
+      ? { retryAfterSeconds: error.retryAfterSeconds }
+      : {}),
   });
+};
 
-  return true;
+const joinAuthenticatedRooms = socket => {
+  if (!socket.userId) return;
+  socket.join(`user:${socket.userId}`);
+  if (socket.deviceIdHash) socket.join(`device:${socket.userId}:${socket.deviceIdHash}`);
 };
 
 const canDirectUsersInteract = async (senderId, receiverId) => {
@@ -415,6 +564,35 @@ const canDirectUsersInteract = async (senderId, receiverId) => {
   return allowed;
 };
 
+const findVisiblePresencePeer = async (viewerId, peerId, token) => {
+  const now = new Date();
+  const participants = [viewerId, peerId];
+  const [accounts, conversation] = await Promise.all([
+    User.find({ _id: { $in: participants }, isActive: true, blockedUsers: { $nin: participants } })
+      .select('_id authVersion suspendedUntil isGuest guestExpiresAt lastSeen').lean().maxTimeMS(SOCKET_QUERY_MAX_TIME_MS),
+    Conversation.findOne({ directKey: buildDirectConversationKey(viewerId, peerId), type: 'direct' })
+      .select('_id status').lean().maxTimeMS(SOCKET_QUERY_MAX_TIME_MS),
+  ]);
+  if (accounts.length !== 2 || accounts.some(account => (
+    account.suspendedUntil > now || (account.isGuest && (!account.guestExpiresAt || account.guestExpiresAt <= now))
+  ))) return null;
+  if (!isAccessTokenCurrent(token, accounts.find(account => isSameId(account._id, viewerId)))) return null;
+  if (conversation && conversation.status !== 'active') return null;
+
+  // A first outbound message must not grant access to the recipient's activity.
+  const [peerSentMessage, activeMembers] = await Promise.all([
+    Message.exists({
+      sender: peerId, receiver: viewerId, group: null, channel: null,
+      conversation: { $in: conversation ? [conversation._id, null] : [null] },
+      senderType: { $ne: 'bot' }, deletedForEveryone: { $ne: true }, deletedBy: { $nin: participants },
+    }).maxTimeMS(SOCKET_QUERY_MAX_TIME_MS),
+    conversation ? ConversationMember.countDocuments({
+      conversation: conversation._id, user: { $in: participants }, status: 'active',
+    }).maxTimeMS(SOCKET_QUERY_MAX_TIME_MS) : 2,
+  ]);
+  return peerSentMessage && activeMembers === 2 ? accounts.find(account => isSameId(account._id, peerId)) : null;
+};
+
 const isGroupMember = async (groupId, userId) => {
   if (!groupId || !userId) return false;
   return Boolean(await Group.exists({ _id: groupId, members: userId }).maxTimeMS(SOCKET_QUERY_MAX_TIME_MS));
@@ -424,6 +602,24 @@ const canAccessMessage = async (message, userId) => {
   if (!message || !userId) return false;
   if (message.group) return isGroupMember(message.group, userId);
   return isSameId(message.sender, userId) || isSameId(message.receiver, userId);
+};
+
+const mutateSocketReaction = async ({ message, userId, work }) => {
+  if (!hasTopicScope(message)) {
+    if (!await canAccessMessage(message, userId)) return null;
+    await work(null, {});
+    return { topicScope: null };
+  }
+  try {
+    return await runTransactionWithRetry(async session => {
+      const topicScope = await requireTopicMessageAccess({ message, userId, session, maxTimeMs: SOCKET_QUERY_MAX_TIME_MS });
+      await work(session, { deletedBy: { $ne: userId }, ...unexpiredMedia() });
+      return { topicScope };
+    });
+  } catch (error) {
+    if (error.statusCode === 404) return null;
+    throw error;
+  }
 };
 
 const normalizeSocketRoute = (value) => {
@@ -447,7 +643,8 @@ const isDirectReplyForParticipants = (reply, leftUserId, rightUserId) => {
   );
 };
 
-const emitMessageReaction = async (io, onlineUsers, message, reactionData) => {
+const emitMessageReaction = async (io, onlineUsers, message, reactionData, topicScope) => {
+  if (topicScope) return broadcastToActiveConversationMembers({ io, ...topicScope, eventName: 'message:reaction', payload: reactionData });
   if (message.group) {
     const group = await Group.findById(message.group)
       .select('members')
@@ -463,7 +660,7 @@ const emitMessageReaction = async (io, onlineUsers, message, reactionData) => {
   if (message.sender) emitToOnlineUser(io, onlineUsers, message.sender, 'message:reaction', reactionData);
 };
 
-module.exports = (io, onlineUsers = new Map()) => {
+module.exports = (io, onlineUsers = new Map(), presenceStore = null) => {
   io.use(async (socket, next) => {
     try {
       const token = getSocketToken(socket);
@@ -485,17 +682,66 @@ module.exports = (io, onlineUsers = new Map()) => {
 
       socket.userId = user._id.toString();
       socket.user = user;
+      socket.authVersion = decoded.authVersion;
+      socket.authExpiresAt = Number.isFinite(decoded.exp) ? decoded.exp * 1000 : Infinity;
+      socket.authCheckedAt = performance.now();
+      socket.deviceIdHash = socket.handshake?.auth?.deviceId
+        ? hashDeviceId(socket.handshake.auth.deviceId)
+        : null;
+      if (socket.deviceIdHash) {
+        socket.deviceCheckedAt = performance.now();
+        if (await DeviceSession.exists({
+          user: user._id, deviceIdHash: socket.deviceIdHash, revokedAt: { $ne: null },
+        }).read('primary').maxTimeMS(SOCKET_QUERY_MAX_TIME_MS)) {
+          return next(new Error('Chat device unavailable'));
+        }
+      }
       return next();
     } catch (error) {
       return next(new Error('Authentication failed'));
     }
   });
 
+  startSharedSocketMonitors(io, presenceStore);
+
   io.on('connection', (socket) => {
     const allowSocketEvent = createSocketEventLimiter(socket);
-    if (socket.userId) {
-      socket.join(`user:${socket.userId}`);
-    }
+    let presenceLookupRunning = false;
+    socket.groupPresenceStates = new Map();
+    socket.join(socketAuthVersionRoom(socket.userId, socket.authVersion));
+    socket.use((_packet, next) => {
+      if (isSocketSessionFresh(socket)) return next();
+      socket.disconnect(true);
+      next(new Error('Session expired'));
+    });
+    joinAuthenticatedRooms(socket);
+
+    socket.on('presence:lookup', async (payload, acknowledge) => {
+      if (typeof acknowledge !== 'function') return;
+      const peerId = payload?.peerId;
+      if (!allowSocketEvent('presence:lookup') || presenceLookupRunning || typeof peerId !== 'string' || !isValidObjectId(peerId) || peerId.toLowerCase() === socket.userId) {
+        acknowledge({ online: null });
+        return;
+      }
+      presenceLookupRunning = true;
+      try {
+        const token = verifyAccessToken(getSocketToken(socket));
+        const peer = peerId.toLowerCase();
+        const visiblePeer = isSameId(token.id, socket.userId) && await findVisiblePresencePeer(socket.userId, peer, token);
+        if (!visiblePeer) {
+          acknowledge({ online: null });
+          return;
+        }
+        const shared = await presenceStore?.isOnline(peer);
+        const local = process.env.REDIS_URL ? null : getOnlineSocketIds(onlineUsers.get(peer)).length > 0;
+        const online = shared ?? local;
+        acknowledge(online === false ? { online, lastSeenBucket: getChatLastSeenBucket(visiblePeer.lastSeen) } : { online });
+      } catch {
+        acknowledge({ online: null });
+      } finally {
+        presenceLookupRunning = false;
+      }
+    });
 
     socket.on('user:online', async (userId) => {
       if (!allowSocketEvent('user:online')) return;
@@ -505,22 +751,23 @@ module.exports = (io, onlineUsers = new Map()) => {
         return;
       }
       
-      const wasOffline = markUserSocketOnline(onlineUsers, authenticatedUserId, socket.id);
-      socket.join(`user:${authenticatedUserId}`);
+      markUserSocketOnline(onlineUsers, authenticatedUserId, socket.id);
+      socket.presenceRegistered = true;
+      await presenceStore?.markOnline(authenticatedUserId, socket.id).catch(() => null);
+      if (!socket.connected) {
+        await presenceStore?.markOffline(authenticatedUserId, socket.id).catch(() => null);
+        return;
+      }
+      joinAuthenticatedRooms(socket);
       
       try {
-        await User.findByIdAndUpdate(authenticatedUserId, { lastSeen: new Date() })
-          .maxTimeMS(SOCKET_QUERY_MAX_TIME_MS);
+        await recordChatLastSeen(authenticatedUserId, SOCKET_QUERY_MAX_TIME_MS);
       } catch (error) {
         logSocketError('Online lastSeen update error:', error);
       }
       
-      if (wasOffline) {
-        io.emit('user:status', { userId: authenticatedUserId, status: 'online' });
-      }
-      
-      const onlineUserIds = Array.from(onlineUsers.keys());
-      socket.emit('users:online', onlineUserIds);
+      // Legacy clients use this event to detect that their own presence setup finished.
+      socket.emit('users:online', [authenticatedUserId]);
       
       try {
         const pendingMessages = await Message.find({
@@ -571,51 +818,98 @@ module.exports = (io, onlineUsers = new Map()) => {
     socket.on('message:send:group', async (data) => {
       if (!allowSocketEvent('message:send:group')) return;
       try {
-        const { groupId, content, type = 'text' } = data;
+        const {
+          groupId,
+          content,
+          type = 'text',
+          clientMessageId,
+          replyTo,
+          mentionedUserIds,
+          quoteStart,
+          quoteEnd,
+          spoiler,
+        } = data;
         const senderId = socket.userId;
         const safeGroupId = normalizeObjectIdString(groupId);
 
         if (!senderId) {
-          socket.emit('message:error', { error: 'Not authenticated' });
+          socket.emit('message:error', { error: 'Not authenticated', clientMessageId: clientMessageId || null });
           return;
         }
 
         if (!safeGroupId) {
-          socket.emit('message:error', { error: 'Invalid group' });
+          socket.emit('message:error', { error: 'Invalid group', clientMessageId: clientMessageId || null });
           return;
         }
 
         const typeValidation = validateTextMessageType(type);
         if (typeValidation.error) {
-          socket.emit('message:error', { error: typeValidation.error });
+          socket.emit('message:error', { error: typeValidation.error, clientMessageId: clientMessageId || null });
           return;
         }
 
         const contentValidation = validateTextMessageContent(content);
         if (contentValidation.error) {
-          socket.emit('message:error', { error: contentValidation.error });
+          socket.emit('message:error', { error: contentValidation.error, clientMessageId: clientMessageId || null });
           return;
         }
         const messageContent = contentValidation.value;
 
-        const group = await findSocketGroupForMember(safeGroupId, senderId, '_id members admins settings');
+        const group = await findSocketGroupForMember(
+          safeGroupId,
+          senderId,
+          '_id members admins coAdmins settings'
+        );
         if (!group) {
-          socket.emit('message:error', { error: 'Not a member of this group' });
+          socket.emit('message:error', { error: 'Not a member of this group', clientMessageId: clientMessageId || null });
           return;
         }
 
-        if (group.settings?.onlyAdminsCanSend && !group.admins.some(adminId => adminId.toString() === senderId)) {
-          socket.emit('message:error', { error: 'Only admins can send messages' });
-          return;
-        }
-
-        const message = await Message.create({
-          sender: senderId,
-          group: safeGroupId,
-          content: encrypt(messageContent),
-          type: typeValidation.value,
-          encrypted: true
+        const normalizedActor = await requireGroupPermission({
+          groupId: safeGroupId,
+          userId: senderId,
+          permission: 'sendMessages',
         });
+        const isAdmin = groupPermissionsEnabled()
+          ? ['owner', 'admin'].includes(normalizedActor?.membership?.role)
+          : [...(group.admins || []), ...(group.coAdmins || [])]
+            .some(adminId => adminId.toString() === senderId);
+        if (group.settings?.onlyAdminsCanSend && !isAdmin) {
+          socket.emit('message:error', { error: 'Only admins can send messages', clientMessageId: clientMessageId || null });
+          return;
+        }
+
+        let message;
+        let idempotentReplay = false;
+        if (isOrderedChatEnabled()) {
+          const result = await sendGroupTextCommand({
+            senderId,
+            groupId: safeGroupId,
+            content: messageContent,
+            clientMessageId,
+            senderDeviceId: socket.deviceIdHash,
+            replyTo,
+            mentionedUserIds,
+            quoteStart,
+            quoteEnd,
+            spoiler: spoiler === true && isChatPhase2FeatureEnabled('retentionControls'),
+          });
+          idempotentReplay = result.idempotentReplay;
+          message = await Message.findById(result.message._id);
+          if (!message) throw new Error('Ordered group message was not found after commit');
+        } else {
+          if (quoteStart !== undefined || quoteEnd !== undefined) {
+            socket.emit('message:error', { error: 'Selected quotes require ordered messaging', clientMessageId: clientMessageId || null });
+            return;
+          }
+          message = await Message.create({
+            sender: senderId,
+            group: safeGroupId,
+            content: encrypt(messageContent),
+            type: typeValidation.value,
+            encrypted: true
+          });
+        }
 
         await message.populate({
           path: 'sender',
@@ -625,66 +919,267 @@ module.exports = (io, onlineUsers = new Map()) => {
         
         const messageData = {
           _id: message._id,
+          conversation: message.conversation,
+          sequence: message.sequence,
+          clientMessageId: message.clientMessageId || null,
           sender: message.sender,
           group: message.group,
-          content: messageContent,
+          content: idempotentReplay ? (message.encrypted ? decrypt(message.content) : message.content) : messageContent,
+          spoiler: Boolean(message.spoiler),
           type: message.type,
           reactions: message.reactions,
+          replyTo: message.replyTo,
+          mentionedUsers: message.mentionedUsers || [],
+          quotedSelection: message.quotedSelection?.text ? { ...message.quotedSelection.toObject(), text: message.quotedSelection.encrypted ? decrypt(message.quotedSelection.text) : message.quotedSelection.text, encrypted: false } : null,
           createdAt: message.createdAt,
-          updatedAt: message.updatedAt
+          updatedAt: message.updatedAt,
+          idempotentReplay,
         };
 
-        await incrementGroupUnreadCounts({
-          groupId: safeGroupId,
-          senderId,
-          memberIds: group.members
-        });
+        if (!idempotentReplay) {
+          if (
+            isChatPhase3FeatureEnabled('groupScale')
+            && message.conversation
+          ) {
+            await broadcastToActiveConversationMembers({
+              io,
+              conversationId: message.conversation,
+              eventName: 'message:receive:group',
+              payload: messageData,
+              excludeSocketId: socket.id,
+              conversationSequence: message.sequence,
+            });
+          } else {
+            await incrementGroupUnreadCounts({
+              groupId: safeGroupId,
+              senderId,
+              memberIds: group.members
+            });
 
-        // Broadcast to all group members
-        group.members.forEach(memberId => {
-          const memberIdStr = memberId.toString();
-          if (memberIdStr !== senderId) {
-            emitToOnlineUser(io, onlineUsers, memberIdStr, 'message:receive:group', messageData);
+            // Legacy rollback fan-out.
+            group.members.forEach(memberId => {
+              const memberIdStr = memberId.toString();
+              if (memberIdStr !== senderId) {
+                emitToOnlineUser(io, onlineUsers, memberIdStr, 'message:receive:group', messageData);
+              }
+            });
           }
-        });
+        }
 
         // Confirm to sender
         socket.emit('message:sent:group', messageData);
 
       } catch (error) {
         logSocketError('Group message send error:', error);
-        socket.emit('message:error', { error: 'Failed to send group message' });
+        const status = Number(error?.statusCode || error?.status);
+        socket.emit('message:error', {
+          error: Number.isInteger(status) && status >= 400 && status < 500
+            ? error.message
+            : 'Failed to send group message',
+          code: error?.code || null,
+          retryAfterSeconds: error?.retryAfterSeconds || null,
+          clientMessageId: data?.clientMessageId || null,
+        });
+      }
+    });
+
+    socket.on('message:send:topic', async (data) => {
+      if (!allowSocketEvent('message:send:topic')) return;
+      try {
+        const {
+          groupId,
+          topicKey,
+          content,
+          clientMessageId,
+          replyTo,
+          mentionedUserIds,
+          quoteStart,
+          quoteEnd,
+          spoiler,
+        } = data || {};
+        const senderId = socket.userId;
+        const safeGroupId = normalizeObjectIdString(groupId);
+
+        if (!senderId) {
+          socket.emit('message:error', {
+            error: 'Not authenticated',
+            clientMessageId: clientMessageId || null,
+          });
+          return;
+        }
+        if (!safeGroupId) {
+          socket.emit('message:error', {
+            error: 'Invalid group',
+            clientMessageId: clientMessageId || null,
+          });
+          return;
+        }
+        const contentValidation = validateTextMessageContent(content);
+        if (contentValidation.error) {
+          socket.emit('message:error', {
+            error: contentValidation.error,
+            clientMessageId: clientMessageId || null,
+          });
+          return;
+        }
+
+        const result = await sendTopicTextCommand({
+          senderId,
+          groupId: safeGroupId,
+          topicKey,
+          content: contentValidation.value,
+          clientMessageId,
+          senderDeviceId: socket.deviceIdHash,
+          replyTo,
+          mentionedUserIds,
+          quoteStart,
+          quoteEnd,
+          spoiler: spoiler === true && isChatPhase2FeatureEnabled('retentionControls'),
+        });
+        const message = await Message.findById(result.message._id)
+          .populate({
+            path: 'sender',
+            select: 'username name fullName profileImage',
+            options: { maxTimeMS: SOCKET_QUERY_MAX_TIME_MS },
+          })
+          .maxTimeMS(SOCKET_QUERY_MAX_TIME_MS);
+        if (!message) {
+          throw new Error('Ordered topic message was not found after commit');
+        }
+        const messageData = {
+          _id: message._id,
+          conversation: message.conversation,
+          sequence: message.sequence,
+          sender: message.sender,
+          group: message.group,
+          topic: message.topic,
+          topicKey: message.topicKey,
+          topicSequence: message.topicSequence,
+          clientMessageId: message.clientMessageId,
+          content: message.encrypted ? decrypt(message.content) : message.content,
+          spoiler: Boolean(message.spoiler),
+          type: message.type,
+          reactions: message.reactions,
+          replyTo: message.replyTo,
+          mentionedUsers: message.mentionedUsers || [],
+          quotedSelection: message.quotedSelection?.text
+            ? {
+              ...message.quotedSelection.toObject(),
+              text: message.quotedSelection.encrypted
+                ? decrypt(message.quotedSelection.text)
+                : message.quotedSelection.text,
+              encrypted: false,
+            }
+            : null,
+          createdAt: message.createdAt,
+          updatedAt: message.updatedAt,
+          idempotentReplay: result.idempotentReplay,
+        };
+
+        if (!result.idempotentReplay) {
+          await broadcastToActiveConversationMembers({
+            io,
+            conversationId: message.conversation,
+            eventName: 'message:receive:topic',
+            payload: messageData,
+            excludeSocketId: socket.id,
+            conversationSequence: message.sequence,
+            topicKey: message.topicKey,
+            topicId: message.topic,
+          }).catch(error => logSocketError('Topic fan-out failed after acceptance:', error));
+        }
+        socket.emit('message:sent:topic', messageData);
+      } catch (error) {
+        logSocketError('Topic message send error:', error);
+        const status = Number(error?.statusCode || error?.status);
+        socket.emit('message:error', {
+          error: Number.isInteger(status) && status >= 400 && status < 500
+            ? error.message
+            : 'Failed to send topic message',
+          code: error?.code || null,
+          retryAfterSeconds: error?.retryAfterSeconds || null,
+          clientMessageId: data?.clientMessageId || null,
+        });
+      }
+    });
+
+    socket.on('channel:post:publish', async (data) => {
+      if (!allowSocketEvent('channel:post:publish')) return;
+      try {
+        if (!isChatPhase4FeatureEnabled('channelPosts')) {
+          socket.emit('channel:post:error', {
+            error: 'Channel posts are not enabled',
+            code: 'FEATURE_DISABLED',
+            clientMessageId: data?.clientMessageId || null,
+          });
+          return;
+        }
+        const result = await publishChannelTextPost({
+          channelKey: data?.channelKey,
+          actorUserId: socket.userId,
+          content: data?.content,
+          clientMessageId: data?.clientMessageId,
+          identityMode: data?.identityMode,
+          silent: data?.silent === true,
+        });
+        if (!result.idempotentReplay) {
+          await broadcastToActiveConversationMembers({
+            io,
+            conversationId: result.post.conversationId,
+            eventName: 'channel:post:receive',
+            payload: result.post,
+            excludeSocketId: socket.id,
+            conversationSequence: result.post.sequence,
+          });
+        }
+        socket.emit('channel:post:published', {
+          ...result.post,
+          idempotentReplay: result.idempotentReplay,
+        });
+      } catch (error) {
+        logSocketError('Channel post publish error:', error);
+        const status = Number(error?.statusCode || error?.status);
+        socket.emit('channel:post:error', {
+          error: Number.isInteger(status) && status >= 400 && status < 500
+            ? error.message
+            : 'Failed to publish channel post',
+          code: error?.code || null,
+          clientMessageId: data?.clientMessageId || null,
+        });
       }
     });
 
     socket.on('message:send', async (data) => {
       if (!allowSocketEvent('message:send')) return;
+      let orderedClientMessageId;
       try {
-        const { receiverId, content, replyTo } = data;
+        const { receiverId, content, replyTo, clientMessageId, quoteStart, quoteEnd, linkPreviewUrl, silent, spoiler } = data;
         const senderId = socket.userId;
         const safeReceiverId = normalizeObjectIdString(receiverId);
 
         if (!senderId) {
-          socket.emit('message:error', { error: 'Not authenticated' });
+          socket.emit('message:error', { error: 'Not authenticated', clientMessageId: clientMessageId || null });
           return;
         }
 
         if (!safeReceiverId || safeReceiverId === senderId) {
-          socket.emit('message:error', { error: 'Invalid receiver' });
+          socket.emit('message:error', { error: 'Invalid receiver', clientMessageId: clientMessageId || null });
           return;
         }
 
         const contentValidation = validateTextMessageContent(content);
         if (contentValidation.error) {
-          socket.emit('message:error', { error: contentValidation.error });
+          socket.emit('message:error', { error: contentValidation.error, clientMessageId: clientMessageId || null });
           return;
         }
         const messageContent = contentValidation.value;
 
         if (replyTo && !isValidObjectId(replyTo)) {
-          socket.emit('message:error', { error: 'Invalid reply target' });
+          socket.emit('message:error', { error: 'Invalid reply target', clientMessageId: clientMessageId || null });
           return;
         }
+
+        if (isOrderedChatEnabled()) orderedClientMessageId = normalizeClientMessageId(clientMessageId);
 
         // Check if blocked
         const [receiver, sender] = await Promise.all([
@@ -699,17 +1194,17 @@ module.exports = (io, onlineUsers = new Map()) => {
         ]);
         
         if (!receiver || !sender) {
-          socket.emit('message:error', { error: 'User not found' });
+          socket.emit('message:error', { error: 'User not found', clientMessageId: clientMessageId || null });
           return;
         }
         
         if (receiver.blockedUsers?.some((id) => id.toString() === senderId)) {
-          socket.emit('message:error', { error: 'You cannot send messages to this user' });
+          socket.emit('message:error', { error: 'You cannot send messages to this user', clientMessageId: clientMessageId || null });
           return;
         }
         
         if (sender.blockedUsers?.some((id) => id.toString() === safeReceiverId)) {
-          socket.emit('message:error', { error: 'You have blocked this user' });
+          socket.emit('message:error', { error: 'You have blocked this user', clientMessageId: clientMessageId || null });
           return;
         }
 
@@ -724,7 +1219,7 @@ module.exports = (io, onlineUsers = new Map()) => {
             replyTarget.deletedForEveryone ||
             !isDirectReplyForParticipants(replyTarget, senderId, safeReceiverId)
           ) {
-            socket.emit('message:error', { error: 'Invalid reply target' });
+            socket.emit('message:error', { error: 'Invalid reply target', clientMessageId: clientMessageId || null });
             return;
           }
           replyToId = replyTarget._id;
@@ -734,15 +1229,49 @@ module.exports = (io, onlineUsers = new Map()) => {
 
         const receiverData = onlineUsers.get(safeReceiverId);
         const receiverIsOnline = getOnlineSocketIds(receiverData).length > 0;
+        let linkPreview = null;
+        if (orderedClientMessageId && isChatPhase2FeatureEnabled('richMessages') && linkPreviewUrl) {
+          try {
+            linkPreview = await resolveLinkPreview(linkPreviewUrl);
+          } catch (_) {
+            // Preview enrichment is optional. A blocked or unavailable URL must not block the message.
+            linkPreview = null;
+          }
+        }
 
-        const message = await Message.create({
-          sender: senderId,
-          receiver: safeReceiverId,
-          content: encryptedContent,
-          encrypted: true,
-          delivered: receiverIsOnline,
-          replyTo: replyToId
-        });
+        let message;
+        let idempotentReplay = false;
+        if (orderedClientMessageId) {
+          const result = await sendDirectTextCommand({
+            senderId,
+            receiverId: safeReceiverId,
+            content: messageContent,
+            clientMessageId: orderedClientMessageId,
+            replyTo: replyToId,
+            quoteStart,
+            quoteEnd,
+            delivered: receiverIsOnline,
+            linkPreview,
+            silent: silent === true && isChatPhase2FeatureEnabled('chatOrganization'),
+            spoiler: spoiler === true && isChatPhase2FeatureEnabled('retentionControls'),
+          });
+          idempotentReplay = result.idempotentReplay;
+          message = await Message.findById(result.message._id);
+          if (!message) throw new Error('Ordered message was not found after commit');
+        } else {
+          if (quoteStart !== undefined || quoteEnd !== undefined) {
+            socket.emit('message:error', { error: 'Selected quotes require ordered messaging', clientMessageId: clientMessageId || null });
+            return;
+          }
+          message = await Message.create({
+            sender: senderId,
+            receiver: safeReceiverId,
+            content: encryptedContent,
+            encrypted: true,
+            delivered: receiverIsOnline,
+            replyTo: replyToId
+          });
+        }
 
         await message.populate({
           path: 'sender',
@@ -752,12 +1281,17 @@ module.exports = (io, onlineUsers = new Map()) => {
         
         const messageData = {
           _id: message._id,
+          clientMessageId: message.clientMessageId || clientMessageId || null,
           sender: message.sender,
           receiver: message.receiver,
           content: decrypt(message.content),
           delivered: message.delivered,
           read: message.read,
           replyTo: message.replyTo,
+          quotedSelection: message.quotedSelection?.text ? { ...message.quotedSelection.toObject(), text: message.quotedSelection.encrypted ? decrypt(message.quotedSelection.text) : message.quotedSelection.text, encrypted: false } : null,
+          linkPreview: message.linkPreview ? JSON.parse(decrypt(message.linkPreview)) : null,
+          silent: Boolean(message.silent),
+          spoiler: Boolean(message.spoiler),
           createdAt: message.createdAt,
           updatedAt: message.updatedAt
         };
@@ -782,6 +1316,9 @@ module.exports = (io, onlineUsers = new Map()) => {
           }
         }
 
+        if (idempotentReplay) {
+          return socket.emit('message:sent', { ...messageData, idempotentReplay: true });
+        }
         const isReceiverOnChat = isOnlineUserOnRoute(onlineUsers, safeReceiverId, '/chat');
         
         
@@ -792,12 +1329,14 @@ module.exports = (io, onlineUsers = new Map()) => {
             sender: senderId,
             type: 'message',
             message: `sent you a message: ${messageContent.substring(0, 50)}${messageContent.length > 50 ? '...' : ''}`,
-            createdAt: new Date()
+            createdAt: new Date(),
+            silent: Boolean(message.silent)
           });
           
           // Notify receiver to update notification count - emit to user room
           io.to(`user:${safeReceiverId}`).emit('notification:message', {
-            sender: { _id: senderId, username: sender.username, profileImage: sender.profileImage }
+            sender: { _id: senderId, username: sender.username, profileImage: sender.profileImage },
+            silent: Boolean(message.silent)
           });
         }
         
@@ -816,8 +1355,14 @@ module.exports = (io, onlineUsers = new Map()) => {
         socket.emit('message:sent', messageData);
 
       } catch (error) {
+        const retry = orderedClientMessageId && orderedTextSendRetry(error);
+        if (retry) {
+          console.warn('[chatSocket] ordered direct text send unconfirmed');
+          socket.emit('message:error', { code: retry.code, error: retry.message, clientMessageId: orderedClientMessageId });
+          return;
+        }
         logSocketError('Message send error:', error);
-        socket.emit('message:error', { error: 'Failed to send message' });
+        socket.emit('message:error', { error: 'Failed to send message', clientMessageId: data?.clientMessageId || null });
       }
     });
 
@@ -928,6 +1473,79 @@ module.exports = (io, onlineUsers = new Map()) => {
       });
     });
 
+    socket.on('group:presence:start', async (data = {}) => {
+      if (!allowSocketEvent('group:presence:start')) return;
+      const safeGroupId = normalizeObjectIdString(data.groupId);
+      try {
+        if (!safeGroupId) {
+          throw Object.assign(new Error('Invalid group'), {
+            statusCode: 400,
+            code: 'INVALID_GROUP',
+          });
+        }
+        const audience = await getGroupPresenceAudience({
+          groupId: safeGroupId,
+          userId: socket.userId,
+          kind: data.kind,
+        });
+        const previous = socket.groupPresenceStates.get(safeGroupId);
+        if (previous && previous.kind !== audience.kind) {
+          previous.memberIds.forEach(memberId => {
+            if (memberId !== socket.userId) {
+              emitToOnlineUser(io, onlineUsers, memberId, 'group:presence:status', {
+                groupId: safeGroupId,
+                userId: socket.userId,
+                kind: previous.kind,
+                active: false,
+                expiresInMs: 0,
+              });
+            }
+          });
+        }
+        socket.groupPresenceStates.set(safeGroupId, audience);
+        audience.memberIds.forEach(memberId => {
+          if (memberId !== socket.userId) {
+            emitToOnlineUser(io, onlineUsers, memberId, 'group:presence:status', {
+              groupId: safeGroupId,
+              userId: socket.userId,
+              kind: audience.kind,
+              active: true,
+              expiresInMs: 10000,
+            });
+          }
+        });
+      } catch (error) {
+        const status = Number(error?.statusCode || error?.status);
+        socket.emit('group:presence:error', {
+          groupId: safeGroupId || null,
+          error: Number.isInteger(status) && status >= 400 && status < 500
+            ? error.message
+            : 'Failed to update group presence',
+          code: error?.code || null,
+        });
+      }
+    });
+
+    socket.on('group:presence:stop', async (data = {}) => {
+      if (!allowSocketEvent('group:presence:stop')) return;
+      const safeGroupId = normalizeObjectIdString(data.groupId);
+      if (!safeGroupId) return;
+      const previous = socket.groupPresenceStates.get(safeGroupId);
+      if (!previous) return;
+      socket.groupPresenceStates.delete(safeGroupId);
+      previous.memberIds.forEach(memberId => {
+        if (memberId !== socket.userId) {
+          emitToOnlineUser(io, onlineUsers, memberId, 'group:presence:status', {
+            groupId: safeGroupId,
+            userId: socket.userId,
+            kind: previous.kind,
+            active: false,
+            expiresInMs: 0,
+          });
+        }
+      });
+    });
+
     socket.on('message:react', async (data) => {
       if (!allowSocketEvent('message:react')) return;
       try {
@@ -940,29 +1558,21 @@ module.exports = (io, onlineUsers = new Map()) => {
         const reactionEmoji = reactionValidation.value;
 
         const message = await Message.findById(messageId)
-          .select('_id sender receiver group deletedForEveryone')
+          .select(`_id sender receiver group conversation deletedForEveryone ${TOPIC_ACTION_FIELDS}`)
           .lean()
           .maxTimeMS(SOCKET_QUERY_MAX_TIME_MS);
         if (!message || message.deletedForEveryone) return;
-        if (!await canAccessMessage(message, userId)) return;
-
-        const reactedAt = new Date();
-        const existingUpdate = await Message.updateOne(
-          { _id: messageId, deletedForEveryone: { $ne: true }, 'reactions.user': userId },
-          {
-            $set: {
-              'reactions.$.emoji': reactionEmoji,
-              'reactions.$.createdAt': reactedAt
-            }
-          }
-        ).maxTimeMS(SOCKET_QUERY_MAX_TIME_MS);
-
-        if (existingUpdate.matchedCount === 0) {
-          await Message.updateOne(
-            { _id: messageId, deletedForEveryone: { $ne: true }, 'reactions.user': { $ne: userId } },
-            { $push: { reactions: { user: userId, emoji: reactionEmoji, createdAt: reactedAt } } }
-          ).maxTimeMS(SOCKET_QUERY_MAX_TIME_MS);
-        }
+        const result = await mutateSocketReaction({ message, userId, work: async (session, visibility) => {
+          const reactedAt = new Date();
+          const filter = { _id: messageId, deletedForEveryone: { $ne: true }, ...visibility };
+          const existingUpdate = await Message.updateOne({ ...filter, 'reactions.user': userId }, {
+            $set: { 'reactions.$.emoji': reactionEmoji, 'reactions.$.createdAt': reactedAt },
+          }, { session }).maxTimeMS(SOCKET_QUERY_MAX_TIME_MS);
+          if (existingUpdate.matchedCount === 0) await Message.updateOne({ ...filter, 'reactions.user': { $ne: userId } }, {
+            $push: { reactions: { user: userId, emoji: reactionEmoji, createdAt: reactedAt } },
+          }, { session }).maxTimeMS(SOCKET_QUERY_MAX_TIME_MS);
+        } });
+        if (!result) return;
 
         const updatedMessage = await Message.findOne({ _id: messageId, deletedForEveryone: { $ne: true } })
           .select('sender receiver group reactions')
@@ -977,7 +1587,7 @@ module.exports = (io, onlineUsers = new Map()) => {
 
         const reactionData = { messageId, reactions: updatedMessage.reactions };
         
-        await emitMessageReaction(io, onlineUsers, updatedMessage, reactionData);
+        await emitMessageReaction(io, onlineUsers, updatedMessage, reactionData, result.topicScope);
       } catch (error) {
         logSocketError('Reaction error:', error);
       }
@@ -991,16 +1601,15 @@ module.exports = (io, onlineUsers = new Map()) => {
         if (!isValidObjectId(messageId)) return;
 
         const message = await Message.findById(messageId)
-          .select('_id sender receiver group deletedForEveryone')
+          .select(`_id sender receiver group conversation deletedForEveryone ${TOPIC_ACTION_FIELDS}`)
           .lean()
           .maxTimeMS(SOCKET_QUERY_MAX_TIME_MS);
         if (!message || message.deletedForEveryone) return;
-        if (!await canAccessMessage(message, userId)) return;
-
-        await Message.updateOne(
-          { _id: messageId, deletedForEveryone: { $ne: true } },
-          { $pull: { reactions: { user: userId } } }
-        ).maxTimeMS(SOCKET_QUERY_MAX_TIME_MS);
+        const result = await mutateSocketReaction({ message, userId, work: (session, visibility) => Message.updateOne(
+          { _id: messageId, deletedForEveryone: { $ne: true }, ...visibility },
+          { $pull: { reactions: { user: userId } } }, { session }
+        ).maxTimeMS(SOCKET_QUERY_MAX_TIME_MS) });
+        if (!result) return;
 
         const updatedMessage = await Message.findOne({ _id: messageId, deletedForEveryone: { $ne: true } })
           .select('sender receiver group reactions')
@@ -1015,7 +1624,7 @@ module.exports = (io, onlineUsers = new Map()) => {
 
         const reactionData = { messageId, reactions: updatedMessage.reactions };
         
-        await emitMessageReaction(io, onlineUsers, updatedMessage, reactionData);
+        await emitMessageReaction(io, onlineUsers, updatedMessage, reactionData, result.topicScope);
       } catch (error) {
         logSocketError('Unreact error:', error);
       }
@@ -1105,6 +1714,59 @@ module.exports = (io, onlineUsers = new Map()) => {
         const type = normalizeDirectCallType(payload.type);
         const callLogId = normalizeObjectIdString(payload.callLogId);
         const callerId = socket.userId;
+
+        if (isChatPhase5FeatureEnabled('directCallFoundation')) {
+          if (!callerId || !receiverId || !type || !socket.deviceIdHash) {
+            socket.emit('call:error', {
+              error: 'Invalid durable call request',
+              code: 'INVALID_CALL_REQUEST',
+            });
+            return;
+          }
+          const receiverTargets = getOnlineCallDeviceTargets(
+            io,
+            onlineUsers,
+            receiverId
+          );
+          const result = await initiateDirectCall({
+            callerId,
+            receiverId,
+            type,
+            clientCallId: payload.clientCallId,
+            callerDeviceIdHash: socket.deviceIdHash,
+            receiverDeviceIdHashes: receiverTargets.map(target => target.deviceIdHash),
+          });
+          const call = result.call;
+          socket.emit('call:initiated', {
+            callId: call.callId,
+            clientCallId: call.clientCallId,
+            status: call.status,
+            version: call.version,
+            idempotentReplay: result.idempotentReplay,
+          });
+          if (call.status !== 'ringing') {
+            socket.emit('call:unavailable', {
+              callId: call.callId,
+              status: call.status,
+              reason: call.terminalReason,
+              version: call.version,
+            });
+            return;
+          }
+          const caller = await User.findById(callerId)
+            .select('fullName username profileImage')
+            .lean()
+            .maxTimeMS(SOCKET_QUERY_MAX_TIME_MS);
+          emitToCallDeviceTargets(io, receiverTargets, 'call:incoming', {
+            callId: call.callId,
+            callerId,
+            caller,
+            callType: call.type,
+            version: call.version,
+            ringExpiresAt: call.ringExpiresAt,
+          });
+          return;
+        }
         
         if (!callerId) {
           socket.emit('call:error', { error: 'Not authenticated' });
@@ -1172,9 +1834,62 @@ module.exports = (io, onlineUsers = new Map()) => {
       }
     });
 
-    socket.on('call:accept', (data) => {
+    socket.on('call:accept', async (data) => {
       if (!allowSocketEvent('call:accept')) return;
       const payload = data && typeof data === 'object' ? data : {};
+      if (isChatPhase5FeatureEnabled('directCallFoundation')) {
+        try {
+          if (!socket.deviceIdHash) {
+            socket.emit('call:error', {
+              error: 'A registered device identity is required',
+              code: 'CALL_DEVICE_REQUIRED',
+            });
+            return;
+          }
+          const result = await acceptDirectCall({
+            callId: payload.callId,
+            actorId: socket.userId,
+            actorDeviceIdHash: socket.deviceIdHash,
+            expectedVersion: payload.expectedVersion,
+          });
+          if (result.timedOut) {
+            socket.emit('call:expired', {
+              callId: result.call.callId,
+              status: result.call.status,
+              version: result.call.version,
+            });
+            return;
+          }
+          const call = result.call;
+          emitToOnlineUser(io, onlineUsers, call.caller, 'call:accepted', {
+            callId: call.callId,
+            receiverId: String(call.receiver),
+            version: call.version,
+          });
+          const otherReceiverTargets = getOnlineCallDeviceTargets(
+            io,
+            onlineUsers,
+            call.receiver
+          ).filter(target => target.socketId !== socket.id);
+          emitToCallDeviceTargets(
+            io,
+            otherReceiverTargets,
+            'call:answered-elsewhere',
+            {
+              callId: call.callId,
+              version: call.version,
+            }
+          );
+          socket.emit('call:accept:ack', {
+            callId: call.callId,
+            version: call.version,
+            idempotentReplay: result.idempotentReplay,
+          });
+        } catch (error) {
+          emitDirectCallCommandError(socket, error);
+        }
+        return;
+      }
       const callerId = normalizeObjectIdString(payload.callerId);
       const receiverId = socket.userId;
       
@@ -1192,9 +1907,40 @@ module.exports = (io, onlineUsers = new Map()) => {
       emitToOnlineUser(io, onlineUsers, callerId, 'call:accepted', { receiverId });
     });
 
-    socket.on('call:reject', (data) => {
+    socket.on('call:reject', async (data) => {
       if (!allowSocketEvent('call:reject')) return;
       const payload = data && typeof data === 'object' ? data : {};
+      if (isChatPhase5FeatureEnabled('directCallFoundation')) {
+        try {
+          if (!socket.deviceIdHash) {
+            socket.emit('call:error', {
+              error: 'A registered device identity is required',
+              code: 'CALL_DEVICE_REQUIRED',
+            });
+            return;
+          }
+          const result = await rejectDirectCall({
+            callId: payload.callId,
+            actorId: socket.userId,
+            actorDeviceIdHash: socket.deviceIdHash,
+            expectedVersion: payload.expectedVersion,
+          });
+          const call = result.call;
+          emitToOnlineUser(io, onlineUsers, call.caller, 'call:rejected', {
+            callId: call.callId,
+            receiverId: String(call.receiver),
+            version: call.version,
+          });
+          emitToOnlineUser(io, onlineUsers, call.receiver, 'call:ended', {
+            callId: call.callId,
+            status: call.status,
+            version: call.version,
+          });
+        } catch (error) {
+          emitDirectCallCommandError(socket, error);
+        }
+        return;
+      }
       const callerId = normalizeObjectIdString(payload.callerId);
       const receiverId = socket.userId;
       if (!receiverId || !callerId) {
@@ -1214,9 +1960,173 @@ module.exports = (io, onlineUsers = new Map()) => {
       clearDirectCallSession(callerId, receiverId);
     });
 
-    socket.on('call:end', (data) => {
+    socket.on('call:cancel', async (data) => {
+      if (!allowSocketEvent('call:cancel')) return;
+      if (!isChatPhase5FeatureEnabled('directCallFoundation')) return;
+      const payload = data && typeof data === 'object' ? data : {};
+      try {
+        if (!socket.deviceIdHash) {
+          socket.emit('call:error', {
+            error: 'A registered device identity is required',
+            code: 'CALL_DEVICE_REQUIRED',
+          });
+          return;
+        }
+        const result = await cancelDirectCall({
+          callId: payload.callId,
+          actorId: socket.userId,
+          actorDeviceIdHash: socket.deviceIdHash,
+          expectedVersion: payload.expectedVersion,
+        });
+        const call = result.call;
+        emitToOnlineUser(io, onlineUsers, call.receiver, 'call:ended', {
+          callId: call.callId,
+          status: call.status,
+          version: call.version,
+        });
+        socket.emit('call:cancel:ack', {
+          callId: call.callId,
+          version: call.version,
+          idempotentReplay: result.idempotentReplay,
+        });
+      } catch (error) {
+        emitDirectCallCommandError(socket, error);
+      }
+    });
+
+    socket.on('call:connected', async (data) => {
+      if (!allowSocketEvent('call:connected')) return;
+      if (!isChatPhase5FeatureEnabled('directCallFoundation')) return;
+      const payload = data && typeof data === 'object' ? data : {};
+      try {
+        if (!socket.deviceIdHash) {
+          socket.emit('call:error', {
+            error: 'A registered device identity is required',
+            code: 'CALL_DEVICE_REQUIRED',
+          });
+          return;
+        }
+        const result = await setConnectedDirectCall({
+          callId: payload.callId,
+          actorId: socket.userId,
+          actorDeviceIdHash: socket.deviceIdHash,
+          expectedVersion: payload.expectedVersion,
+        });
+        const call = result.call;
+        emitToOnlineUser(io, onlineUsers, call.caller, 'call:connected', {
+          callId: call.callId,
+          version: call.version,
+          connectedAt: call.connectedAt,
+        });
+        emitToOnlineUser(io, onlineUsers, call.receiver, 'call:connected', {
+          callId: call.callId,
+          version: call.version,
+          connectedAt: call.connectedAt,
+        });
+      } catch (error) {
+        emitDirectCallCommandError(socket, error);
+      }
+    });
+
+    socket.on('call:reconnect', async (data) => {
+      if (!allowSocketEvent('call:reconnect')) return;
+      if (!isChatPhase5FeatureEnabled('directCallFoundation')) return;
+      const payload = data && typeof data === 'object' ? data : {};
+      try {
+        if (!socket.deviceIdHash) {
+          socket.emit('call:error', {
+            error: 'A registered device identity is required',
+            code: 'CALL_DEVICE_REQUIRED',
+          });
+          return;
+        }
+        const result = await beginDirectCallReconnect({
+          callId: payload.callId,
+          actorId: socket.userId,
+          actorDeviceIdHash: socket.deviceIdHash,
+          expectedVersion: payload.expectedVersion,
+        });
+        const call = result.call;
+        const peerId = isSameId(call.caller, socket.userId)
+          ? call.receiver
+          : call.caller;
+        emitToOnlineUser(io, onlineUsers, peerId, 'call:reconnecting', {
+          callId: call.callId,
+          version: call.version,
+          reconnectStartedAt: call.reconnectStartedAt,
+        });
+        socket.emit('call:reconnect:ack', {
+          callId: call.callId,
+          version: call.version,
+          idempotentReplay: result.idempotentReplay,
+        });
+      } catch (error) {
+        emitDirectCallCommandError(socket, error);
+      }
+    });
+
+    socket.on('call:sync', async () => {
+      if (!allowSocketEvent('call:sync')) return;
+      if (!isChatPhase5FeatureEnabled('directCallFoundation')) return;
+      try {
+        if (!socket.deviceIdHash) {
+          socket.emit('call:error', {
+            error: 'A registered device identity is required',
+            code: 'CALL_DEVICE_REQUIRED',
+          });
+          return;
+        }
+        socket.emit('call:sync', await listDirectCallDeviceState({
+          userId: socket.userId,
+          deviceIdHash: socket.deviceIdHash,
+        }));
+      } catch (error) {
+        emitDirectCallCommandError(socket, error);
+      }
+    });
+
+    socket.on('call:end', async (data) => {
       if (!allowSocketEvent('call:end')) return;
       const payload = data && typeof data === 'object' ? data : {};
+      if (isChatPhase5FeatureEnabled('directCallFoundation')) {
+        try {
+          if (!socket.deviceIdHash) {
+            socket.emit('call:error', {
+              error: 'A registered device identity is required',
+              code: 'CALL_DEVICE_REQUIRED',
+            });
+            return;
+          }
+          const result = await endDirectCall({
+            callId: payload.callId,
+            actorId: socket.userId,
+            actorDeviceIdHash: socket.deviceIdHash,
+            expectedVersion: payload.expectedVersion,
+            reason: payload.reason,
+          });
+          const call = result.call;
+          const peerId = isSameId(call.caller, socket.userId)
+            ? call.receiver
+            : call.caller;
+          emitToOnlineUser(io, onlineUsers, peerId, 'call:ended', {
+            callId: call.callId,
+            status: call.status,
+            reason: call.terminalReason,
+            durationSeconds: call.durationSeconds,
+            version: call.version,
+          });
+          socket.emit('call:end:ack', {
+            callId: call.callId,
+            status: call.status,
+            durationSeconds: call.durationSeconds,
+            version: call.version,
+            idempotentReplay: result.idempotentReplay,
+          });
+        } catch (error) {
+          emitDirectCallCommandError(socket, error);
+        }
+        return;
+      }
       const userId = normalizeObjectIdString(payload.userId);
       const currentUserId = socket.userId;
       if (!currentUserId || !userId) {
@@ -1232,12 +2142,47 @@ module.exports = (io, onlineUsers = new Map()) => {
       clearDirectCallSession(currentUserId, userId);
     });
 
-    socket.on('call:offer', (data) => {
+    socket.on('call:offer', async (data) => {
       if (!allowSocketEvent('call:offer')) return;
       const payload = data && typeof data === 'object' ? data : {};
       const receiverId = normalizeObjectIdString(payload.receiverId);
       const offer = normalizeCallSessionDescription(payload.offer, 'offer');
       const callerId = socket.userId;
+
+      if (isChatPhase5FeatureEnabled('directCallFoundation')) {
+        try {
+          if (!receiverId || !offer || !socket.deviceIdHash) {
+            socket.emit('call:error', {
+              error: 'Invalid call offer',
+              code: 'INVALID_CALL_OFFER',
+            });
+            return;
+          }
+          const call = await authorizeDirectCallSignaling({
+            callId: payload.callId,
+            userId: callerId,
+            deviceIdHash: socket.deviceIdHash,
+            allowedStatuses: ['connecting', 'reconnecting'],
+            requiredRole: 'caller',
+          });
+          if (!isSameId(call.receiver, receiverId)) {
+            socket.emit('call:error', {
+              error: 'Call receiver mismatch',
+              code: 'CALL_RECEIVER_MISMATCH',
+            });
+            return;
+          }
+          emitToOnlineUser(io, onlineUsers, receiverId, 'call:offer', {
+            callId: call.callId,
+            callerId,
+            offer,
+            version: call.version,
+          });
+        } catch (error) {
+          emitDirectCallCommandError(socket, error);
+        }
+        return;
+      }
       
       if (!callerId) {
         return;
@@ -1256,12 +2201,47 @@ module.exports = (io, onlineUsers = new Map()) => {
       emitToOnlineUser(io, onlineUsers, receiverId, 'call:offer', { callerId, offer });
     });
 
-    socket.on('call:answer', (data) => {
+    socket.on('call:answer', async (data) => {
       if (!allowSocketEvent('call:answer')) return;
       const payload = data && typeof data === 'object' ? data : {};
       const callerId = normalizeObjectIdString(payload.callerId);
       const answer = normalizeCallSessionDescription(payload.answer, 'answer');
       const receiverId = socket.userId;
+
+      if (isChatPhase5FeatureEnabled('directCallFoundation')) {
+        try {
+          if (!callerId || !answer || !socket.deviceIdHash) {
+            socket.emit('call:error', {
+              error: 'Invalid call answer',
+              code: 'INVALID_CALL_ANSWER',
+            });
+            return;
+          }
+          const call = await authorizeDirectCallSignaling({
+            callId: payload.callId,
+            userId: receiverId,
+            deviceIdHash: socket.deviceIdHash,
+            allowedStatuses: ['connecting', 'reconnecting'],
+            requiredRole: 'receiver',
+          });
+          if (!isSameId(call.caller, callerId)) {
+            socket.emit('call:error', {
+              error: 'Call caller mismatch',
+              code: 'CALL_CALLER_MISMATCH',
+            });
+            return;
+          }
+          emitToOnlineUser(io, onlineUsers, callerId, 'call:answer', {
+            callId: call.callId,
+            receiverId,
+            answer,
+            version: call.version,
+          });
+        } catch (error) {
+          emitDirectCallCommandError(socket, error);
+        }
+        return;
+      }
       
       if (!receiverId) {
         return;
@@ -1280,11 +2260,45 @@ module.exports = (io, onlineUsers = new Map()) => {
       emitToOnlineUser(io, onlineUsers, callerId, 'call:answer', { receiverId, answer });
     });
 
-    socket.on('call:ice-candidate', (data) => {
+    socket.on('call:ice-candidate', async (data) => {
       if (!allowSocketEvent('call:ice-candidate')) return;
       const payload = data && typeof data === 'object' ? data : {};
       const receiverId = normalizeObjectIdString(payload.receiverId);
       const candidate = normalizeIceCandidate(payload.candidate);
+      if (isChatPhase5FeatureEnabled('directCallFoundation')) {
+        try {
+          if (!receiverId || !candidate || !socket.deviceIdHash) {
+            socket.emit('call:error', {
+              error: 'Invalid ICE candidate',
+              code: 'INVALID_ICE_CANDIDATE',
+            });
+            return;
+          }
+          const call = await authorizeDirectCallSignaling({
+            callId: payload.callId,
+            userId: socket.userId,
+            deviceIdHash: socket.deviceIdHash,
+          });
+          const peerId = isSameId(call.caller, socket.userId)
+            ? String(call.receiver)
+            : String(call.caller);
+          if (peerId !== receiverId) {
+            socket.emit('call:error', {
+              error: 'Call participant mismatch',
+              code: 'CALL_PARTICIPANT_MISMATCH',
+            });
+            return;
+          }
+          emitToOnlineUser(io, onlineUsers, receiverId, 'call:ice-candidate', {
+            callId: call.callId,
+            candidate,
+            version: call.version,
+          });
+        } catch (error) {
+          emitDirectCallCommandError(socket, error);
+        }
+        return;
+      }
       if (!receiverId || !candidate) {
         socket.emit('call:error', { error: 'Invalid ICE candidate' });
         return;
@@ -1608,16 +2622,31 @@ module.exports = (io, onlineUsers = new Map()) => {
     });
 
     socket.on('disconnect', async () => {
-      if (socket.userId) {
+      for (const [groupId, state] of socket.groupPresenceStates.entries()) {
+        state.memberIds.forEach(memberId => {
+          if (memberId !== socket.userId) {
+            emitToOnlineUser(io, onlineUsers, memberId, 'group:presence:status', {
+              groupId,
+              userId: socket.userId,
+              kind: state.kind,
+              active: false,
+              expiresInMs: 0,
+            });
+          }
+        });
+      }
+      socket.groupPresenceStates.clear();
+      const wasRegistered = socket.presenceRegistered;
+      socket.presenceRegistered = false;
+      if (socket.userId && wasRegistered) {
         const wentOffline = removeOnlineUserSocket(onlineUsers, socket.userId, socket.id);
-        if (wentOffline) {
+        const sharedWentOffline = await presenceStore?.markOffline(socket.userId, socket.id).catch(() => null);
+        if (sharedWentOffline === true || (sharedWentOffline === null && wentOffline)) {
           try {
-            await User.findByIdAndUpdate(socket.userId, { lastSeen: new Date() })
-              .maxTimeMS(SOCKET_QUERY_MAX_TIME_MS);
+            await recordChatLastSeen(socket.userId, SOCKET_QUERY_MAX_TIME_MS);
           } catch (error) {
             logSocketError('Disconnect lastSeen update error:', error);
           }
-          io.emit('user:status', { userId: socket.userId, status: 'offline' });
         }
       }
     });

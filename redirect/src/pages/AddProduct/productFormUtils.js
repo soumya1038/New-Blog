@@ -1,4 +1,4 @@
-import { MAX_BULLET_POINTS } from './constants';
+import { MAX_BULLET_POINTS, MIN_PHYSICAL_RETURN_WINDOW_DAYS } from './constants';
 
 export const createDefaultForm = () => ({
   // basic
@@ -46,6 +46,7 @@ export const createDefaultForm = () => ({
   dimensionW: '',
   dimensionH: '',
   estimatedDeliveryDays: 7,
+  returnWindowDays: MIN_PHYSICAL_RETURN_WINDOW_DAYS,
   shippingZones: ['India'],
 
   // variants (physical only)
@@ -247,6 +248,7 @@ export const getStepSignatures = (form, images = [], digitalFile = null) => ({
     dimensionW: String(form.dimensionW || '').trim(),
     dimensionH: String(form.dimensionH || '').trim(),
     estimatedDeliveryDays: String(form.estimatedDeliveryDays || '').trim(),
+    returnWindowDays: String(form.returnWindowDays || '').trim(),
     shippingZones: form.shippingZones || [],
     deliveryDays: String(form.deliveryDays || '').trim(),
     revisions: String(form.revisions || '').trim(),

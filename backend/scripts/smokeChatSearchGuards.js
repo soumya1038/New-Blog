@@ -1,0 +1,41 @@
+#!/usr/bin/env node
+const assert = require('assert/strict');
+const fs = require('fs');
+const path = require('path');
+process.env.CHAT_SEARCH_HMAC_SECRET = '0123456789abcdef0123456789abcdef';
+const { buildMessageTokenHashes, buildQueryTokenHashes, searchableMessageText } = require('../services/chatSearchIndexService');
+
+const messageTokens = buildMessageTokenHashes('Confidential Telegram Search');
+assert.ok(messageTokens.length > 3);
+assert.ok(buildQueryTokenHashes('tele').every(hash => messageTokens.includes(hash)));
+assert.ok(messageTokens.every(hash => !hash.includes('telegram')));
+assert.match(searchableMessageText({ type: 'document', fileName: 'Quarterly Plan.pdf' }), /Quarterly Plan/);
+
+const controller = fs.readFileSync(path.resolve(__dirname, '../controllers/chatSearchController.js'), 'utf8');
+const service = fs.readFileSync(path.resolve(__dirname, '../services/chatSearchIndexService.js'), 'utf8');
+const migration = fs.readFileSync(path.resolve(__dirname, './migrateChatSearchIndex.js'), 'utf8');
+const cleanup = fs.readFileSync(path.resolve(__dirname, '../jobs/cleanupExpiredMessages.js'), 'utf8');
+const messages = fs.readFileSync(path.resolve(__dirname, '../controllers/messageController.js'), 'utf8');
+assert.match(controller, /ConversationMember\.find\(\{\s*user: userId,\s*status: 'active',\s*\}\)/s);
+assert.match(controller, /select\('conversation historyStartSequence role'\)/);
+assert.match(controller, /conversation: \{ \$in: allowed \}/);
+assert.match(controller, /deletedBy: \{ \$ne: req\.user\._id \}/);
+assert.match(controller, /deletedForEveryone: \{ \$ne: true \}/);
+assert.match(controller, /Invalid sender filter/);
+assert.match(controller, /Invalid message type filter/);
+assert.match(controller, /Invalid search date range/);
+assert.match(controller, /messageType/);
+assert.match(controller, /target\.sequence < historyStart/);
+assert.match(controller, /topic\.status === 'hidden'/);
+assert.match(controller, /topicSequence: \{\s*\$gte: Math\.max\(1, target\.topicSequence - 20\),\s*\$lte: target\.topicSequence \+ 20,/s);
+assert.match(controller, /messageCreatedAt: \{ \$lt: cursor\.date \}/);
+assert.match(controller, /message: \{ \$lt: cursor\.messageId \}/);
+assert.match(service, /createHmac\('sha256', getSecret\(\)\)/);
+assert.match(service, /CHAT_SEARCH_HMAC_SECRET must contain at least 32 characters/);
+assert.match(service, /searchableMessageText/);
+assert.doesNotMatch(controller, /console\.(log|warn|error).*query/);
+assert.match(migration, /--confirm-chat-search-index/);
+assert.doesNotMatch(migration, /console\.log\(content/);
+assert.match(cleanup, /ChatMessageSearchIndex\.deleteOne\(\{ message: claimed\._id \}\)/);
+assert.match(messages, /ChatMessageSearchIndex\.deleteOne\(\{ message: message\._id \}\)/);
+console.log('chat search guards smoke ok');

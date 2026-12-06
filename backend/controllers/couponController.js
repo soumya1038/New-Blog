@@ -10,6 +10,7 @@ const {
   COUPON_CODE_MIN_LENGTH,
 } = require('../utils/couponRules');
 const { logError } = require('../utils/safeErrorLog');
+const { parseVariantId, resolvePurchaseVariant } = require('../utils/purchaseVariant');
 
 const VALID_DISCOUNT_TYPES = new Set(['percentage', 'flat', 'free_shipping']);
 const VALID_PRODUCT_TYPES = new Set(['digital', 'physical', 'service']);
@@ -21,6 +22,7 @@ const COUPON_LIST_MAX_LIMIT = Math.max(1, Number(process.env.COUPON_LIST_MAX_LIM
 const COUPON_LIST_MAX_PAGE = Math.max(1, Number(process.env.COUPON_LIST_MAX_PAGE) || 1000);
 const COUPON_VALIDATE_MAX_ITEMS = Math.max(1, Number(process.env.COUPON_VALIDATE_MAX_ITEMS) || 100);
 const COUPON_QUERY_MAX_TIME_MS = Math.max(100, Number(process.env.COUPON_QUERY_MAX_TIME_MS) || 5000);
+const MAX_COUPON_ORDER_QTY = Number(process.env.MAX_ORDER_ITEM_QTY || 99);
 
 const sendCouponServerError = (res, error) => {
   if (error?.code === 11000 && error?.keyPattern?.code) {
@@ -156,7 +158,7 @@ exports.createCoupon = async (req, res) => {
 // POST /api/coupons/validate
 exports.validateCoupon = async (req, res) => {
   try {
-    const { code, cartTotal, cartItems } = req.body;
+    const { code, cartItems } = req.body || {};
     const userId = req.user._id;
     const normalizedCode = normalizeCouponCode(code);
     if (!normalizedCode) return invalidCouponResponse(res);
@@ -164,24 +166,41 @@ exports.validateCoupon = async (req, res) => {
     const coupon = await Coupon.findOne({ code: normalizedCode }).maxTimeMS(COUPON_QUERY_MAX_TIME_MS);
     if (!coupon) return invalidCouponResponse(res);
 
-    const cleanCartItems = Array.isArray(cartItems) ? cartItems : [];
-    if (cleanCartItems.length > COUPON_VALIDATE_MAX_ITEMS) {
-      return res.status(400).json({ success: false, message: 'Too many cart items for coupon validation.' });
+    if (!Array.isArray(cartItems) || !cartItems.length || cartItems.length > COUPON_VALIDATE_MAX_ITEMS) {
+      return res.status(400).json({ success: false, message: 'Select eligible cart items to check a coupon.' });
     }
-    const productIds = uniqueStrings(cleanCartItems.map(item => item.productId || item._id).filter(Boolean));
-    if (productIds.some(id => !mongoose.isValidObjectId(id))) {
+    const cleanCartItems = cartItems.map(item => ({
+      productId: String(item?.productId || item?._id || '').toLowerCase(),
+      variantId: parseVariantId(item?.variantId),
+      qty: Number(item?.qty ?? 1),
+    }));
+    const keys = cleanCartItems.map(item => JSON.stringify([item.productId, item.variantId]));
+    if (new Set(keys).size !== keys.length || cleanCartItems.some(item => (
+      !mongoose.isValidObjectId(item.productId) || item.variantId === null
+      || !Number.isInteger(item.qty) || item.qty < 1 || item.qty > MAX_COUPON_ORDER_QTY
+    ))) {
       return res.status(400).json({ success: false, message: 'Invalid cart item for coupon validation.' });
     }
-    const products = productIds.length
-      ? await Product.find({ _id: { $in: productIds }, status: 'active' })
-        .select('sellerId type price status')
-        .maxTimeMS(COUPON_QUERY_MAX_TIME_MS)
-      : [];
+    const productIds = [...new Set(cleanCartItems.map(item => item.productId))];
+    const products = await Product.find({ _id: { $in: productIds }, status: 'active' })
+      .select('sellerId type price physical.stock physical.minimumOrderQuantity variantListings.id variantListings.price variantListings.stock variantListings.active')
+      .maxTimeMS(COUPON_QUERY_MAX_TIME_MS);
+    const byId = new Map(products.map(product => [String(product._id), product]));
+    for (const item of cleanCartItems) {
+      const product = byId.get(item.productId);
+      const variant = product && resolvePurchaseVariant(product, item.variantId);
+      if (!variant || !VALID_PRODUCT_TYPES.has(product.type)
+        || (product.type === 'physical' && (
+          item.qty < Math.max(1, Number(product.physical?.minimumOrderQuantity) || 1)
+          || item.qty > (variant.stock ?? (Number(product.physical?.stock) || 0))
+        ))) {
+        return res.status(409).json({ success: false, message: 'A product, variant, or quantity is unavailable. Check your selection.' });
+      }
+    }
 
     const application = calculateCouponApplication({
       coupon,
       userId,
-      cartTotal,
       cartItems: cleanCartItems,
       products,
     });
@@ -198,8 +217,10 @@ exports.validateCoupon = async (req, res) => {
       success: true,
       discount: application.discount,
       isFreeShipping: application.isFreeShipping,
+      eligibleSubtotal: application.eligibleSubtotal,
       coupon: {
         code:          coupon.code,
+        source:        coupon.scope === 'platform' ? 'Platform' : coupon.scope === 'product' ? 'Product' : 'Seller',
         discountType:  coupon.discountType,
         discountValue: coupon.discountValue,
       },

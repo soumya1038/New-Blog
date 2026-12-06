@@ -1,6 +1,6 @@
 import React from 'react';
 import { FaPlus, FaTable, FaTimes } from 'react-icons/fa';
-import { CATEGORIES, inputCls, sectionCls } from '../constants';
+import { CATEGORIES, PHYSICAL_CATEGORIES, inputCls, sectionCls } from '../constants';
 import { AiButton, InputField } from '../components/FormPrimitives';
 
 const BasicInfoStep = ({ form, set, fieldErrors, clearFieldError, aiLoading, runProductAi }) => {
@@ -82,7 +82,7 @@ const BasicInfoStep = ({ form, set, fieldErrors, clearFieldError, aiLoading, run
 
       <InputField label="Categories">
         <div className="flex flex-wrap gap-2">
-          {CATEGORIES.map((category) => (
+          {(form.type === 'physical' ? PHYSICAL_CATEGORIES : CATEGORIES).map((category) => (
             <button
               key={category}
               type="button"

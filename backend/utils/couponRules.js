@@ -1,3 +1,5 @@
+const { resolvePurchaseVariant } = require('./purchaseVariant');
+
 const COUPON_CODE_MIN_LENGTH = 3;
 const COUPON_CODE_MAX_LENGTH = Math.min(
   Math.max(COUPON_CODE_MIN_LENGTH, Number(process.env.COUPON_CODE_MAX_LENGTH) || 40),
@@ -100,7 +102,7 @@ const buildEligibleCartLines = ({ coupon, cartItems = [], products = [] }) => {
   const applicableTypes = new Set((coupon.applicableTypes || []).filter(Boolean));
 
   return cartItems
-    .map((item) => {
+    .map((item, index) => {
       const productId = toId(item.productId || item._id);
       const product = productById.get(productId);
       if (!product) return null;
@@ -125,9 +127,12 @@ const buildEligibleCartLines = ({ coupon, cartItems = [], products = [] }) => {
       const qty = product.type === 'physical'
         ? Math.max(parseInt(item.qty, 10) || 1, 1)
         : 1;
-      const price = toNumber(product.price);
+      const variant = resolvePurchaseVariant(product, item.variantId);
+      if (!variant) return null;
+      const price = toNumber(variant.price ?? product.price);
 
       return {
+        index,
         product,
         qty,
         subtotal: Math.round(price * qty * 100) / 100,
@@ -209,6 +214,7 @@ const calculateCouponApplication = ({
     message: '',
     effectiveStatus,
     eligibleSubtotal,
+    eligibleLineIndexes: eligibleLines.map(line => line.index),
     discount: Math.round(discount * 100) / 100,
     isFreeShipping,
   };

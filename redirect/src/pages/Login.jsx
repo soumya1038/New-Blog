@@ -11,7 +11,9 @@ import GuestInfoModal from '../components/GuestInfoModal';
 import { requestSocialAuthUrl } from '../utils/socialAuth';
 import TwoFactorVerificationModal from '../components/TwoFactorVerificationModal';
 import TelegramLoginButton from '../components/TelegramLoginButton';
+import AuthVersionBadge from '../components/AuthVersionBadge';
 import { consumeRedirectAfterLogin } from '../utils/authRedirects';
+import { cancelLoginIntro, requestLoginIntro } from '../utils/loginIntro';
 
 const API = API_BASE_URL;
 
@@ -379,6 +381,7 @@ const Login = () => {
 
   useEffect(() => {
     if (isLoggingIn) sessionStorage.setItem('loginInProgress','true');
+    else sessionStorage.removeItem('loginInProgress');
   }, [isLoggingIn]);
 
   // ── Auto-focus on step change ─────────────────────────────────────────────
@@ -423,15 +426,16 @@ const Login = () => {
     if (isLocked) { setError(t(`Too many failed attempts. Please wait ${fmtTime(lockoutTime)}`)); return; }
     if (!captchaVerified) { setError(t('Please verify you are human first')); return; }
     setIsLoggingIn(true);
+    requestLoginIntro();
     try {
       await login(username, password, rememberMe);
       setFailedAttempts(0); localStorage.removeItem('loginLockoutEnd');
       setIsLoggingIn(false);
-      sessionStorage.setItem('showLoginIntro','true');
       const redirect = consumeRedirectAfterLogin();
       if (redirect) { navigate(redirect); }
       else navigate('/home');
     } catch (err) {
+      cancelLoginIntro();
       const na = failedAttempts + 1;
       setFailedAttempts(na);
       // Reset captcha on failure so user must re-verify
@@ -626,12 +630,13 @@ const Login = () => {
 
   const handleGuestContinue = (u) => { setGuestUsername(u); setShowGuestModal(false); setShowGuestInfoModal(true); };
   const handleGuestLogin = async () => {
+    requestLoginIntro();
     try {
       const { data } = await axios.post(`${API}/api/auth/guest-login`, { username:guestUsername });
       completeLogin(data, false);
-      sessionStorage.setItem('showLoginIntro','true');
       setShowGuestInfoModal(false); navigate('/home', { replace: true });
     } catch(err){
+      cancelLoginIntro();
       setError(err.response?.data?.message || t('Guest login failed'));
       setShowGuestInfoModal(false);
     }
@@ -918,6 +923,7 @@ const Login = () => {
                   </button>
                 </>
               )}
+              <AuthVersionBadge C={C} />
             </div>
           </div>
         </main>

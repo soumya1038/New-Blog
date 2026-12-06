@@ -24,6 +24,13 @@ import Avatar from '../components/Avatar';
 import EnhancedComment from '../components/EnhancedComment';
 import WaveformBars from '../components/WaveformBars';
 import { bumpReplyCount, removeCommentFromReplyMap, updateCommentsById, updateReplyMapById } from '../utils/commentTree';
+import { isRegisteredUser, requestLoginRequired } from '../utils/authRequired';
+import {
+  getSavedUserKey,
+  isSavedContentMeta,
+  removeSavedContentMeta,
+  saveSavedContentMeta,
+} from '../utils/savedItemsStorage';
 import TwoFactorVerificationModal from '../components/TwoFactorVerificationModal';
 import SensitiveActionAuthModal from '../components/SensitiveActionAuthModal';
 import {
@@ -101,6 +108,7 @@ const ShortBlogsViewer = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useContext(AuthContext);
+  const canUseAuthActions = isRegisteredUser(user);
   const [blogs, setBlogs] = useState([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -119,6 +127,7 @@ const ShortBlogsViewer = () => {
   const [deletingComment, setDeletingComment] = useState(null);
   const [editingComment, setEditingComment] = useState(null);
   const [editText, setEditText] = useState('');
+  const [savedShortIds, setSavedShortIds] = useState(() => new Set());
   const [lastTap, setLastTap] = useState(0);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
@@ -167,6 +176,8 @@ const ShortBlogsViewer = () => {
     'linear-gradient(135deg, #ff9a9e 0%, #fecfef 100%)',
   ];
 
+  const requireLogin = (message) => requestLoginRequired({ message });
+
   useEffect(() => {
     fetchShortBlogs();
     return () => {
@@ -175,6 +186,20 @@ const ShortBlogsViewer = () => {
       stopActiveSpeech();
     };
   }, []);
+
+  useEffect(() => {
+    if (!canUseAuthActions) {
+      setSavedShortIds(new Set());
+      return;
+    }
+
+    const userKey = getSavedUserKey(user);
+    setSavedShortIds(new Set(
+      blogs
+        .filter((blog) => blog?._id && isSavedContentMeta({ type: 'short', userKey, id: blog._id }))
+        .map((blog) => blog._id)
+    ));
+  }, [blogs, canUseAuthActions, user]);
 
   useEffect(() => {
     if (blogs.length > 0 && blogs[currentIndex]) {
@@ -381,8 +406,8 @@ const ShortBlogsViewer = () => {
   };
 
   const handleLike = async (blogId) => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to like this short.');
       return;
     }
     try {
@@ -396,8 +421,8 @@ const ShortBlogsViewer = () => {
   };
 
   const handleCardDoubleClick = async () => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to like this short.');
       return;
     }
     if (!currentBlog.likes?.includes(user._id)) {
@@ -700,8 +725,8 @@ const ShortBlogsViewer = () => {
 
 
   const handleFollow = async (authorId) => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to follow this creator.');
       return;
     }
     try {
@@ -728,8 +753,8 @@ const ShortBlogsViewer = () => {
   };
 
   const handleRepost = () => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to repost this short.');
       return;
     }
     const blog = blogs[currentIndex];
@@ -742,6 +767,38 @@ const ShortBlogsViewer = () => {
         isShortMode: true
       }
     });
+  };
+
+  const handleSaveShort = () => {
+    const blog = blogs[currentIndex];
+    if (!blog?._id) return;
+    if (!canUseAuthActions) {
+      requireLogin('Login to save this short.');
+      return;
+    }
+
+    const userKey = getSavedUserKey(user);
+    const nextSaved = !savedShortIds.has(blog._id);
+    setSavedShortIds((current) => {
+      const next = new Set(current);
+      if (nextSaved) next.add(blog._id);
+      else next.delete(blog._id);
+      return next;
+    });
+
+    if (nextSaved) {
+      saveSavedContentMeta({
+        type: 'short',
+        userKey,
+        id: blog._id,
+        title: blog.title || 'Saved short',
+        image: blog.coverImage || blog.thumbnail || blog.image || '',
+        subtitle: blog.author?.username || blog.author?.fullName || '',
+        path: `/shorts/${blog._id}`,
+      });
+    } else {
+      removeSavedContentMeta({ type: 'short', userKey, id: blog._id });
+    }
   };
 
   const handleShare = async () => {
@@ -801,8 +858,8 @@ const ShortBlogsViewer = () => {
   };
 
   const handleReply = async (parentCommentId, content, replyToUserId) => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to reply to comments.');
       return;
     }
     const currentBlog = blogs[currentIndex];
@@ -827,8 +884,8 @@ const ShortBlogsViewer = () => {
   };
 
   const handleLikeComment = async (commentId) => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to react to comments.');
       return;
     }
     try {
@@ -855,8 +912,8 @@ const ShortBlogsViewer = () => {
   };
 
   const handleDislikeComment = async (commentId) => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to react to comments.');
       return;
     }
     try {
@@ -919,6 +976,10 @@ const ShortBlogsViewer = () => {
   };
 
   const handleCommentClick = () => {
+    if (!canUseAuthActions) {
+      requireLogin('Login to comment on this short.');
+      return;
+    }
     const currentBlog = blogs[currentIndex];
     if (!currentBlog) return;
     setShowDescription(false);
@@ -1009,8 +1070,8 @@ const ShortBlogsViewer = () => {
   };
 
   const handleAddComment = async () => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to comment on this short.');
       return;
     }
     if (!commentText.trim()) return;
@@ -1200,6 +1261,7 @@ const ShortBlogsViewer = () => {
   }
 
   const currentBlog = blogs[currentIndex];
+  const isCurrentShortSaved = currentBlog?._id ? savedShortIds.has(currentBlog._id) : false;
   const currentVideoItems = getSafeVideoItems(currentBlog);
   const currentSafeVideoIndex = currentVideoItems.length
     ? Math.min(currentVideoIndex, currentVideoItems.length - 1)
@@ -1552,6 +1614,18 @@ const ShortBlogsViewer = () => {
                       <span className="text-xs font-semibold">{commentCount}</span>
                     </button>
                     <button
+                      onClick={handleSaveShort}
+                      className="flex flex-col items-center gap-1 text-white hover:scale-110 transition"
+                    >
+                      <div className="w-12 h-12 bg-white/20 hover:bg-white/30 rounded-full flex items-center justify-center backdrop-blur-sm">
+                        <VscSaveAs
+                          className="w-6 h-6"
+                          style={{ color: savedShortIds.has(blog._id) ? 'var(--short-accent)' : 'var(--short-text)' }}
+                        />
+                      </div>
+                      <span className="text-xs">{savedShortIds.has(blog._id) ? 'Saved' : 'Save'}</span>
+                    </button>
+                    <button
                       onClick={handleShare}
                       className="flex flex-col items-center gap-1 text-white hover:scale-110 transition"
                     >
@@ -1776,9 +1850,13 @@ const ShortBlogsViewer = () => {
                             </Link>
                           </div>
                           <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
-                            <button className="w-full flex items-center justify-center gap-2 bg-blue-600 text-white py-2.5 rounded-lg hover:bg-blue-700 transition font-medium">
+                            <button
+                              type="button"
+                              onClick={handleSaveShort}
+                              className="w-full flex items-center justify-center gap-2 bg-blue-600 text-white py-2.5 rounded-lg hover:bg-blue-700 transition font-medium"
+                            >
                               <VscSaveAs className="w-5 h-5" />
-                              Save
+                              {isCurrentShortSaved ? 'Saved' : 'Save'}
                             </button>
                           </div>
                           <div className="p-4">
@@ -2007,6 +2085,19 @@ const ShortBlogsViewer = () => {
                     <TfiCommentAlt className="w-6 h-6 md:w-6 md:h-6" />
                   </div>
                   <span className="text-xs font-semibold">{commentCount}</span>
+                </button>
+
+                <button
+                  onClick={handleSaveShort}
+                  className="flex flex-col items-center gap-1 text-white hover:scale-110 transition"
+                >
+                  <div className="w-12 h-12 md:w-12 md:h-12 bg-white/20 hover:bg-white/30 rounded-full flex items-center justify-center backdrop-blur-sm">
+                    <VscSaveAs
+                      className="w-6 h-6 md:w-6 md:h-6"
+                      style={{ color: isCurrentShortSaved ? 'var(--short-pulse)' : 'rgba(245,245,245,0.70)' }}
+                    />
+                  </div>
+                  <span className="text-xs hidden md:block">{isCurrentShortSaved ? 'Saved' : 'Save'}</span>
                 </button>
 
                 <button
@@ -2239,9 +2330,13 @@ const ShortBlogsViewer = () => {
                     </div>
 
                     <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
-                      <button className="w-full flex items-center justify-center gap-2 bg-blue-600 text-white py-2.5 rounded-lg hover:bg-blue-700 transition font-medium">
+                      <button
+                        type="button"
+                        onClick={handleSaveShort}
+                        className="w-full flex items-center justify-center gap-2 bg-blue-600 text-white py-2.5 rounded-lg hover:bg-blue-700 transition font-medium"
+                      >
                         <VscSaveAs className="w-5 h-5" />
-                        Save
+                        {isCurrentShortSaved ? 'Saved' : 'Save'}
                       </button>
                     </div>
 

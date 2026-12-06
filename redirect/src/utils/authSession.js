@@ -46,6 +46,11 @@ const decodeJwtPayload = (token = '') => {
   }
 };
 
+export const getAuthTokenSubject = (token) => {
+  const payload = decodeJwtPayload(token);
+  return String(payload?.id || payload?.sub || '').trim();
+};
+
 export const isUsableAuthToken = (token = '') => {
   const payload = decodeJwtPayload(token);
   const exp = Number(payload?.exp);

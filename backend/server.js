@@ -25,11 +25,33 @@ const aiRoutes = require('./routes/aiRoutes');
 const adminRoutes = require('./routes/adminRoutes');
 const guestRoutes = require('./routes/guestRoutes');
 const messageRoutes = require('./routes/messageRoutes');
+const chatSyncRoutes = require('./routes/chatSyncRoutes');
+const chatOrganizationRoutes = require('./routes/chatOrganizationRoutes');
+const chatSearchRoutes = require('./routes/chatSearchRoutes');
+const chatRetentionRoutes = require('./routes/chatRetentionRoutes');
+const chatPushRoutes = require('./routes/chatPushRoutes');
 const voiceRoutes = require('./routes/voiceRoutes');
 const fileRoutes = require('./routes/fileRoutes');
-const groupRoutes = require('./routes/groupRoutes');
+  const groupRoutes = require('./routes/groupRoutes');
+  const groupModerationRoutes = require('./routes/groupModerationRoutes');
+  const groupInviteRoutes = require('./routes/groupInviteRoutes');
+  const groupDiscoveryRoutes = require('./routes/groupDiscoveryRoutes');
+  const groupAuditRoutes = require('./routes/groupAuditRoutes');
+  const groupExperienceRoutes = require('./routes/groupExperienceRoutes');
+  const groupAntiAbuseRoutes = require('./routes/groupAntiAbuseRoutes');
+  const groupTopicRoutes = require('./routes/groupTopicRoutes');
+const channelRoutes = require('./routes/channelRoutes');
+const botDeveloperRoutes = require('./routes/botDeveloperRoutes');
+const botApiV1Routes = require('./routes/botApiV1Routes');
+const botInstallationRoutes = require('./routes/botInstallationRoutes');
+const botDirectChatRoutes = require('./routes/botDirectChatRoutes');
+const botCallbackRoutes = require('./routes/botCallbackRoutes');
+const botInlineQueryRoutes = require('./routes/botInlineQueryRoutes');
+const botStreamingDraftRoutes = require('./routes/botStreamingDraftRoutes');
 const callRoutes = require('./routes/callRoutes');
 const livekitRoutes = require('./routes/livekit');
+const groupCallRoomRoutes = require('./routes/groupCallRoomRoutes');
+const groupCallProviderWebhookRoutes = require('./routes/groupCallProviderWebhookRoutes');
 const draftRoutes = require('./routes/draftRoutes');
 const chatbotRoutes = require('./routes/chatbot');
 const seoRoutes = require('./routes/seoRoutes');
@@ -40,6 +62,7 @@ const sellerRoutes = require('./routes/sellerRoutes');
 const productRoutes = require('./routes/productRoutes');
 const catalogPilotRoutes = require('./routes/catalogPilotRoutes');
 const orderRoutes = require('./routes/orderRoutes');
+const orderReturnRoutes = require('./routes/orderReturnRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const couponRoutes = require('./routes/couponRoutes');
 const earningsRoutes = require('./routes/earningsRoutes');
@@ -52,16 +75,54 @@ const { startDatabaseMonitor } = require('./utils/dbMonitor');
 const { initializeCacheStore } = require('./utils/cacheStore');
 const { ensureSearchIndexes } = require('./utils/searchIndexBootstrap');
 const { initSentry, attachSentryErrorHandler } = require('./utils/sentry');
+const {
+  startChatOperationalExporter,
+} = require('./utils/chatOperationalExporter');
+const {
+  startChatOperationalBacklogProbe,
+} = require('./services/chatOperationalBacklogService');
 const { createRedisRateLimitStore } = require('./utils/redisRateLimitStore');
 const chatSocket = require('./socket/chatSocket');
 const { cleanupOldNotifications } = require('./controllers/socialController');
 const cleanupExpiredStatuses = require('./utils/statusCleanup');
 const cleanupExpiredMessages = require('./jobs/cleanupExpiredMessages');
+const { startChatMediaScanner } = require('./jobs/chatMediaScanner');
+const { startChatMediaCleanup } = require('./jobs/cleanupChatMediaAssets');
 const publishScheduledContent = require('./jobs/publishScheduledContent');
 const cleanupExpiredGuests = require('./jobs/cleanupExpiredGuests');
 const { startPendingPaymentExpiryJob } = require('./jobs/expirePendingPayments');
+const { startCheckoutExpiry } = require('./services/catalogCheckoutService');
+const { startBackInStockAlerts } = require('./services/backInStockAlerts');
 const { getBackgroundQueueStatus, initializeBackgroundQueues } = require('./jobs/queueService');
-const { logWarn } = require('./utils/safeErrorLog');
+const { logError, logWarn } = require('./utils/safeErrorLog');
+const { startChatOutboxProcessor } = require('./services/chatOutboxProcessor');
+const { startChatPushWorker } = require('./services/chatPushService');
+const { startScheduledChannelPostDispatcher } = require('./services/channelSchedulingService');
+const { startChannelAccessMaintenance } = require('./services/channelAccessService');
+const { startScheduledChatDispatcher } = require('./jobs/scheduledChatDispatcher');
+const { startDirectCallExpiryWorker } = require('./jobs/directCallExpiryWorker');
+const {
+  startGroupCallProviderCommandWorker,
+} = require('./jobs/groupCallProviderCommandWorker');
+const {
+  startVoiceChatReminderWorker,
+} = require('./jobs/groupCallReminderWorker');
+const {
+  startGroupCallReconciliationWorker,
+} = require('./jobs/groupCallReconciliationWorker');
+const {
+  startGroupCallRecordingWorker,
+} = require('./jobs/groupCallRecordingWorker');
+const {
+  startChannelLiveStreamProviderCommandWorker,
+} = require('./jobs/channelLiveStreamProviderCommandWorker');
+const {
+  startChannelLiveStreamHlsWorker,
+} = require('./jobs/channelLiveStreamHlsWorker');
+const {
+  startBotWebhookDeliveryWorker,
+} = require('./jobs/botWebhookDeliveryWorker');
+const { getRealtimeInfrastructureStatus, initializeRealtimeInfrastructure, presenceStore } = require('./services/realtimeInfrastructure');
 
 const app = express();
 const server = http.createServer(app);
@@ -199,7 +260,8 @@ const io = new Server(server, {
     origin: allowedOrigins,
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
     credentials: true
-  }
+  },
+  maxHttpBufferSize: toPositiveInt(process.env.SOCKET_MAX_HTTP_BUFFER_BYTES, 256 * 1024),
 });
 
 const jsonBodyLimit = process.env.REQUEST_JSON_LIMIT || '1mb';
@@ -211,9 +273,18 @@ const publicUploadsPath = path.resolve(process.env.PUBLIC_UPLOAD_DIR || path.joi
 // Middleware
 app.use(cors({ 
   origin: corsOrigin,
-  credentials: true 
+  credentials: true,
+  exposedHeaders: ['X-Request-ID'],
 }));
 app.use('/api/payments/webhook/razorpay', express.raw({ type: 'application/json', limit: webhookRawBodyLimit }));
+app.use('/api/catalog-pilot/webhooks/razorpay', express.raw({ type: 'application/json', limit: webhookRawBodyLimit, inflate: false }));
+app.use(
+  '/api/group-calls/provider/livekit/webhook',
+  express.raw({
+    type: ['application/json', 'application/webhook+json'],
+    limit: webhookRawBodyLimit,
+  })
+);
 app.use(express.json({ limit: jsonBodyLimit }));
 app.use(express.urlencoded({
   extended: true,
@@ -436,7 +507,8 @@ app.get('/health', (req, res) => {
 app.get('/ready', (req, res) => {
   const metrics = getMetrics();
   const queue = getBackgroundQueueStatus();
-  const isReady = metrics.database === 'connected' && queue.ready;
+  const realtime = getRealtimeInfrastructureStatus();
+  const isReady = metrics.database === 'connected' && queue.ready && realtime.ready;
 
   res.status(isReady ? 200 : 503).json({
     status: isReady ? 'ready' : 'not-ready',
@@ -444,7 +516,8 @@ app.get('/ready', (req, res) => {
     timestamp: new Date().toISOString(),
     checks: {
       database: metrics.database,
-      queue: queue.ready ? 'ready' : queue.redisStatus
+      queue: queue.ready ? 'ready' : queue.redisStatus,
+      realtime: realtime.status,
     }
   });
 });
@@ -468,11 +541,33 @@ app.use('/api/ai', apiLimiter, aiRoutes);
 app.use('/api/admin', apiLimiter, adminRoutes);
 app.use('/api/guest', apiLimiter, guestRoutes);
 app.use('/api/messages', realtimeLimiter, messageRoutes);
+app.use('/api/chat-organization', realtimeLimiter, chatOrganizationRoutes);
+app.use('/api/chat-search', realtimeLimiter, chatSearchRoutes);
+app.use('/api/chat-retention', realtimeLimiter, chatRetentionRoutes);
+app.use('/api/chat-push', realtimeLimiter, chatPushRoutes);
+app.use('/api/chat-sync', realtimeLimiter, chatSyncRoutes);
 app.use('/api/voice', voiceUploadLimiter, voiceRoutes);
 app.use('/api/files', apiLimiter, fileRoutes);
-app.use('/api/groups', realtimeLimiter, groupRoutes);
+  app.use('/api/groups', realtimeLimiter, groupDiscoveryRoutes);
+  app.use('/api/groups', realtimeLimiter, groupRoutes);
+  app.use('/api/groups', realtimeLimiter, groupModerationRoutes);
+  app.use('/api/groups', realtimeLimiter, groupInviteRoutes);
+  app.use('/api/groups', realtimeLimiter, groupAuditRoutes);
+  app.use('/api/groups', realtimeLimiter, groupExperienceRoutes);
+  app.use('/api/groups', realtimeLimiter, groupAntiAbuseRoutes);
+  app.use('/api/groups', realtimeLimiter, groupTopicRoutes);
+  app.use('/api/groups', realtimeLimiter, botInstallationRoutes);
+app.use('/api/channels', realtimeLimiter, channelRoutes);
+app.use('/api/bots', realtimeLimiter, botDeveloperRoutes);
+app.use('/api/bot/v1', realtimeLimiter, botApiV1Routes);
+app.use('/api/bot-chats', realtimeLimiter, botDirectChatRoutes);
+app.use('/api/bot-callbacks', realtimeLimiter, botCallbackRoutes);
+app.use('/api/bot-inline-queries', realtimeLimiter, botInlineQueryRoutes);
+app.use('/api/bot-message-drafts', realtimeLimiter, botStreamingDraftRoutes);
 app.use('/api/calls', realtimeLimiter, callRoutes);
 app.use('/api/livekit', realtimeLimiter, livekitRoutes);
+app.use('/api/group-calls/provider', groupCallProviderWebhookRoutes);
+app.use('/api/group-calls', realtimeLimiter, groupCallRoomRoutes);
 app.use('/api/drafts', apiLimiter, draftRoutes);
 app.use('/api/chatbot', apiLimiter, chatbotRoutes);
 app.use('/api/search', apiLimiter, searchRoutes);
@@ -485,6 +580,7 @@ app.use('/api/seller', apiLimiter, earningsRoutes);
 app.use('/api/marketplace', apiLimiter, productRoutes);
 app.use('/api/catalog-pilot', apiLimiter, catalogPilotRoutes);
 app.use('/api/orders', apiLimiter, orderRoutes);
+app.use('/api/order-returns', apiLimiter, orderReturnRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/coupons', apiLimiter, couponRoutes);
 app.use('/api/price-changes', apiLimiter, priceChangeRoutes);
@@ -503,7 +599,9 @@ if (process.env.NODE_ENV === 'production') {
     const fs = require('fs');
     
     if (fs.existsSync(indexPath)) {
-      console.log('📄 Serving index.html for:', req.path);
+      if (/^\/groups\/[^/]+\/topics(?:\/|$)/i.test(req.path)) {
+        res.set({ 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex, nofollow' });
+      } else console.log('📄 Serving index.html for:', req.path);
       res.sendFile(indexPath);
     } else {
       console.error('❌ Build folder not found at:', indexPath);
@@ -523,7 +621,7 @@ app.use(errorHandler);
 // Initialize Socket.io
 const onlineUsers = new Map();
 app.set('onlineUsers', onlineUsers);
-chatSocket(io, onlineUsers);
+chatSocket(io, onlineUsers, presenceStore);
 
 // Make io accessible globally for notifications
 app.set('io', io);
@@ -537,11 +635,18 @@ const mongoConnectionOptions = {
   serverSelectionTimeoutMS: toPositiveInt(process.env.MONGODB_SERVER_SELECTION_TIMEOUT_MS, 10 * 1000),
   socketTimeoutMS: toPositiveInt(process.env.MONGODB_SOCKET_TIMEOUT_MS, 45 * 1000)
 };
+const isSyntheticSocketLoadWorker = (
+  process.env.CHAT_SOCKET_LOAD_WORKER === 'true' && process.env.NODE_ENV !== 'production'
+);
 
 mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
   .then(async () => {
     console.log('✅ MongoDB connected');
-    
+
+    const realtime = await initializeRealtimeInfrastructure(io);
+    console.log(`✅ Realtime infrastructure initialized (${realtime.mode})`);
+
+    if (!isSyntheticSocketLoadWorker) {
     try {
       await ensureSearchIndexes();
     } catch (indexError) {
@@ -564,11 +669,19 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
     }
 
     startPendingPaymentExpiryJob();
+    startCheckoutExpiry();
+    startBackInStockAlerts(io);
+    }
 
     server.listen(process.env.PORT, '0.0.0.0', () => {
       console.log(`✅ Server running on port ${process.env.PORT}`);
       console.log(`✅ Server accessible at http://0.0.0.0:${process.env.PORT}`);
       console.log('✅ Socket.io initialized');
+
+      if (isSyntheticSocketLoadWorker) {
+        console.log('✅ Synthetic socket-load worker: unrelated background jobs disabled');
+        return;
+      }
       
       // Auto-cleanup old notifications every hour
       setInterval(cleanupOldNotifications, 60 * 60 * 1000);
@@ -581,8 +694,33 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
       console.log('✅ Status auto-cleanup scheduled');
       
       // Start Cloudinary cleanup cron job
-      cleanupExpiredMessages();
-      console.log('✅ Message Cloudinary cleanup scheduled');
+      const retentionCleanupScheduled = cleanupExpiredMessages();
+      startChatMediaScanner();
+      startChatMediaCleanup();
+      console.log(retentionCleanupScheduled
+        ? '✅ Message retention cleanup scheduled'
+        : 'Message retention cleanup paused');
+
+      startChatOutboxProcessor(io);
+      startChatPushWorker();
+      console.log('✅ Chat outbox processor started');
+      startScheduledChatDispatcher(io);
+      console.log('✅ Scheduled chat dispatcher initialized');
+      startScheduledChannelPostDispatcher(io);
+      console.log('✅ Scheduled channel post dispatcher initialized');
+      startChannelAccessMaintenance();
+      console.log('✅ Channel access maintenance initialized');
+      startDirectCallExpiryWorker(io);
+      console.log('✅ Direct call expiry worker initialized');
+      startGroupCallProviderCommandWorker();
+      console.log('✅ Group call provider command worker initialized');
+      startVoiceChatReminderWorker();
+      startGroupCallReconciliationWorker();
+      startGroupCallRecordingWorker();
+      startChannelLiveStreamProviderCommandWorker();
+      startChannelLiveStreamHlsWorker();
+      startBotWebhookDeliveryWorker();
+      console.log('✅ Voice chat reminder worker initialized');
       
       // Start scheduled content publish job
       publishScheduledContent(io);
@@ -594,10 +732,12 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
       
       // Start database size monitor
       startDatabaseMonitor();
+      startChatOperationalBacklogProbe();
+      startChatOperationalExporter();
     });
   })
   .catch(err => {
-    console.error('❌ MongoDB connection error:', err);
+    logError('Backend startup failed:', err);
     process.exit(1);
   });
 

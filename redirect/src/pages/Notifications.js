@@ -2,12 +2,18 @@ import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import api from '../services/api';
-import { FaHeart, FaComment, FaUserPlus, FaArrowLeft, FaStore } from 'react-icons/fa';
+import { FaHeart, FaComment, FaUserPlus, FaArrowLeft, FaStore, FaBell } from 'react-icons/fa';
 import { FiMessageCircle } from 'react-icons/fi';
 import soundManager from '../utils/soundManager';
 import { getSafeImageUrl } from '../utils/safeMediaUrls';
 
 const getSenderAvatar = (sender) => getSafeImageUrl(sender?.profileImage) || 'https://via.placeholder.com/30';
+
+const getStockAlertPath = ({ type, productSlug, productVariantId }) => {
+  if (type !== 'back_in_stock' || !productSlug) return '';
+  const variant = productVariantId ? `?variant=${encodeURIComponent(productVariantId)}` : '';
+  return `/marketplace/${encodeURIComponent(productSlug)}${variant}`;
+};
 
 const Notifications = () => {
   const { t } = useTranslation();
@@ -18,8 +24,8 @@ const Notifications = () => {
   useEffect(() => {
     fetchNotifications();
     
-    const handleNewNotification = () => {
-      fetchNotifications();
+    const handleNewNotification = (event) => {
+      fetchNotifications(Boolean(event?.detail?.silent));
     };
     
     window.addEventListener('newNotification', handleNewNotification);
@@ -29,14 +35,14 @@ const Notifications = () => {
     };
   }, []);
 
-  const fetchNotifications = async () => {
+  const fetchNotifications = async (suppressSound = false) => {
     try {
       const { data } = await api.get('/social/notifications');
       const prevCount = notifications.length;
       setNotifications(data.notifications);
       
       // Play sound if new notification received
-      if (data.notifications.length > prevCount) {
+      if (!suppressSound && data.notifications.length > prevCount) {
         soundManager.play('notification');
       }
     } catch (error) {
@@ -81,6 +87,7 @@ const Notifications = () => {
       case 'comment': return <FaComment className="text-blue-500" />;
       case 'follow': return <FaUserPlus className="text-green-500" />;
       case 'message': return <FiMessageCircle className="text-purple-500" />;
+      case 'back_in_stock': return <FaBell className="text-amber-500" aria-hidden="true" />;
       case 'seller_application_submitted':
       case 'seller_application_withdrawn':
       case 'seller_approved':
@@ -91,7 +98,14 @@ const Notifications = () => {
   };
 
   const handleNotificationClick = async (notification, e) => {
-    if (e.target.tagName === 'A') return;
+    if (e.target.closest('a')) return;
+
+    const stockAlertPath = getStockAlertPath(notification);
+    if (stockAlertPath) {
+      if (!notification.isRead) void markAsRead(notification._id);
+      navigate(stockAlertPath);
+      return;
+    }
     
     try {
       await api.delete(`/social/notifications/${notification._id}`);
@@ -181,7 +195,7 @@ const Notifications = () => {
                   />
                   <div className="flex-1 min-w-0 pr-4">
                     <p className="text-sm text-[var(--text-primary)]">
-                      {notification.type?.startsWith('seller_') ? (
+                      {notification.type?.startsWith('seller_') || notification.type === 'back_in_stock' ? (
                         notification.message
                       ) : (
                         <>
@@ -197,6 +211,13 @@ const Notifications = () => {
                         </>
                       )}
                     </p>
+                    {getStockAlertPath(notification) && (
+                      <Link to={getStockAlertPath(notification)} onClick={() => {
+                        if (!notification.isRead) void markAsRead(notification._id);
+                      }} className="text-xs font-semibold text-[var(--brand-primary)] underline">
+                        {t('View product')}
+                      </Link>
+                    )}
                     <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{new Date(notification.createdAt).toLocaleString()}</p>
                   </div>
                 </div>

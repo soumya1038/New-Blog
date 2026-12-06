@@ -416,7 +416,11 @@ exports.getStoreSettings = async (req, res) => {
 exports.updateStoreSettings = async (req, res) => {
   let uploadedBannerPublicId = '';
   try {
-    const { storeName, bio, theme, socialLinks, featuredProducts } = req.body;
+    const { storeName, bio, publicLocation, theme, socialLinks, featuredProducts } = req.body;
+    if (publicLocation !== undefined &&
+        (typeof publicLocation !== 'string' || publicLocation.trim().length > 80 || /[\x00-\x1f\x7f]/.test(publicLocation))) {
+      return res.status(400).json({ success: false, message: 'Enter a public store location of up to 80 characters.' });
+    }
 
     let settings = await StoreSettings.findOne({ sellerId: req.user._id })
       .maxTimeMS(STORE_QUERY_MAX_TIME_MS);
@@ -424,6 +428,7 @@ exports.updateStoreSettings = async (req, res) => {
 
     if (storeName !== undefined) settings.storeName = String(storeName || '').trim().slice(0, 80);
     if (bio !== undefined) settings.bio = String(bio || '').trim().slice(0, 300);
+    if (publicLocation !== undefined) settings.publicLocation = publicLocation.trim();
     if (theme !== undefined) {
       if (!STORE_THEMES.has(theme)) {
         return res.status(400).json({ success: false, message: 'Invalid store theme.' });
@@ -541,7 +546,8 @@ exports.getSellerStats = async (req, res) => {
     const sellerId = req.user._id;
     const sellerObjectId = new mongoose.Types.ObjectId(String(sellerId));
     const revenueStatuses = ['paid', 'processing', 'shipped', 'delivered', 'completed'];
-    const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const revenueWindowEnd = new Date();
+    const thirtyDaysAgo = new Date(revenueWindowEnd.getTime() - 30 * 24 * 60 * 60 * 1000);
 
     const [totalProducts, activeProducts, pendingOrders, orderStatsRows, revenueRows] = await Promise.all([
       Product.countDocuments({ sellerId, status: { $ne: 'archived' } })
@@ -576,7 +582,7 @@ exports.getSellerStats = async (req, res) => {
           $match: {
             'items.sellerId': sellerObjectId,
             status: { $in: revenueStatuses },
-            createdAt: { $gte: thirtyDaysAgo },
+            createdAt: { $gte: thirtyDaysAgo, $lte: revenueWindowEnd },
           },
         },
         { $unwind: '$items' },
@@ -611,6 +617,7 @@ exports.getSellerStats = async (req, res) => {
         pendingOrders,
         totalRevenue,
         revenueByDay,
+        revenueWindow: { start: thirtyDaysAgo, end: revenueWindowEnd },
       },
     });
   } catch (error) {

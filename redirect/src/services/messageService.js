@@ -1,16 +1,21 @@
 import axios from 'axios';
 import { getAuthToken } from '../utils/authSession';
 import { buildApiUrl } from '../utils/apiBaseUrl';
+import { createClientMessageId } from '../utils/clientMessageId';
+import { getChatDeviceId } from '../utils/chatDevice';
 
 const API_URL = buildApiUrl('/api/messages');
 
 const getAuthHeader = () => {
   const token = getAuthToken();
-  return token ? { Authorization: `Bearer ${token}` } : {};
+  return {
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    'X-Chat-Device-ID': getChatDeviceId(),
+  };
 };
 
-export const sendMessage = async (receiverId, content) => {
-  const response = await axios.post(API_URL, { receiverId, content }, {
+export const sendMessage = async (receiverId, content, clientMessageId = createClientMessageId()) => {
+  const response = await axios.post(API_URL, { receiverId, content, clientMessageId }, {
     headers: getAuthHeader()
   });
   return response.data;

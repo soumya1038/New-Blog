@@ -4,6 +4,7 @@ import { AuthContext }          from '../context/AuthContext';
 import api                      from '../services/api';
 import { FaChevronDown, FaChevronUp, FaCommentDots, FaDownload, FaRedo, FaStar, FaTrash, FaTruck, FaUndoAlt, FaCheckCircle, FaTimesCircle, FaBoxOpen, FaReceipt } from 'react-icons/fa';
 import ReviewForm from '../components/ReviewForm';
+import OrderReturns from '../components/OrderReturns';
 import { getSafeHttpUrl, getSafeImageUrl } from '../utils/safeMediaUrls';
 
 const STATUS_STEPS  = ['paid', 'processing', 'shipped', 'delivered'];
@@ -126,7 +127,7 @@ const OrderDetail = () => {
       await Promise.all((order.items || []).map(item => {
         const productId = item.productId?._id || item.productId;
         if (!productId || item.type === 'external') return null;
-        return api.post('/marketplace/cart/add', { productId, qty: item.qty || 1 });
+        return api.post('/marketplace/cart/add', { productId, qty: item.qty || 1, variantId: item.variantId });
       }).filter(Boolean));
       window.dispatchEvent(new Event('cartUpdated'));
       navigate('/checkout');
@@ -193,6 +194,16 @@ const OrderDetail = () => {
   const stepIdx  = STATUS_STEPS.indexOf(displayStatus);
   const isFailed = ['failed', 'refunded', 'cancelled'].includes(order.status);
   const canReview = isBuyer && ['completed', 'delivered'].includes(order.status);
+  const reviewItemsByProduct = new Map();
+  if (canReview && reviewMode === 'product') {
+    for (const item of order.items || []) {
+      const productId = item.productId?._id || item.productId;
+      if (!productId) continue;
+      const items = reviewItemsByProduct.get(productId) || [];
+      items.push(item);
+      reviewItemsByProduct.set(productId, items);
+    }
+  }
   const sellerFeedbackItem = order.items?.[0];
 
   return (
@@ -352,6 +363,16 @@ const OrderDetail = () => {
           </div>
         </div>
 
+        {order.replacementForOrderId && (
+          <div className="p-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] text-[var(--text-primary)]">
+            <p>This is a no-charge replacement order. <Link className="underline" to={`/order/${order.replacementForOrderId}`}>View the original order</Link>.</p>
+          </div>
+        )}
+        {!order.replacementForOrderId && !user?.isGuest && (isBuyer || (isSeller && user?.isSeller) || user?.role === 'admin') &&
+          order.items?.some(item => item.type === 'physical') && (
+          <OrderReturns key={id} orderId={id} orderStatus={order.status} />
+        )}
+
         {canReview && (
           <div className="p-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] space-y-4">
             <div>
@@ -385,23 +406,26 @@ const OrderDetail = () => {
 
             {reviewMode === 'product' && (
               <div className="space-y-4">
-                {order.items?.map((item, idx) => {
-                  const pid = item.productId?._id || item.productId;
-                  if (reviewed[pid]) {
+                {[...reviewItemsByProduct].map(([pid, items]) => {
+                  const item = items[0];
+                  const purchasedVariants = items.filter(line => line.variantId).map(line => ({ id: line.variantId, label: line.title }));
+                  const reviewKey = `${order._id}:${pid}`;
+                  if (reviewed[reviewKey]) {
                     return (
-                      <p key={idx} className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1.5">
-                        <FaCheckCircle size={12} /> Review submitted for {item.title}
+                      <p key={pid} className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1.5">
+                        <FaCheckCircle size={12} /> Review submitted for {item.productId?.title || item.title}
                       </p>
                     );
                   }
                   return (
                     <ReviewForm
-                      key={idx}
+                      key={reviewKey}
                       orderId={order._id}
                       productId={pid}
-                      productTitle={item.title}
+                      productTitle={items.length > 1 ? item.productId?.title || item.title : item.title}
+                      purchasedVariants={purchasedVariants}
                       productImage={getSafeImageUrl(item.thumbnail || item.productId?.thumbnail)}
-                      onSubmitted={() => setReviewed(r => ({ ...r, [pid]: true }))}
+                      onSubmitted={() => setReviewed(r => ({ ...r, [reviewKey]: true }))}
                     />
                   );
                 })}

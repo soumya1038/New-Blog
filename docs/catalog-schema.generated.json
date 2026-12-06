@@ -791,6 +791,120 @@
                   null,
                   null
                 ]
+              },
+              "method": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "seller_managed",
+                  "platform_partner",
+                  null
+                ]
+              },
+              "dispatchPincode": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "destinationPincodes": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "sellingStates": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
+          "verifiedDelivery": {
+            "properties": {
+              "dispatchCountryCode": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "scope": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "domestic_only",
+                  "includes_cross_border",
+                  null,
+                  null
+                ]
+              },
+              "method": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "seller_managed",
+                  "platform_partner",
+                  null
+                ]
+              },
+              "dispatchPincode": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "destinationPincodes": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "sellingStates": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "partnerDirect": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
               }
             },
             "bsonType": [
@@ -1164,6 +1278,47 @@
                   null,
                   null
                 ]
+              },
+              "method": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "seller_managed",
+                  "platform_partner",
+                  null
+                ]
+              },
+              "dispatchPincode": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "destinationPincodes": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "sellingStates": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
               }
             },
             "bsonType": [
@@ -1252,6 +1407,56 @@
                 "null"
               ]
             }
+          },
+          "offerRevision": {
+            "required": [
+              "sellingPricePaise",
+              "stock",
+              "baseStock",
+              "returnWindowDays"
+            ],
+            "properties": {
+              "sellingPricePaise": {
+                "bsonType": "number"
+              },
+              "mrpPaise": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "floorPricePaise": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "stock": {
+                "bsonType": "number"
+              },
+              "baseStock": {
+                "bsonType": "number"
+              },
+              "returnWindowDays": {
+                "bsonType": "number"
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
+          "publicationHoldDecisionId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "checkoutWriteVersion": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
           },
           "lastDecisionId": {
             "bsonType": [
@@ -1919,6 +2124,44 @@
               }
             }
           },
+          "offerRevision": {
+            "required": [
+              "sellingPricePaise",
+              "stock",
+              "baseStock",
+              "returnWindowDays"
+            ],
+            "properties": {
+              "sellingPricePaise": {
+                "bsonType": "number"
+              },
+              "mrpPaise": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "floorPricePaise": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "stock": {
+                "bsonType": "number"
+              },
+              "baseStock": {
+                "bsonType": "number"
+              },
+              "returnWindowDays": {
+                "bsonType": "number"
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
           "photoDetails": {
             "bsonType": [
               "array",
@@ -2042,6 +2285,47 @@
                   null,
                   null
                 ]
+              },
+              "method": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "seller_managed",
+                  "platform_partner",
+                  null
+                ]
+              },
+              "dispatchPincode": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "destinationPincodes": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "sellingStates": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
               }
             },
             "bsonType": [
@@ -2052,6 +2336,85 @@
           "deliveryEvidence": {
             "bsonType": [
               "string",
+              "null"
+            ]
+          },
+          "verifiedDelivery": {
+            "properties": {
+              "dispatchCountryCode": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "scope": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "domestic_only",
+                  "includes_cross_border",
+                  null,
+                  null
+                ]
+              },
+              "method": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "seller_managed",
+                  "platform_partner",
+                  null
+                ]
+              },
+              "dispatchPincode": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "destinationPincodes": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "sellingStates": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "partnerDirect": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
+          "storeAndPayoutConfirmed": {
+            "bsonType": [
+              "bool",
               "null"
             ]
           },
@@ -2794,6 +3157,47 @@
                             null,
                             null
                           ]
+                        },
+                        "method": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "seller_managed",
+                            "platform_partner",
+                            null
+                          ]
+                        },
+                        "dispatchPincode": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "destinationPincodes": {
+                          "bsonType": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "bsonType": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "sellingStates": {
+                          "bsonType": [
+                            "array",
+                            "null"
+                          ],
+                          "items": {
+                            "bsonType": [
+                              "string",
+                              "null"
+                            ]
+                          }
                         }
                       },
                       "bsonType": [
@@ -4027,6 +4431,47 @@
                       null,
                       null
                     ]
+                  },
+                  "method": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "seller_managed",
+                      "platform_partner",
+                      null
+                    ]
+                  },
+                  "dispatchPincode": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "destinationPincodes": {
+                    "bsonType": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "sellingStates": {
+                    "bsonType": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "bsonType": [
+                        "string",
+                        "null"
+                      ]
+                    }
                   }
                 },
                 "bsonType": [
@@ -4479,6 +4924,545 @@
           }
         ]
       ]
+    },
+    "CatalogRegionalPromotion": {
+      "collection": "catalogregionalpromotions",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "revision"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "revision": {
+            "bsonType": "number"
+          },
+          "terms": {
+            "required": [
+              "kind",
+              "value",
+              "startsAt",
+              "endsAt"
+            ],
+            "properties": {
+              "name": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "kind": {
+                "bsonType": "string",
+                "enum": [
+                  "percent",
+                  "amount"
+                ]
+              },
+              "value": {
+                "bsonType": "number"
+              },
+              "minimumBasisPoints": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "commissionBasisPoints": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "states": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "startsAt": {
+                "bsonType": "date"
+              },
+              "endsAt": {
+                "bsonType": "date"
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
+          "acceptedCampaignRevision": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": []
+    },
+    "CatalogCheckout": {
+      "collection": "catalogcheckouts",
+      "bsonSchema": {
+        "required": [
+          "buyerId",
+          "requestId",
+          "fingerprint",
+          "offerId",
+          "listingId",
+          "publicOfferId",
+          "publicListingId",
+          "destinationPincode",
+          "quantity",
+          "unitPricePaise",
+          "status",
+          "expiresAt",
+          "_id"
+        ],
+        "properties": {
+          "buyerId": {
+            "bsonType": "objectId"
+          },
+          "requestId": {
+            "bsonType": "string"
+          },
+          "fingerprint": {
+            "bsonType": "string"
+          },
+          "cartSelectionId": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "offerId": {
+            "bsonType": "string"
+          },
+          "listingId": {
+            "bsonType": "string"
+          },
+          "publicOfferId": {
+            "bsonType": "string"
+          },
+          "publicListingId": {
+            "bsonType": "string"
+          },
+          "destinationPincode": {
+            "bsonType": "string"
+          },
+          "destinationRegion": {
+            "required": [
+              "state",
+              "directoryVersion"
+            ],
+            "properties": {
+              "state": {
+                "bsonType": "string",
+                "enum": [
+                  "Andaman And Nicobar Islands",
+                  "Andhra Pradesh",
+                  "Arunachal Pradesh",
+                  "Assam",
+                  "Bihar",
+                  "Chandigarh",
+                  "Chhattisgarh",
+                  "Delhi",
+                  "Goa",
+                  "Gujarat",
+                  "Haryana",
+                  "Himachal Pradesh",
+                  "Jammu And Kashmir",
+                  "Jharkhand",
+                  "Karnataka",
+                  "Kerala",
+                  "Ladakh",
+                  "Lakshadweep",
+                  "Madhya Pradesh",
+                  "Maharashtra",
+                  "Manipur",
+                  "Meghalaya",
+                  "Mizoram",
+                  "Nagaland",
+                  "Odisha",
+                  "Puducherry",
+                  "Punjab",
+                  "Rajasthan",
+                  "Sikkim",
+                  "Tamil Nadu",
+                  "Telangana",
+                  "The Dadra And Nagar Haveli And Daman And Diu",
+                  "Tripura",
+                  "Uttar Pradesh",
+                  "Uttarakhand",
+                  "West Bengal"
+                ]
+              },
+              "district": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "directoryVersion": {
+                "bsonType": "string"
+              },
+              "addressFingerprint": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
+          "partnerCoverageCheckedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "quantity": {
+            "bsonType": "number"
+          },
+          "unitPricePaise": {
+            "bsonType": "number"
+          },
+          "pricing": {
+            "required": [
+              "fingerprint",
+              "baseUnitPricePaise"
+            ],
+            "properties": {
+              "fingerprint": {
+                "bsonType": "string"
+              },
+              "baseUnitPricePaise": {
+                "bsonType": "number"
+              },
+              "campaignCommissionBasisPoints": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "discountBreakdown": {
+                "bsonType": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "bsonType": [
+                    "object",
+                    "null"
+                  ],
+                  "required": [
+                    "source",
+                    "unitDiscountPaise",
+                    "revision"
+                  ],
+                  "properties": {
+                    "source": {
+                      "bsonType": "string",
+                      "enum": [
+                        "sellerCoupon",
+                        "platformEvent"
+                      ]
+                    },
+                    "unitDiscountPaise": {
+                      "bsonType": "number"
+                    },
+                    "revision": {
+                      "bsonType": "number"
+                    }
+                  }
+                }
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
+          "status": {
+            "bsonType": "string",
+            "enum": [
+              "reserved",
+              "completed",
+              "cancelled",
+              "failed",
+              "expired"
+            ]
+          },
+          "expiresAt": {
+            "bsonType": "date"
+          },
+          "sandboxPayment": {
+            "required": [
+              "startedAt",
+              "keyId"
+            ],
+            "properties": {
+              "startedAt": {
+                "bsonType": "date"
+              },
+              "keyId": {
+                "bsonType": "string"
+              },
+              "orderId": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "readyAt": {
+                "bsonType": [
+                  "date",
+                  "null"
+                ]
+              },
+              "capturedPaymentId": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ]
+              },
+              "earning": {
+                "required": [
+                  "sellerId",
+                  "grossPaise",
+                  "sellerDiscountPaise",
+                  "eventDiscountPaise",
+                  "eventCommissionPaise",
+                  "platformFeePaise",
+                  "gatewayFeePaise",
+                  "netPaise"
+                ],
+                "properties": {
+                  "sellerId": {
+                    "bsonType": "objectId"
+                  },
+                  "grossPaise": {
+                    "bsonType": "number"
+                  },
+                  "sellerDiscountPaise": {
+                    "bsonType": "number"
+                  },
+                  "eventDiscountPaise": {
+                    "bsonType": "number"
+                  },
+                  "eventCommissionPaise": {
+                    "bsonType": "number"
+                  },
+                  "platformFeePaise": {
+                    "bsonType": "number"
+                  },
+                  "gatewayFeePaise": {
+                    "bsonType": "number"
+                  },
+                  "netPaise": {
+                    "bsonType": "number"
+                  },
+                  "postedAt": {
+                    "bsonType": [
+                      "date",
+                      "null"
+                    ]
+                  },
+                  "reversedAt": {
+                    "bsonType": [
+                      "date",
+                      "null"
+                    ]
+                  }
+                },
+                "bsonType": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "buyerId": 1,
+            "requestId": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ],
+        [
+          {
+            "buyerId": 1,
+            "offerId": 1
+          },
+          {
+            "unique": true,
+            "partialFilterExpression": {
+              "status": "reserved"
+            },
+            "background": true
+          }
+        ],
+        [
+          {
+            "status": 1,
+            "expiresAt": 1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "sandboxPayment.orderId": 1
+          },
+          {
+            "unique": true,
+            "partialFilterExpression": {
+              "sandboxPayment.orderId": {
+                "$type": "string"
+              }
+            },
+            "background": true
+          }
+        ],
+        [
+          {
+            "sandboxPayment.earning.sellerId": 1,
+            "sandboxPayment.earning.postedAt": -1,
+            "_id": -1
+          },
+          {
+            "partialFilterExpression": {
+              "sandboxPayment.earning.postedAt": {
+                "$type": "date"
+              }
+            },
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogCartSelection": {
+      "collection": "catalogcartselections",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "selectionId",
+          "listingId",
+          "offerId",
+          "title",
+          "quantity",
+          "unitPricePaise"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "selectionId": {
+            "bsonType": "string"
+          },
+          "listingId": {
+            "bsonType": "string"
+          },
+          "offerId": {
+            "bsonType": "string"
+          },
+          "title": {
+            "bsonType": "string"
+          },
+          "quantity": {
+            "bsonType": "number"
+          },
+          "unitPricePaise": {
+            "bsonType": "number"
+          },
+          "lastCheckoutRequestId": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": []
     }
   }
 }

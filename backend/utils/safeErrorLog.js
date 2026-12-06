@@ -3,6 +3,9 @@ const DEFAULT_MAX_ERROR_LOG_LENGTH = 500;
 const REDACTION_PATTERNS = [
   [/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[redacted-email]'],
   [/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [redacted]'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '[redacted-jwt]'],
+  [/\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/gi, '[redacted-uuid]'],
+  [/\b[a-f0-9]{24}\b/gi, '[redacted-object-id]'],
   [/\b(authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|secret|password|signature|otp)\s*[:=]\s*["']?[^"',\s&}]+/gi, '$1=[redacted]'],
   [/([?&](?:access[_-]?token|refresh[_-]?token|id[_-]?token|api[_-]?key|secret|password|signature|otp)=)[^&\s]+/gi, '$1[redacted]'],
 ];

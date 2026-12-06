@@ -20,6 +20,9 @@ const {
 const { logError } = require('../utils/safeErrorLog');
 const { incrementGroupUnreadCounts } = require('../utils/groupUnreadCounts');
 const { sanitizeMessageMediaForDelivery } = require('../utils/messageMediaAccess');
+const { requireGroupPermission } = require('../services/groupModerationService');
+const { featureEnabled: groupAntiAbuseEnabled } = require('../services/groupAntiAbuseService');
+const { sendGroupVoiceCommand } = require('../services/orderedMessageCommandService');
 
 const toPositiveInt = (value, fallback) => {
   const parsed = Number(value);
@@ -375,21 +378,57 @@ router.post('/', protect, handleMulterUpload, async (req, res) => {
     if (!isMemberId(group.members, senderId)) {
       return res.status(403).json({ message: 'Not a member of this group' });
     }
+    await requireGroupPermission({
+      groupId,
+      userId: senderId,
+      permission: 'sendMedia',
+    });
 
-    if (group.settings?.onlyAdminsCanSend && !isMemberId(group.admins, senderId)) {
+    if (
+      group.settings?.onlyAdminsCanSend
+      && !isMemberId([...(group.admins || []), ...(group.coAdmins || [])], senderId)
+    ) {
       return res.status(403).json({ message: 'Only admins can send messages in this group' });
     }
 
     cloudinaryResult = await uploadVoiceToCloudinary(req.file);
-    const message = await Message.create({
-      ...baseMessagePayload,
-      group: groupId,
-      voiceUrl: '',
-      cloudinaryPublicId: cloudinaryResult.public_id,
-      cloudinaryResourceType: cloudinaryResult.resource_type,
-      cloudinaryDeliveryType: 'authenticated',
-      cloudinaryFormat: cloudinaryResult.format || path.extname(req.file.originalname || '').replace(/^\./, '')
-    });
+    let message;
+    if (groupAntiAbuseEnabled()) {
+      const result = await sendGroupVoiceCommand({
+        senderId,
+        groupId,
+        clientMessageId: req.body.clientMessageId || req.get('Idempotency-Key'),
+        voiceDuration: parseVoiceDuration(duration),
+        mimeType: req.file.mimetype,
+        cloudinaryPublicId: cloudinaryResult.public_id,
+        cloudinaryResourceType: cloudinaryResult.resource_type,
+        cloudinaryDeliveryType: 'authenticated',
+        cloudinaryFormat:
+          cloudinaryResult.format
+          || path.extname(req.file.originalname || '').replace(/^\./, ''),
+      });
+      if (result.idempotentReplay) {
+        await cloudinary.uploader.destroy(cloudinaryResult.public_id, {
+          resource_type: cloudinaryResult.resource_type,
+          type: 'authenticated',
+        });
+        cloudinaryResult = null;
+      }
+      message = await Message.findById(result.message._id);
+      if (!message) throw new Error('Ordered group voice message was not found after commit');
+    } else {
+      message = await Message.create({
+        ...baseMessagePayload,
+        group: groupId,
+        voiceUrl: '',
+        cloudinaryPublicId: cloudinaryResult.public_id,
+        cloudinaryResourceType: cloudinaryResult.resource_type,
+        cloudinaryDeliveryType: 'authenticated',
+        cloudinaryFormat:
+          cloudinaryResult.format
+          || path.extname(req.file.originalname || '').replace(/^\./, '')
+      });
+    }
 
     await message.populate('sender', 'username name fullName profileImage');
     await incrementGroupUnreadCounts({
@@ -415,6 +454,13 @@ router.post('/', protect, handleMulterUpload, async (req, res) => {
       }
     }
 
+    const status = Number(error?.statusCode || error?.status);
+    if (Number.isInteger(status) && status >= 400 && status < 500) {
+      return res.status(status).json({
+        message: error.message,
+        ...(error.code ? { code: error.code } : {}),
+      });
+    }
     return res.status(500).json({ message: 'Failed to upload voice message' });
   } finally {
     await cleanupTempFile(req.file?.path);

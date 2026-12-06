@@ -15,6 +15,8 @@ const sanitizeOwnerProfile = (userObject = {}) => {
   delete safeUser.oauthProviders;
   delete safeUser.security;
   delete safeUser.authVersion;
+  delete safeUser.lastSeen;
+  delete safeUser.lastActive;
 
   safeUser.apiKeys = Array.isArray(safeUser.apiKeys)
     ? safeUser.apiKeys.map(maskApiKey)

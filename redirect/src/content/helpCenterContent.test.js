@@ -653,7 +653,7 @@ describe('Help Center content governance', () => {
 
     [
       ['src/pages/Checkout.js', '/help/article/checkout-and-payment'],
-      ['src/pages/AddProduct.js', '/help/article/add-and-save-product'],
+      ['src/pages/AddProduct/index.jsx', '/help/article/add-and-save-product'],
       ['src/pages/BecomeASeller.js', '/help/article/apply-to-become-seller'],
       ['src/pages/Login.jsx', '/help/article/secure-a-compromised-account'],
       ['src/pages/Login.jsx', '/help/article/appeal-an-enforcement-or-seller-decision'],
@@ -667,6 +667,17 @@ describe('Help Center content governance', () => {
     ].forEach(([file, to]) => {
       expect(sourceHelpLinks).toEqual(expect.arrayContaining([expect.objectContaining({ file, to })]));
     });
+
+    expect(readSource('pages', 'ChatNew.jsx')).toContain(
+      "navigate('/policies/messaging-cloud-history')"
+    );
+    const retentionNotice = readSource('components', 'chat', 'ChatRetentionNotice.jsx');
+    expect(retentionNotice).toContain('Migrated cloud chats keep their history');
+    expect(retentionNotice).toContain('Legacy chats may still use the documented 30-day fallback');
+    expect(retentionNotice).not.toContain('All messages are automatically deleted');
+    expect(readSource('pages', 'ChatNew.jsx')).not.toContain(
+      'Messages are automatically deleted after 30 days'
+    );
   });
 
   test('policy records have unique slugs and publication-safe status metadata', () => {
@@ -717,6 +728,22 @@ describe('Help Center content governance', () => {
         expect(policy.sections.some((section) => section.unresolved)).toBe(true);
       }
     });
+
+    const messagingNotice = policyDocuments.find(
+      (policy) => policy.slug === 'messaging-cloud-history'
+    );
+    expect(messagingNotice).toEqual(
+      expect.objectContaining({
+        state: 'draft-review',
+        isBinding: false,
+        effectiveDate: 'Not yet effective',
+        href: '',
+        blockingDecisionIds: expect.arrayContaining(['D-004', 'D-017']),
+      })
+    );
+    expect(messagingNotice.sections.some((section) =>
+      section.paragraphs?.some((paragraph) => paragraph.includes('not end-to-end encrypted'))
+    )).toBe(true);
   });
 
   test('policy publication UI keeps draft and published states visibly separate', () => {

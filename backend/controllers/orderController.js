@@ -8,6 +8,7 @@ const mongoose        = require('mongoose');
 const { enqueueEmailJob } = require('../jobs/queueService');
 const { reverseEarningsForOrder } = require('./earningsController');
 const { logError } = require('../utils/safeErrorLog');
+const { inventoryMutation, parseVariantId, resolvePurchaseVariant } = require('../utils/purchaseVariant');
 
 const razorpay = () => new Razorpay({
   key_id:     process.env.RAZORPAY_KEY_ID,
@@ -146,9 +147,8 @@ const releasePhysicalInventory = async (order) => {
     for (const item of order.items.filter(i => i.type === 'physical')) {
       const qty = safeItemQuantity(item.qty);
       if (!qty) continue;
-      await Product.findByIdAndUpdate(item.productId, {
-        $inc: { 'physical.stock': qty },
-      }, { session }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+      const [filter, update] = inventoryMutation(item.productId, item.variantId, qty);
+      await Product.updateOne(filter, update, { session }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     }
 
     await session.commitTransaction();
@@ -659,6 +659,7 @@ exports.deleteUnpaidOrder = async (req, res) => {
 exports.restockProduct = async (req, res) => {
   try {
     const { productId, addStock } = req.body;
+    const variantId = parseVariantId(req.body.variantId);
     const qty = parsePositiveInteger(addStock, MAX_RESTOCK_QTY);
     if (!mongoose.isValidObjectId(productId) || !qty) {
       return res.status(400).json({ success: false, message: `productId and addStock (1-${MAX_RESTOCK_QTY}) are required.` });
@@ -667,17 +668,24 @@ exports.restockProduct = async (req, res) => {
       .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
     if (product.type !== 'physical') return res.status(400).json({ success: false, message: 'Only physical products can be restocked.' });
+    if (variantId === null) return res.status(400).json({ success: false, message: 'Invalid variant.' });
+    const variant = resolvePurchaseVariant(product, variantId);
+    if (!variant) return res.status(409).json({ success: false, message: 'Choose a variant from this listing to restock.' });
 
-    const update = { $inc: { 'physical.stock': qty } };
-    if (product.status === 'paused' && physicalStockQty(product) + qty > 0) {
+    const [filter, update] = inventoryMutation(product._id, variant.id, qty);
+    if (variant.id) filter.variantListings.$elemMatch.active = { $ne: false };
+    else filter['variantListings.0'] = { $exists: false };
+    if (product.status === 'paused' && (variant.stock ?? physicalStockQty(product)) + qty > 0) {
       update.$set = { status: 'active' };
     }
     const updatedProduct = await Product.findOneAndUpdate(
-      { _id: product._id, sellerId: req.user._id, type: 'physical' },
+      { ...filter, sellerId: req.user._id, type: 'physical', status: product.status },
       update,
       { new: true }
     ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-    res.json({ success: true, newStock: updatedProduct.physical.stock, product: updatedProduct });
+    if (!updatedProduct) return res.status(409).json({ success: false, message: 'The listing changed. Refresh and try again.' });
+    const updatedVariant = resolvePurchaseVariant(updatedProduct, variantId);
+    return res.json({ success: true, newStock: updatedVariant?.stock ?? updatedProduct.physical.stock, product: updatedProduct });
   } catch (error) {
     return sendOrderServerError(res, error);
   }

@@ -1,5 +1,7 @@
 const { createHash } = require('node:crypto');
+const { isDeepStrictEqual } = require('node:util');
 const { isObjectIdOrHexString } = require('mongoose');
+const User = require('../models/User');
 const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogListing, CatalogQcDecision, CatalogPhoto, CatalogEvidenceReference } = require('../models/catalogFoundation');
 const { newIdentity, createPhysicalCatalogRecords, createDefaultCatalogOffer, runCatalogTransaction, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
@@ -16,7 +18,10 @@ const { matchesVerifiedOrigin, matchesVerifiedDelivery, matchesVerifiedContents 
 const {
   PILOT_POLICY_VERSION, DELIVERY_SCOPES, PACKAGE_KINDS, MAX_BUNDLE_COMPONENTS, MAX_CATALOG_PHOTOS, MAX_CATALOG_PHOTO_BYTES,
   MIN_WIZARD_PHOTOS, MAX_WIZARD_OFFERS, ROLLOUT_CATEGORIES, EVIDENCE_FIELDS, MIN_RETURN_WINDOW_DAYS, isRolloutCategory, isQcReference,
+  DELIVERY_METHODS, MAX_OFFER_PINCODES, OFFER_PINCODE, PILOT_PIN_POLICY_VERSION, PILOT_DELIVERY_POLICY_VERSION, PILOT_REGIONAL_POLICY_VERSION,
 } = require('../utils/catalogQcPolicy');
+const { deliveryStates } = require('../utils/catalogPostalDirectory');
+const { readPromotionPreview, readOfferCampaignLock, requireOfferPromotionUnlocked } = require('./catalogPromotionService');
 
 const fail = (statusCode, message, field) => { throw Object.assign(new Error(message), { statusCode, field }); };
 const text = (value, label, min, max) => {
@@ -142,11 +147,37 @@ const draftOrigin = (origin) => {
   return { countryCode: countryCode(origin.countryCode, 'country of origin'), importedStock: origin.importedStock ?? null };
 };
 
+const destinationPincodes = (values) => {
+  if (!Array.isArray(values) || values.length > MAX_OFFER_PINCODES ||
+      !values.every(value => typeof value === 'string' && OFFER_PINCODE.test(value)) || new Set(values).size !== values.length) {
+    fail(400, `Enter up to ${MAX_OFFER_PINCODES} distinct six-digit Indian destination PIN codes.`, 'destinationPincodes');
+  }
+  return [...values].sort();
+};
+
 const draftDelivery = (delivery) => {
   if (delivery === undefined) return undefined;
   if (!delivery || typeof delivery !== 'object' || Array.isArray(delivery)) fail(400, 'Enter a valid delivery declaration.');
   if (delivery.scope != null && !DELIVERY_SCOPES.includes(delivery.scope)) fail(400, 'Select a valid delivery scope.');
-  return { dispatchCountryCode: countryCode(delivery.dispatchCountryCode, 'dispatch country'), scope: delivery.scope ?? null };
+  const declaration = { dispatchCountryCode: countryCode(delivery.dispatchCountryCode, 'dispatch country'), scope: delivery.scope ?? null };
+  if (delivery.method == null && delivery.dispatchPincode === undefined && delivery.destinationPincodes === undefined &&
+      delivery.sellingStates === undefined) return declaration;
+  if (!DELIVERY_METHODS.includes(delivery.method)) fail(400, 'Select a shipping method.', 'deliveryMethod');
+  const { dispatchPincode } = delivery;
+  if (dispatchPincode !== undefined && (typeof dispatchPincode !== 'string' || !OFFER_PINCODE.test(dispatchPincode))) {
+    fail(400, 'Enter a six-digit Indian dispatch PIN code.', 'dispatchPincode');
+  }
+  if (delivery.method === 'platform_partner' && delivery.destinationPincodes !== undefined) {
+    fail(400, 'The marketplace admin confirms destination PIN codes for partner shipping.', 'destinationPincodes');
+  }
+  const { sellingStates } = delivery;
+  if (sellingStates !== undefined && (!Array.isArray(sellingStates) || sellingStates.length > deliveryStates.length ||
+      new Set(sellingStates).size !== sellingStates.length || sellingStates.some(state => !deliveryStates.includes(state)))) {
+    fail(400, 'Select valid states or union territories for this listing.', 'sellingStates');
+  }
+  return { ...declaration, method: delivery.method, dispatchPincode,
+    destinationPincodes: delivery.destinationPincodes === undefined ? undefined : destinationPincodes(delivery.destinationPincodes),
+    ...(sellingStates !== undefined && { sellingStates: [...sellingStates].sort() }) };
 };
 
 const draftPackageContents = (contents) => {
@@ -190,6 +221,7 @@ const deliveryApprovalBlock = (delivery) => {
   if (delivery.dispatchCountryCode !== 'IN') return 'Listings dispatched from outside India stay pending in this pilot.';
   if (delivery.scope === 'includes_cross_border') return 'Listings offered for overseas delivery stay pending in this pilot.';
   if (delivery.scope !== 'domestic_only') return 'The seller needs to confirm India-only delivery.';
+  if (delivery.method && !delivery.dispatchPincode) return 'The seller needs to enter a dispatch PIN code.';
   return null;
 };
 
@@ -289,6 +321,7 @@ const uploadPhoto = (sellerId, id, body, file) => {
 
   return runCatalogTransaction(async (session) => {
     const draft = await loadDraft(id, sellerId, session);
+    if (draft.offerRevision) fail(409, 'An Offer revision can only change commercial terms.');
     if (draft.photoDetails !== undefined) text(body.alt, 'Photo description', 1, 240);
     const existing = await CatalogPhoto.findOne({ draftId: draft._id, uploadKey }).select('+sha256').session(session).maxTimeMS(QUERY_TIMEOUT_MS);
     if (existing) {
@@ -322,21 +355,27 @@ const readPhoto = (sellerId, draftId, photoId, reviewRevision) => runCatalogTran
   return readDraftPhoto(draft, photoId, session);
 });
 
-const approvedPreview = async (draft, session) => {
+const readApprovedSnapshot = async (draft, session, requestedDecision) => {
   const listingIds = draft.listingIds?.length ? draft.listingIds : [draft.listingId].filter(Boolean);
-  if (draft.status !== 'approved' || !listingIds.length || !draft.lastDecisionId) fail(404, 'Approved preview is unavailable.');
+  const revising = draft.offerRevision && ['draft', 'submitted', 'rejected'].includes(draft.status);
+  if ((!revising && draft.status !== 'approved') || !listingIds.length || listingIds.length > MAX_VARIANT_COMBINATIONS ||
+      !draft.lastDecisionId) fail(404, 'Approved preview is unavailable.');
   const listings = await CatalogListing.find({
-    _id: { $in: listingIds }, 'approval.source': 'pilot_qc', 'approval.decisionId': draft.lastDecisionId,
-  }).select('offerId photoIds photoDetails approval').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+    _id: { $in: listingIds }, 'approval.source': 'pilot_qc',
+    ...(!revising && { 'approval.decisionId': draft.lastDecisionId }),
+  }).select('publicId offerId photoIds photoDetails approval').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
   if (listings.length !== listingIds.length) fail(404, 'Approved preview is unavailable.');
   const [listing] = listings;
-  const decision = await CatalogQcDecision.findOne({
-    _id: draft.lastDecisionId, scope: 'draft', subjectId: draft._id, outcome: 'approved',
-    revision: draft.revision - 1, fingerprint: listing.approval.fingerprint, policyVersion: listing.approval.policyVersion,
+  const publicationDecisionId = listing.approval.decisionId;
+  const decision = requestedDecision ?? await CatalogQcDecision.findOne({
+    _id: publicationDecisionId, scope: 'draft', subjectId: draft._id, outcome: 'approved',
+    fingerprint: listing.approval.fingerprint, policyVersion: listing.approval.policyVersion,
   }).select('revision linkedEvidence fingerprint policyVersion').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
   const quality = decision?.linkedEvidence?.find(record => record.kind === 'listing_accuracy');
   const snapshot = quality?.listingAccuracy;
-  if (!snapshot || quality.sourceVersion !== listingAccuracyVersion(draft.id, decision.revision, snapshot)) {
+  if (!snapshot || String(decision._id) !== String(publicationDecisionId) ||
+      (revising ? decision.revision >= draft.revision : decision.revision !== draft.revision - 1) ||
+      quality.sourceVersion !== listingAccuracyVersion(draft.id, decision.revision, snapshot)) {
     fail(404, 'Approved preview is unavailable.');
   }
   const photoIds = (snapshot.photoIds || []).map(String);
@@ -355,22 +394,33 @@ const approvedPreview = async (draft, session) => {
       })) {
     fail(404, 'Approved preview is unavailable.');
   }
-  const { title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, origin, delivery, packageContents, categoryAttributes, templateKey } = snapshot;
+  return { snapshot, listings, photoIds, revision: decision.revision };
+};
+
+const publicSnapshotDetails = ({ title, description, category, origin, delivery, packageContents, categoryAttributes, templateKey }) => ({
+  title, description, category,
+  ...(categoryAttributes && { specifications: categorySpecifications(category, categoryAttributes, templateKey) }),
+  origin: { countryCode: origin?.countryCode },
+  delivery: { dispatchCountryCode: delivery?.dispatchCountryCode, scope: delivery?.scope,
+    ...(delivery?.sellingStates?.length && { sellingStates: delivery.sellingStates }) },
+  packageContents: {
+    kind: packageContents?.kind,
+    components: (packageContents?.components || []).map(({ name, quantity, countryCode }) => ({ name, quantity, countryCode })),
+  },
+});
+
+const approvedPreview = async (draft, session) => {
+  const { snapshot, photoIds, revision } = await readApprovedSnapshot(draft, session);
+  const { sellingPricePaise, mrpPaise, returnWindowDays } = snapshot;
   return {
-    revision: decision.revision, title, description, category, sellingPricePaise, mrpPaise, returnWindowDays, photoIds,
+    ...publicSnapshotDetails(snapshot),
+    revision, sellingPricePaise, mrpPaise, returnWindowDays, photoIds,
     ...(snapshot.photoDetails !== undefined && { photoDetails: snapshot.photoDetails.map(({ photoId, alt }) => ({ photoId, alt })) }),
-    ...(categoryAttributes && { specifications: categorySpecifications(category, categoryAttributes, templateKey) }),
     ...(snapshot.variantGalleries !== undefined && { variantGalleries: snapshot.variantGalleries }),
     ...(snapshot.variantOffers && { variantOffers: snapshot.variantOffers.map(({ key, options, sellingPricePaise, mrpPaise, returnWindowDays, stock, customOptionLabels }) => ({
       ...(snapshot.variantGalleries !== undefined && { key }), options: optionsFromStorage(options), ...(customOptionLabels?.length && { customOptionLabels }),
       sellingPricePaise, mrpPaise, returnWindowDays, inStock: stock > 0,
     })) }),
-    origin: { countryCode: origin?.countryCode },
-    delivery: { dispatchCountryCode: delivery?.dispatchCountryCode, scope: delivery?.scope },
-    packageContents: {
-      kind: packageContents?.kind,
-      components: (packageContents?.components || []).map(({ name, quantity, countryCode }) => ({ name, quantity, countryCode })),
-    },
   };
 };
 
@@ -381,6 +431,110 @@ const readApprovedPreviewPhoto = (id, photoId) => runCatalogTransaction(async (s
   const draft = await loadDraft(id, null, session);
   const { photoIds } = await approvedPreview(draft, session);
   if (!photoIds.includes(photoId.toLowerCase())) fail(404, 'Photo not found.');
+  return readDraftPhoto(draft, photoId, session);
+});
+
+const buyerPreviewUnavailable = () => fail(404, 'Buyer preview is unavailable.');
+
+const resolveBuyerPreview = async (listingId, session) => {
+  if (!/^LKL-[0-9A-HJKMNP-TV-Z]{8}-[0-9A-HJKMNP-TV-Z]{5}-\d{2}$/.test(listingId)) buyerPreviewUnavailable();
+  const requested = await CatalogListing.findOne({ publicId: listingId, 'approval.source': 'pilot_qc' })
+    .select('approval offerId verifiedDelivery').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  if (!requested?.approval?.decisionId) buyerPreviewUnavailable();
+  const decision = await CatalogQcDecision.findOne({
+    _id: requested.approval.decisionId, scope: 'draft', outcome: 'approved',
+    policyVersion: requested.approval.policyVersion, fingerprint: requested.approval.fingerprint,
+  }).select('subjectId revision linkedEvidence fingerprint policyVersion storeAndPayoutConfirmed verifiedDelivery')
+    .lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  if (!decision) buyerPreviewUnavailable();
+  const draft = await CatalogDraft.findOne({
+    _id: decision.subjectId, publicationHoldDecisionId: null,
+    $or: [
+      { status: 'approved', lastDecisionId: decision._id },
+      { status: { $in: ['draft', 'submitted', 'rejected'] }, 'offerRevision.baseStock': { $exists: true } },
+    ],
+  })
+    .select('productId variantId offerId sellerId status revision listingId listingIds lastDecisionId offerRevision')
+    .session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  if (!draft) buyerPreviewUnavailable();
+  const { snapshot, listings } = await readApprovedSnapshot(draft, session, decision);
+  if (!listings.some(row => row._id === requested._id)) buyerPreviewUnavailable();
+
+  const reviewedOffers = snapshot.variantOffers ?? [{
+    offerId: draft.offerId, variantId: draft.variantId,
+    sellingPricePaise: snapshot.sellingPricePaise, mrpPaise: snapshot.mrpPaise,
+    floorPricePaise: snapshot.floorPricePaise, returnWindowDays: snapshot.returnWindowDays,
+  }];
+  const rows = await CatalogOffer.find({
+    _id: { $in: reviewedOffers.map(row => row.offerId) }, productId: draft.productId, sellerId: draft.sellerId,
+  }).select('publicId variantId currency sellingPricePaise mrpPaise floorPricePaise returnWindowDays stock').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  const variants = await CatalogVariant.find({
+    _id: { $in: reviewedOffers.map(row => row.variantId) }, productId: draft.productId,
+  }).select('publicId').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  const product = await CatalogProduct.findOne({ _id: draft.productId, type: 'physical' })
+    .select('publicId').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  const seller = await User.findOne({
+    _id: draft.sellerId, isSeller: true, isActive: true, isVerified: true, isGuest: { $ne: true },
+    suspendedUntil: { $not: { $gt: new Date() } },
+  })
+    .select('username name -_id').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  if (!product || !seller) buyerPreviewUnavailable();
+
+  const offers = reviewedOffers.map(reviewed => {
+    const row = rows.find(offer => offer._id === reviewed.offerId);
+    const variant = variants.find(entry => entry._id === reviewed.variantId);
+    const listing = listings.find(entry => entry.offerId === reviewed.offerId);
+    if (!row || !variant || !listing || row.variantId !== reviewed.variantId || row.currency !== 'INR' ||
+        row.sellingPricePaise !== reviewed.sellingPricePaise || (row.mrpPaise ?? null) !== (reviewed.mrpPaise ?? null) ||
+        (row.floorPricePaise ?? null) !== (reviewed.floorPricePaise ?? null) ||
+        (reviewed.returnWindowDays != null && row.returnWindowDays !== reviewed.returnWindowDays) ||
+        !Number.isSafeInteger(row.stock) || row.stock < 0) buyerPreviewUnavailable();
+    return {
+      listingId: listing.publicId, offerId: row.publicId, variantId: variant.publicId,
+      options: optionsFromStorage(reviewed.options),
+      ...(reviewed.customOptionLabels?.length && { customOptionLabels: reviewed.customOptionLabels }),
+      currency: row.currency, sellingPricePaise: reviewed.sellingPricePaise, mrpPaise: reviewed.mrpPaise,
+      returnWindowDays: reviewed.returnWindowDays, inStock: row.stock > 0,
+      photos: (listing.photoIds || []).map((id, index) => ({
+        id: String(id), alt: listing.photoDetails?.[index]?.alt || `Listing photo ${index + 1}`,
+      })),
+    };
+  });
+  const coverage = requested.verifiedDelivery;
+  const packageWeightGrams = snapshot.packageMeasurements?.weightGrams;
+  const hasCurrentDeliveryPolicy = [PILOT_DELIVERY_POLICY_VERSION, PILOT_REGIONAL_POLICY_VERSION].includes(decision.policyVersion);
+  const hasApprovedRoute = coverage?.destinationPincodes?.length > 0 ||
+    (hasCurrentDeliveryPolicy && (
+      coverage?.method === 'seller_managed' || (coverage?.partnerDirect && Number.isSafeInteger(packageWeightGrams) && packageWeightGrams > 0)
+    ));
+  const checkoutAvailable = !snapshot.variantOffers?.length &&
+    (hasCurrentDeliveryPolicy || decision.policyVersion === PILOT_PIN_POLICY_VERSION) &&
+    decision.storeAndPayoutConfirmed === true && DELIVERY_METHODS.includes(coverage?.method) &&
+    coverage.scope === 'domestic_only' && coverage.dispatchCountryCode === 'IN' && OFFER_PINCODE.test(coverage.dispatchPincode) &&
+    hasApprovedRoute && isDeepStrictEqual(coverage, decision.verifiedDelivery) &&
+    isDeepStrictEqual(coverage.sellingStates || [], snapshot.delivery?.sellingStates || []);
+  return {
+    draft, listing: requested, checkoutCoverage: checkoutAvailable ? { ...coverage, packageWeightGrams } : undefined,
+    checkoutFloorPricePaise: checkoutAvailable ? snapshot.floorPricePaise : undefined,
+    preview: { ...publicSnapshotDetails(snapshot), productId: product.publicId, sellerName: seller.name || seller.username || 'Seller',
+      listingId, offers, ...(checkoutAvailable && { checkoutAvailable: true }) },
+  };
+};
+
+const readBuyerPreview = (listingId) => runCatalogTransaction(async (session) => {
+  const selected = await resolveBuyerPreview(listingId, session);
+  const { listing, preview, checkoutCoverage, checkoutFloorPricePaise } = selected;
+  if (!checkoutCoverage) return preview;
+  return { ...preview, deliveryStates, ...await readPromotionPreview(listing.offerId, {
+    sellingPricePaise: preview.offers[0].sellingPricePaise, floorPricePaise: checkoutFloorPricePaise,
+  }, session) };
+});
+
+const readBuyerPreviewPhoto = (listingId, photoId) => runCatalogTransaction(async (session) => {
+  if (!isObjectIdOrHexString(photoId)) buyerPreviewUnavailable();
+  const { draft, preview } = await resolveBuyerPreview(listingId, session);
+  const selected = preview.offers.find(offer => offer.listingId === listingId);
+  if (!selected?.photos.some(photo => photo.id === photoId.toLowerCase())) buyerPreviewUnavailable();
   return readDraftPhoto(draft, photoId, session);
 });
 
@@ -430,7 +584,7 @@ const hasMeasurementInput = input => input.itemMeasurements !== undefined || inp
   input.variants?.rows.some(row => row.itemMeasurements !== undefined || row.offer.packageMeasurements !== undefined);
 
 const readSingleOffer = async (draft, session) => {
-  const offer = await CatalogOffer.findOne({ _id: draft.offerId, sellerId: draft.sellerId })
+  const offer = await CatalogOffer.findOne({ _id: draft.offerId, productId: draft.productId, variantId: draft.variantId, sellerId: draft.sellerId })
     .select('sellingPricePaise mrpPaise floorPricePaise stock sellerSku returnWindowDays packageMeasurements')
     .session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const variant = await CatalogVariant.findOne({ _id: draft.variantId, productId: draft.productId }).select('itemMeasurements')
@@ -451,27 +605,30 @@ const requireDraftMeasurements = (draft, variants, measurements, status = 400) =
   }
 };
 
-const listingFields = (draft, product, offer, variantOffers, measurements = {}) => ({
-  ...measurements,
-  title: product.title,
-  description: product.description,
-  category: product.legacyCategory,
-  ...(product.templateKey && { templateKey: product.templateKey }),
-  categoryAttributes: product.categoryAttributes,
-  sellingPricePaise: offer.sellingPricePaise,
-  mrpPaise: offer.mrpPaise,
-  ...(offer.floorPricePaise != null && { floorPricePaise: offer.floorPricePaise }),
-  stock: offer.stock,
-  sellerSku: offer.sellerSku,
-  returnWindowDays: offer.returnWindowDays ?? MIN_RETURN_WINDOW_DAYS,
-  photoIds: (draft.photoIds || []).map(String),
-  ...(draft.photoDetails !== undefined && { photoDetails: draft.photoDetails.map(photo => photo.toObject()) }),
-  ...(draft.variantGalleries !== undefined && { variantGalleries: draft.variantGalleries.map(row => row.toObject()) }),
-  origin: draft.origin?.toObject(),
-  delivery: draft.delivery?.toObject(),
-  packageContents: draft.packageContents?.toObject(),
-  ...(variantOffers && { variantOffers }),
-});
+const listingFields = (draft, product, offer, variantOffers, measurements = {}) => {
+  const terms = draft.offerRevision || offer;
+  return {
+    ...measurements,
+    title: product.title,
+    description: product.description,
+    category: product.legacyCategory,
+    ...(product.templateKey && { templateKey: product.templateKey }),
+    categoryAttributes: product.categoryAttributes,
+    sellingPricePaise: terms.sellingPricePaise,
+    mrpPaise: terms.mrpPaise,
+    ...(terms.floorPricePaise != null && { floorPricePaise: terms.floorPricePaise }),
+    stock: terms.stock,
+    sellerSku: offer.sellerSku,
+    returnWindowDays: terms.returnWindowDays ?? MIN_RETURN_WINDOW_DAYS,
+    photoIds: (draft.photoIds || []).map(String),
+    ...(draft.photoDetails !== undefined && { photoDetails: draft.photoDetails.map(photo => photo.toObject()) }),
+    ...(draft.variantGalleries !== undefined && { variantGalleries: draft.variantGalleries.map(row => row.toObject()) }),
+    origin: draft.origin?.toObject(),
+    delivery: draft.delivery?.toObject(),
+    packageContents: draft.packageContents?.toObject(),
+    ...(variantOffers && { variantOffers }),
+  };
+};
 
 const draftView = async (draft, session = null, reviewer = false) => {
   const product = await CatalogProduct.findById(draft.productId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
@@ -481,7 +638,7 @@ const draftView = async (draft, session = null, reviewer = false) => {
   const variant = first || await CatalogVariant.findById(draft.variantId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const offer = first || await CatalogOffer.findById(draft.offerId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const listing = draft.listingId
-    ? await CatalogListing.findById(draft.listingId).select('publicId').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS)
+    ? await CatalogListing.findById(draft.listingId).select('publicId verifiedDelivery').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS)
     : null;
   if (!variant || !offer || (draft.listingId && !listing)) throw new Error('Catalog draft reference is missing.');
   const approvedOffers = draft.listingIds?.length
@@ -496,6 +653,8 @@ const draftView = async (draft, session = null, reviewer = false) => {
     ? await CatalogQcDecision.findById(draft.lastDecisionId).select('outcome reason').session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS)
     : null;
   const fields = listingFields(draft, product, offer, variantOffers, variantOffers ? undefined : measurementFields(variant, offer));
+  const campaignLockUntil = listing && !variantOffers && !draft.publicationHoldDecisionId
+    ? await readOfferCampaignLock(draft.offerId, session) : null;
   const evidenceOptions = reviewer && draft.status === 'submitted'
     ? (await readEvidence(draft, fields, session)).map(({ _id, kind, label, sourceRecordId, sourceVersion }) => ({
       id: String(_id), kind, label, sourceRecordId, sourceVersion,
@@ -510,6 +669,14 @@ const draftView = async (draft, session = null, reviewer = false) => {
     lvid: first?.lvid ?? variant.publicId,
     loid: first?.loid ?? offer.publicId,
     llid: listing?.publicId || null,
+    ...(listing && !variantOffers && {
+      revisingOffer: Boolean(draft.offerRevision),
+      publicationHeld: Boolean(draft.publicationHoldDecisionId),
+      publishedStock: offer.stock,
+      proposalStockStale: Boolean(draft.offerRevision && draft.offerRevision.baseStock !== offer.stock),
+      ...(campaignLockUntil && { campaignLockUntil }),
+      ...(listing.verifiedDelivery && { verifiedDelivery: listing.verifiedDelivery }),
+    }),
     ...fields,
     ...(variantOffers && {
       variantAxes: draft.variantAxes,
@@ -584,6 +751,7 @@ const editDraft = (sellerId, id, body) => {
   return runCatalogTransaction(async (session) => {
     const draft = await loadDraft(id, sellerId, session);
     requireRevision(draft, revision);
+    if (draft.offerRevision) fail(409, 'An Offer revision can only change commercial terms.');
     if (!['draft', 'rejected'].includes(draft.status)) fail(409, 'Only drafts and rejected listings can be edited.');
     if (draft.variantOfferIds?.length && body.variantAxes === undefined) fail(409, 'Reload this draft with variant editing support.');
     const nextAxisKeys = new Set(input.variants?.axes.map(axis => axis.key));
@@ -664,10 +832,44 @@ const editDraft = (sellerId, id, body) => {
     draft.status = 'draft';
     if (input.searchKeywords !== undefined) draft.searchKeywords = input.searchKeywords;
     if (input.origin !== undefined) draft.origin = input.origin;
-    if (input.delivery !== undefined) draft.delivery = input.delivery;
+    if (input.delivery !== undefined) {
+      draft.delivery = draft.delivery?.method && !Object.hasOwn(body.delivery, 'method')
+        ? { ...draft.delivery.toObject(), ...input.delivery } : input.delivery;
+    }
     if (input.packageContents !== undefined) draft.packageContents = input.packageContents;
     if (hasMeasurementInput(input)) draft.requiresMeasurements = true;
     // Draft revision must advance even if the edit only changed the associated Product or Offer.
+    draft.markModified('status');
+    await draft.save({ session });
+    return draftView(draft, session);
+  });
+};
+
+const offerRevisionTerms = (terms, offer) => ({
+  sellingPricePaise: terms.sellingPricePaise, mrpPaise: terms.mrpPaise, floorPricePaise: terms.floorPricePaise ?? null,
+  stock: terms.stock, baseStock: offer.stock,
+  returnWindowDays: terms.returnWindowDays ?? offer.returnWindowDays ?? MIN_RETURN_WINDOW_DAYS,
+});
+
+const stageOfferRevision = (sellerId, id, body) => {
+  const revision = integer(body.revision, 'Revision');
+  const publishedStock = integer(body.publishedStock, 'Published stock');
+  const { sellingPricePaise, mrpPaise, floorPricePaise, stock, returnWindowDays } = body;
+  return runCatalogTransaction(async (session) => {
+    const draft = await loadDraft(id, sellerId, session);
+    requireRevision(draft, revision);
+    if (!draft.listingId || draft.variantOfferIds?.length || !['approved', 'draft', 'rejected'].includes(draft.status)) {
+      fail(409, 'Only an approved listing with one default Offer can be revised here.');
+    }
+    await readApprovedSnapshot(draft, session);
+    await requireOfferPromotionUnlocked(draft.offerId, session);
+    const { offer } = await readSingleOffer(draft, session);
+    if (offer.stock !== publishedStock) fail(409, 'Published stock changed. Reload this listing and review the current stock.');
+    const terms = offerInput({
+      sellingPricePaise, mrpPaise, floorPricePaise, stock, returnWindowDays, sellerSku: offer.sellerSku,
+    });
+    draft.offerRevision = offerRevisionTerms(terms, offer);
+    draft.status = 'draft';
     draft.markModified('status');
     await draft.save({ session });
     return draftView(draft, session);
@@ -681,6 +883,16 @@ const submitDraft = (sellerId, id, body) => {
     if (draft.status === 'submitted' && draft.revision === revision + 1) return draftView(draft, session);
     requireRevision(draft, revision);
     if (draft.status !== 'draft') fail(409, 'Only an editable draft can be submitted.');
+    if (draft.delivery?.method) {
+      if (draft.variantOfferIds?.length) fail(400, 'This delivery review covers one default Offer.', 'deliveryMethod');
+      const deliveryBlock = deliveryApprovalBlock(draft.delivery);
+      if (deliveryBlock) fail(400, deliveryBlock, 'deliveryMethod');
+    }
+    if (draft.offerRevision) {
+      await requireOfferPromotionUnlocked(draft.offerId, session);
+      const { offer } = await readSingleOffer(draft, session);
+      if (offer.stock !== draft.offerRevision.baseStock) fail(409, 'Published stock changed. Save a new revision before submitting.');
+    }
     if (draft.photoDetails !== undefined || draft.requiresMeasurements) {
       const product = await CatalogProduct.findById(draft.productId).select('legacyCategory templateKey').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
       if (!product) throw new Error('Catalog draft product is missing.');
@@ -699,6 +911,7 @@ const submitDraft = (sellerId, id, body) => {
 const reviewDraft = (reviewerId, id, body) => {
   const revision = integer(body.revision, 'Revision');
   const outcome = body.outcome;
+  let pinChecks;
   let decision;
   if (outcome === 'rejected') {
     decision = { reason: text(body.reason, 'Rejection reason', 1, 500) };
@@ -714,6 +927,17 @@ const reviewDraft = (reviewerId, id, body) => {
         { check: 'category_compliance', outcome: body.compliance, evidenceRef: text(body.complianceEvidence, 'Compliance evidence or basis for exemption', 1, 200) },
       ],
     };
+    if (body.pinChecks !== undefined) {
+      if (body.pinChecks?.storeEligible !== true || body.pinChecks.payoutReady !== true || body.pinChecks.deliveryVerified !== true) {
+        fail(400, 'Confirm store eligibility, payout readiness and PIN-code coverage before approval.');
+      }
+      if (body.pinChecks.partnerDirect !== undefined && body.pinChecks.partnerDirect !== true) {
+        fail(400, 'Choose a valid partner coverage check.');
+      }
+      pinChecks = { storeEligible: true, payoutReady: true, deliveryVerified: true,
+        ...(body.pinChecks.partnerDirect === true && { partnerDirect: true }),
+        ...(body.pinChecks.destinationPincodes !== undefined && { destinationPincodes: destinationPincodes(body.pinChecks.destinationPincodes) }) };
+    }
     if (body.originEvidence !== undefined) {
       if (!isQcReference(body.originEvidence)) fail(400, 'Enter a valid verified origin and import status reference.');
       decision.originEvidence = body.originEvidence.trim();
@@ -734,25 +958,40 @@ const reviewDraft = (reviewerId, id, body) => {
     const draft = await loadDraft(id, null, session);
     if (String(draft.sellerId) === String(reviewerId)) fail(403, 'A seller cannot review their own listing.');
     const actorRef = String(reviewerId);
+    const reviewFingerprint = policy => snapshotHash([draft.id, revision, policy, actorRef, outcome, decision, ...(pinChecks ? [pinChecks] : [])]);
     if (draft.status === nextStatus && draft.revision === revision + 1) {
       const previous = await CatalogQcDecision.findById(draft.lastDecisionId).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
-      const fingerprint = snapshotHash([draft.id, revision, previous?.policyVersion, actorRef, outcome, decision]);
+      const fingerprint = reviewFingerprint(previous?.policyVersion);
       if (previous?.fingerprint !== fingerprint) {
         fail(409, 'This revision already has a different review decision.');
       }
       return draftView(draft, session, true);
     }
     requireRevision(draft, revision);
-    if (draft.status !== 'submitted') fail(409, 'Only a submitted draft can be reviewed.');
+    const holdingPublished = outcome === 'required' && draft.status === 'approved' && draft.listingId && !draft.variantOfferIds?.length;
+    if (draft.status !== 'submitted' && !holdingPublished) fail(409, 'Only a submitted draft can be reviewed.');
     const product = await CatalogProduct.findById(draft.productId).select('title description legacyCategory categoryAttributes templateKey')
       .session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
     if (!product) throw new Error('Catalog draft reference is missing.');
     if (!isRolloutCategory(product.legacyCategory)) fail(409, 'This category is pending QC policy approval.');
     const variants = await readVariantOffers(draft, product.legacyCategory, session, product.templateKey);
 
-    const single = !variants && (draft.requiresMeasurements || outcome === 'approved') ? await readSingleOffer(draft, session) : null;
+    const single = !variants && (draft.requiresMeasurements || outcome === 'approved' || holdingPublished) ? await readSingleOffer(draft, session) : null;
+    if (holdingPublished) {
+      await readApprovedSnapshot(draft, session);
+      draft.offerRevision = offerRevisionTerms(single.offer, single.offer);
+    }
     let linkedEvidence;
+    let verifiedDelivery;
+    const sellerShipsAcrossIndia = draft.delivery?.method === 'seller_managed' && !draft.delivery.destinationPincodes?.length;
+    let policyVersion = draft.delivery?.method ? PILOT_PIN_POLICY_VERSION : PILOT_POLICY_VERSION;
+    if (pinChecks?.partnerDirect || sellerShipsAcrossIndia) policyVersion = PILOT_DELIVERY_POLICY_VERSION;
+    if (draft.delivery?.sellingStates?.length) policyVersion = PILOT_REGIONAL_POLICY_VERSION;
     if (outcome === 'approved') {
+      if (draft.offerRevision) await requireOfferPromotionUnlocked(draft.offerId, session);
+      if (draft.offerRevision && single.offer.stock !== draft.offerRevision.baseStock) {
+        fail(409, 'Published stock changed. Send this revision back to the seller.');
+      }
       const blocked = originApprovalBlock(draft.origin) || deliveryApprovalBlock(draft.delivery) || contentsApprovalBlock(draft.packageContents);
       if (blocked) fail(409, blocked);
       if (!decision.originEvidence) fail(400, 'Record the verified origin and import status reference before approval.');
@@ -763,31 +1002,70 @@ const reviewDraft = (reviewerId, id, body) => {
       await verifyGallery(draft, draft.photoIds, session, draft.photoDetails !== undefined);
       requireDraftMeasurements(draft, variants, single?.measurements, 409);
       linkedEvidence = await linkEvidence(draft, listingFields(draft, product, variants?.[0] || single.offer, variants, single?.measurements), body, session);
+      if (draft.delivery?.method) {
+        if (variants || !pinChecks) fail(409, 'A reviewer must confirm store eligibility, payout readiness and coverage for the single Offer.');
+        const seller = await User.exists({
+          _id: draft.sellerId, isSeller: true, isActive: true, isVerified: true, isGuest: { $ne: true },
+          suspendedUntil: { $not: { $gt: new Date() } },
+        }).session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+        if (!seller) fail(409, 'The seller account is no longer eligible.');
+        const { method, dispatchCountryCode, dispatchPincode, scope, sellingStates } = draft.delivery;
+        if (method === 'seller_managed' && (pinChecks.destinationPincodes !== undefined || pinChecks.partnerDirect)) {
+          fail(400, 'Ask the seller to revise seller-managed destination coverage.');
+        }
+        if (pinChecks.partnerDirect && (pinChecks.destinationPincodes !== undefined || !single.measurements?.packageMeasurements?.weightGrams)) {
+          fail(400, 'Direct partner coverage needs the verified packed weight and uses Shiprocket’s destination check.', 'partnerPincodes');
+        }
+        if (method === 'platform_partner' && !pinChecks.partnerDirect && !pinChecks.destinationPincodes?.length) {
+          fail(400, 'Enter at least one PIN code confirmed by the shipping partner.', 'partnerPincodes');
+        }
+        const approvedPincodes = method === 'seller_managed' ? [...(draft.delivery.destinationPincodes || [])] : pinChecks.destinationPincodes;
+        verifiedDelivery = { method, dispatchCountryCode, dispatchPincode, scope,
+          ...(approvedPincodes && { destinationPincodes: approvedPincodes }), ...(pinChecks.partnerDirect && { partnerDirect: true }),
+          ...(sellingStates?.length && { sellingStates: [...sellingStates] }) };
+      } else if (pinChecks) fail(400, 'The seller needs to select a shipping method before PIN-code review.');
     }
 
     const origin = draft.origin?.toObject() ?? { countryCode: null, importedStock: null };
     const delivery = draft.delivery?.toObject() ?? { dispatchCountryCode: null, scope: null };
     const packageContents = draft.packageContents?.toObject() ?? { kind: null, components: [] };
-    const fingerprint = snapshotHash([draft.id, revision, PILOT_POLICY_VERSION, actorRef, outcome, decision]);
+    const fingerprint = reviewFingerprint(policyVersion);
     const audit = new CatalogQcDecision({
       eventKey: `draft:${draft.id}:${revision}`, scope: 'draft', subjectId: draft._id, revision,
-      policyVersion: PILOT_POLICY_VERSION, actorRef, outcome, fingerprint, origin, delivery, packageContents,
+      policyVersion, actorRef, outcome, fingerprint, origin, delivery, verifiedDelivery, packageContents,
+      storeAndPayoutConfirmed: verifiedDelivery ? true : undefined,
       templateKey: product.templateKey, categoryAttributes: product.categoryAttributes, photoIds: draft.photoIds || [], photoDetails: draft.photoDetails, variantGalleries: draft.variantGalleries, linkedEvidence, ...decision,
       ...single?.measurements,
       variantOffers: variantOfferSnapshots(variants),
+      offerRevision: draft.offerRevision?.toObject(),
     });
     await audit.save({ session });
     if (outcome === 'approved') {
+      let listingVersion = 1;
+      if (draft.offerRevision) {
+        const published = await CatalogListing.findOne({ _id: draft.listingId, offerId: draft.offerId })
+          .select('version').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+        if (!published) fail(409, 'The approved Offer reference changed.');
+        const { baseStock, ...terms } = draft.offerRevision.toObject();
+        const applied = await CatalogOffer.updateOne(
+          { _id: draft.offerId, productId: draft.productId, variantId: draft.variantId, sellerId: draft.sellerId, stock: baseStock },
+          { $set: terms }, { session, runValidators: true },
+        ).maxTimeMS(QUERY_TIMEOUT_MS);
+        if (applied.matchedCount !== 1) fail(409, 'Published stock changed. Send this revision back to the seller.');
+        listingVersion = published.version + 1;
+        draft.offerRevision = undefined;
+        draft.publicationHoldDecisionId = undefined;
+      }
       const listings = [];
       for (const { offerId, key } of variants ?? [{ offerId: draft.offerId }]) {
         const gallery = draft.photoDetails === undefined ? undefined : galleryFor(draft.photoDetails, key, draft.variantGalleries);
         const identity = newIdentity('LKL');
         const listing = new CatalogListing({
-          ...identity, offerId, version: 1, slug: variants ? `${draft.slug}-${identity.publicId.toLowerCase()}` : draft.slug,
-          searchKeywords: draft.searchKeywords, origin, delivery, packageContents,
+          ...identity, offerId, version: listingVersion, slug: variants ? `${draft.slug}-${identity.publicId.toLowerCase()}` : draft.slug,
+          searchKeywords: draft.searchKeywords, origin, delivery, verifiedDelivery, packageContents,
           photoIds: gallery?.map(photo => photo.photoId) ?? draft.photoIds,
           photoDetails: gallery?.map(({ photoId, alt }) => ({ photoId, alt })),
-          approval: { source: 'pilot_qc', policyVersion: PILOT_POLICY_VERSION, fingerprint, decisionId: audit._id },
+          approval: { source: 'pilot_qc', policyVersion, fingerprint, decisionId: audit._id },
         });
         await listing.save({ session });
         listings.push(listing._id);
@@ -795,6 +1073,7 @@ const reviewDraft = (reviewerId, id, body) => {
       if (variants) draft.listingIds = listings;
       else [draft.listingId] = listings;
     }
+    if (outcome === 'required' && draft.offerRevision) draft.publicationHoldDecisionId = audit._id;
     draft.lastDecisionId = audit._id;
     draft.status = nextStatus;
     await draft.save({ session });
@@ -805,8 +1084,9 @@ const reviewDraft = (reviewerId, id, body) => {
 const getDraft = (sellerId, id) => runCatalogTransaction(async (session) =>
   draftView(await loadDraft(id, sellerId, session), session, sellerId === null));
 
-const listDrafts = async (sellerId, before) => {
-  const filter = sellerId ? { sellerId } : { status: 'submitted' };
+const listDrafts = async (sellerId, before, status = 'submitted') => {
+  if (!sellerId && !['submitted', 'approved'].includes(status)) fail(400, 'Select a valid review queue.');
+  const filter = sellerId ? { sellerId } : { status };
   if (before !== undefined) filter._id = { $lt: validId(before) };
   const pageSize = 20;
   const rows = await CatalogDraft.find(filter).select('_id productId status').sort({ _id: -1 })
@@ -824,9 +1104,13 @@ const listDrafts = async (sellerId, before) => {
     bundleComponentLimit: MAX_BUNDLE_COMPONENTS,
     photoLimit: MAX_CATALOG_PHOTOS, minimumWizardPhotos: MIN_WIZARD_PHOTOS, maximumWizardOffers: MAX_WIZARD_OFFERS,
     minimumReturnWindowDays: MIN_RETURN_WINDOW_DAYS,
+    maxOfferPincodes: MAX_OFFER_PINCODES,
+    deliveryStates,
   };
 };
 
 module.exports = {
-  createDraft, getDraft, editDraft, submitDraft, reviewDraft, listDrafts, uploadPhoto, readPhoto, readApprovedPreview, readApprovedPreviewPhoto,
+  createDraft, getDraft, editDraft, stageOfferRevision, submitDraft, reviewDraft, listDrafts, uploadPhoto, readPhoto, readApprovedPreview, readApprovedPreviewPhoto,
+  readBuyerPreview, readBuyerPreviewPhoto,
+  resolveBuyerPreview,
 };

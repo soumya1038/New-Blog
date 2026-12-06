@@ -1,5 +1,5 @@
 import React, { useContext, useRef, useState, useEffect } from 'react';
-import { useParams, Link }  from 'react-router-dom';
+import { useLocation, useParams, Link } from 'react-router-dom';
 import { MdVerified }       from 'react-icons/md';
 import { FaExclamationCircle, FaImage, FaInstagram, FaSpinner, FaTwitter, FaGlobe, FaYoutube, FaStore } from 'react-icons/fa';
 import api                  from '../services/api';
@@ -16,6 +16,13 @@ const getComparableId = (value) => {
 
 const StorePage = () => {
   const { username }       = useParams();
+  const { state: entryState } = useLocation();
+  const sellerSection = entryState?.sellerSection;
+  const dashboardReturnPath = sellerSection === 'earnings'
+    ? '/seller/earnings'
+    : typeof sellerSection === 'string' && sellerSection !== 'overview'
+      ? `/seller/dashboard?section=${encodeURIComponent(sellerSection)}`
+      : '/seller/dashboard';
   const { user }           = useContext(AuthContext);
   const bannerInputRef     = useRef(null);
   const [seller,   setSeller]   = useState(null);
@@ -112,6 +119,12 @@ const StorePage = () => {
 
   return (
     <div className="lekhon-store-page min-h-screen bg-[var(--bg-primary)]">
+      {isStoreOwner && entryState?.fromSellerDashboard && (
+        <div className="hidden border-b border-[var(--border-color)] bg-[var(--bg-card)] px-5 py-3 md:block">
+          <Link to={dashboardReturnPath}
+            className="text-sm font-semibold text-[var(--brand-primary)] hover:underline">← Back to Seller Dashboard</Link>
+        </div>
+      )}
       {/* ── Banner ────────────────────────────────────────────────────────────── */}
       <div
         className="lekhon-store-hero relative h-40 sm:h-56 w-full bg-gradient-to-br from-emerald-900 to-amber-700 overflow-hidden"

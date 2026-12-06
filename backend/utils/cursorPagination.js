@@ -90,6 +90,7 @@ module.exports = {
   DEFAULT_LIMIT,
   parseLimit,
   shouldUseCursorPagination,
+  encodeCursor,
   decodeCursor,
   buildDescendingCursorFilter,
   buildAscendingCursorFilter,

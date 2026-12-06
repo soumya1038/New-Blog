@@ -36,6 +36,37 @@ const formatRequest = async (request, { includeSellerEmail = false } = {}) => {
   ]);
 };
 
+exports.getPublicPriceHistory = async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid product id.' });
+    }
+    const product = await Product.findOne({ _id: id, type: 'physical', status: 'active' })
+      .select('sellerId currency variantListings.id').maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS).lean();
+    if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
+
+    const windowEnd = new Date();
+    const windowStart = new Date(windowEnd.getTime() - 90 * 24 * 60 * 60 * 1000);
+    const currency = product.currency || 'INR';
+    const records = product.variantListings?.length ? [] : await PriceChangeRequest.find({
+      productId: product._id,
+      sellerId: product.sellerId,
+      status: 'approved',
+      currency,
+      appliedAt: { $gte: windowStart, $lte: windowEnd },
+    }).select('appliedAt oldPrice requestedPrice')
+      .sort({ appliedAt: -1, _id: -1 }).limit(61).maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS).lean();
+
+    const changes = records.slice(0, 60).reverse()
+      .filter(record => Number.isFinite(record.oldPrice) && Number.isFinite(record.requestedPrice))
+      .map(record => ({ recordedAt: record.appliedAt, previousPrice: record.oldPrice, price: record.requestedPrice }));
+    return res.json({ success: true, currency, windowStart, windowEnd, changes, truncated: records.length > 60 });
+  } catch (error) {
+    return sendPriceChangeServerError(res, error);
+  }
+};
+
 exports.createPriceChangeRequest = async (req, res) => {
   try {
     const { productId, requestedPrice, reason } = req.body;

@@ -5,15 +5,11 @@ import { AuthContext }      from '../context/AuthContext';
 import api                  from '../services/api';
 import { getSafeImageUrl }  from '../utils/safeMediaUrls';
 import { SearchTagsField } from './AddProduct/components/FormPrimitives';
+import { CATEGORIES, MIN_PHYSICAL_RETURN_WINDOW_DAYS, PHYSICAL_CATEGORIES } from './AddProduct/constants';
 import {
   FaUpload, FaTimes, FaImage, FaFilePdf,
   FaBoxOpen, FaCheckCircle, FaLink, FaWrench, FaSave,
 } from 'react-icons/fa';
-
-const CATEGORIES = [
-  'Writing', 'Design', 'Photography', 'Music', 'Education',
-  'Technology', 'Business', 'Art', 'Lifestyle', 'Other',
-];
 
 const inputCls  = "w-full px-3 py-2.5 text-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-violet-500 transition";
 const sectionCls= "p-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] space-y-4";
@@ -60,6 +56,7 @@ const EditProduct = () => {
     maxDownloads: 5,
     stock: '', minimumOrderQuantity: 1, sku: '', weight: '', shippingFee: '', estimatedDeliveryDays: 7,
     shippingZones: ['India'],
+    returnWindowDays: '',
     deliveryDays: 3, revisions: 1, includes: '', excludes: '',
     externalUrl: '', externalPlatform: 'Other',
   });
@@ -102,8 +99,9 @@ const EditProduct = () => {
       shippingFee:   p.physical?.shippingFee?.toString() || '',
       estimatedDeliveryDays: p.physical?.estimatedDeliveryDays || 7,
       shippingZones: p.physical?.shippingZones || ['India'],
+      returnWindowDays: p.physical?.returnWindowDays ?? '',
       deliveryDays:  p.service?.deliveryDays || 3,
-      revisions:     p.service?.revisions || 1,
+      revisions:     p.service?.revisions ?? 1,
       includes:      (p.service?.includes || []).join('\n'),
       excludes:      (p.service?.excludes || []).join('\n'),
       externalUrl:   p.external?.url || '',
@@ -147,6 +145,12 @@ const EditProduct = () => {
     if (!form.isFree && !form.price) return 'Price is required (or mark as free).';
     if (form.type === 'external' && !form.externalUrl.trim()) return 'External URL is required.';
     if (form.type === 'physical' && !form.stock) return 'Stock quantity is required.';
+    if (form.type === 'physical' && form.returnWindowDays !== '') {
+      const returnDays = Number(form.returnWindowDays);
+      if (!Number.isSafeInteger(returnDays) || returnDays < MIN_PHYSICAL_RETURN_WINDOW_DAYS) {
+        return `Enter a return window of at least ${MIN_PHYSICAL_RETURN_WINDOW_DAYS} whole days.`;
+      }
+    }
     return null;
   };
 
@@ -179,6 +183,7 @@ const EditProduct = () => {
         shippingFee: parseFloat(form.shippingFee) || 0,
         estimatedDeliveryDays: parseInt(form.estimatedDeliveryDays),
         shippingZones: form.shippingZones,
+        returnWindowDays: form.returnWindowDays === '' ? undefined : Number(form.returnWindowDays),
       }));
       if (form.type === 'service')  fd.append('service', JSON.stringify({
         deliveryDays: parseInt(form.deliveryDays), revisions: parseInt(form.revisions),
@@ -251,7 +256,7 @@ const EditProduct = () => {
           </InputField>
           <InputField label="Categories">
             <div className="flex flex-wrap gap-2">
-              {CATEGORIES.map(cat => (
+              {(form.type === 'physical' ? PHYSICAL_CATEGORIES : CATEGORIES).map(cat => (
                 <button key={cat} type="button" onClick={() => toggleCategory(cat)}
                   className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors
                     ${form.category.includes(cat) ? 'bg-violet-600 text-white border-violet-600' : 'border-[var(--border-color)] text-[var(--text-muted)] hover:border-violet-400'}`}>
@@ -335,6 +340,9 @@ const EditProduct = () => {
               <InputField label="Weight (g)"><input type="number" min="0" value={form.weight} onChange={e => set('weight', e.target.value)} className={inputCls} /></InputField>
               <InputField label="Shipping Fee (₹)"><input type="number" min="0" value={form.shippingFee} onChange={e => set('shippingFee', e.target.value)} className={inputCls} /></InputField>
               <InputField label="Delivery (days)"><input type="number" min="1" value={form.estimatedDeliveryDays} onChange={e => set('estimatedDeliveryDays', e.target.value)} className={inputCls} /></InputField>
+              <InputField label="Return window" hint="Whole days after delivery. Applies to all variants of this listing.">
+                <input type="number" min={MIN_PHYSICAL_RETURN_WINDOW_DAYS} step="1" value={form.returnWindowDays} onChange={event => set('returnWindowDays', event.target.value)} placeholder="Not set" className={inputCls} />
+              </InputField>
             </div>
           </div>
         )}

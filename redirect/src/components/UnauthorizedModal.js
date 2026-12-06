@@ -2,21 +2,32 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FaLock, FaTimes } from 'react-icons/fa';
 import { useTranslation } from 'react-i18next';
+import { storeRedirectAfterLogin } from '../utils/authRedirects';
 
-const UnauthorizedModal = ({ isOpen, onClose, message = 'You need to be logged in to access this feature' }) => {
+const getCurrentPath = () =>
+  `${window.location.pathname || '/'}${window.location.search || ''}${window.location.hash || ''}`;
+
+const UnauthorizedModal = ({
+  isOpen,
+  onClose,
+  message = 'You need to be logged in to access this feature',
+  redirectTo = '',
+}) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
 
   if (!isOpen) return null;
 
   const handleLogin = () => {
+    const fromPath = storeRedirectAfterLogin(redirectTo || getCurrentPath()) || getCurrentPath();
     onClose();
-    navigate('/login', { state: { from: window.location.pathname } });
+    navigate('/login', { state: { from: fromPath } });
   };
 
   const handleRegister = () => {
+    const fromPath = storeRedirectAfterLogin(redirectTo || getCurrentPath()) || getCurrentPath();
     onClose();
-    navigate('/register', { state: { from: window.location.pathname } });
+    navigate('/register', { state: { from: fromPath } });
   };
 
   return (

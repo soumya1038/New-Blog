@@ -57,6 +57,15 @@ test('shows gaps for missing declarations and for an empty bundle', () => {
   expect(markup).not.toContain('Specifications');
 });
 
+test('shows the selected selling regions in the review preview', () => {
+  const markup = renderToStaticMarkup(<CatalogListingPreview draft={{
+    ...draft, delivery: { dispatchCountryCode: 'IN', scope: 'domestic_only', sellingStates: ['Uttar Pradesh', 'West Bengal'] },
+  }} />);
+
+  expect(markup).toContain('Selling regions');
+  expect(markup).toContain('Uttar Pradesh, West Bengal');
+});
+
 test('approved preview waits for the approved snapshot instead of displaying draft fields', () => {
   const markup = renderToStaticMarkup(<CatalogListingPreview draft={draft} approved />);
   expect(markup).toContain('Preview approved listing');

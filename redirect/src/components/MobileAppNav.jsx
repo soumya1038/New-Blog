@@ -17,6 +17,7 @@ import {
   FaWallet,
 } from 'react-icons/fa';
 import { AuthContext } from '../context/AuthContext';
+import { isRegisteredUser, requestLoginRequired } from '../utils/authRequired';
 
 const tabs = [
   {
@@ -40,6 +41,8 @@ const tabs = [
     icon: FaPlusCircle,
     matches: ['/create', '/edit', '/drafts'],
     primary: true,
+    requiresAuth: true,
+    authMessage: 'Login to create and manage your posts.',
   },
   {
     label: 'Chat',
@@ -47,6 +50,8 @@ const tabs = [
     to: '/chat',
     icon: FaComments,
     matches: ['/chat', '/join-group'],
+    requiresAuth: true,
+    authMessage: 'Login to open chat.',
   },
   {
     label: 'Profile',
@@ -54,6 +59,8 @@ const tabs = [
     to: '/profile',
     icon: FaUserCircle,
     matches: ['/profile', '/user', '/notifications', '/admin'],
+    requiresAuth: true,
+    authMessage: 'Login to access your profile.',
   },
 ];
 
@@ -92,12 +99,16 @@ const buildContentTabs = (pathname) => {
       label: 'Like',
       ariaLabel: 'Like this content',
       icon: FaHeart,
+      requiresAuth: true,
+      authMessage: 'Login to like this content.',
     },
     {
       key: 'save',
       label: 'Save',
       ariaLabel: 'Save this content',
       icon: FaRegBookmark,
+      requiresAuth: true,
+      authMessage: 'Login to save this content.',
     },
     {
       key: 'share',
@@ -110,12 +121,16 @@ const buildContentTabs = (pathname) => {
       label: 'Repost',
       ariaLabel: 'Repost this content',
       icon: FaRetweet,
+      requiresAuth: true,
+      authMessage: 'Login to repost this content.',
     },
     {
       key: 'comment',
       label: 'Comment',
       ariaLabel: 'Open comments',
       icon: FaRegCommentDots,
+      requiresAuth: true,
+      authMessage: 'Login to comment on this content.',
     },
   ];
 };
@@ -123,7 +138,7 @@ const buildContentTabs = (pathname) => {
 const buildMarketplaceTabs = (user) => {
   const username = user?.username ? encodeURIComponent(user.username) : '';
 
-  if (isSellerUser(user)) {
+  if (isRegisteredUser(user) && isSellerUser(user)) {
     return [
       {
         label: 'Browse',
@@ -192,6 +207,8 @@ const buildMarketplaceTabs = (user) => {
       to: '/my-orders',
       icon: FaBoxOpen,
       matches: ['/my-orders', '/order'],
+      requiresAuth: true,
+      authMessage: 'Login to view your orders.',
     },
     {
       label: 'Profile',
@@ -199,6 +216,8 @@ const buildMarketplaceTabs = (user) => {
       to: '/profile',
       icon: FaUserCircle,
       matches: ['/profile', '/user', '/notifications'],
+      requiresAuth: true,
+      authMessage: 'Login to access your profile.',
     },
   ];
 };
@@ -207,6 +226,7 @@ const MobileAppNav = () => {
   const { user } = useContext(AuthContext);
   const location = useLocation();
   const pathname = (location.pathname || '/').replace(/\/+$/, '') || '/';
+  const hasRegisteredUser = isRegisteredUser(user);
   const isMarketplaceContext = pathMatches(pathname, tabs[1].matches);
   const contentTabs = buildContentTabs(pathname);
   const isContentMode = contentTabs.length > 0;
@@ -241,10 +261,6 @@ const MobileAppNav = () => {
     return () => window.removeEventListener('lekhon:content-stats', handleStatsUpdate);
   }, [isContentMode, pathname]);
 
-  if (!user) {
-    return null;
-  }
-
   return (
     <nav
       className={`mobile-app-bottom-nav${isMarketplaceContext && !isContentMode ? ' mobile-app-bottom-nav--marketplace-mode' : ''}${isContentMode ? ' mobile-app-bottom-nav--content-mode' : ''}`}
@@ -263,13 +279,24 @@ const MobileAppNav = () => {
           const isContentActionActive = isContentMode && tab.key === 'like' && contentStats.liked;
 
           if (!tab.to) {
+            const handleContentClick = () => {
+              if (tab.requiresAuth && !hasRegisteredUser) {
+                requestLoginRequired({
+                  message: tab.authMessage,
+                  redirectTo: `${location.pathname}${location.search}${location.hash}`,
+                });
+                return;
+              }
+              dispatchContentAction(tab.key);
+            };
+
             return (
               <button
                 key={tab.key}
                 type="button"
                 aria-label={metric ? `${tab.ariaLabel}, ${metric}` : tab.ariaLabel}
                 className={`mobile-app-bottom-nav__item${isContentActionActive ? ' is-active' : ''}`}
-                onClick={() => dispatchContentAction(tab.key)}
+                onClick={handleContentClick}
               >
                 <span className="mobile-app-bottom-nav__icon" aria-hidden="true">
                   <Icon />
@@ -277,6 +304,26 @@ const MobileAppNav = () => {
                 {metric !== null && (
                   <span className="mobile-app-bottom-nav__metric">{metric}</span>
                 )}
+                <span className="mobile-app-bottom-nav__label">{tab.label}</span>
+              </button>
+            );
+          }
+
+          if (tab.requiresAuth && !hasRegisteredUser) {
+            return (
+              <button
+                key={tab.to}
+                type="button"
+                aria-label={tab.ariaLabel}
+                className={`mobile-app-bottom-nav__item${tab.primary ? ' is-primary' : ''}`}
+                onClick={() => requestLoginRequired({
+                  message: tab.authMessage,
+                  redirectTo: tab.to,
+                })}
+              >
+                <span className="mobile-app-bottom-nav__icon" aria-hidden="true">
+                  <Icon />
+                </span>
                 <span className="mobile-app-bottom-nav__label">{tab.label}</span>
               </button>
             );

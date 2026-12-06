@@ -4,6 +4,7 @@ const storeSettingsSchema = new mongoose.Schema({
   sellerId:  { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
   storeName: { type: String, default: '' },
   bio:       { type: String, default: '', maxlength: 300 },
+  publicLocation: { type: String, default: '', trim: true, maxlength: 80 },
   bannerImage:   { type: String, default: '' },
   bannerPublicId:{ type: String, default: '' },
   theme: {

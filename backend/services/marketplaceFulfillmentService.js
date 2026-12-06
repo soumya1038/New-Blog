@@ -30,18 +30,19 @@ const enqueueShipmentPreparation = async (order) => {
   );
 };
 
+const { orderProductQuantities } = require('../utils/purchaseVariant');
 const markProductSales = async (order) => {
-  for (const item of order.items) {
+  for (const [productId, qty] of orderProductQuantities(order.items)) {
     await runOnce({
-      key: `order:${toId(order._id)}:product-sales:${toId(item.productId)}`,
+      key: `order:${toId(order._id)}:product-sales:${productId}`,
       scope: 'marketplace-product-sales',
       resourceType: 'Product',
-      resourceId: toId(item.productId),
+      resourceId: productId,
       handler: async () => {
-        await Product.findByIdAndUpdate(item.productId, {
-          $inc: { 'stats.sales': item.qty || 1 }
+        await Product.findByIdAndUpdate(productId, {
+          $inc: { 'stats.sales': qty }
         });
-        return { qty: item.qty || 1 };
+        return { qty };
       }
     });
   }
