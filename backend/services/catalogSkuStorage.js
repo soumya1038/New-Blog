@@ -46,7 +46,7 @@ async function requireSkuReservationConfiguration(db) {
 
 async function backfillSkuReservations(db, session, { execute, maintenanceId }) {
   if (execute) {
-    const state = await readApieSkuState(db, session);
+    const state = await readApieSkuStateForMaintenance(db, session);
     if (state || maintenanceId) {
       requireMaintenance(state, maintenanceId);
       await touchSkuFence(db, session);
@@ -72,6 +72,15 @@ const fenceCollection = db => db.collection(CatalogSchemaFence.collection.name);
 const readApieSkuState = (db, session) => readinessCollection(db).findOne({ _id: SKU_CONTRACT }, {
   ...(session ? { session } : { readConcern: { level: 'majority' } }), maxTimeMS: 5000,
 });
+async function readApieSkuStateForMaintenance(db, session) {
+  try {
+    return await readApieSkuState(db, session);
+  } catch (error) {
+    if (error.code !== 13) throw error;
+    // An unreadable marker cannot be treated as an absent marker.
+    throw new Error('The operator needs find on SKU readiness. Ask the fixture role administrator to run --grant-sku-readiness-read for this role.');
+  }
+}
 const withSkuTransaction = (client, work) => client.withSession(session => session.withTransaction(
   () => work(session), { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } },
 ));
@@ -225,4 +234,4 @@ async function certifyApieSkuReservations(client, actorRef, maintenanceId) {
 
 module.exports = { requireSkuReservationConfiguration, backfillSkuReservations, requireApieSkuCertification,
   certifyApieSkuReservations, auditCanonicalSkuReservations, beginApieSkuMaintenance, isMaintenanceId, readApieSkuState,
-  provisionUnderApieSkuMaintenance, fenceApieSkuMutation };
+  readApieSkuStateForMaintenance, provisionUnderApieSkuMaintenance, fenceApieSkuMutation };

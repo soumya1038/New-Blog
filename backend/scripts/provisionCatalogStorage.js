@@ -4,7 +4,7 @@ const models = require('../models/catalogFoundation');
 const User = require('../models/User');
 const { rehearsalDb, isCatalogRehearsalUri, requireReplicaSetPrimary, requireCatalogIndexes, requireCatalogModelIndexes,
   isApieModel, catalogIndexes } = require('../utils/catalogStorage');
-const { isMaintenanceId, readApieSkuState, provisionUnderApieSkuMaintenance } = require('../services/catalogSkuStorage');
+const { isMaintenanceId, readApieSkuStateForMaintenance, provisionUnderApieSkuMaintenance } = require('../services/catalogSkuStorage');
 
 const catalogModels = Object.values(models);
 const privilege = (model, actions) => ({ resource: { db: rehearsalDb, collection: model.collection.name }, actions });
@@ -52,11 +52,16 @@ const roleDefinitions = () => {
 };
 
 const run = async () => {
-  if (process.argv.includes('--print-roles')) {
+  const { values: { apie: includeApie, 'maintenance-id': maintenanceId, 'print-roles': printRoles,
+    'apply-apie-roles': applyApieRoles, 'grant-sku-readiness-read': skuReadRole } } = parseArgs({ options: {
+    apie: { type: 'boolean', default: false }, 'maintenance-id': { type: 'string' },
+    'print-roles': { type: 'boolean' }, 'apply-apie-roles': { type: 'boolean' }, 'grant-sku-readiness-read': { type: 'string' },
+  } });
+  if (printRoles) {
     console.log(JSON.stringify(roleDefinitions(), null, 2));
     return;
   }
-  if (process.argv.includes('--apply-apie-roles')) {
+  if (applyApieRoles || skuReadRole !== undefined) {
     const uri = process.env.CATALOG_APIE_ROLE_ADMIN_MONGODB_URI;
     if (!['development', 'test'].includes(process.env.NODE_ENV) || !isCatalogRehearsalUri(uri) ||
       [process.env.CATALOG_APIE_ENABLED, process.env.CATALOG_PHYSICAL_PILOT_ENABLED].includes('true')) {
@@ -65,6 +70,13 @@ const run = async () => {
     await mongoose.connect(uri, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 });
     const db = mongoose.connection.db;
     await requireReplicaSetPrimary(db);
+    if (skuReadRole !== undefined) {
+      if (!skuReadRole.trim()) throw new Error('Specify the existing scoped setup or backfill role name.');
+      await db.command({ grantPrivilegesToRole: skuReadRole, privileges: [privilege(models.CatalogSkuReadiness, ['find'])],
+        writeConcern: { w: 'majority' } });
+      console.log('SKU readiness read granted to the scoped role.');
+      return;
+    }
     for (const { role, privileges, roles } of roleDefinitions().filter(item => item.role !== 'catalogPilotRuntime')) {
       const { roles: existing } = await db.command({ rolesInfo: role });
       await db.command({ [existing.length ? 'updateRole' : 'createRole']: role, privileges, roles, writeConcern: { w: 'majority' } });
@@ -78,9 +90,6 @@ const run = async () => {
   await mongoose.connect(uri, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 });
   const db = mongoose.connection.db;
   await requireReplicaSetPrimary(db);
-  const { values: { apie: includeApie, 'maintenance-id': maintenanceId } } = parseArgs({ options: {
-    apie: { type: 'boolean', default: false }, 'maintenance-id': { type: 'string' },
-  } });
   const selected = catalogModels.filter(model => includeApie || !isApieModel(model));
   const provision = async protectOffers => {
     for (const model of selected) {
@@ -100,7 +109,7 @@ const run = async () => {
   if (maintenanceId === undefined) {
     // Ordinary repeat provisioning can verify existing Offer storage. It cannot repair it
     // once certification has been attempted, even through the legacy entry point.
-    await provision(Boolean(await readApieSkuState(db)));
+    await provision(Boolean(await readApieSkuStateForMaintenance(db)));
   } else {
     const operatorUri = process.env.CATALOG_APIE_SKU_MONGODB_URI;
     if (!isMaintenanceId(maintenanceId) || !['development', 'test'].includes(process.env.NODE_ENV) ||

@@ -16,6 +16,19 @@ On the authenticated loopback replica set, generate the two role definitions wit
 
 Set `CATALOG_PILOT_SETUP_MONGODB_URI` to the dedicated setup account's loopback URI and run `node backend/scripts/provisionCatalogStorage.js` before starting the pilot or executing the write rehearsal. The URI must name `lekhon_catalog_rehearsal` and include `directConnection=true`. Supply `authSource` if the account is stored in a different authentication database. Keep setup credentials outside the application process. The setup command can be retried after a partial failure. Missing or incompatible indexes keep the pilot unavailable until they are provisioned and verified.
 
+### Upgrade existing scoped setup and backfill roles
+
+Setup and write-mode SKU backfill read the APIE readiness marker before changing Offer storage. This lets the commands distinguish a legacy-only database from one whose Offer storage is managed by APIE. Upgrade existing accounts even when the APIE flag is off. The flags describe the current process, and the readiness marker describes the shared database.
+
+Use the fixture role administrator with `CATALOG_APIE_ROLE_ADMIN_MONGODB_URI` pointed at the same dedicated loopback database. Set `NODE_ENV` to `development` or `test`, stop both catalog writers, and leave both feature flags off. Apply the command to the existing setup role and to the existing custom write-mode backfill role. Replace `YOUR_SCOPED_BACKFILL_ROLE` with the actual role name.
+
+```sh
+node backend/scripts/provisionCatalogStorage.js --grant-sku-readiness-read catalogPilotSetup
+node backend/scripts/provisionCatalogStorage.js --grant-sku-readiness-read YOUR_SCOPED_BACKFILL_ROLE
+```
+
+The command can be rerun. It adds only `find` on `lekhon_catalog_rehearsal.catalogskureadinesses`, preserves existing grants and leaves assignments unchanged. Fresh setup roles from `--print-roles` already include this read. Use the original restricted accounts when rerunning setup and backfill. A dry-run backfill retains its existing Offer read requirements. For an APIE-managed database, use the [APIE SKU maintenance procedure](../../docs/apie-integration/IMPLEMENTATION_PLAN.md#sku-maintenance-and-restore) with a current maintenance ID and a separate migration account authorized to update the transaction fence.
+
 ## Run the checks
 
 Set `CATALOG_REHEARSAL_MONGODB_URI` explicitly. For a local write rehearsal, use the dedicated loopback database and a separate fixture account with access to the synthetic legacy data and the catalog records it maps. For the smoke test, use an empty replica-set fixture and a fixture seeding account in this variable. The smoke test invokes setup itself. On an authenticated fixture, also set `CATALOG_PILOT_SETUP_MONGODB_URI` and `CATALOG_PILOT_RUNTIME_MONGODB_URI` to the generated roles' users. The latter makes the HTTP test run with restricted permissions and verify that MongoDB rejects audit mutation and DDL.
@@ -127,7 +140,7 @@ The authenticated synthetic fixture returned 13 SKU entries across seven physica
 
 Pause all pilot writers before enabling this feature on an existing rehearsal database. Provision the indexes with `node backend/scripts/provisionCatalogStorage.js` and the separate setup account. Set `CATALOG_SKU_RESERVATION_MONGODB_URI` to the dedicated loopback database. Run `node backend/scripts/reserveCatalogSellerSkus.js` with a read-only account to check existing Offer records. The command reports malformed values, normalized collision groups and records that need keys. Duplicate or invalid records need an operator decision before backfill. The independent SKU audit above can also compare legacy source rows.
 
-When the dry run is clear, run `node backend/scripts/reserveCatalogSellerSkus.js --execute` with a scoped operator account that can read and update offers and list the required catalog indexes. Run the dry run again and confirm `pending: 0` and `blocked: false`. Start all pilot writers with `CATALOG_PILOT_SELLER_SKU_ENFORCED=true`, including any write-mode catalog rehearsal. Use a new empty fixture for `node --test backend/scripts/smokeCatalogSkuReservations.js`. After backfill, leave enforcement enabled or pause the pilot for rollback. Do not drop the index or erase keys during rollback. The existing production gate still blocks the pilot in production.
+When the dry run is clear, run `node backend/scripts/reserveCatalogSellerSkus.js --execute` with a scoped operator account that can read and update offers, list the required catalog indexes, and read the readiness marker. For APIE-managed Offer storage, pass the current maintenance ID. Run the dry run again and confirm `pending: 0` and `blocked: false`. Start all pilot writers with `CATALOG_PILOT_SELLER_SKU_ENFORCED=true`, including any write-mode catalog rehearsal. Use a new empty fixture for `node --test backend/scripts/smokeCatalogSkuReservations.js`. After backfill, leave enforcement enabled or pause the pilot for rollback. Keep the index and reserved keys during rollback. The existing production gate still blocks the pilot in production.
 
 The reservation smoke test passed on an authenticated synthetic replica set with separate setup and restricted runtime accounts. It verified that an existing collision blocks backfill, rerunning a successful backfill writes zero keys, and the pilot returns `503` before readiness. It also verified concurrent saves for the same seller, the same SKU across two sellers, rollback when a grouped offer conflicts, a retained SKU while an offer is disabled, and release after an explicit rename. The catalog and Search Tags regression suite passed 11 tests on a separate fixture.
 

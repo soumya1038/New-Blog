@@ -93,6 +93,65 @@ test('placeholder and ambiguity diagnostics preserve original assertions and leg
 
 const unresolvedMandatoryText = ['To be confirmed by the maker', 'To be provided later.', 'Awaiting verification',
   'To be determined after the product details are available.', 'Details pending confirmation', 'ＵＮＫＮＯＷＮ'];
+const reportedMandatoryText = ['To be confirmed by the artisan', 'The description is still pending confirmation from the maker'];
+const textRuleCases = [
+  {
+    rule: 'exact placeholders',
+    reject: ['[N/A]', 'T.B.D.', 'un\u200Bknown', '  ＵＮＫＮＯＷＮ？！ '],
+    retain: ['Unknown Gardens is the name of this pressed-flower paper bookmark.'],
+  },
+  {
+    rule: 'pending confirmation',
+    reject: [...reportedMandatoryText, 'Listing title: awaiting verification.', 'The title hasn’t been confirmed by our proof reader.',
+      'Product details have yet to be finalized.', 'The maker has not yet confirmed the description.',
+      'The title still needs to be confirmed by the seller.', 'We’re still waiting for confirmation of the listing description.',
+      'Title pending', 'The maker is yet to confirm the product description.'],
+    retain: ['Awaiting Confirmation: A Personalised Bookmark for Book Lovers',
+      'The words “to be confirmed by the artisan” are printed on the reverse.\nThe stock is matte paper.'],
+  },
+  {
+    rule: 'unavailable information',
+    reject: ['The product information isn’t available yet.', 'Listing details are currently unavailable.',
+      'The description is missing.', 'The details have not been provided.', 'The description hasn’t been written yet.'],
+    retain: ['This bookmark is not available in blue. The crimson version uses recycled paper.'],
+  },
+  {
+    rule: 'future information',
+    reject: ['We will supply the details later.', 'The listing description will be provided before publication.',
+      'More information to follow.', 'Description: coming soon.',
+      'The maker will add the product details after the specifications are ready.',
+      'We’ll send the product description when ready.'],
+    retain: ['Write Now or Later is the lettering on this bookmark, handmade by the maker.',
+      'The maker will provide a cotton pouch with each bookmark.\nEvery bookmark is hand-cut.'],
+  },
+];
+
+const mandatoryTextFields = orderedFields(bookmarkPayload).filter(field => field.required && field.type === 'text');
+
+const checkTextCases = (t, cases) => {
+  const mismatches = [];
+  let total = 0;
+  for (const field of mandatoryTextFields) {
+    for (const { rule, reject, retain } of cases) {
+      for (const value of reject) {
+        total++;
+        const result = compile([field], [assertion(field.key, value)]);
+        if (result.eligible || result.resolvedFacts.length || result.diagnostics[0]?.code !== 'PLACEHOLDER') {
+          mismatches.push({ field: field.key, rule, value, expected: 'PLACEHOLDER', diagnostics: result.diagnostics.map(row => row.code) });
+        }
+      }
+      for (const value of retain) {
+        total++;
+        const result = compile([field], [assertion(field.key, value)]);
+        if (!result.eligible || result.resolvedFacts[0]?.value !== value) {
+          mismatches.push({ field: field.key, rule, value, expected: 'resolved', diagnostics: result.diagnostics.map(row => row.code) });
+        }
+      }
+    }
+  }
+  t.diagnostic(`${total - mismatches.length}/${total} field cases matched expected outcomes.`);
+  assert.deepEqual(mismatches, []);
+};
 
 test('all mandatory bookmark text rejects whole-field placeholders without rejecting prose', () => {
   const fields = orderedFields(bookmarkPayload).filter(field => field.required && field.type === 'text');
@@ -107,6 +166,32 @@ test('all mandatory bookmark text rejects whole-field placeholders without rejec
       'A paper bookmark with “Awaiting Verification” printed on one side.\nThe matte reverse is blank.';
     assert.equal(compile([field], [assertion(field.key, prose)]).resolvedFacts[0].value, prose);
   }
+});
+
+test('mandatory text rule matrix covers unresolved wording and legitimate overlapping prose', t => checkTextCases(t, textRuleCases));
+
+test('mandatory text generated matrix covers subjects, predicates, casing and Unicode whitespace', t => {
+  const subjects = ['', 'The description is ', 'Product details are ', 'Listing title: '];
+  const predicates = ['awaiting verification', 'currently unavailable', 'to be supplied later'];
+  const reject = subjects.flatMap(subject => predicates.flatMap(predicate => {
+    const sentence = subject + predicate;
+    return [sentence, ` \t${sentence.toUpperCase().replaceAll(' ', '\u00a0')}?! `];
+  }));
+  checkTextCases(t, [{ rule: 'generated unresolved statements', reject, retain: [] }]);
+});
+
+test('separate mandatory text challenge set checks unseen wording and overlapping product prose', t => {
+  checkTextCases(t, [{
+    rule: 'held-out challenge',
+    reject: ['Title — pending final approval.', 'These specifications are yet to be determined.',
+      'The listing description remains unavailable until the product details are known.',
+      'The information will not be available until the details are confirmed.',
+      'I will upload the product description once the details are confirmed.', '  (ＴＢＤ)  '],
+    retain: ['The maker has not used plastic in this bookmark. It is made from linen and paper.',
+      'Pending Confirmation is the name printed on the ribbon of this handmade bookmark.',
+      'Coming Soon: A Paper Bookmark for Your Unfinished Books',
+      'The title Not Ready is stamped on the front.\nThe reverse is blank recycled paper.'],
+  }]);
 });
 
 test('required evidence needs a matching, current and accepted document claim', () => {
@@ -370,14 +455,16 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
     assert.ok(denial.details.diagnostics.some(row => row.code === code));
   }
   for (const field of ['title', 'description']) {
-    for (const [index, value] of unresolvedMandatoryText.entries()) {
+    const httpCases = [...unresolvedMandatoryText, ...reportedMandatoryText,
+      textRuleCases[2].reject[0], textRuleCases[3].reject[0]];
+    for (const [index, value] of httpCases.entries()) {
       const previous = (await get()).draft.claims.filter(row => row.field === field).at(-1);
       const moved = await edit(`apie-${field}-pending-${index}`, rejectedRevision, {
         claims: [{ field, value, supersedes: previous.id }],
       });
       rejectedRevision = moved.draft.revision;
       const invalid = await compileDraft(rejectedRevision);
-      assert.ok(invalid.diagnostics.some(row => row.field === field && row.code === 'PLACEHOLDER'));
+      assert.ok(invalid.diagnostics.some(row => row.field === field && row.code === 'PLACEHOLDER'), `${field}: ${value}`);
       assert.ok(!invalid.resolvedFacts.some(row => row.field === field));
       assert.equal((await models.CatalogProduct.findById(draft.productId).lean())[field], undefined);
       const preserved = (await get()).draft.claims.filter(row => row.field === field).at(-1);

@@ -116,3 +116,41 @@ The explicit 80,000-Offer audit and certification took 1,236 ms. All capacity ch
 Direct database writes outside the maintenance procedure can leave certificates stale. The restore-style test changed data inside maintenance and verified recertification. A full backup and restore drill, replica-set failover, hosted CI, sustained load and write contention, operational monitoring, live evidence controls and independent security acceptance remain open. Production APIE stays disabled. Phase 2 requires separate approval after review.
 
 **Local disposition: READY FOR FINAL ENGINEERING RE-REVIEW.**
+
+## Test-first corrections after final review of `ecff1be`
+
+The review found two defect families. The whole-field validator relied on a short list of status formulations and roles. Legacy setup and SKU backfill correctly tried to read the APIE marker before changing Offer storage, but previously scoped accounts lacked a path to receive that read.
+
+### Reproduction and correction
+
+- Before implementation, the initial curated text matrix matched **16 of 50** expectations and the generated matrix matched **4 of 48**. The authenticated HTTP regression failed on “To be confirmed by the artisan.” A separate disposable probe sent that title and “The description is still pending confirmation from the maker.” Both became authoritative Product values and both submitted with `200`. A follow-up test added six neighboring forms across both fields. All 12 new expectations failed before the grammar was extended.
+- The scoped-role regression first failed before the new upgrade command existed. The first red capacity run also stopped the scoped subtest before it removed its seed Offer. The fixture now registers cleanup immediately after inserting that Offer, including when an assertion fails.
+- A separate comparison executed the `9da17ed` provisioning script and backfill service with the old scoped grants. It provisioned 12 collections and normalized one legacy Offer. Before applying the upgrade, both current commands returned nonzero with the exact required grant and command. The failure happened before any APIE certification.
+- The corrected policy checks complete statements. Its supported families cover exact placeholders, pending confirmation, unavailable information and future supply. It recognizes common subjects, status and action forms, attribution, times, and punctuation and whitespace variations. The compiler and submitted snapshot retain original claim text and provenance. The host validator still checks structured values.
+- The legacy upgrade adds only `find` on SKU readiness to each existing scoped role. The authenticated test compared privileges before and after applying the grant twice. The same users provisioned again and wrote one normalized key, then wrote zero on replay. A separate scoped maintenance account used its fence update privilege and the current maintenance ID. The runtime and SKU operator kept separate responsibilities. See the [legacy upgrade procedure](../../backend/scripts/catalog-foundation-rehearsal.md#upgrade-existing-scoped-setup-and-backfill-roles).
+
+### Validation matrix
+
+| Check | Cases | Observed after correction |
+|---|---:|---|
+| Curated title and description cases | 62 | 62 matched. Every rule family included unresolved values and legitimate overlapping prose. |
+| Generated cross-field combinations | 48 | 48 matched across subject forms, status predicates, mixed case and Unicode spacing. |
+| Separate challenge set | 20 | 20 matched. It covered additional attribution and timing, unavailability, future supply, wrapped placeholders and legitimate prose. |
+| Authenticated HTTP rejection cases | 20 | All projected no value for the affected field, retained the original claim and hash, and returned `409` on submission. |
+
+### Regression results
+
+- Node 24.23.0 and MongoDB 7.0.28 on fresh disposable replica sets. The unchanged local CI catalog sequence ran both resets and passed **34 tests**. The split was 18 APIE, 13 catalog and Search Tags, and 3 legacy SKU, variant checkout and provider tests. The variant suite also reported 18 internal checks.
+- The separate authenticated APIE suite passed **18 tests**, including revision and replay, schema coordination, the 4 MiB BSON boundary, historical repair, exact snapshot hashes and both commit acknowledgement failure cases. Ten overlapping synthetic draft creates completed in 678 ms.
+- The separate authenticated capacity suite passed **2 tests** for the scoped-account upgrade and maintenance at 10,000, 10,001, 20,000 and 80,000 Offers. At 80,000 Offers, backend startup took 2,601 ms, the first APIE response took 175 ms, and explicit recertification took 1,252 ms. The first response after a restart took 126 ms. Maintenance still closed after interruption and invalid data, and the tests verified required indexes, unique reservations, strict MongoDB validation and restart after recertification.
+- All three final suites reported zero failures and zero skips. Generated schema, JavaScript syntax and Git whitespace checks passed. Production-mode denial remained covered.
+
+### Changed files and limits
+
+- Validation and regression coverage changed in `backend/utils/catalogSchemaRules.js`, `backend/scripts/smokeApieFoundation.js` and `backend/scripts/smokeApieCapacity.js`.
+- The scoped upgrade and its operator diagnostics changed in `backend/scripts/provisionCatalogStorage.js` and `backend/services/catalogSkuStorage.js`.
+- The runbook and integration record changed in `backend/scripts/catalog-foundation-rehearsal.md`, `docs/apie-integration/IMPLEMENTATION_PLAN.md`, `docs/apie-integration/DECISIONS.md`, `docs/apie-integration/TRACEABILITY.md` and `docs/apie-integration/PROGRESS.md`.
+
+The text policy covers a bounded English grammar. Its sample results do not establish general natural-language accuracy. Database changes outside the maintenance procedure can leave certification stale. Hosted CI, independent security review, full backup and restore, multi-node failover, production load and monitoring, and real evidence intake remain separate acceptance gates. Production APIE remains disabled. Phase 2 remains subject to approval.
+
+**Local disposition: READY FOR FINAL CLOSURE REVIEW.**

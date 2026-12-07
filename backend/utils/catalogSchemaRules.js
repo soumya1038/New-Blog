@@ -28,19 +28,46 @@ const canonicalize = value => {
 const canonicalHash = value => createHash('sha256').update(JSON.stringify(canonicalize(value))).digest('hex');
 
 const qualityText = value => value.normalize('NFKC').replace(/\p{Cf}/gu, '').trim().toLowerCase();
+const exactPlaceholder = /^(?:unknown|pending|unspecified|not (?:known|sure|available|applicable|provided)|t[. ]?b[. ]?d|n\s*\/?\s*a|none|[-?]+)$/u;
+const listingText = '(?:(?:the|this|these|our|more) )?(?:(?:product|listing|item|bookmark) )?(?:title|description|details|information|specs|specifications?)';
+const party = "[\\p{L}\\p{M}]+(?:[ '-][\\p{L}\\p{M}]+){0,2}";
+const confirmed = 'confirmed|verified|determined|decided|finali[sz]ed|approved|reviewed';
+const supplied = 'provided|supplied|added|updated|shared|posted|published|released|uploaded|listed|written|prepared';
+const confirmation = '(?:final )?(?:confirmation|verification|approval|review)';
+const pending = `(?:pending(?: ${confirmation})?|(?:awaiting|waiting for|needs?|requires?) ${confirmation})`;
+const unavailable = `(?:unknown|unspecified|unavailable|missing|not (?:yet |currently )?(?:known|available|ready|${confirmed}|${supplied}))`;
+const future = `(?:(?:(?:has|have) yet |yet |needs? )?to be (?:${confirmed}|${supplied})|to follow|forthcoming|coming (?:soon|later)|` +
+  `(?:will|shall) (?:(?:soon|shortly) )?(?:(?:not )?be (?:available|${confirmed}|${supplied})|follow|come))`;
+const listingSubject = `(?:${listingText}(?: *[:—–-] *| ))?`;
+const statusStart = '(?:(?:is|are|was|were|remains?|remained) )?(?:(?:still|currently) )?';
+const statusStatement = `${listingSubject}${statusStart}(?:${pending}|${unavailable}|${future}|` +
+  `(?:has|have) not (?:yet )?been (?:${confirmed}|${supplied}))`;
+const supplyAction = '(?:add|provide|supply|share|send|upload|post|publish|confirm|verify|update)';
+const actorStatement = `(?:i|we|they|he|she|you|(?:the|our|my|your) ${party}) (?:` +
+  `(?:(?:will|shall) (?:soon )?|(?:am|is|are) yet to )${supplyAction}|` +
+  `(?:am|is|are) (?:still )?(?:awaiting|waiting for) ${confirmation} (?:of|on|for)|` +
+  `(?:has|have) not (?:yet )?(?:${confirmed}|${supplied})) ${listingText}`;
+const whenAvailable = `(?:after|once|when|until) (?:${listingText} (?:is|are|becomes?) )?(?:available|ready|known|confirmed|verified)`;
+const timing = `(?:later|soon|shortly|yet|in due course|before (?:publication|listing|release|launch)|${whenAvailable})`;
+const attributed = `(?:by|from) (?:(?:the|a|an|our|my|your) )?${party}`;
+// shortcut: match whole English status statements using the supported grammar. Extend it with paired examples as needs emerge.
 const unresolvedText = new RegExp(
-  '^(?:(?:title|description|(?:product |listing )?details|information|specifications?) )?' +
-  '(?:to be (?:confirmed|determined|provided|added|updated|finalized)|(?:awaiting|pending) (?:confirmation|verification)|' +
-  'not (?:yet )?(?:confirmed|provided|available))' +
-  '(?: (?:later|soon|by (?:the )?(?:maker|seller|supplier|manufacturer)|' +
-  '(?:after|once|when) (?:the )?(?:(?:product |listing )?details|information|specifications) (?:are|become) available))*[.!?]*$',
-  'u',
+  `^(?:${statusStatement}|${actorStatement}|no ${listingText})(?: (?:${timing}|${attributed})){0,3}$`, 'u',
 );
+const statementText = normalized => normalized.replace(/\s+/gu, ' ')
+  .replace(/[.!?…]+$/u, '')
+  .replace(/^(?:\(([^()]*)\)|\[([^\[\]]*)\]|"([^"]*)"|“([^”]*)”)$/u, '$1$2$3$4')
+  .trim().replace(/[.!?…]+$/u, '')
+  .replace(/\b(is|are|was|were|has|have)n['’]t\b/gu, '$1 not')
+  .replace(/\b(i|we|they|he|she|you)['’]ll\b/gu, '$1 will')
+  .replace(/\b(we|they|you)['’]re\b/gu, '$1 are')
+  .replace(/\bi['’]m\b/gu, 'i am');
+
 const qualityIssue = (field, value) => {
   if (typeof value !== 'string') return null;
   const normalized = qualityText(value);
-  const placeholder = /^(?:unknown|pending|unspecified|not (?:known|sure|available|applicable|provided)|to be (?:confirmed|determined)|tbd|n\s*\/?\s*a|none|[-?]+)[.!?]*$/u;
-  if (!normalized || placeholder.test(normalized) || unresolvedText.test(normalized.replace(/\s+/gu, ' '))) return 'PLACEHOLDER';
+  const statement = statementText(normalized);
+  if (!statement || exactPlaceholder.test(statement) || unresolvedText.test(statement)) return 'PLACEHOLDER';
   if (/\b(?:not sure|unsure)\s+(?:if|whether|about)\b|\b(?:material|dimensions|composition|origin)\s+(?:(?:is|are) )?(?:unknown|pending|tbd)\b/u.test(normalized)) {
     return 'AMBIGUOUS_VALUE';
   }

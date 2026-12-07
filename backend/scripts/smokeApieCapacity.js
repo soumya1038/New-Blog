@@ -9,9 +9,10 @@ const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const jwt = require('jsonwebtoken');
 const { Types, mongo: { MongoClient } } = require('mongoose');
-const { CatalogOffer, CatalogSchemaHead, CatalogSkuReadiness, CatalogSkuCertification } = require('../models/catalogFoundation');
+const models = require('../models/catalogFoundation');
+const { CatalogOffer, CatalogSchemaHead, CatalogSchemaFence, CatalogSkuReadiness, CatalogSkuCertification } = models;
 const User = require('../models/User');
-const { isCatalogRehearsalUri, requireReplicaSetPrimary } = require('../utils/catalogStorage');
+const { isCatalogRehearsalUri, isApieModel, requireReplicaSetPrimary } = require('../utils/catalogStorage');
 const { SELLER_SKU_INDEX } = require('../utils/catalogSellerSku');
 const { readApieSkuState, fenceApieSkuMutation, provisionUnderApieSkuMaintenance } = require('../services/catalogSkuStorage');
 
@@ -117,6 +118,62 @@ test('APIE cold-start below, at and beyond the pilot Offer envelope with restric
   const db = writer.db();
   await requireReplicaSetPrimary(db);
   assert.equal((await db.listCollections().toArray()).length, 0, 'Use a fresh fixture database.');
+  const provision = (...args) => cli('provisionCatalogStorage.js', {
+    CATALOG_PILOT_SETUP_MONGODB_URI: setupUri, CATALOG_APIE_SKU_MONGODB_URI: skuUri,
+  }, ...args);
+  const skuCommand = (uri, ...args) => cli('reserveCatalogSellerSkus.js', { CATALOG_SKU_RESERVATION_MONGODB_URI: uri }, ...args);
+  const privilege = (model, actions) => ({ resource: { db: db.databaseName, collection: model.collection.name }, actions });
+  const skuReadGrant = privilege(CatalogSkuReadiness, ['find']);
+  const legacyBackfillRole = 'fixtureLegacySkuBackfill';
+  const scopedUser = async (user, roles) => {
+    const pwd = randomBytes(30).toString('hex');
+    await db.command({ createUser: user, pwd, roles });
+    const uri = new URL(fixtureUri);
+    uri.username = user;
+    uri.password = pwd;
+    uri.searchParams.set('authSource', db.databaseName);
+    return uri.href;
+  };
+  const grantInfo = async role => (await db.command({ rolesInfo: role, showPrivileges: true })).roles[0].privileges
+    .flatMap(({ resource, actions }) => actions.map(action => `${resource.collection}:${action}`)).sort();
+
+  await t.test('older scoped setup and backfill roles receive only the required readiness read', async legacyTest => {
+    ok(provision());
+    await db.command({ revokePrivilegesFromRole: 'catalogPilotSetup', privileges: [skuReadGrant] });
+    await db.command({ createRole: legacyBackfillRole, roles: [],
+      privileges: Object.values(models).filter(model => !isApieModel(model)).map(model => privilege(model,
+        model === CatalogOffer ? ['listIndexes', 'find', 'update'] : ['listIndexes'])) });
+    const migrationUri = await scopedUser('fixtureLegacySkuWriter', [legacyBackfillRole]);
+    const offers = db.collection(CatalogOffer.collection.name);
+    const legacy = { _id: 'legacy-scope-fixture', publicId: 'legacy-scope-public', productId: 'legacy-scope-product',
+      variantId: 'legacy-scope-variant', sellerId: new Types.ObjectId(), sellerSku: ' LEGACY-BOOKMARK ' };
+    await offers.insertOne(legacy);
+    legacyTest.after(() => offers.deleteOne({ _id: legacy._id }));
+    assert.equal(await readApieSkuState(db), null);
+    assert.equal(JSON.parse(ok(skuCommand(migrationUri))).pending, 1);
+    const oldSetup = provision();
+    const oldBackfill = skuCommand(migrationUri, '--execute');
+    assert.deepEqual([oldSetup.status, oldBackfill.status], [1, 1]);
+    assert.equal((await offers.findOne({ _id: legacy._id })).sellerSkuKey, undefined);
+    const grant = role => cli('provisionCatalogStorage.js', { CATALOG_APIE_ROLE_ADMIN_MONGODB_URI: fixtureUri },
+      '--grant-sku-readiness-read', role);
+    for (const role of ['catalogPilotSetup', legacyBackfillRole]) {
+      const before = await grantInfo(role);
+      ok(grant(role));
+      ok(grant(role));
+      assert.deepEqual(await grantInfo(role), [...before, `${CatalogSkuReadiness.collection.name}:find`].sort());
+    }
+    ok(provision());
+    ok(provision());
+    assert.equal(JSON.parse(ok(skuCommand(migrationUri, '--execute'))).updated, 1);
+    assert.equal(JSON.parse(ok(skuCommand(migrationUri, '--execute'))).updated, 0);
+    assert.equal((await offers.findOne({ _id: legacy._id })).sellerSkuKey, 'legacy-bookmark');
+    for (const failure of [oldSetup, oldBackfill]) assert.match(failure.stderr, /--grant-sku-readiness-read/);
+  });
+  const maintenanceWriteRole = 'fixtureSkuMaintenanceFence';
+  await db.command({ createRole: maintenanceWriteRole, roles: [], privileges: [privilege(CatalogSchemaFence, ['update'])] });
+  const maintenanceBackfillUri = await scopedUser('fixtureManagedSkuWriter', [legacyBackfillRole, maintenanceWriteRole]);
+
   const oldGrant = { resource: { db: db.databaseName, collection: CatalogSchemaHead.collection.name }, actions: ['update'] };
   await db.command({ grantPrivilegesToRole: 'catalogApieRuntime', privileges: [oldGrant] });
   const applyRoles = () => ok(cli('provisionCatalogStorage.js', {
@@ -126,9 +183,6 @@ test('APIE cold-start below, at and beyond the pilot Offer envelope with restric
   applyRoles();
   const limited = await new MongoClient(runtimeUri, { serverSelectionTimeoutMS: 5000 }).connect();
   t.after(() => limited.close());
-  const provision = (...args) => cli('provisionCatalogStorage.js', {
-    CATALOG_PILOT_SETUP_MONGODB_URI: setupUri, CATALOG_APIE_SKU_MONGODB_URI: skuUri,
-  }, ...args);
   ok(provision('--apie'));
   await assert.rejects(limited.db().collection(CatalogSchemaHead.collection.name).updateOne({}, { $set: { schemaId: new Types.ObjectId() } }),
     { code: 13 });
@@ -151,9 +205,7 @@ test('APIE cold-start below, at and beyond the pilot Offer envelope with restric
     mode, 'capacity-fixture-operator', ...options);
   const certify = (...options) => reconcile('--certify', ...options);
   const begin = (...options) => JSON.parse(ok(reconcile('--begin-maintenance', ...options))).maintenanceId;
-  const backfill = (...args) => cli('reserveCatalogSellerSkus.js', {
-    CATALOG_SKU_RESERVATION_MONGODB_URI: fixtureUri,
-  }, '--execute', ...args);
+  const backfill = (...args) => skuCommand(maintenanceBackfillUri, '--execute', ...args);
   const invalid = certify();
   assert.equal(invalid.status, 1);
   assert.deepEqual(JSON.parse(invalid.stdout), { mode: 'certify', scanned: 1, invalid: 1 });
