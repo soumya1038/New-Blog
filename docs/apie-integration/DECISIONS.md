@@ -1,5 +1,9 @@
 # APIE Phase 1 decisions
 
+## Original Phase 1 design
+
+The independent review changed the storage, validation and privilege decisions described below. The current design is recorded in the remediation section.
+
 | Decision | Requirement and trade-off |
 |---|---|
 | Reuse the normalized catalog and keep APIE drafts isolated by pinned schema ID | One Product/Variant/Offer model, stable identities and one seller SKU namespace. Existing pilot reads and writes filter APIE drafts out. APIE claim resolution projects to CatalogProduct in the same transaction. Offer price, stock and SKU remain in CatalogOffer. |
@@ -21,6 +25,14 @@
 
 Planning envelope is 100 sellers, 10,000 listings, ten concurrent editors, roughly 1–5 ordinary requests/second and 20-request/second bursts. The projection uses indexed queries and one database transaction for each write. The hot resources are MongoDB connections, per-draft ledger reads and the per-category shared write on creation and submission. No extra infrastructure was needed for this phase.
 
-Before a hosted pilot, measure CPU, memory, MongoDB connection usage, read/write latency, transaction retry rates and DB/index growth at steady traffic, peak and 10× peak. Stress same-draft and same-category contention separately. Worst-case claim history and startup SKU checks need particular attention. The existing SKU audit caps the number of scanned Offers at 10,000, so 10,000 multi-variant listings require a changed and measured readiness process.
+Before a hosted pilot, measure CPU, memory, MongoDB connection usage, read/write latency, transaction retry rates and DB/index growth at steady traffic, peak and 10× peak. Stress same-draft and same-category contention separately. The Phase 1 review confirmed that reusing the legacy 10,000-Offer startup audit prevented that plan from working. The remediation replaces the APIE readiness dependency on that scan.
 
 Use the existing request latency/error metrics while testing. Aggregate catalog request outcomes, compiler reasons, revision conflicts, transaction retries, schema activations and saturation across instances before hosting. Review spikes in 5xx, `503` or activation errors. Keep private values out of operational logs. The 99.9% monthly target, 300 ms ordinary p95, one-hour RPO and four-hour RTO remain targets. Durable backups, restore drills, realistic load/fault testing, independent security review and redundancy have separate operational acceptance and cost decisions.
+
+## Remediation decisions after the independent review
+
+- Share the existing field validator for structured bookmark claims. Retain separate checks for factual uncertainty and prose so that invalid claims stay visible without becoming product facts.
+- Pack immutable compilations from one canonical snapshot and derive the redundant view fields on read. Enforce a 4 MiB BSON result budget before writes can commit. Leave historical snapshots and their stored hashes intact.
+- APIE checks a singleton SKU readiness record and the exact collection UUID, validator and unique index. The explicit operator audit traverses the catalog in 500-Offer batches with constant working memory. It can rely on the existing unique index once every stored SKU key is canonical. Reconciliation status changes and audit entries commit together. A run superseded by a later run cannot recertify the catalog. Direct database writers require maintenance controls because structural validation cannot derive Unicode SKU normalization.
+- Put the schema pointer and shared transaction fence in separate collections. The runtime can read the pointer and update the fence. Governance can update both and append activation history. Reapplying the role definitions removes the previously granted runtime pointer write.
+- Use a guarded Node reset from both catalog CI boundaries. It accepts an explicit test-only reset command with matching unauthenticated loopback URIs, database `lekhon_catalog_rehearsal` and writable replica set `lekhon_ci_rs`. It performs no action outside that contract.

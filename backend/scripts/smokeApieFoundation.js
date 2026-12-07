@@ -11,11 +11,13 @@ const legacyRouter = require('../routes/catalogPilotRoutes');
 const models = require('../models/catalogFoundation');
 const User = require('../models/User');
 const { newIdentity, runCatalogTransaction } = require('../services/catalogFoundationService');
-const { compileListing } = require('../services/catalogListingCompiler');
+const { compileListing, packCompilation, compilationBytes, COMPILATION_BODY_BUDGET } = require('../services/catalogListingCompiler');
+const { validateCategoryAttributes } = require('../utils/catalogCategoryAttributes');
 const { currentClaims } = require('../services/catalogClaimService');
 const { registerBookmark, activateBookmark, previewActivation, pinnedSchema, fenceActiveSchema } = require('../services/catalogSchemaRegistryService');
 const { isCatalogRehearsalUri, requireReplicaSetPrimary, requireCatalogIndexes } = require('../utils/catalogStorage');
 const { BOOKMARK, bookmarkPayload, orderedFields, canonicalHash } = require('../utils/catalogSchemaRules');
+const { dropOneCommitAcknowledgement } = require('./apieTestCommitProxy');
 
 const asOf = new Date('2026-06-01T00:00:00Z');
 const payload = overrides => ({ ...bookmarkPayload, ...overrides });
@@ -108,6 +110,43 @@ test('required evidence needs a matching, current and accepted document claim', 
   assert.equal(assess({}, { ...claim, value: 'TBD' }).diagnostics[0].code, 'PLACEHOLDER');
 });
 
+test('bookmark compiler shares host structured validation and preserves prose and provenance', () => {
+  const fields = orderedFields(bookmarkPayload);
+  const claims = [assertion('title', 'Read or Remember Bookmark'),
+    assertion('description', 'A handmade bookmark with a floral design and matte finish.\nMade from paper in India.')];
+  for (const [value, code] of [['To be confirmed by the maker', 'PLACEHOLDER'], ['Paper\nCard', 'INVALID_VALUE']]) {
+    const result = compile(fields, [...claims, assertion('material', value)]);
+    assert.equal(result.eligible, false);
+    assert.equal(result.diagnostics.find(row => row.field === 'material')?.code, code);
+    assert.ok(!result.resolvedFacts.some(row => row.field === 'material'));
+  }
+  assert.throws(() => validateCategoryAttributes('handmade and local goods', { material: 'Paper\nCard' }, 'bookmark-v1'),
+    { field: 'specification:material' });
+  const compound = 'Paper and linen';
+  assert.deepEqual(validateCategoryAttributes('handmade and local goods', { material: compound }, 'bookmark-v1'), { material: compound });
+  const result = compile(fields, [...claims, assertion('material', compound), assertion('lengthMm', 150)]);
+  assert.equal(result.eligible, true);
+  assert.equal(result.resolvedFacts.find(row => row.field === 'description').value, claims[1].value);
+  assert.equal(result.resolvedFacts.find(row => row.field === 'material').provenance[0].value, compound);
+});
+
+test('compilation stores provenance once and rejects the historical oversized shape', t => {
+  const { BSON } = mongoose.mongo;
+  const material = '文'.repeat(6000);
+  const claims = [assertion('title', 'The Handmade Bookmark'), ...Array.from({ length: 511 }, (_, i) =>
+    assertion('description', material, { id: String(i), sourceHash: canonicalHash(material) }))];
+  const result = compile(bookmarkPayload.fields, claims);
+  const legacyBytes = BSON.calculateObjectSize({ result });
+  assert.ok(legacyBytes > 16 * 1024 * 1024);
+  assert.equal(result.eligible, false);
+  assert.equal(result.diagnostics.find(row => row.code === 'COMPILATION_TOO_LARGE').limitBytes, COMPILATION_BODY_BUDGET);
+  const packed = packCompilation(result);
+  assert.equal(packed.resolvedFacts, undefined);
+  assert.equal(packed.snapshot.resolvedFacts.find(row => row.field === 'description').provenance.length, 511);
+  assert.equal(canonicalHash(packed.snapshot), packed.snapshotHash);
+  t.diagnostic(`Historical duplicated shape: ${legacyBytes} bytes; compact shape: ${compilationBytes(result)} bytes; both exceed the APIE budget.`);
+});
+
 test('catalog and policy blockers are independent of field readiness', () => {
   const fields = [text('title')];
   const result = compile(fields, [assertion('title', 'Bookmark')], { current: false, listing: { offers: [] } });
@@ -124,6 +163,9 @@ test('generated roles keep claims, compilations and evidence append-only or read
   assert.deepEqual(actions('catalogApieRuntime', models.CatalogClaim), ['listIndexes', 'find', 'insert']);
   assert.deepEqual(actions('catalogApieRuntime', models.CatalogCompilation), ['listIndexes', 'find', 'insert']);
   assert.deepEqual(actions('catalogApieRuntime', models.CatalogSchemaVersion), ['listIndexes', 'find']);
+  assert.deepEqual(actions('catalogApieRuntime', models.CatalogSchemaHead), ['listIndexes', 'find']);
+  assert.deepEqual(actions('catalogApieRuntime', models.CatalogSchemaFence), ['listIndexes', 'find', 'update']);
+  assert.deepEqual(actions('catalogApieRuntime', models.CatalogSchemaAuditEvent), ['listIndexes', 'find']);
   assert.deepEqual(actions('catalogApieRuntime', models.CatalogCheckout), ['listIndexes']);
   assert.deepEqual(actions('catalogPilotRuntime', models.CatalogEvidenceReference), ['find', 'listIndexes']);
   assert.equal(actions('catalogPilotRuntime', models.CatalogClaim), undefined);
@@ -138,12 +180,14 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
   assert.ok(isCatalogRehearsalUri(uri), 'CATALOG_APIE_TEST_URI must target the loopback rehearsal database');
   const setupUri = process.env.CATALOG_APIE_TEST_SETUP_URI || uri;
   const governanceUri = process.env.CATALOG_APIE_TEST_GOVERNANCE_URI || uri;
+  const skuUri = process.env.CATALOG_APIE_TEST_SKU_URI || uri;
   const runtimeUri = process.env.CATALOG_APIE_TEST_RUNTIME_URI;
-  for (const roleUri of [setupUri, governanceUri, ...(runtimeUri ? [runtimeUri] : [])]) {
+  for (const roleUri of [setupUri, governanceUri, skuUri, ...(runtimeUri ? [runtimeUri] : [])]) {
     assert.ok(isCatalogRehearsalUri(roleUri) && new URL(roleUri).host === new URL(uri).host,
       'Use separate role credentials for the same isolated fixture.');
   }
-  const setupOptions = { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 };
+  const setupOptions = { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000,
+    appName: 'apie-acceptance', monitorCommands: true };
   await mongoose.connect(uri, setupOptions);
   t.after(() => mongoose.disconnect());
   const db = mongoose.connection.db;
@@ -162,9 +206,18 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
   provision();
   await requireCatalogIndexes(db, { includeApie: true });
   assert.deepEqual(await models.CatalogProduct.findById(prior._id).lean(), original);
+  const certify = () => cli('reconcileApieSellerSkus.js', { CATALOG_APIE_SKU_MONGODB_URI: skuUri, NODE_ENV: 'test',
+    CATALOG_APIE_ENABLED: 'false', CATALOG_PHYSICAL_PILOT_ENABLED: 'false' }, '--certify', 'ci-sku-operator');
   assert.equal(seed('--register'), seed('--register'));
   assert.equal(JSON.parse(seed('--preview')).affectedDrafts, 0);
-  assert.equal(seed('--activate', 'ci-operator'), seed('--activate', 'ci-operator'));
+  const active = seed('--activate', 'ci-operator');
+  const originalHead = await models.CatalogSchemaHead.findById(BOOKMARK).lean();
+  // Rehearse an existing Phase 1 pointer with no standalone fence.
+  await models.CatalogSchemaFence.collection.deleteOne({ _id: BOOKMARK });
+  assert.equal(active, seed('--activate', 'ci-operator'));
+  assert.equal(active, seed('--activate', 'ci-operator'));
+  assert.deepEqual(await models.CatalogSchemaHead.findById(BOOKMARK).lean(), originalHead);
+  assert.ok(await models.CatalogSchemaFence.findById(BOOKMARK).lean());
   assert.equal(await models.CatalogSchemaAuditEvent.countDocuments(), 1);
   await assert.rejects(registerBookmark(1, payload({ label: 'Changed label' })), { statusCode: 409 });
 
@@ -205,6 +258,8 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
   process.env.NODE_ENV = 'production';
   await http('GET', schemaPath, null, 0, 404);
   process.env.NODE_ENV = 'test';
+  await http('GET', schemaPath, null, 0, 503);
+  assert.deepEqual(JSON.parse(certify()), { mode: 'certify', scanned: 0, invalid: 0 });
   assert.equal((await http('GET', schemaPath)).schema.version, 1);
   const create = requestId => http('POST', '/v1/seller/drafts', { categoryKey: BOOKMARK, clientRequestId: requestId });
   const [first, retry] = await Promise.all([create('apie-create-owner-01'), create('apie-create-owner-01')]);
@@ -276,9 +331,41 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
   const declarations = { origin: { countryCode: 'IN', importedStock: false },
     delivery: { dispatchCountryCode: 'IN', scope: 'domestic_only' }, packageContents: { kind: 'single' }, searchKeywords: ['bookmark'] };
   const readyPatch = { offer, ...declarations, photoIds, photoDetails: photoIds.map(photoId => ({ photoId, alt: 'Paper bookmark' })) };
-  const readyDraft = await edit('apie-ready-draft-01', corrected.draft.revision, readyPatch);
+  const unfinished = await edit('apie-unresolved-material', corrected.draft.revision,
+    { ...readyPatch, claims: [confirm('material', 'To be confirmed by the maker')] });
+  let rejectedRevision = unfinished.draft.revision;
+  for (const [key, value, code] of [['unresolved', 'To be confirmed by the maker', 'PLACEHOLDER'],
+    ['multiline', 'Paper\nCard', 'INVALID_VALUE'], ['placeholder', 'ＵＮＫＮＯＷＮ', 'PLACEHOLDER']]) {
+    if (key !== 'unresolved') {
+      const previous = (await get()).draft.claims.filter(row => row.field === 'material').at(-1);
+      rejectedRevision = (await edit(`apie-fact-${key}-edit`, rejectedRevision, {
+        claims: [{ field: 'material', value, supersedes: previous.id }],
+      })).draft.revision;
+    }
+    const invalid = await compileDraft(rejectedRevision);
+    assert.equal(invalid.eligible, false);
+    assert.ok(invalid.diagnostics.some(row => row.field === 'material' && row.code === code));
+    assert.equal((await models.CatalogProduct.findById(draft.productId).lean()).categoryAttributes?.material, undefined);
+    assert.equal((await get()).draft.claims.filter(row => row.field === 'material').at(-1).value, value);
+    const denial = await http('POST', `${path}/submit`, { expectedRevision: rejectedRevision,
+      clientRequestId: `apie-fact-${key}-submit`, snapshotHash: invalid.snapshotHash }, 0, 409);
+    assert.ok(denial.details.diagnostics.some(row => row.code === code));
+  }
+  assert.equal(await models.CatalogCompilation.countDocuments(), 0);
+  const currentFacts = (await get()).draft.claims;
+  const lastMaterial = currentFacts.filter(row => row.field === 'material').at(-1);
+  const firstPaper = currentFacts.find(row => row.field === 'material' && row.value === 'Paper');
+  const oldDescription = currentFacts.find(row => row.field === 'description');
+  const readyDraft = await edit('apie-ready-draft-01', rejectedRevision, { claims: [
+    { field: 'material', supersedes: firstPaper.id, withdraw: true },
+    { field: 'material', supersedes: lastMaterial.id, value: 'Paper and linen' },
+    { field: 'description', supersedes: oldDescription.id,
+      value: `${oldDescription.value}\nMade in India.` },
+  ] });
   const ready = await compileDraft(readyDraft.draft.revision);
   assert.equal(ready.eligible, true, JSON.stringify(ready.diagnostics));
+  assert.equal(ready.resolvedFacts.find(row => row.field === 'material').value, 'Paper and linen');
+  assert.match(ready.resolvedFacts.find(row => row.field === 'description').value, /\nMade in India/);
   assert.equal(ready.snapshot.listing.offers[0].stock, 0);
   assert.equal(ready.snapshotHash, (await compileDraft(readyDraft.draft.revision)).snapshotHash);
   const submit = { clientRequestId: 'apie-submit-ready-01', expectedRevision: readyDraft.draft.revision, snapshotHash: ready.snapshotHash };
@@ -292,8 +379,11 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
   assert.equal(await models.CatalogCompilation.countDocuments(), 1);
   assert.equal(await models.CatalogListing.countDocuments(), 0);
   const persisted = await models.CatalogCompilation.findById(submitted.draft.compilationId).lean();
+  assert.equal(persisted.result.resolvedFacts, undefined);
   assert.deepEqual(persisted.result.snapshot, ready.snapshot);
   assert.equal((await get()).draft.submittedCompilation.snapshotHash, ready.snapshotHash);
+  await models.CatalogCompilation.collection.updateOne({ _id: persisted._id }, { $set: { result: ready } });
+  assert.deepEqual((await get()).draft.submittedCompilation, ready);
   await edit('apie-submitted-edit', submitted.draft.revision, { claims: [confirm('material', 'Wood')] }, 409);
 
   const races = await create('apie-create-for-race');
@@ -361,6 +451,9 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
   await runCatalogTransaction(session => models.CatalogCompilation.findById(submitted.draft.compilationId).session(session).lean())
     .then(stored => assert.equal(canonicalHash(stored.result.snapshot), stored.snapshotHash));
 
+  const writer = await new mongoose.mongo.MongoClient(uri, { serverSelectionTimeoutMS: 5000 }).connect();
+  t.after(() => writer.close());
+  const fixture = writer.db();
   if (runtimeUri) {
     await mongoose.disconnect();
     await mongoose.connect(runtimeUri, setupOptions);
@@ -370,7 +463,8 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
     const restricted = await create('apie-restricted-role-01');
     await http('PATCH', `/v1/seller/drafts/${restricted.draft.id}`, { clientRequestId: 'apie-restricted-claim-01',
       expectedRevision: 0, claims: initial.claims, offer: { ...offer, sellerSku: 'APIE-BOOK-03' } });
-    for (const model of [models.CatalogClaim, models.CatalogCompilation, models.CatalogSchemaVersion,
+    for (const model of [models.CatalogClaim, models.CatalogCompilation, models.CatalogSchemaVersion, models.CatalogSchemaHead,
+      models.CatalogSchemaAuditEvent, models.CatalogSkuCertification, models.CatalogSkuReadiness,
       models.CatalogEvidenceReference, models.CatalogPhoto]) {
       await assert.rejects(model.collection.updateOne({}, { $set: { unauthorized: true } }), { code: 13 });
     }
@@ -381,4 +475,146 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
     assert.equal(new Set(peak.map(row => row.draft.id)).size, 10);
     t.diagnostic(`Ten overlapping synthetic draft creates completed in ${Math.round(performance.now() - start)} ms.`);
   }
+  process.env.CATALOG_APIE_ENABLED = 'true';
+  const fixtureDraft = async (suffix, claims) => {
+    const created = await create(`apie-extra-draft-${suffix}`);
+    const id = new mongoose.Types.ObjectId(created.draft.id);
+    const row = await models.CatalogDraft.findById(id).lean();
+    const gallery = photos.map((photo, index) => ({ ...photo, _id: new mongoose.Types.ObjectId(), draftId: id,
+      uploadKey: `apie-extra-photo-${suffix}-${index}` }));
+    await fixture.collection(models.CatalogPhoto.collection.name).insertMany(gallery);
+    const ids = gallery.map(photo => String(photo._id));
+    const target = `/v1/seller/drafts/${id}`;
+    const terms = { ...offer, sellerSku: `APIE-BOOK-${suffix}` };
+    const saved = await http('PATCH', target, { clientRequestId: `apie-extra-save-${suffix}`, expectedRevision: 0, claims,
+      ...declarations, offer: terms, photoIds: ids, photoDetails: ids.map(photoId => ({ photoId, alt: 'Paper bookmark' })) });
+    return { id, row, terms, target, revision: saved.draft.revision };
+  };
+
+  await t.test('multilingual BSON boundary persists below budget and rolls back the oversized edit', async t => {
+    const text = '文'.repeat(6000);
+    const large = await fixtureDraft('boundary', [initial.claims[0], confirm('description', text)]);
+    const filter = { draftId: large.id };
+    const ledger = fixture.collection(models.CatalogClaim.collection.name);
+    await ledger.insertMany(Array.from({ length: 225 }, () => ({
+      ...filter, sellerId: users[0]._id, schemaId: large.row.apieSchemaId, revision: large.revision, field: 'description',
+      source: 'seller_confirmed', actorRef: String(users[0]._id), value: text, sourceHash: canonicalHash(text),
+    })));
+    let count = await ledger.countDocuments(filter);
+    let revision = large.revision, stock = large.terms.stock;
+    let failure, rejectedId;
+    for (let i = 0; i < 18; i++) {
+      const requestId = `apie-size-edge-attempt-${i}`;
+      const response = await http('PATCH', large.target, { clientRequestId: requestId, expectedRevision: revision,
+        offer: { ...large.terms, stock: stock + 1 }, claims: [confirm('description', text)] }, 0, null);
+      if (response.status === 409) {
+        failure = response.details?.diagnostics?.find(row => row.code === 'COMPILATION_TOO_LARGE');
+        rejectedId = requestId;
+        break;
+      }
+      assert.equal(response.status, 200, response.message);
+      revision = response.draft.revision;
+      stock++;
+      count++;
+    }
+    assert.ok(failure?.bytes > COMPILATION_BODY_BUDGET);
+    assert.ok(failure.bytes - COMPILATION_BODY_BUDGET < 19000);
+    assert.equal(await ledger.countDocuments(filter), count);
+    assert.equal((await models.CatalogDraft.findById(large.id).lean()).revision, revision);
+    assert.equal((await models.CatalogOffer.findOne({ productId: large.row.productId }).lean()).stock, stock);
+    assert.equal(await models.CatalogApieMutation.countDocuments({ requestId: rejectedId }), 0);
+    const compilation = await compileDraft(revision, large.target);
+    const bytes = compilationBytes(compilation);
+    assert.equal(compilation.eligible, true);
+    assert.ok(COMPILATION_BODY_BUDGET - bytes >= 0 && COMPILATION_BODY_BUDGET - bytes < 19000);
+    const body = { clientRequestId: 'apie-boundary-submit', expectedRevision: revision, snapshotHash: compilation.snapshotHash };
+    const response = await http('POST', `${large.target}/submit`, body);
+    assert.deepEqual((await http('POST', `${large.target}/submit`, body)).draft, response.draft);
+    const persisted = await models.CatalogCompilation.findById(response.draft.compilationId).lean();
+    assert.equal(canonicalHash(persisted.result.snapshot), compilation.snapshotHash);
+    assert.equal(persisted.result.snapshot.resolvedFacts.find(row => row.field === 'description').provenance.length, count - 1);
+    t.diagnostic(`Accepted and persisted ${bytes} BSON bytes; rejected and rolled back ${failure.bytes} bytes; budget ${COMPILATION_BODY_BUDGET}.`);
+  });
+
+  await t.test('MongoDB ambiguous commit is retried with one durable edit and submission', {
+    skip: process.env.CATALOG_APIE_TEST_COMMIT_FAULT !== 'true' && 'requires enableTestCommands on the disposable mongod',
+  }, async t => {
+    const target = await fixtureDraft('commit', initial.claims);
+    const client = mongoose.connection.getClient();
+    const admin = writer.db('admin');
+    const withAmbiguousCommit = async work => {
+      const commits = [], uncertain = [];
+      const started = event => {
+        if (event.commandName === 'commitTransaction') commits.push(String(event.command.txnNumber));
+      };
+      const succeeded = event => {
+        if (event.commandName === 'commitTransaction' && event.reply.writeConcernError?.code === 64) uncertain.push(event.reply);
+      };
+      client.on('commandStarted', started);
+      client.on('commandSucceeded', succeeded);
+      try {
+        await admin.command({ configureFailPoint: 'failCommand', mode: { times: 1 }, data: {
+          appName: 'apie-acceptance', failCommands: ['commitTransaction'],
+          writeConcernError: { code: 64, errmsg: 'Synthetic ambiguous commit acknowledgement' },
+          errorLabels: ['UnknownTransactionCommitResult'],
+        } });
+        const result = await work();
+        assert.equal(uncertain.length, 1);
+        assert.ok(uncertain[0].errorLabels.includes('UnknownTransactionCommitResult'));
+        assert.ok(commits.length >= 2 && commits.every(number => number === commits[0]));
+        return result;
+      } finally {
+        client.off('commandStarted', started);
+        client.off('commandSucceeded', succeeded);
+        await admin.command({ configureFailPoint: 'failCommand', mode: 'off' });
+      }
+    };
+    const editBody = { clientRequestId: 'apie-uncertain-edit', expectedRevision: target.revision,
+      claims: [confirm('material', 'Paper and linen')] };
+    const saved = await withAmbiguousCommit(() => http('PATCH', target.target, editBody));
+    assert.deepEqual((await http('PATCH', target.target, editBody)).draft, saved.draft);
+    assert.equal(saved.draft.revision, target.revision + 1);
+    assert.equal(await models.CatalogClaim.countDocuments({ draftId: target.id, field: 'material' }), 1);
+    assert.equal((await models.CatalogProduct.findById(target.row.productId).lean()).categoryAttributes.material, 'Paper and linen');
+    const compilation = await compileDraft(saved.draft.revision, target.target);
+    const payload = { clientRequestId: 'apie-uncertain-submit', expectedRevision: saved.draft.revision, snapshotHash: compilation.snapshotHash };
+    const submitted = await withAmbiguousCommit(() => http('POST', `${target.target}/submit`, payload));
+    assert.deepEqual((await http('POST', `${target.target}/submit`, payload)).draft, submitted.draft);
+    const conflict = await http('POST', `${target.target}/submit`, { ...payload, snapshotHash: 'a'.repeat(64) }, 0, 409);
+    assert.match(conflict.message, /different payload/);
+    assert.equal(await models.CatalogCompilation.countDocuments({ draftId: target.id }), 1);
+    assert.equal(await models.CatalogApieMutation.countDocuments({ resource: String(target.id),
+      requestId: { $in: [editBody.clientRequestId, payload.clientRequestId] } }), 2);
+    assert.equal((await models.CatalogDraft.findById(target.id).lean()).revision, saved.draft.revision + 1);
+    assert.equal((await http('GET', target.target)).draft.submittedCompilation.snapshotHash, compilation.snapshotHash);
+    t.diagnostic('MongoDB returned UnknownTransactionCommitResult twice, once per mutation. Each driver commit retry and client receipt replay preserved one result.');
+  });
+
+  await t.test('a dropped successful MongoDB commit reply preserves one submission and receipt', async t => {
+    const target = await fixtureDraft('dropped-ack', initial.claims);
+    const compilation = await compileDraft(target.revision, target.target);
+    const proxy = await dropOneCommitAcknowledgement(runtimeUri || uri);
+    try {
+      await mongoose.disconnect();
+      await mongoose.connect(proxy.uri, setupOptions);
+      await http('GET', schemaPath);
+      const payload = { clientRequestId: 'apie-dropped-ack-submit', expectedRevision: target.revision,
+        snapshotHash: compilation.snapshotHash };
+      proxy.arm();
+      const response = await http('POST', `${target.target}/submit`, payload);
+      assert.equal(proxy.dropped(), 1);
+      assert.deepEqual((await http('POST', `${target.target}/submit`, payload)).draft, response.draft);
+      const conflict = await http('POST', `${target.target}/submit`, { ...payload, snapshotHash: 'a'.repeat(64) }, 0, 409);
+      assert.match(conflict.message, /different payload/);
+      assert.equal(await models.CatalogCompilation.countDocuments({ draftId: target.id }), 1);
+      assert.equal(await models.CatalogApieMutation.countDocuments({ resource: String(target.id), requestId: payload.clientRequestId }), 1);
+      const reloaded = (await http('GET', target.target)).draft;
+      assert.equal(reloaded.revision, target.revision + 1);
+      assert.equal(reloaded.submittedCompilation.snapshotHash, compilation.snapshotHash);
+      t.diagnostic('The loopback fixture dropped one successful server commit reply before the driver received it.');
+    } finally {
+      await mongoose.disconnect();
+      await proxy.close();
+    }
+  });
 });

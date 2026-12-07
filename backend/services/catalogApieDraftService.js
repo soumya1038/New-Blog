@@ -10,10 +10,10 @@ const { offerWithSkuReservation } = require('../utils/catalogSellerSku');
 const { validateCatalogPriceOrder } = require('../utils/catalogOfferPricing');
 const { DEFAULT_VARIANT_KEY } = require('../utils/catalogVariantOptions');
 const { MAX_WIZARD_OFFERS, MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
-const { BOOKMARK, bookmark, templateKey, canonicalHash, canonicalize, orderedFields, only, fail } = require('../utils/catalogSchemaRules');
+const { BOOKMARK, bookmark, templateKey, canonicalHash, orderedFields, only, fail } = require('../utils/catalogSchemaRules');
 const { activeSchema, pinnedSchema, fenceActiveSchema, schemaView } = require('./catalogSchemaRegistryService');
 const { currentClaims, loadHistory, appendClaims, loadProof } = require('./catalogClaimService');
-const { compileListing } = require('./catalogListingCompiler');
+const { compileListing, packCompilation, unpackCompilation } = require('./catalogListingCompiler');
 
 const patchKeys = ['claims', 'offer', 'variantAxes', 'variantOffers', 'searchKeywords', 'origin', 'delivery', 'packageContents',
   'photoIds', 'photoDetails', 'variantGalleries'];
@@ -198,7 +198,6 @@ const evaluate = async (draft, schema, history, session, asOf, listing) => {
 const patch = (sellerId, id, body) => {
   only(body, ['expectedRevision', 'clientRequestId', ...patchKeys], 'edit draft');
   if (!patchKeys.some(key => Object.hasOwn(body, key))) fail(400, 'Provide at least one draft change.');
-  const asOf = new Date();
   return mutate(sellerId, draftId(id), 'patch', body, async session => {
     const draft = await ownedDraft(sellerId, id, session);
     expectRevision(draft, body.expectedRevision);
@@ -213,7 +212,9 @@ const patch = (sellerId, id, body) => {
     // A claim-only save must still advance the draft's optimistic version.
     draft.markModified('updatedAt');
     await draft.save({ session });
-    const result = await evaluate(draft, schema, nextHistory, session, asOf, { offers });
+    const result = await evaluate(draft, schema, nextHistory, session, new Date(), await draftListing(draft, offers, session));
+    const size = result.diagnostics.find(item => item.code === 'COMPILATION_TOO_LARGE');
+    if (size) fail(409, 'The change exceeds the supported compilation size.', { diagnostics: [size] });
     const facts = new Map(result.resolvedFacts.filter(fact => !fact.variantId).map(fact => [fact.field, fact.value]));
     const categoryAttributes = Object.fromEntries(bookmark.fields.filter(field => facts.has(field.key))
       .map(field => [field.key, facts.get(field.key)]));
@@ -242,7 +243,8 @@ const read = (sellerId, id) => runCatalogTransaction(async session => {
     compiled.result?.snapshotHash !== compiled.snapshotHash || compiled.snapshotHash !== canonicalHash(compiled.result.snapshot))) {
     fail(503, 'The submitted compilation is unavailable.');
   }
-  return { ...summary(draft), schema: schemaView(schema), claims, listing, ...(compiled && { submittedCompilation: compiled.result }) };
+  return { ...summary(draft), schema: schemaView(schema), claims, listing,
+    ...(compiled && { submittedCompilation: unpackCompilation(compiled.result) }) };
 });
 
 const evaluateDraft = async (draft, schema, session, asOf) => {
@@ -263,19 +265,18 @@ const compile = (sellerId, id, body) => {
 const submit = (sellerId, id, body) => {
   only(body, ['clientRequestId', 'expectedRevision', 'snapshotHash'], 'submit draft');
   if (typeof body.snapshotHash !== 'string' || !/^[a-f0-9]{64}$/.test(body.snapshotHash)) fail(400, 'Compile this draft before submitting it.');
-  const asOf = new Date();
   return mutate(sellerId, draftId(id), 'submit', body, async session => {
     const draft = await ownedDraft(sellerId, id, session);
     expectRevision(draft, body.expectedRevision);
     if (draft.status !== 'draft') fail(409, 'Only an editable draft can be submitted.');
     const schema = await pinnedSchema(draft.apieSchemaId, session);
     await fenceActiveSchema(schema, session);
-    const result = await evaluateDraft(draft, schema, session, asOf);
+    const result = await evaluateDraft(draft, schema, session, new Date());
     if (!result.eligible) fail(409, 'Resolve the blocking checks before submitting.', { diagnostics: result.diagnostics });
     if (result.snapshotHash !== body.snapshotHash) fail(409, 'The compilation changed. Compile this draft again.');
     const compilation = await new CatalogCompilation({
       draftId: draft._id, sellerId, schemaId: schema._id, draftRevision: draft.revision,
-      submittedRevision: draft.revision + 1, snapshotHash: result.snapshotHash, result: canonicalize(result),
+      submittedRevision: draft.revision + 1, snapshotHash: result.snapshotHash, result: packCompilation(result),
     }).save({ session });
     draft.apieCompilationId = compilation._id;
     draft.status = 'submitted';

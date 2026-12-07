@@ -98,7 +98,8 @@ test('legacy Product and catalog models have distinct names and MongoDB collecti
   assert.equal(mongoose.model('Product'), Product);
   assert.deepEqual(Object.values(models).map(model => model.modelName), [
     'CatalogProduct', 'CatalogVariant', 'CatalogOffer', 'LegacyCatalogLink', 'CatalogListing', 'CatalogDraft', 'CatalogQcDecision', 'CatalogPhoto', 'CatalogEvidenceReference', 'CatalogRegionalPromotion', 'CatalogCheckout', 'CatalogCartSelection',
-    'CatalogSchemaVersion', 'CatalogSchemaHead', 'CatalogSchemaAuditEvent', 'CatalogClaim', 'CatalogCompilation', 'CatalogApieMutation',
+    'CatalogSchemaVersion', 'CatalogSchemaHead', 'CatalogSchemaFence', 'CatalogSchemaAuditEvent', 'CatalogClaim', 'CatalogCompilation',
+    'CatalogApieMutation', 'CatalogSkuCertification', 'CatalogSkuReadiness',
   ]);
   assert.equal(new Set([Product, ...Object.values(models)].map(model => model.collection.name)).size, Object.keys(models).length + 1);
 });

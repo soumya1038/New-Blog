@@ -1,4 +1,5 @@
-const { canonicalize, canonicalHash, orderedFields, qualityIssue, validValue } = require('../utils/catalogSchemaRules');
+const { BSON } = require('mongoose').mongo;
+const { canonicalize, canonicalHash, orderedFields, qualityIssue, validClaimValue } = require('../utils/catalogSchemaRules');
 const { missingMeasurements } = require('../utils/catalogMeasurements');
 const { MIN_RETURN_WINDOW_DAYS, MIN_WIZARD_PHOTOS } = require('../utils/catalogQcPolicy');
 const { isValidSellerSku, normalizeSellerSku } = require('../utils/catalogSellerSku');
@@ -23,6 +24,20 @@ const notes = {
   SEARCH_TAGS_REQUIRED: 'Add a Search Tag before submitting.',
   PHOTOS_REQUIRED: 'Attach at least two distinct photos with alt text.',
   VARIANT_GALLERY_REQUIRED: 'Add a photo to each enabled variant gallery.',
+  COMPILATION_TOO_LARGE: 'Withdraw redundant active claims or shorten the submitted values.',
+};
+
+// Budget for the BSON result body. The remaining 12 MiB covers the document envelope with ample margin.
+const COMPILATION_BODY_BUDGET = 4 * 1024 * 1024;
+const packCompilation = ({ snapshot, snapshotHash, evaluatedAt, questions }) =>
+  canonicalize({ snapshot, snapshotHash, evaluatedAt, questions });
+const compilationBytes = result => BSON.calculateObjectSize({ result: packCompilation(result) });
+const unpackCompilation = ({ snapshot, snapshotHash, evaluatedAt, questions }) => {
+  const { schemaVersion, draftRevision, applicability, diagnostics, resolvedFacts } = snapshot;
+  return { eligible: diagnostics.length === 0, schemaVersion, draftRevision, evaluatedAt,
+    applicability, diagnostics, questions, resolvedFacts,
+    readiness: { resolvedFields: resolvedFacts.length, applicableFields: applicability.filter(field => field.state === 'applicable').length },
+    snapshotHash, snapshot };
 };
 
 const proofState = (claim, proof, asOf) => {
@@ -81,7 +96,7 @@ const compileListing = ({ schema, current, draftId, revision, claims, proof = ne
       const trusted = candidates.filter(({ claim, proof }) => claim.source === 'seller_confirmed' ||
         (claim.source === 'document_supported' && proof === 'accepted'));
       const quality = trusted.map(({ claim }) => qualityIssue(field, claim.value) ||
-        (!validValue(field, claim.value) && 'INVALID_VALUE')).find(Boolean);
+        (!validClaimValue(schema.categoryKey, field, claim.value) && 'INVALID_VALUE')).find(Boolean);
       if (quality) {
         ask(quality, field, variantId);
         continue;
@@ -141,16 +156,19 @@ const compileListing = ({ schema, current, draftId, revision, claims, proof = ne
     }
   }
   questions.sort((a, b) => b.priority - a.priority);
-  const snapshot = canonicalize({ categoryKey: schema.categoryKey, schemaVersion: schema.version, schemaHash: schema.payloadHash,
+  const freeze = () => canonicalize({ categoryKey: schema.categoryKey, schemaVersion: schema.version, schemaHash: schema.payloadHash,
     policyVersion, draftId, draftRevision: revision, resolvedFacts, applicability, diagnostics,
     ...(listing && { listing }) });
-  const applicable = applicability.filter(field => field.state === 'applicable').length;
-  return {
-    eligible: diagnostics.length === 0, schemaVersion: schema.version, draftRevision: revision,
-    evaluatedAt: asOf.toISOString(), applicability, diagnostics, questions, resolvedFacts,
-    readiness: { resolvedFields: resolvedFacts.length, applicableFields: applicable },
-    snapshotHash: canonicalHash(snapshot), snapshot,
-  };
+  let snapshot = freeze();
+  const result = { snapshot, snapshotHash: canonicalHash(snapshot), evaluatedAt: asOf.toISOString(), questions };
+  const bytes = compilationBytes(result);
+  if (bytes > COMPILATION_BODY_BUDGET) {
+    diagnose('COMPILATION_TOO_LARGE', 'compilation', undefined, { bytes, limitBytes: COMPILATION_BODY_BUDGET });
+    snapshot = freeze();
+    result.snapshot = snapshot;
+    result.snapshotHash = canonicalHash(snapshot);
+  }
+  return unpackCompilation(result);
 };
 
-module.exports = { compileListing };
+module.exports = { compileListing, packCompilation, unpackCompilation, compilationBytes, COMPILATION_BODY_BUDGET };

@@ -5620,6 +5620,38 @@
           "schemaId": {
             "bsonType": "objectId"
           },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": []
+    },
+    "CatalogSchemaFence": {
+      "collection": "catalogschemafences",
+      "bsonSchema": {
+        "required": [
+          "_id"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
           "fence": {
             "bsonType": [
               "number",
@@ -5967,6 +5999,138 @@
           }
         ]
       ]
+    },
+    "CatalogSkuCertification": {
+      "collection": "catalogskucertifications",
+      "bsonSchema": {
+        "required": [
+          "contract",
+          "runId",
+          "actorRef",
+          "outcome",
+          "_id"
+        ],
+        "properties": {
+          "contract": {
+            "bsonType": "string"
+          },
+          "runId": {
+            "bsonType": "string"
+          },
+          "actorRef": {
+            "bsonType": "string"
+          },
+          "outcome": {
+            "bsonType": "string",
+            "enum": [
+              "pending",
+              "verified",
+              "invalid"
+            ]
+          },
+          "scanned": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "invalid": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "collectionId": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "contract": 1,
+            "_id": -1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogSkuReadiness": {
+      "collection": "catalogskureadinesses",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "runId",
+          "outcome"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "runId": {
+            "bsonType": "string"
+          },
+          "outcome": {
+            "bsonType": "string",
+            "enum": [
+              "pending",
+              "verified",
+              "invalid"
+            ]
+          },
+          "collectionId": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": []
     }
   }
 }

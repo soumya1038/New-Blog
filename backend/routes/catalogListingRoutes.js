@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const { sellerAuth } = require('../middleware/auth');
 const { isCatalogRehearsalConnection, requireReplicaSetPrimary, requireCatalogIndexes } = require('../utils/catalogStorage');
 const { skuReservationsEnabled, isSellerSkuConflict } = require('../utils/catalogSellerSku');
-const { requireSkuReservationConfiguration } = require('../services/catalogSkuStorage');
+const { requireApieSkuCertification } = require('../services/catalogSkuStorage');
 const { activeSchema, schemaView } = require('../services/catalogSchemaRegistryService');
 const drafts = require('../services/catalogApieDraftService');
 
@@ -24,9 +24,9 @@ router.use(sellerAuth, async (req, res, next) => {
     if (!ready.has(db)) ready.set(db, (async () => {
       await requireReplicaSetPrimary(db);
       await requireCatalogIndexes(db, { includeApie: true });
-      await requireSkuReservationConfiguration(db);
     })());
     await ready.get(db);
+    await requireApieSkuCertification(db);
     next();
   } catch (error) {
     ready.delete(db);

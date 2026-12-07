@@ -1,4 +1,4 @@
-const { CatalogDraft, CatalogSchemaVersion, CatalogSchemaAuditEvent, CatalogSchemaHead } = require('../models/catalogFoundation');
+const { CatalogDraft, CatalogSchemaVersion, CatalogSchemaAuditEvent, CatalogSchemaHead, CatalogSchemaFence } = require('../models/catalogFoundation');
 const { runCatalogTransaction, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { BOOKMARK, bookmarkPayload, canonicalHash, orderedFields, fail } = require('../utils/catalogSchemaRules');
 
@@ -71,16 +71,21 @@ const activateBookmark = ({ version, expectedVersion, actorRef, expectedAffected
     !Number.isSafeInteger(expectedAffectedDrafts) || expectedAffectedDrafts < 0) fail(400, 'Invalid activation approval.');
   return runCatalogTransaction(async session => {
     const { target, current, affectedDrafts } = await activationImpact(version, session);
-    if (current?.version === version) return schemaView(target);
+    if (current?.version === version) {
+      // Adds the fence to an existing Phase 1 pointer without reopening its activation history.
+      await CatalogSchemaFence.updateOne({ _id: BOOKMARK }, { $setOnInsert: { fence: 0 } }, { upsert: true, session });
+      return schemaView(target);
+    }
     if ((current?.version ?? 0) !== expectedVersion || version <= expectedVersion || affectedDrafts !== expectedAffectedDrafts) {
       fail(409, 'Active schema or activation impact changed. Review it before activating.');
     }
+    await CatalogSchemaFence.updateOne({ _id: BOOKMARK }, { $inc: { fence: 1 } }, { upsert: true, session });
     if (current) {
       const result = await CatalogSchemaHead.updateOne({ _id: BOOKMARK, schemaId: current._id },
-        { $set: { schemaId: target._id }, $inc: { fence: 1 } }, { session });
+        { $set: { schemaId: target._id } }, { session });
       if (!result.modifiedCount) fail(409, 'Active schema changed. Review it before activating.');
     } else {
-      await new CatalogSchemaHead({ _id: BOOKMARK, schemaId: target._id, fence: 0 }).save({ session });
+      await new CatalogSchemaHead({ _id: BOOKMARK, schemaId: target._id }).save({ session });
     }
     await new CatalogSchemaAuditEvent({ categoryKey: BOOKMARK, schemaId: target._id, previousSchemaId: current?._id,
       actorRef, affectedDrafts }).save({ session });
@@ -89,9 +94,10 @@ const activateBookmark = ({ version, expectedVersion, actorRef, expectedAffected
 };
 
 const fenceActiveSchema = async (schema, session) => {
-  const result = await CatalogSchemaHead.updateOne({ _id: schema.categoryKey, schemaId: schema._id },
-    { $inc: { fence: 1 } }, { session });
-  if (!result.modifiedCount) fail(409, 'This draft uses a retired schema version.');
+  const head = await query(CatalogSchemaHead.findById(schema.categoryKey), session);
+  if (String(head?.schemaId) !== String(schema._id)) fail(409, 'This draft uses a retired schema version.');
+  const result = await CatalogSchemaFence.updateOne({ _id: schema.categoryKey }, { $inc: { fence: 1 } }, { session });
+  if (!result.modifiedCount) fail(503, 'The schema coordination record is unavailable.');
 };
 
 module.exports = { activeSchema, pinnedSchema, schemaView, registerBookmark, previewActivation, activateBookmark, fenceActiveSchema };

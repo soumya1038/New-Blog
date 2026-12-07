@@ -97,6 +97,25 @@ const categoryFields = (category, templateKey) => {
   return Object.hasOwn(categoryAttributeTemplates, key) ? categoryAttributeTemplates[key] : [];
 };
 
+const normalizeCategoryAttribute = (field, value) => {
+  const invalid = message => { throw templateError(message, `specification:${field.key}`); };
+  if (field.type === 'boolean') {
+    if (typeof value !== 'boolean') invalid(`Choose Yes or No for ${field.label.toLowerCase()}.`);
+    return value;
+  }
+  if (field.type === 'number') {
+    if (!Number.isSafeInteger(value) || value < field.min || value > field.max) {
+      invalid(`${field.label} must be a whole number from ${field.min} to ${field.max}.`);
+    }
+    return value;
+  }
+  const cleaned = typeof value === 'string' ? value.trim() : '';
+  if (!cleaned || cleaned.length > field.maxLength || /[\x00-\x1f\x7f]/.test(cleaned)) {
+    invalid(`${field.label} must contain 1 to ${field.maxLength} characters of text.`);
+  }
+  return cleaned;
+};
+
 const validateCategoryAttributes = (category, values, templateKey) => {
   if (values === undefined) return undefined;
   const invalid = (message, field) => { throw templateError(message, field ? `specification:${field}` : 'specifications'); };
@@ -106,28 +125,13 @@ const validateCategoryAttributes = (category, values, templateKey) => {
   for (const key of Object.keys(values)) {
     if (!fields.some(field => field.key === key)) invalid('This specification does not belong to the selected product type.');
   }
-  return Object.fromEntries(fields.filter(({ key }) => Object.hasOwn(values, key)).map(field => {
-    const value = values[field.key];
-    if (field.type === 'boolean') {
-      if (typeof value !== 'boolean') invalid(`Choose Yes or No for ${field.label.toLowerCase()}.`, field.key);
-      return [field.key, value];
-    }
-    if (field.type === 'number') {
-      if (!Number.isSafeInteger(value) || value < field.min || value > field.max) {
-        invalid(`${field.label} must be a whole number from ${field.min} to ${field.max}.`, field.key);
-      }
-      return [field.key, value];
-    }
-    const cleaned = typeof value === 'string' ? value.trim() : '';
-    if (!cleaned || cleaned.length > field.maxLength || /[\x00-\x1f\x7f]/.test(cleaned)) {
-      invalid(`${field.label} must contain 1 to ${field.maxLength} characters of text.`, field.key);
-    }
-    return [field.key, cleaned];
-  }));
+  return Object.fromEntries(fields.filter(({ key }) => Object.hasOwn(values, key))
+    .map(field => [field.key, normalizeCategoryAttribute(field, values[field.key])]));
 };
 
 const categorySpecifications = (category, values, templateKey) => categoryFields(category, templateKey)
   .filter(({ key }) => values && Object.hasOwn(values, key))
   .map(({ key, label, unit }) => ({ key, label, value: values[key], ...(unit && { unit }) }));
 
-module.exports = { categoryAttributeTemplates, physicalTemplates, getPhysicalTemplate, categorySpecifications, validateCategoryAttributes };
+module.exports = { categoryAttributeTemplates, physicalTemplates, getPhysicalTemplate, categorySpecifications,
+  validateCategoryAttributes, normalizeCategoryAttribute };

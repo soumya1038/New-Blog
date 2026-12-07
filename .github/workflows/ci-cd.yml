@@ -168,7 +168,7 @@ jobs:
         run: |
           docker run --detach --rm --name lekhon-ci-mongo \
             --publish 127.0.0.1:27017:27017 mongo:7 \
-            --replSet lekhon_ci_rs --bind_ip_all
+            --replSet lekhon_ci_rs --bind_ip_all --setParameter enableTestCommands=1
 
           wait_for_mongo() {
             for attempt in {1..25}; do
@@ -200,14 +200,15 @@ jobs:
         env:
           CATALOG_APIE_TEST_URI: mongodb://127.0.0.1:27017/lekhon_catalog_rehearsal?directConnection=true
           CATALOG_APIE_REQUIRE_INTEGRATION: "true"
+          CATALOG_APIE_TEST_COMMIT_FAULT: "true"
           CATALOG_REHEARSAL_MONGODB_URI: mongodb://127.0.0.1:27017/lekhon_catalog_rehearsal?directConnection=true
           VARIANT_PURCHASE_TEST_URI: mongodb://127.0.0.1:27017/?directConnection=true
         run: |
           node scripts/generateCatalogSchema.js --check
           node --test scripts/smokeApieFoundation.js
-          docker exec lekhon-ci-mongo mongosh --quiet --eval +            'assert.commandWorked(db.getSiblingDB("lekhon_catalog_rehearsal").dropDatabase())'
+          node scripts/resetCatalogCiFixture.js --reset-disposable-catalog-ci
           node --test scripts/smokeCatalogFoundation.js scripts/smokeProductSearchTags.js
-          docker exec lekhon-ci-mongo mongosh --quiet --eval +            'assert.commandWorked(db.getSiblingDB("lekhon_catalog_rehearsal").dropDatabase())'
+          node scripts/resetCatalogCiFixture.js --reset-disposable-catalog-ci
           node --test scripts/smokeCatalogSkuReservations.js scripts/smokeVariantPurchases.js scripts/smokePaymentProviderGuards.js
 
       - name: Verify chat capability integrations on MongoDB

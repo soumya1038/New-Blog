@@ -24,28 +24,32 @@ const requireReplicaSetPrimary = async (db) => {
 };
 
 const apieModels = new Set([models.CatalogSchemaVersion, models.CatalogSchemaHead, models.CatalogSchemaAuditEvent,
-  models.CatalogClaim, models.CatalogCompilation, models.CatalogApieMutation]);
+  models.CatalogSchemaFence, models.CatalogClaim, models.CatalogCompilation, models.CatalogApieMutation,
+  models.CatalogSkuCertification, models.CatalogSkuReadiness]);
 const isApieModel = model => apieModels.has(model);
 const catalogIndexes = (model, includeApie) => model.schema.indexes()
   .filter(([, opts]) => includeApie || opts.name !== 'catalog_apie_schema_drafts');
+const requireCatalogModelIndexes = async (db, model, includeApie) => {
+  const collection = model.collection.name;
+  const actual = await db.collection(collection).listIndexes({ timeoutMS: 5000 }).toArray().catch(error => {
+    if (error.code === 26) return [];
+    throw error;
+  });
+  const expected = [[{ _id: 1 }, {}], ...catalogIndexes(model, includeApie)];
+  for (const [keys, options] of expected) {
+    if (!actual.some(index => JSON.stringify(index.key) === JSON.stringify(keys) &&
+      Boolean(index.unique) === Boolean(options.unique) && !index.sparse &&
+      JSON.stringify(index.partialFilterExpression) === JSON.stringify(options.partialFilterExpression) &&
+      (!options.name || index.name === options.name) && !index.collation && !index.hidden)) {
+      throw new Error(`Missing required catalog index on ${collection} (${Object.keys(keys).join(', ')}).`);
+    }
+  }
+};
 const requireCatalogIndexes = async (db, { includeApie = false } = {}) => {
   for (const model of Object.values(models).filter(model => includeApie || !isApieModel(model))) {
-    const collection = model.collection.name;
-    const actual = await db.collection(collection).listIndexes({ timeoutMS: 5000 }).toArray().catch(error => {
-      if (error.code === 26) return [];
-      throw error;
-    });
-    const expected = [[{ _id: 1 }, {}], ...catalogIndexes(model, includeApie)];
-    for (const [keys, options] of expected) {
-      if (!actual.some(index => JSON.stringify(index.key) === JSON.stringify(keys) &&
-        Boolean(index.unique) === Boolean(options.unique) && !index.sparse &&
-        JSON.stringify(index.partialFilterExpression) === JSON.stringify(options.partialFilterExpression) &&
-        (!options.name || index.name === options.name) && !index.collation && !index.hidden)) {
-        throw new Error(`Missing required catalog index on ${collection} (${Object.keys(keys).join(', ')}).`);
-      }
-    }
+    await requireCatalogModelIndexes(db, model, includeApie);
   }
 };
 
 module.exports = { rehearsalDb, isCatalogRehearsalUri, isCatalogPilotEnabled, requireReplicaSetPrimary, requireCatalogIndexes,
-  isApieModel, catalogIndexes, isCatalogRehearsalConnection };
+  isApieModel, catalogIndexes, requireCatalogModelIndexes, isCatalogRehearsalConnection };

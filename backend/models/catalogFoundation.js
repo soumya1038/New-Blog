@@ -502,10 +502,14 @@ const schemaVersion = new Schema({
 }, options);
 schemaVersion.index({ categoryKey: 1, version: 1 }, { unique: true });
 
-// Write this singleton during both activation and submission to serialize them.
 const schemaHead = new Schema({
   _id: { type: String, required: true },
   schemaId: { type: objectId, required: true },
+}, options);
+
+// Both governance and runtime can write the fence. Only governance can write the pointer.
+const schemaFence = new Schema({
+  _id: { type: String, required: true },
   fence: nonnegativeInteger,
 }, options);
 
@@ -558,12 +562,33 @@ const mutation = new Schema({
 }, options);
 mutation.index({ sellerId: 1, resource: 1, operation: 1, requestId: 1 }, { unique: true });
 
+const skuCertification = new Schema({
+  contract: fixed(String),
+  runId: fixed(String),
+  actorRef: fixed(String),
+  outcome: { ...fixed(String), enum: ['pending', 'verified', 'invalid'] },
+  scanned: { type: Number, immutable: true },
+  invalid: { type: Number, immutable: true },
+  collectionId: { type: String, immutable: true },
+}, options);
+skuCertification.index({ contract: 1, _id: -1 });
+
+const skuReadiness = new Schema({
+  _id: { type: String, required: true },
+  runId: { type: String, required: true },
+  outcome: { type: String, required: true, enum: ['pending', 'verified', 'invalid'] },
+  collectionId: String,
+}, options);
+
 module.exports = {
   ...baseModels,
   CatalogSchemaVersion: model('CatalogSchemaVersion', schemaVersion),
   CatalogSchemaHead: model('CatalogSchemaHead', schemaHead),
+  CatalogSchemaFence: model('CatalogSchemaFence', schemaFence),
   CatalogSchemaAuditEvent: model('CatalogSchemaAuditEvent', schemaAuditEvent),
   CatalogClaim: model('CatalogClaim', claim),
   CatalogCompilation: model('CatalogCompilation', compilation),
   CatalogApieMutation: model('CatalogApieMutation', mutation),
+  CatalogSkuCertification: model('CatalogSkuCertification', skuCertification),
+  CatalogSkuReadiness: model('CatalogSkuReadiness', skuReadiness),
 };

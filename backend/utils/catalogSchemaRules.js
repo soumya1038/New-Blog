@@ -1,5 +1,5 @@
 const { createHash } = require('node:crypto');
-const { physicalTemplates } = require('./catalogCategoryAttributes');
+const { physicalTemplates, normalizeCategoryAttribute } = require('./catalogCategoryAttributes');
 const { PILOT_POLICY_VERSION } = require('./catalogQcPolicy');
 
 const BOOKMARK = 'handmade-bookmark';
@@ -37,6 +37,9 @@ const qualityIssue = (field, value) => {
     return 'AMBIGUOUS_VALUE';
   }
   if (!['title', 'description', 'care'].includes(field.key)) {
+    if (/^(?:to be (?:confirmed|determined|provided)|awaiting (?:confirmation|verification))\b/u.test(normalized)) {
+      return 'PLACEHOLDER';
+    }
     const parts = normalized.split('/');
     const ambiguousSlash = parts.length > 1 && !parts.every(part => /\d+(?:\.\d+)?\s*%\s*\p{L}/u.test(part));
     if (ambiguousSlash || /(?:\s\bor\b\s|\b(?:maybe|possibly|probably|not sure|unknown|pending|tbd)\b)/u.test(normalized)) {
@@ -50,8 +53,20 @@ const validValue = (field, value) => {
   if (field.type === 'boolean') return typeof value === 'boolean';
   if (field.type === 'number') return Number.isSafeInteger(value) && value >= field.min && value <= field.max;
   if (field.type === 'enum') return typeof value === 'string' && field.values.includes(value);
-  return typeof value === 'string' && value.trim().length >= field.minLength &&
-    value.length <= field.maxLength && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(value);
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text.length >= field.minLength && text.length <= field.maxLength &&
+    !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(text);
+};
+
+const validClaimValue = (categoryKey, field, value) => {
+  const hostField = categoryKey === BOOKMARK && field.scope === 'product' && bookmark.fields.find(row => row.key === field.key);
+  if (hostField) {
+    try { normalizeCategoryAttribute(hostField, value); } catch (error) {
+      if (error.statusCode !== 400) throw error;
+      return false;
+    }
+  }
+  return validValue(field, value);
 };
 
 const orderedFields = payload => {
@@ -130,4 +145,4 @@ const bookmarkPayload = {
 };
 
 module.exports = { BOOKMARK, bookmark, bookmarkPayload, templateKey, canonicalize, canonicalHash, orderedFields,
-  only, isObject, fail, validValue, qualityIssue };
+  only, isObject, fail, validClaimValue, qualityIssue };

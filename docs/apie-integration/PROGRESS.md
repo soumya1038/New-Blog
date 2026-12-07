@@ -1,6 +1,8 @@
 # APIE Phase 1 verification record
 
-**Phase 1 local acceptance: PASS.** Tested on Node 24.23.0 and MongoDB 7.0.28 in fresh loopback replica sets with synthetic data. The production feature flag defaults to off and the route rejects production mode.
+## Original implementation record
+
+The original implementation recorded **Phase 1 local acceptance: PASS** on Node 24.23.0 and MongoDB 7.0.28 in fresh loopback replica sets with synthetic data. The independent review later superseded that verdict with FAIL. The production feature flag defaults to off and the route rejects production mode.
 
 ## Repository safety
 
@@ -34,3 +36,45 @@ Turn off the APIE flag and restart the process to withdraw the feature. The fixt
 ## Remaining gates
 
 Real evidence intake, Phase 2 UI and review, public Offer integration, hosted CI execution, production-like load, independent security assessment and operational recovery remain outside this acceptance result. The local contention sample cannot establish a capacity limit or service-level objective. Await approval before starting Phase 2.
+
+## Remediation after the independent review of `1b889f9`
+
+The independent review found three P1 and two P2 defects despite the original 24 passing tests. The following records those failures and their remediation evidence.
+
+| Finding | Before | Correction and verification |
+|---|---|---|
+| P1-01, compiler versus host rules | “To be confirmed by the maker” was accepted as a material. Multiline material passed APIE and failed the host validator. | The same structured-value function now serves both. Clearly unresolved material, multiline material and Unicode placeholders fail in compile and submit while their original claims remain visible. Compound material, multiline product descriptions, a title containing “or”, false and zero remain valid. |
+| P1-02, CI resets | Both `mongosh --eval` calls received a literal `+` and could stop the workflow before regressions ran. | The guarded reset script ran twice in order on the named replica set, and the complete catalog step ran to completion locally. The hosted workflow remains unrun for this change. |
+| P1-03, Offer scan cap | A clean fixture passed readiness at 10,000 Offers and failed at 10,001. | Reconciliation now runs on demand. Cold boot and first APIE request succeeded at 10,000, 10,001, 20,000 and 80,000 Offers. Missing index and invalid certification returned `503`. Backfill, recertification, duplicate-key denial and rejection of an unreserved SKU were verified. |
+| P2-01, BSON size | The independent reproduction encoded to 18,560,223 bytes. The new regression measured 18,626,258 bytes for the equivalent duplicated shape. | The compact equivalent measured 9,313,257 bytes and correctly exceeded the new 4 MiB budget. The HTTP test successfully persisted 4,179,240 bytes. An edit estimated at 4,197,481 bytes returned `COMPILATION_TOO_LARGE` and rolled back the Offer, claims, revision and receipt. The canonical hash, retry response and historical result representation passed reload checks. |
+| P2-02, governance grants | The runtime's write privilege included the active schema pointer. | The fence and pointer are separate. A fixture with the old runtime grant was upgraded twice and then denied pointer writes. Runtime submission with restricted credentials, denied governance audit changes, repeatable old-pointer provisioning, and an actual activation/submission write conflict passed. |
+
+### Measured cold starts
+
+The test launched the actual backend in its existing synthetic startup profile, restricted the HTTP listener to loopback, and used dedicated database credentials. The backend startup time ends at the successful health probe. First APIE time includes authentication and cold storage checks. These are single-run measurements with a synthetic catalog.
+
+| Offers | Backend startup | First APIE response | Backend RSS | Backend CPU used | MongoDB RSS |
+|---:|---:|---:|---:|---:|---:|
+| 10,000 | 1,688 ms | 115 ms | 188 MiB | 2,156 ms | 159 MiB |
+| 10,001 | 1,815 ms | 103 ms | 188 MiB | 2,171 ms | 159 MiB |
+| 20,000 | 1,774 ms | 105 ms | 189 MiB | 2,296 ms | 177 MiB |
+| 80,000 | 1,633 ms | 116 ms | 188 MiB | 2,171 ms | 298 MiB |
+| 80,000 after restart | 1,676 ms | 73 ms | 192 MiB | 2,186 ms | — |
+
+The separate 80,000-Offer recertification took 830 ms. The app boot probe initially exposed an eager AI SDK credential requirement. The isolated harness supplies a dummy initialization value and runs with provider workers disabled. During development the first acknowledgement-drop fixture misrouted its own loopback sockets. After correcting the fixture and allowing the local ports to clear, the real fault test passed.
+
+### Executed test runs
+
+- **Node 24.23.0 / MongoDB 7.0.28.** The authenticated `node --test backend/scripts/smokeApieFoundation.js` suite passed 13/13, with zero failures and zero skips. Dedicated setup, SKU-operator, governance and runtime accounts participated. MongoDB returned `UnknownTransactionCommitResult` once for an edit and once for a submission. Each driver retry and client replay preserved one result. In a separate probe, the driver connection lost one actual successful commit reply on loopback. An identical submit returned one revision, compilation and receipt, and changing the payload under the same ID failed.
+- **Complete local CI step.** Ran the workflow's catalog step under Git Bash on the matching disposable MongoDB fixture, with the original ordered commands and an ephemeral port. Both database resets ran. The three suites reported 13 APIE, 13 catalog/Search Tags and 3 SKU/checkout/provider passes, with zero failures or skips. The variant purchase test reports its own 18 internal checks.
+- **Capacity suite.** `node --test backend/scripts/smokeApieCapacity.js` passed 1/1, with zero failures and zero skips. It includes role replacement, invalid migration, 80,000-Offer reconciliation, restart and index-repair checks.
+- The tests used a single-node replica set. They establish controlled transaction failure and restart behavior. Replica-set failover, hosted CI, production steady-state load and live evidence intake were outside these runs.
+
+### Changed paths and rollback
+
+- Validation and snapshots: `backend/utils/catalogCategoryAttributes.js`, `backend/utils/catalogSchemaRules.js`, `backend/services/catalogListingCompiler.js`, `backend/services/catalogApieDraftService.js`.
+- Storage, permission separation and readiness: `backend/models/catalogFoundation.js`, `backend/utils/catalogStorage.js`, `backend/routes/catalogListingRoutes.js`, `backend/services/catalogSkuStorage.js`, `backend/services/catalogSchemaRegistryService.js`, `backend/scripts/provisionCatalogStorage.js`, `backend/scripts/reconcileApieSellerSkus.js`, `docs/catalog-schema.generated.json`.
+- CI, acceptance and fault fixtures: `.github/workflows/ci-cd.yml`, `backend/scripts/resetCatalogCiFixture.js`, `backend/scripts/smokeApieFoundation.js`, `backend/scripts/smokeCatalogFoundation.js`, `backend/scripts/smokeApieCapacity.js`, `backend/scripts/apieTestCommitProxy.js`.
+- Integration documentation: `IMPLEMENTATION_PLAN.md`, `TRACEABILITY.md`, `DECISIONS.md`, and this file. See [the migration and rollback steps](IMPLEMENTATION_PLAN.md#run-and-rollback) for stopping writers, role replacement, additive setup, certification and flag rollback.
+
+**Remediation disposition: READY FOR INDEPENDENT RE-REVIEW.** Await independent acceptance before continuing to Phase 2.

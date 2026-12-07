@@ -6,8 +6,7 @@ const { rehearsalDb, isCatalogRehearsalUri, requireReplicaSetPrimary, requireCat
 const catalogModels = Object.values(models);
 const privilege = (model, actions) => ({ resource: { db: rehearsalDb, collection: model.collection.name }, actions });
 
-const run = async () => {
-  if (process.argv.includes('--print-roles')) {
+const roleDefinitions = () => {
     const apieEditable = [models.CatalogProduct, models.CatalogVariant, models.CatalogOffer, models.CatalogDraft];
     const editable = [...apieEditable, models.CatalogCheckout, models.CatalogRegionalPromotion];
     const privileges = catalogModels.filter(model => !isApieModel(model)).map(model => {
@@ -18,7 +17,8 @@ const run = async () => {
       if (editable.includes(model)) actions.push('update');
       return privilege(model, actions);
     });
-    console.log(JSON.stringify([
+    const metadata = { resource: { db: rehearsalDb, collection: '' }, actions: ['listCollections'] };
+    return [
       { role: 'catalogPilotSetup', privileges: catalogModels.map(model => privilege(model, ['createCollection', 'createIndex', 'listIndexes'])), roles: [] },
       { role: 'catalogPilotRuntime', privileges: [...privileges, privilege(User, ['find'])], roles: [] },
       { role: 'catalogApieRuntime', privileges: [...catalogModels.map(model => {
@@ -27,16 +27,44 @@ const run = async () => {
           [models.CatalogPhoto, models.CatalogEvidenceReference].includes(model)) actions.push('find');
         if (apieEditable.includes(model)) actions.push('insert', 'update');
         if ([models.CatalogClaim, models.CatalogCompilation, models.CatalogApieMutation].includes(model)) actions.push('insert');
-        if (model === models.CatalogSchemaHead) actions.push('update');
+        if (model === models.CatalogSchemaFence) actions.push('update');
         return privilege(model, actions);
-      }), privilege(User, ['find'])], roles: [] },
+      }), privilege(User, ['find']), metadata], roles: [] },
       { role: 'catalogApieGovernance', privileges: [
         privilege(models.CatalogDraft, ['find']),
         privilege(models.CatalogSchemaVersion, ['find', 'insert', 'listIndexes']),
         privilege(models.CatalogSchemaAuditEvent, ['find', 'insert', 'listIndexes']),
         privilege(models.CatalogSchemaHead, ['find', 'insert', 'update', 'listIndexes']),
+        privilege(models.CatalogSchemaFence, ['find', 'insert', 'update', 'listIndexes']),
       ], roles: [] },
-    ], null, 2));
+      { role: 'catalogApieSkuOperator', privileges: [
+        privilege(models.CatalogOffer, ['find', 'listIndexes', 'collMod']),
+        privilege(models.CatalogSkuCertification, ['find', 'insert']),
+        privilege(models.CatalogSkuReadiness, ['find', 'insert', 'update']),
+        metadata,
+      ], roles: [] },
+    ];
+};
+
+const run = async () => {
+  if (process.argv.includes('--print-roles')) {
+    console.log(JSON.stringify(roleDefinitions(), null, 2));
+    return;
+  }
+  if (process.argv.includes('--apply-apie-roles')) {
+    const uri = process.env.CATALOG_APIE_ROLE_ADMIN_MONGODB_URI;
+    if (!['development', 'test'].includes(process.env.NODE_ENV) || !isCatalogRehearsalUri(uri) ||
+      [process.env.CATALOG_APIE_ENABLED, process.env.CATALOG_PHYSICAL_PILOT_ENABLED].includes('true')) {
+      throw new Error('Stop catalog writers and use a dedicated non-production loopback role administrator.');
+    }
+    await mongoose.connect(uri, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 });
+    const db = mongoose.connection.db;
+    await requireReplicaSetPrimary(db);
+    for (const { role, privileges, roles } of roleDefinitions().filter(item => item.role !== 'catalogPilotRuntime')) {
+      const { roles: existing } = await db.command({ rolesInfo: role });
+      await db.command({ [existing.length ? 'updateRole' : 'createRole']: role, privileges, roles, writeConcern: { w: 'majority' } });
+    }
+    console.log('APIE role definitions applied. Restart APIE with only the dedicated runtime grant.');
     return;
   }
 
