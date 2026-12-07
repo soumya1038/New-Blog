@@ -14,6 +14,7 @@ const { BOOKMARK, bookmark, templateKey, canonicalHash, orderedFields, only, fai
 const { activeSchema, pinnedSchema, fenceActiveSchema, schemaView } = require('./catalogSchemaRegistryService');
 const { currentClaims, loadHistory, appendClaims, loadProof } = require('./catalogClaimService');
 const { compileListing, packCompilation, unpackCompilation } = require('./catalogListingCompiler');
+const { fenceApieSkuMutation } = require('./catalogSkuStorage');
 
 const patchKeys = ['claims', 'offer', 'variantAxes', 'variantOffers', 'searchKeywords', 'origin', 'delivery', 'packageContents',
   'photoIds', 'photoDetails', 'variantGalleries'];
@@ -47,6 +48,7 @@ const mutate = (sellerId, resource, operation, body, work) => {
       if (previous.payloadHash !== payloadHash) fail(409, 'That request ID was used with a different payload.');
       return previous.result;
     }
+    await fenceApieSkuMutation(CatalogDraft.db.db, session);
     const result = await work(session);
     await new CatalogApieMutation({ ...key, payloadHash, result }).save({ session });
     return result;
@@ -203,18 +205,27 @@ const patch = (sellerId, id, body) => {
     expectRevision(draft, body.expectedRevision);
     if (draft.status !== 'draft') fail(409, 'Only an editable draft can be updated.');
     const schema = await pinnedSchema(draft.apieSchemaId, session);
+    const history = await loadHistory(draft, session);
+    const asOf = new Date();
+    const withdrawalsOnly = Array.isArray(body.claims) && body.claims.length > 0 &&
+      body.claims.every(change => change?.withdraw === true) &&
+      !patchKeys.some(key => key !== 'claims' && Object.hasOwn(body, key));
+    const before = withdrawalsOnly && await evaluate(draft, schema, history, session, asOf,
+      await draftListing(draft, await readOffers(draft, session), session));
+    const priorSize = before && before.diagnostics.find(item => item.code === 'COMPILATION_TOO_LARGE');
     await saveOffers(draft, schema, body, session);
     const offers = await readOffers(draft, session);
     await saveDeclarations(draft, body, offers, session);
-    const history = await loadHistory(draft, session);
     const nextHistory = await appendClaims(draft, orderedFields(schema.payload), history, body.claims === undefined ? [] : body.claims,
-      new Set(offers.map(row => row.variantId)), session);
+      new Set(offers.map(row => row.variantId)), session, Boolean(priorSize));
     // A claim-only save must still advance the draft's optimistic version.
     draft.markModified('updatedAt');
     await draft.save({ session });
-    const result = await evaluate(draft, schema, nextHistory, session, new Date(), await draftListing(draft, offers, session));
+    const result = await evaluate(draft, schema, nextHistory, session, asOf, await draftListing(draft, offers, session));
     const size = result.diagnostics.find(item => item.code === 'COMPILATION_TOO_LARGE');
-    if (size) fail(409, 'The change exceeds the supported compilation size.', { diagnostics: [size] });
+    if (size && (!priorSize || size.bytes >= priorSize.bytes)) {
+      fail(409, 'The change exceeds the supported compilation size.', { diagnostics: [size] });
+    }
     const facts = new Map(result.resolvedFacts.filter(fact => !fact.variantId).map(fact => [fact.field, fact.value]));
     const categoryAttributes = Object.fromEntries(bookmark.fields.filter(field => facts.has(field.key))
       .map(field => [field.key, facts.get(field.key)]));

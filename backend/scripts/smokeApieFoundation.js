@@ -91,6 +91,24 @@ test('placeholder and ambiguity diagnostics preserve original assertions and leg
   assert.equal(withdrawn.length, 3);
 });
 
+const unresolvedMandatoryText = ['To be confirmed by the maker', 'To be provided later.', 'Awaiting verification',
+  'To be determined after the product details are available.', 'Details pending confirmation', 'ＵＮＫＮＯＷＮ'];
+
+test('all mandatory bookmark text rejects whole-field placeholders without rejecting prose', () => {
+  const fields = orderedFields(bookmarkPayload).filter(field => field.required && field.type === 'text');
+  for (const field of fields) {
+    for (const value of unresolvedMandatoryText) {
+      const result = compile([field], [assertion(field.key, value)]);
+      assert.equal(result.eligible, false, `${field.key}: ${value}`);
+      assert.deepEqual(result.resolvedFacts, []);
+      assert.equal(result.diagnostics[0].code, 'PLACEHOLDER');
+    }
+    const prose = field.key === 'title' ? 'Read or Remember Bookmark' :
+      'A paper bookmark with “Awaiting Verification” printed on one side.\nThe matte reverse is blank.';
+    assert.equal(compile([field], [assertion(field.key, prose)]).resolvedFacts[0].value, prose);
+  }
+});
+
 test('required evidence needs a matching, current and accepted document claim', () => {
   const fields = [text('material', { evidenceRequired: true })];
   const inferred = assertion('material', 'Paper', { source: 'inferred' });
@@ -351,16 +369,37 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
       clientRequestId: `apie-fact-${key}-submit`, snapshotHash: invalid.snapshotHash }, 0, 409);
     assert.ok(denial.details.diagnostics.some(row => row.code === code));
   }
+  for (const field of ['title', 'description']) {
+    for (const [index, value] of unresolvedMandatoryText.entries()) {
+      const previous = (await get()).draft.claims.filter(row => row.field === field).at(-1);
+      const moved = await edit(`apie-${field}-pending-${index}`, rejectedRevision, {
+        claims: [{ field, value, supersedes: previous.id }],
+      });
+      rejectedRevision = moved.draft.revision;
+      const invalid = await compileDraft(rejectedRevision);
+      assert.ok(invalid.diagnostics.some(row => row.field === field && row.code === 'PLACEHOLDER'));
+      assert.ok(!invalid.resolvedFacts.some(row => row.field === field));
+      assert.equal((await models.CatalogProduct.findById(draft.productId).lean())[field], undefined);
+      const preserved = (await get()).draft.claims.filter(row => row.field === field).at(-1);
+      assert.equal(preserved.value, value);
+      assert.equal(preserved.sourceHash, canonicalHash(value));
+      assert.equal(preserved.supersedes, previous.id);
+      const denied = await http('POST', `${path}/submit`, { expectedRevision: rejectedRevision,
+        clientRequestId: `apie-${field}-denied-${index}`, snapshotHash: invalid.snapshotHash }, 0, 409);
+      assert.ok(denied.details.diagnostics.some(row => row.field === field && row.code === 'PLACEHOLDER'));
+    }
+  }
   assert.equal(await models.CatalogCompilation.countDocuments(), 0);
   const currentFacts = (await get()).draft.claims;
   const lastMaterial = currentFacts.filter(row => row.field === 'material').at(-1);
   const firstPaper = currentFacts.find(row => row.field === 'material' && row.value === 'Paper');
-  const oldDescription = currentFacts.find(row => row.field === 'description');
+  const lastTitle = currentFacts.filter(row => row.field === 'title').at(-1);
+  const lastDescription = currentFacts.filter(row => row.field === 'description').at(-1);
   const readyDraft = await edit('apie-ready-draft-01', rejectedRevision, { claims: [
     { field: 'material', supersedes: firstPaper.id, withdraw: true },
     { field: 'material', supersedes: lastMaterial.id, value: 'Paper and linen' },
-    { field: 'description', supersedes: oldDescription.id,
-      value: `${oldDescription.value}\nMade in India.` },
+    { field: 'title', supersedes: lastTitle.id, value: initial.claims[0].value },
+    { field: 'description', supersedes: lastDescription.id, value: `${initial.claims[1].value}\nMade in India.` },
   ] });
   const ready = await compileDraft(readyDraft.draft.revision);
   assert.equal(ready.eligible, true, JSON.stringify(ready.diagnostics));
@@ -534,6 +573,69 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
     assert.equal(canonicalHash(persisted.result.snapshot), compilation.snapshotHash);
     assert.equal(persisted.result.snapshot.resolvedFacts.find(row => row.field === 'description').provenance.length, count - 1);
     t.diagnostic(`Accepted and persisted ${bytes} BSON bytes; rejected and rolled back ${failure.bytes} bytes; budget ${COMPILATION_BODY_BUDGET}.`);
+  });
+
+  await t.test('historical oversized drafts can shrink in atomic steps at the claim history limit', async t => {
+    const description = '文'.repeat(6000);
+    const old = await fixtureDraft('historical', [initial.claims[0], confirm('description', description)]);
+    const ledger = fixture.collection(models.CatalogClaim.collection.name);
+    const filter = { draftId: old.id };
+    const claim = { ...filter, sellerId: users[0]._id, schemaId: old.row.apieSchemaId, revision: old.revision,
+      field: 'description', source: 'seller_confirmed', actorRef: String(users[0]._id) };
+    const active = Array.from({ length: 256 }, () => ({ ...claim, _id: new mongoose.Types.ObjectId(),
+      value: description, sourceHash: canonicalHash(description) }));
+    const retired = Array.from({ length: 127 }, () => ({ ...claim, _id: new mongoose.Types.ObjectId(), value: 'Earlier wording' }));
+    const retirements = retired.map(previous => ({ ...claim, supersedes: previous._id, withdrawn: true }));
+    await ledger.insertMany([...active.slice(0, -1), ...retired, ...retirements]);
+    assert.equal(await ledger.countDocuments(filter), 511);
+    const patchOld = (clientRequestId, expectedRevision, change, status = 200) =>
+      http('PATCH', old.target, { clientRequestId, expectedRevision, ...change }, 0, status);
+    const overflow = compilation => compilation.diagnostics.find(row => row.code === 'COMPILATION_TOO_LARGE');
+    const over = await compileDraft(old.revision, old.target);
+    assert.ok(overflow(over)?.bytes > COMPILATION_BODY_BUDGET);
+    for (const [id, change] of [['growth', { claims: [confirm('description', description)] }], ['same', { offer: old.terms }]]) {
+      const response = await patchOld(`apie-historical-${id}`, old.revision, change, 409);
+      assert.ok(overflow(response.details));
+      assert.equal(await models.CatalogApieMutation.countDocuments({ requestId: `apie-historical-${id}` }), 0);
+      assert.equal(await ledger.countDocuments(filter), 511);
+    }
+    await ledger.insertOne(active.at(-1));
+    assert.equal(await ledger.countDocuments(filter), 512);
+    const baseline = await compileDraft(old.revision, old.target);
+    const withdraw = rows => ({ claims: rows.map(row => ({ field: 'description', withdraw: true, supersedes: String(row._id) })) });
+    const batch = withdraw(active.slice(0, 16));
+    await patchOld('apie-historical-stale', 0, batch, 409);
+    await patchOld('apie-historical-mixed', old.revision, { ...batch, offer: { ...old.terms, stock: 1 } }, 409);
+    assert.equal(await ledger.countDocuments(filter), 512);
+    const saved = await patchOld('apie-historical-shrink-1', old.revision, batch);
+    assert.deepEqual((await patchOld('apie-historical-shrink-1', old.revision, batch)).draft, saved.draft);
+    const smaller = await compileDraft(saved.draft.revision, old.target);
+    assert.ok(overflow(smaller)?.bytes > COMPILATION_BODY_BUDGET);
+    assert.ok(overflow(smaller).bytes < overflow(baseline).bytes);
+    const denied = await http('POST', `${old.target}/submit`, { expectedRevision: saved.draft.revision,
+      clientRequestId: 'apie-historical-still-large', snapshotHash: smaller.snapshotHash }, 0, 409);
+    assert.ok(overflow(denied.details));
+    assert.equal((await http('GET', old.target)).draft.claims.length, 528);
+    assert.equal(await models.CatalogCompilation.countDocuments({ draftId: old.id }), 0);
+    const recovered = await patchOld('apie-historical-shrink-2', saved.draft.revision, withdraw(active.slice(16, 32)));
+    const ready = await compileDraft(recovered.draft.revision, old.target);
+    assert.equal(ready.eligible, true, JSON.stringify(ready.diagnostics));
+    assert.ok(compilationBytes(ready) <= COMPILATION_BODY_BUDGET);
+    const { draft: submitted } = await http('POST', `${old.target}/submit`, { expectedRevision: recovered.draft.revision,
+      clientRequestId: 'apie-historical-submit', snapshotHash: ready.snapshotHash });
+    const result = await models.CatalogCompilation.findById(submitted.compilationId).lean();
+    assert.equal(ready.snapshotHash, canonicalHash(result.result.snapshot));
+    assert.equal((await http('GET', old.target)).draft.submittedCompilation.snapshotHash, ready.snapshotHash);
+    assert.equal(await ledger.countDocuments(filter), 544);
+    assert.equal(await ledger.countDocuments({ ...filter, withdrawn: true, value: { $exists: false } }), 159);
+    assert.equal(await ledger.countDocuments({ _id: { $in: active.map(row => row._id) }, value: description }), 256);
+    const persisted = [result, await models.CatalogDraft.findById(old.id).lean(),
+      await models.CatalogProduct.findById(old.row.productId).lean(),
+      await models.CatalogOffer.findOne({ productId: old.row.productId }).lean(),
+      await ledger.findOne({ _id: active[0]._id }),
+      await models.CatalogApieMutation.findOne({ requestId: 'apie-historical-shrink-1' }).lean()];
+    assert.ok(persisted.every(doc => doc && mongoose.mongo.BSON.calculateObjectSize(doc) < 16 * 1024 ** 2));
+    t.diagnostic(`Historical compilation shrank from ${overflow(baseline).bytes} to ${overflow(smaller).bytes} to ${compilationBytes(ready)} BSON bytes.`);
   });
 
   await t.test('MongoDB ambiguous commit is retried with one durable edit and submission', {

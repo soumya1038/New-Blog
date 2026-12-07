@@ -28,11 +28,19 @@ const canonicalize = value => {
 const canonicalHash = value => createHash('sha256').update(JSON.stringify(canonicalize(value))).digest('hex');
 
 const qualityText = value => value.normalize('NFKC').replace(/\p{Cf}/gu, '').trim().toLowerCase();
+const unresolvedText = new RegExp(
+  '^(?:(?:title|description|(?:product |listing )?details|information|specifications?) )?' +
+  '(?:to be (?:confirmed|determined|provided|added|updated|finalized)|(?:awaiting|pending) (?:confirmation|verification)|' +
+  'not (?:yet )?(?:confirmed|provided|available))' +
+  '(?: (?:later|soon|by (?:the )?(?:maker|seller|supplier|manufacturer)|' +
+  '(?:after|once|when) (?:the )?(?:(?:product |listing )?details|information|specifications) (?:are|become) available))*[.!?]*$',
+  'u',
+);
 const qualityIssue = (field, value) => {
   if (typeof value !== 'string') return null;
   const normalized = qualityText(value);
   const placeholder = /^(?:unknown|pending|unspecified|not (?:known|sure|available|applicable|provided)|to be (?:confirmed|determined)|tbd|n\s*\/?\s*a|none|[-?]+)[.!?]*$/u;
-  if (!normalized || placeholder.test(normalized)) return 'PLACEHOLDER';
+  if (!normalized || placeholder.test(normalized) || unresolvedText.test(normalized.replace(/\s+/gu, ' '))) return 'PLACEHOLDER';
   if (/\b(?:not sure|unsure)\s+(?:if|whether|about)\b|\b(?:material|dimensions|composition|origin)\s+(?:(?:is|are) )?(?:unknown|pending|tbd)\b/u.test(normalized)) {
     return 'AMBIGUOUS_VALUE';
   }

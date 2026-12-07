@@ -20,3 +20,11 @@
 | P2-01, oversized immutable snapshot | R03–R04, R09 / A05, A07, A17–A18 | Multibyte data and large additive histories, actual BSON boundary, atomic rollback, persisted hash, old record readability and exact receipt retry. |
 | P2-02, runtime can write active pointer | R02, R04, R09 / A04, A07, A16–A19 | Repeatable provisioning of an old pointer, removal of a synthetic pre-existing grant, denied pointer and audit writes, valid runtime submission, and governance/submission race tests. |
 | Ambiguous and missing commit acknowledgement | R04, R09 / A07, A18 | Disposable MongoDB failpoint and loopback commit-reply loss fixture, exact client retries, conflicting payload denial and one durable outcome. See the observed runs in [PROGRESS](PROGRESS.md). |
+
+## Second independent-review correction mapping
+
+| Finding | Requirements | Verification |
+|---|---|---|
+| P1-01, unresolved mandatory title and description | R03–R04 / A05, A07 | Six placeholders per required text field at compiler and HTTP boundaries. Each preserved its value, source hash and history, stayed out of the Product projection and blocked submission. A title containing “or” and a multiline description compiled and submitted. Structured host validation, compounds, false and zero retained their existing results. |
+| P1-03, certification freshness during maintenance | R09 / A16–A19 | Authenticated replica-set tests cover pre-fence certification rejection, transactional fencing, token-gated backfill and provisioning, interrupted and invalid checks, recertification, bounded readiness and 80,000-Offer restart. The restore procedure and responsibilities are in the [runbook](IMPLEMENTATION_PLAN.md#sku-maintenance-and-restore). |
+| Oversized historical editable draft | R03–R04, R09 / A05, A07, A17–A18 | A MongoDB fixture at the ordinary history limit accepted two shrinking append-only repairs. Growth, non-repair changes, stale revisions and oversized submission were denied. The repaired draft submitted under the same 4 MiB budget and retained its exact snapshot hash and complete claim history. |

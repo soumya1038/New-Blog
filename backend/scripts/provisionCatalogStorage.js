@@ -1,7 +1,10 @@
 const mongoose = require('mongoose');
+const { parseArgs } = require('node:util');
 const models = require('../models/catalogFoundation');
 const User = require('../models/User');
-const { rehearsalDb, isCatalogRehearsalUri, requireReplicaSetPrimary, requireCatalogIndexes, isApieModel, catalogIndexes } = require('../utils/catalogStorage');
+const { rehearsalDb, isCatalogRehearsalUri, requireReplicaSetPrimary, requireCatalogIndexes, requireCatalogModelIndexes,
+  isApieModel, catalogIndexes } = require('../utils/catalogStorage');
+const { isMaintenanceId, readApieSkuState, provisionUnderApieSkuMaintenance } = require('../services/catalogSkuStorage');
 
 const catalogModels = Object.values(models);
 const privilege = (model, actions) => ({ resource: { db: rehearsalDb, collection: model.collection.name }, actions });
@@ -19,7 +22,8 @@ const roleDefinitions = () => {
     });
     const metadata = { resource: { db: rehearsalDb, collection: '' }, actions: ['listCollections'] };
     return [
-      { role: 'catalogPilotSetup', privileges: catalogModels.map(model => privilege(model, ['createCollection', 'createIndex', 'listIndexes'])), roles: [] },
+      { role: 'catalogPilotSetup', privileges: catalogModels.map(model => privilege(model,
+        ['createCollection', 'createIndex', 'listIndexes', ...(model === models.CatalogSkuReadiness ? ['find'] : [])])), roles: [] },
       { role: 'catalogPilotRuntime', privileges: [...privileges, privilege(User, ['find'])], roles: [] },
       { role: 'catalogApieRuntime', privileges: [...catalogModels.map(model => {
         const actions = ['listIndexes'];
@@ -41,6 +45,7 @@ const roleDefinitions = () => {
         privilege(models.CatalogOffer, ['find', 'listIndexes', 'collMod']),
         privilege(models.CatalogSkuCertification, ['find', 'insert']),
         privilege(models.CatalogSkuReadiness, ['find', 'insert', 'update']),
+        privilege(models.CatalogSchemaFence, ['find', 'insert', 'update']),
         metadata,
       ], roles: [] },
     ];
@@ -73,17 +78,44 @@ const run = async () => {
   await mongoose.connect(uri, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 });
   const db = mongoose.connection.db;
   await requireReplicaSetPrimary(db);
-  const includeApie = process.argv.includes('--apie');
+  const { values: { apie: includeApie, 'maintenance-id': maintenanceId } } = parseArgs({ options: {
+    apie: { type: 'boolean', default: false }, 'maintenance-id': { type: 'string' },
+  } });
   const selected = catalogModels.filter(model => includeApie || !isApieModel(model));
-  for (const model of selected) {
-    await model.createCollection();
-    if (model === models.CatalogDraft && !includeApie) {
-      for (const [keys, { _autoIndex, ...indexOptions }] of catalogIndexes(model, false)) {
-        await model.collection.createIndex(keys, indexOptions);
+  const provision = async protectOffers => {
+    for (const model of selected) {
+      if (model === models.CatalogOffer && protectOffers) {
+        await requireCatalogModelIndexes(db, model, includeApie);
+        continue;
       }
-    } else await model.createIndexes();
+      await model.createCollection();
+      if (model === models.CatalogDraft && !includeApie) {
+        for (const [keys, { _autoIndex, ...indexOptions }] of catalogIndexes(model, false)) {
+          await model.collection.createIndex(keys, indexOptions);
+        }
+      } else await model.createIndexes();
+    }
+    await requireCatalogIndexes(db, { includeApie });
+  };
+  if (maintenanceId === undefined) {
+    // Ordinary repeat provisioning can verify existing Offer storage. It cannot repair it
+    // once certification has been attempted, even through the legacy entry point.
+    await provision(Boolean(await readApieSkuState(db)));
+  } else {
+    const operatorUri = process.env.CATALOG_APIE_SKU_MONGODB_URI;
+    if (!isMaintenanceId(maintenanceId) || !['development', 'test'].includes(process.env.NODE_ENV) ||
+      !isCatalogRehearsalUri(operatorUri) || new URL(uri).host !== new URL(operatorUri).host ||
+      [process.env.CATALOG_APIE_ENABLED, process.env.CATALOG_PHYSICAL_PILOT_ENABLED].includes('true')) {
+      throw new Error('APIE provisioning during SKU maintenance requires the current ID, stopped writers and separate local credentials.');
+    }
+    const operator = new mongoose.mongo.MongoClient(operatorUri, { serverSelectionTimeoutMS: 5000 });
+    try {
+      await operator.connect();
+      await provisionUnderApieSkuMaintenance(operator, db, maintenanceId, () => provision(false));
+    } finally {
+      await operator.close();
+    }
   }
-  await requireCatalogIndexes(db, { includeApie });
   console.log(`Catalog storage is ready (${selected.length} collections).`);
 };
 

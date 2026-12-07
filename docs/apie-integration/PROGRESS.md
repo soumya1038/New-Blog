@@ -78,3 +78,41 @@ The separate 80,000-Offer recertification took 830 ms. The app boot probe initia
 - Integration documentation: `IMPLEMENTATION_PLAN.md`, `TRACEABILITY.md`, `DECISIONS.md`, and this file. See [the migration and rollback steps](IMPLEMENTATION_PLAN.md#run-and-rollback) for stopping writers, role replacement, additive setup, certification and flag rollback.
 
 **Remediation disposition: READY FOR INDEPENDENT RE-REVIEW.** Await independent acceptance before continuing to Phase 2.
+
+## Corrections after the second independent review of `9da17ed`
+
+| Finding | Local regression evidence |
+|---|---|
+| P1-01, unresolved mandatory text | Six unresolved phrases each for title and description. Compiler, HTTP, Product projection, source hash, history and submit checks passed. The suite also submitted a title containing “or” and a multiline description. Host validation, compounds, false and zero passed existing checks. |
+| P1-03, stale SKU certification after storage changes | Pre-fence certificates, open maintenance, interrupted provisioning, interrupted certification, invalid data and a missing SKU index kept APIE closed. A runtime snapshot overlapped maintenance, hit the fence and retried into the closed state. The suite tested ID-gated backfill and provisioning, revoked stale IDs, denied runtime writes to the marker, and verified successful full audits, restart and database-enforced uniqueness. |
+| Historical oversized draft | A 512-event editable fixture measured 4,708,231 BSON bytes, then 4,416,375 after a withdrawal-only repair that still blocked submission. A second repair reached 4,124,519 bytes and submitted under the same 4,194,304-byte budget. Growth, mixed changes and stale revisions rolled back. Replay retained one result. All 544 claim events remained, including the old values. The stored document bounds and exact canonical snapshot hash passed checks. |
+
+### Verification environments
+
+- Node 24.23.0 and MongoDB 7.0.28 on fresh, single-node loopback replica sets. The committed CI catalog step ran with both guarded resets in order. Passed 15 APIE tests, 13 legacy catalog and Search Tags tests, and 3 legacy SKU, checkout and provider tests. The variant purchase test reported 18 internal checks. No failures or skips.
+- The authenticated APIE foundation suite passed 15/15 with separate setup, governance, SKU operator and runtime accounts. This includes ambiguous and dropped commit acknowledgements, exact receipt replay, revision and snapshot compatibility, and feature-flag rollback. Ten overlapping synthetic draft creates finished in 580 ms in the final authenticated run.
+- The authenticated capacity suite passed at 10,000, 10,001, 20,000 and 80,000 Offers. It tested withheld readiness through a restart, a failed reconciliation and recovery. The startup checks ran with synthetic workers and local credentials.
+
+| Offers | Backend startup | First APIE response |
+|---:|---:|---:|
+| 10,000 | 3,444 ms | 160 ms |
+| 10,001 | 2,337 ms | 142 ms |
+| 20,000 | 2,763 ms | 146 ms |
+| 80,000 | 2,506 ms | 132 ms |
+| 80,000 after restart | 2,739 ms | 193 ms |
+
+The explicit 80,000-Offer audit and certification took 1,236 ms. All capacity checks used a disposable local replica set.
+
+### Changed files
+
+- The backend model and validation rule changes are in `backend/models/catalogFoundation.js` and `backend/utils/catalogSchemaRules.js`.
+- The backend service changes are in `backend/services/catalogApieDraftService.js`, `backend/services/catalogClaimService.js` and `backend/services/catalogSkuStorage.js`.
+- The operator commands are in `backend/scripts/provisionCatalogStorage.js`, `backend/scripts/reconcileApieSellerSkus.js` and `backend/scripts/reserveCatalogSellerSkus.js`.
+- The regressions are in `backend/scripts/smokeApieFoundation.js` and `backend/scripts/smokeApieCapacity.js`.
+- The documentation changes are in `docs/catalog-schema.generated.json`, `docs/apie-integration/IMPLEMENTATION_PLAN.md`, `docs/apie-integration/DECISIONS.md`, `docs/apie-integration/TRACEABILITY.md` and `docs/apie-integration/PROGRESS.md`.
+
+### Remaining acceptance
+
+Direct database writes outside the maintenance procedure can leave certificates stale. The restore-style test changed data inside maintenance and verified recertification. A full backup and restore drill, replica-set failover, hosted CI, sustained load and write contention, operational monitoring, live evidence controls and independent security acceptance remain open. Production APIE stays disabled. Phase 2 requires separate approval after review.
+
+**Local disposition: READY FOR FINAL ENGINEERING RE-REVIEW.**

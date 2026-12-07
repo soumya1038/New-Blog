@@ -4,6 +4,8 @@ const { QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { canonicalHash, only, fail } = require('../utils/catalogSchemaRules');
 
 const MAX_CLAIM_HISTORY = 512;
+// At most one repair withdrawal per claim in the original bounded ledger.
+const MAX_REPAIR_HISTORY = MAX_CLAIM_HISTORY * 2;
 const MAX_CLAIM_MUTATIONS = 16;
 
 const claimView = claim => ({
@@ -23,14 +25,15 @@ const currentClaims = history => {
 
 const loadHistory = async (draft, session) => {
   const records = await CatalogClaim.find({ draftId: draft._id, sellerId: draft.sellerId, schemaId: draft.apieSchemaId })
-    .sort({ revision: 1, _id: 1 }).limit(MAX_CLAIM_HISTORY + 1).lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
-  if (records.length > MAX_CLAIM_HISTORY) fail(503, 'Claim history exceeds the supported listing limit.');
+    .sort({ revision: 1, _id: 1 }).limit(MAX_REPAIR_HISTORY + 1).lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  if (records.length > MAX_REPAIR_HISTORY) fail(503, 'Claim history exceeds the supported listing limit.');
   return records.map(claimView);
 };
 
-const appendClaims = async (draft, fields, history, changes, availableVariantIds, session) => {
+const appendClaims = async (draft, fields, history, changes, availableVariantIds, session, repairing) => {
   if (!Array.isArray(changes) || changes.length > MAX_CLAIM_MUTATIONS) fail(400, 'Send up to 16 claim changes per save.');
-  if (history.length + changes.length > MAX_CLAIM_HISTORY) fail(409, 'This draft has reached its claim history limit.');
+  const historyLimit = repairing ? MAX_REPAIR_HISTORY : MAX_CLAIM_HISTORY;
+  if (changes.length && history.length + changes.length > historyLimit) fail(409, 'This draft has reached its claim history limit.');
   const active = new Map(currentClaims(history).map(claim => [claim.id, claim]));
   const catalogFields = new Map(fields.map(field => [field.key, field]));
   const rows = changes.map(change => {

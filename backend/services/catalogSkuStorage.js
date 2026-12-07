@@ -1,6 +1,6 @@
 const { isDeepStrictEqual } = require('node:util');
 const { randomUUID } = require('node:crypto');
-const { CatalogOffer, CatalogSkuCertification, CatalogSkuReadiness } = require('../models/catalogFoundation');
+const { CatalogOffer, CatalogSchemaFence, CatalogSkuCertification, CatalogSkuReadiness } = require('../models/catalogFoundation');
 const { normalizeSellerSku, isValidSellerSku, skuReservationsEnabled } = require('../utils/catalogSellerSku');
 const { requireCatalogModelIndexes } = require('../utils/catalogStorage');
 
@@ -44,7 +44,14 @@ async function requireSkuReservationConfiguration(db) {
   }
 }
 
-async function backfillSkuReservations(db, session, { execute }) {
+async function backfillSkuReservations(db, session, { execute, maintenanceId }) {
+  if (execute) {
+    const state = await readApieSkuState(db, session);
+    if (state || maintenanceId) {
+      requireMaintenance(state, maintenanceId);
+      await touchSkuFence(db, session);
+    }
+  }
   const { changes, ...report } = await inspectSkuReservations(db, session);
   const blocked = Boolean(report.invalid || report.duplicateGroups);
   if (execute && !blocked && changes.length) {
@@ -57,8 +64,78 @@ async function backfillSkuReservations(db, session, { execute }) {
 }
 
 const SKU_CONTRACT = 'apie-sku-v1';
+const FENCE_PROTOCOL = 1;
+const certificationRequired = 'Catalog Offer storage requires a verified APIE SKU reconciliation.';
 const certificateCollection = db => db.collection(CatalogSkuCertification.collection.name);
 const readinessCollection = db => db.collection(CatalogSkuReadiness.collection.name);
+const fenceCollection = db => db.collection(CatalogSchemaFence.collection.name);
+const readApieSkuState = (db, session) => readinessCollection(db).findOne({ _id: SKU_CONTRACT }, {
+  ...(session ? { session } : { readConcern: { level: 'majority' } }), maxTimeMS: 5000,
+});
+const withSkuTransaction = (client, work) => client.withSession(session => session.withTransaction(
+  () => work(session), { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } },
+));
+const isMaintenanceId = value => typeof value === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
+
+async function touchSkuFence(db, session, upsert = false) {
+  const result = await fenceCollection(db).updateOne({ _id: SKU_CONTRACT },
+    { $inc: { fence: 1 } }, { session, upsert });
+  if (!result.matchedCount && !result.upsertedCount) {
+    throw Object.assign(new Error(certificationRequired), { statusCode: 503 });
+  }
+}
+
+function requireMaintenance(state, maintenanceId, provisioningId) {
+  if (state?.outcome !== 'maintenance' || !isMaintenanceId(maintenanceId) || state.runId !== maintenanceId ||
+    state.provisioningId !== provisioningId) {
+    throw new Error('An open APIE SKU maintenance window with the current maintenance ID is required.');
+  }
+}
+
+async function beginApieSkuMaintenance(client, actorRef, recover = false) {
+  const db = client.db();
+  const runId = randomUUID();
+  await withSkuTransaction(client, async session => {
+    const previous = await readApieSkuState(db, session);
+    if (['maintenance', 'pending'].includes(previous?.outcome) && !recover) {
+      throw new Error('SKU maintenance or certification is already open. Explicitly recover an interrupted window.');
+    }
+    await touchSkuFence(db, session, true);
+    await readinessCollection(db).replaceOne({ _id: SKU_CONTRACT },
+      { _id: SKU_CONTRACT, runId, outcome: 'maintenance', fenceProtocol: FENCE_PROTOCOL }, { session, upsert: true });
+    await certificateCollection(db).insertOne({
+      contract: SKU_CONTRACT, runId, actorRef, outcome: 'maintenance', createdAt: new Date(),
+    }, { session });
+  });
+  return { maintenanceId: runId };
+}
+
+// Index DDL cannot share the transaction. The durable job ID keeps certification and other
+// maintenance jobs closed until provisioning finishes or an operator recovers the window.
+async function provisionUnderApieSkuMaintenance(client, setupDb, maintenanceId, work) {
+  const db = client.db();
+  const provisioningId = randomUUID();
+  await withSkuTransaction(client, async session => {
+    requireMaintenance(await readApieSkuState(db, session), maintenanceId);
+    await touchSkuFence(db, session);
+    await readinessCollection(db).updateOne({ _id: SKU_CONTRACT }, { $set: { provisioningId } }, { session });
+  });
+  requireMaintenance(await readApieSkuState(setupDb), maintenanceId, provisioningId);
+  await work();
+  await withSkuTransaction(client, async session => {
+    requireMaintenance(await readApieSkuState(db, session), maintenanceId, provisioningId);
+    await touchSkuFence(db, session);
+    await readinessCollection(db).updateOne({ _id: SKU_CONTRACT }, { $unset: { provisioningId: '' } }, { session });
+  });
+}
+
+async function fenceApieSkuMutation(db, session) {
+  const state = await readApieSkuState(db, session);
+  if (state?.outcome !== 'verified' || state.fenceProtocol !== FENCE_PROTOCOL) {
+    throw Object.assign(new Error(certificationRequired), { statusCode: 503 });
+  }
+  await touchSkuFence(db, session);
+}
 const skuValidator = {
   $and: [
     { $jsonSchema: { bsonType: 'object', properties: {
@@ -91,32 +168,40 @@ async function auditCanonicalSkuReservations(db) {
 }
 
 async function requireApieSkuCertification(db) {
-  const state = await readinessCollection(db).findOne({ _id: SKU_CONTRACT }, {
-    projection: { outcome: 1, collectionId: 1 }, maxTimeMS: 5000,
-  });
-  if (state?.outcome !== 'verified') throw new Error('Catalog Offer storage requires a verified APIE SKU reconciliation.');
+  const state = await readApieSkuState(db);
+  if (state?.outcome !== 'verified' || state.fenceProtocol !== FENCE_PROTOCOL) throw new Error(certificationRequired);
   const metadata = await currentOfferMetadata(db);
   if (!validMetadata(metadata) || !state.collectionId || state.collectionId !== collectionId(metadata)) {
-    throw new Error('Catalog Offer storage requires a verified APIE SKU reconciliation.');
+    throw new Error(certificationRequired);
+  }
+  if (!await fenceCollection(db).findOne({ _id: SKU_CONTRACT }, { projection: { _id: 1 }, maxTimeMS: 5000 })) {
+    throw new Error(certificationRequired);
   }
   await requireCatalogModelIndexes(db, CatalogOffer, true);
 }
 
-async function certifyApieSkuReservations(client, actorRef) {
+async function certifyApieSkuReservations(client, actorRef, maintenanceId) {
   const db = client.db();
   const events = certificateCollection(db);
   const state = readinessCollection(db);
   const runId = randomUUID();
-  const record = (outcome, details = {}) => client.withSession(session => session.withTransaction(async () => {
-    const marker = { _id: SKU_CONTRACT, runId, outcome, ...(details.collectionId && { collectionId: details.collectionId }) };
+  const record = (outcome, details = {}) => withSkuTransaction(client, async session => {
+    const marker = { _id: SKU_CONTRACT, runId, outcome, fenceProtocol: FENCE_PROTOCOL,
+      ...(details.collectionId && { collectionId: details.collectionId }) };
     if (outcome === 'pending') {
+      const previous = await readApieSkuState(db, session);
+      if (previous?.outcome === 'pending') throw new Error('Recover the interrupted SKU certification before starting another.');
+      if (previous?.outcome === 'invalid') throw new Error('Open a SKU maintenance window to repair an invalid certification.');
+      if (previous?.outcome === 'maintenance' || maintenanceId) requireMaintenance(previous, maintenanceId);
+      await touchSkuFence(db, session, true);
       await state.replaceOne({ _id: SKU_CONTRACT }, marker, { upsert: true, session });
     } else {
+      await touchSkuFence(db, session);
       const updated = await state.replaceOne({ _id: SKU_CONTRACT, runId, outcome: 'pending' }, marker, { session });
       if (!updated.matchedCount) throw new Error('A more recent reconciliation superseded this run.');
     }
     await events.insertOne({ contract: SKU_CONTRACT, runId, actorRef, outcome, createdAt: new Date(), ...details }, { session });
-  }, { writeConcern: { w: 'majority' } }));
+  });
   await record('pending');
   await requireCatalogModelIndexes(db, CatalogOffer, true);
   const before = await currentOfferMetadata(db);
@@ -129,11 +214,15 @@ async function certifyApieSkuReservations(client, actorRef) {
   }
   const report = await auditCanonicalSkuReservations(db);
   await requireCatalogModelIndexes(db, CatalogOffer, true);
-  const offerCollectionId = collectionId(await currentOfferMetadata(db));
-  if (!offerCollectionId || offerCollectionId !== collectionId(before)) throw new Error('Offer storage changed during reconciliation.');
+  const after = await currentOfferMetadata(db);
+  const offerCollectionId = collectionId(after);
+  if (!validMetadata(after) || !offerCollectionId || offerCollectionId !== collectionId(before)) {
+    throw new Error('Offer storage changed during reconciliation.');
+  }
   await record(report.invalid ? 'invalid' : 'verified', { ...report, collectionId: offerCollectionId });
   return report;
 }
 
 module.exports = { requireSkuReservationConfiguration, backfillSkuReservations, requireApieSkuCertification,
-  certifyApieSkuReservations, auditCanonicalSkuReservations };
+  certifyApieSkuReservations, auditCanonicalSkuReservations, beginApieSkuMaintenance, isMaintenanceId, readApieSkuState,
+  provisionUnderApieSkuMaintenance, fenceApieSkuMutation };

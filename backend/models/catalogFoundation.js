@@ -507,7 +507,7 @@ const schemaHead = new Schema({
   schemaId: { type: objectId, required: true },
 }, options);
 
-// Both governance and runtime can write the fence. Only governance can write the pointer.
+// Separate keys fence schema activation and SKU maintenance. Pointer writes use separate roles.
 const schemaFence = new Schema({
   _id: { type: String, required: true },
   fence: nonnegativeInteger,
@@ -566,7 +566,7 @@ const skuCertification = new Schema({
   contract: fixed(String),
   runId: fixed(String),
   actorRef: fixed(String),
-  outcome: { ...fixed(String), enum: ['pending', 'verified', 'invalid'] },
+  outcome: { ...fixed(String), enum: ['maintenance', 'pending', 'verified', 'invalid'] },
   scanned: { type: Number, immutable: true },
   invalid: { type: Number, immutable: true },
   collectionId: { type: String, immutable: true },
@@ -576,8 +576,10 @@ skuCertification.index({ contract: 1, _id: -1 });
 const skuReadiness = new Schema({
   _id: { type: String, required: true },
   runId: { type: String, required: true },
-  outcome: { type: String, required: true, enum: ['pending', 'verified', 'invalid'] },
+  outcome: { type: String, required: true, enum: ['maintenance', 'pending', 'verified', 'invalid'] },
   collectionId: String,
+  fenceProtocol: Number,
+  provisioningId: String,
 }, options);
 
 module.exports = {

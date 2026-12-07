@@ -9,10 +9,11 @@ const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
 const jwt = require('jsonwebtoken');
 const { Types, mongo: { MongoClient } } = require('mongoose');
-const { CatalogOffer, CatalogSchemaHead } = require('../models/catalogFoundation');
+const { CatalogOffer, CatalogSchemaHead, CatalogSkuReadiness, CatalogSkuCertification } = require('../models/catalogFoundation');
 const User = require('../models/User');
 const { isCatalogRehearsalUri, requireReplicaSetPrimary } = require('../utils/catalogStorage');
 const { SELLER_SKU_INDEX } = require('../utils/catalogSellerSku');
+const { readApieSkuState, fenceApieSkuMutation, provisionUnderApieSkuMaintenance } = require('../services/catalogSkuStorage');
 
 const fixtureUri = process.env.CATALOG_APIE_TEST_URI;
 const runtimeUri = process.env.CATALOG_APIE_TEST_RUNTIME_URI;
@@ -80,6 +81,14 @@ async function checkColdStart(uri, sellerId, expected) {
     const readyMs = performance.now() - first;
     assert.equal(response.status, expected, JSON.stringify(body));
     if (expected === 200) assert.equal(body.schema.version, 1);
+    if (expected === 503) {
+      const blocked = await fetch(`${url}/api/catalog/v1/seller/drafts`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ categoryKey: 'handmade-bookmark', clientRequestId: 'apie-capacity-draft-blocked' }),
+        signal: AbortSignal.timeout(12000),
+      });
+      assert.equal(blocked.status, 503, await blocked.text());
+    }
     const sample = once(child, 'message', { signal: AbortSignal.timeout(5000) });
     child.send('sample');
     const [usage] = await sample;
@@ -117,8 +126,10 @@ test('APIE cold-start below, at and beyond the pilot Offer envelope with restric
   applyRoles();
   const limited = await new MongoClient(runtimeUri, { serverSelectionTimeoutMS: 5000 }).connect();
   t.after(() => limited.close());
-  const provision = () => ok(cli('provisionCatalogStorage.js', { CATALOG_PILOT_SETUP_MONGODB_URI: setupUri }, '--apie'));
-  provision();
+  const provision = (...args) => cli('provisionCatalogStorage.js', {
+    CATALOG_PILOT_SETUP_MONGODB_URI: setupUri, CATALOG_APIE_SKU_MONGODB_URI: skuUri,
+  }, ...args);
+  ok(provision('--apie'));
   await assert.rejects(limited.db().collection(CatalogSchemaHead.collection.name).updateOne({}, { $set: { schemaId: new Types.ObjectId() } }),
     { code: 13 });
   const seed = (...args) => ok(cli('seedApieBookmarkSchema.js', { CATALOG_APIE_GOVERNANCE_MONGODB_URI: governanceUri }, ...args));
@@ -136,23 +147,81 @@ test('APIE cold-start below, at and beyond the pilot Offer envelope with restric
   const bad = row(0);
   delete bad.sellerSkuKey;
   await offers.insertOne(bad);
-  const certify = () => cli('reconcileApieSellerSkus.js', { CATALOG_APIE_SKU_MONGODB_URI: skuUri },
-    '--certify', 'capacity-fixture-operator');
+  const reconcile = (mode, ...options) => cli('reconcileApieSellerSkus.js', { CATALOG_APIE_SKU_MONGODB_URI: skuUri },
+    mode, 'capacity-fixture-operator', ...options);
+  const certify = (...options) => reconcile('--certify', ...options);
+  const begin = (...options) => JSON.parse(ok(reconcile('--begin-maintenance', ...options))).maintenanceId;
+  const backfill = (...args) => cli('reserveCatalogSellerSkus.js', {
+    CATALOG_SKU_RESERVATION_MONGODB_URI: fixtureUri,
+  }, '--execute', ...args);
   const invalid = certify();
   assert.equal(invalid.status, 1);
   assert.deepEqual(JSON.parse(invalid.stdout), { mode: 'certify', scanned: 1, invalid: 1 });
   await checkColdStart(runtimeUri, sellers[0], 503);
-  const backfill = ok(cli('reserveCatalogSellerSkus.js', { CATALOG_SKU_RESERVATION_MONGODB_URI: fixtureUri }, '--execute'));
-  assert.equal(JSON.parse(backfill).updated, 1);
-  assert.deepEqual(JSON.parse(ok(certify())), { mode: 'certify', scanned: 1, invalid: 0 });
+  assert.equal(backfill().status, 1);
+  const repairId = begin();
+  assert.equal(certify().status, 1);
+  assert.equal(JSON.parse(ok(backfill('--maintenance-id', repairId))).updated, 1);
+  assert.deepEqual(JSON.parse(ok(certify(repairId))), { mode: 'certify', scanned: 1, invalid: 0 });
+
+  const state = db.collection(CatalogSkuReadiness.collection.name);
+  const events = db.collection(CatalogSkuCertification.collection.name);
+  await assert.rejects(limited.db().collection(CatalogSkuReadiness.collection.name).updateOne({}, { $set: { outcome: 'invalid' } }),
+    { code: 13 });
+  // An upgraded process must refuse the old pre-fence certification.
+  await state.updateOne({}, { $unset: { fenceProtocol: '' } });
+  await checkColdStart(runtimeUri, sellers[0], 503);
+  ok(certify());
+
+  // Use a real runtime snapshot that began before maintenance. Its first attempt has
+  // to conflict on the fence, and its retry must see the durable maintenance marker.
+  let startMaintenance, maintenanceFinished;
+  const hasSnapshot = new Promise(resolve => { startMaintenance = resolve; });
+  const maintenanceCommitted = new Promise(resolve => { maintenanceFinished = resolve; });
+  let attempts = 0;
+  const runtimeAttempt = limited.withSession(session => session.withTransaction(async () => {
+    attempts++;
+    const current = await readApieSkuState(limited.db(), session);
+    if (attempts === 1) {
+      assert.equal(current.outcome, 'verified');
+      startMaintenance();
+      await maintenanceCommitted;
+    }
+    await fenceApieSkuMutation(limited.db(), session);
+  }, { readConcern: { level: 'snapshot' } }));
+  const fenced = assert.rejects(runtimeAttempt, { statusCode: 503 });
+  await hasSnapshot;
+  const restoreId = begin();
+  maintenanceFinished();
+  await fenced;
+  assert.ok(attempts >= 2);
+  await checkColdStart(runtimeUri, sellers[0], 503);
+  assert.equal(certify().status, 1);
+  assert.equal(reconcile('--begin-maintenance').status, 1);
+  await offers.updateOne({ _id: bad._id }, { $set: { sellerSkuKey: 'restored-noncanonical-key' } });
+  const failed = certify(restoreId);
+  assert.equal(failed.status, 1);
+  assert.deepEqual(JSON.parse(failed.stdout), { mode: 'certify', scanned: 1, invalid: 1 });
+  assert.equal((await readApieSkuState(db)).outcome, 'invalid');
+  assert.equal(certify().status, 1);
+  assert.equal(backfill().status, 1);
+  const secondRepair = begin();
+  assert.equal(JSON.parse(ok(backfill('--maintenance-id', secondRepair))).updated, 1);
+  ok(certify(secondRepair));
+  assert.deepEqual((await events.find({}).toArray()).map(event => event.outcome).slice(-6),
+    ['maintenance', 'pending', 'invalid', 'maintenance', 'pending', 'verified']);
+  t.diagnostic(`An in-flight runtime transaction used ${attempts} attempts across maintenance and could not proceed.`);
+
   let count = 1;
   for (const target of [10000, 10001, 20000, 80000]) {
+    const batchWindow = begin();
     while (count < target) {
       const batch = Math.min(1000, target - count);
       await offers.insertMany(Array.from({ length: batch }, (_, offset) => row(count + offset)));
       count += batch;
     }
     assert.equal(await offers.countDocuments(), target);
+    assert.deepEqual(JSON.parse(ok(certify(batchWindow))), { mode: 'certify', scanned: target, invalid: 0 });
     const measure = await checkColdStart(runtimeUri, sellers[0], 200);
     const { mem } = await writer.db('admin').command({ serverStatus: 1 });
     t.diagnostic(`${target} Offers: ${JSON.stringify({ ...measure, mongoRssMiB: mem.resident })}`);
@@ -169,7 +238,27 @@ test('APIE cold-start below, at and beyond the pilot Offer envelope with restric
   await assert.rejects(offers.insertOne(missingKey), { code: 121 });
   await offers.dropIndex(SELLER_SKU_INDEX);
   await checkColdStart(runtimeUri, sellers[0], 503);
-  provision();
+  assert.equal(provision('--apie').status, 1);
+  assert.equal(provision().status, 1);
+  assert.equal(certify().status, 1);
+  assert.equal((await readApieSkuState(db)).outcome, 'pending');
+  await checkColdStart(runtimeUri, sellers[0], 503);
+  assert.equal(certify().status, 1);
+  const interrupted = begin('--recover');
+  const operator = new MongoClient(skuUri, { serverSelectionTimeoutMS: 5000 });
+  t.after(() => operator.close());
+  await operator.connect();
+  await assert.rejects(provisionUnderApieSkuMaintenance(operator, db, interrupted, () => {
+    throw new Error('Synthetic interruption after the provisioning job was recorded.');
+  }), /Synthetic interruption/);
+  assert.equal(certify(interrupted).status, 1);
+  assert.equal(backfill('--maintenance-id', interrupted).status, 1);
+  await checkColdStart(runtimeUri, sellers[0], 503);
+  const replacement = begin('--recover');
+  assert.equal(provision('--apie', '--maintenance-id', interrupted).status, 1);
+  ok(provision('--apie', '--maintenance-id', replacement));
+  await checkColdStart(runtimeUri, sellers[0], 503);
+  assert.deepEqual(JSON.parse(ok(certify(replacement))), { mode: 'certify', scanned: 80000, invalid: 0 });
   await checkColdStart(runtimeUri, sellers[0], 200);
   assert.equal(await offers.countDocuments(), 80000);
 });
