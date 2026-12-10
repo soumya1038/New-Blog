@@ -1,8 +1,9 @@
+import { listingFormEqual as same } from './listingRecovery';
+
 export const measureFields = [['weightGrams', 'Weight (g)'], ['lengthMm', 'Length (mm)'], ['widthMm', 'Width (mm)'], ['heightMm', 'Height (mm)']];
 export const fieldKey = (field, variantId) => variantId ? `${variantId}:${field}` : field;
 export const fieldAnchor = (field, variantId) => `apie-edit-${fieldKey(field, variantId)}`;
 const decimal = value => value == null ? '' : (value / 100).toFixed(2).replace(/\.00$/, '');
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const stringValues = fields => Object.fromEntries(Object.entries(fields || {}).map(([key, value]) => [key, String(value)]));
 
 export const activeSellerClaims = claims => {
@@ -21,7 +22,7 @@ export const listingForm = (draft, limits) => {
     facts: Object.fromEntries(activeSellerClaims(claims).map(claim => [fieldKey(claim.field, claim.variantId), String(claim.value)])),
     axes: (listing.variantAxes || []).map(axis => axis.key),
     offers: listing.offers.length ? listing.offers.map(offer => ({
-      ...newOffer(limits.minReturnWindowDays, offer.variantId), key: offer.key, variantId: offer.variantId,
+      ...newOffer(limits.minReturnWindowDays, offer.variantId), key: offer.key, variantId: offer.variantId, offerId: offer.offerId,
       options: stringValues(offer.options), sellerSku: offer.sellerSku, stock: String(offer.stock),
       sellingPrice: decimal(offer.sellingPricePaise), mrp: decimal(offer.mrpPaise), floorPrice: decimal(offer.floorPricePaise),
       returnWindowDays: String(offer.returnWindowDays), itemMeasurements: stringValues(offer.itemMeasurements),
@@ -39,17 +40,7 @@ export const listingForm = (draft, limits) => {
   };
 };
 
-export const restoreListingEdits = ({ form, baseline }, latest) => {
-  if (!baseline) return form;
-  const restored = { ...latest, facts: { ...latest.facts } };
-  for (const [key, value] of Object.entries(form.facts)) {
-    if (value !== baseline.facts[key]) restored.facts[key] = value;
-  }
-  for (const [key, value] of Object.entries(form)) {
-    if (key !== 'facts' && !same(value, baseline[key])) restored[key] = value;
-  }
-  return restored;
-};
+export { listingFormEqual, restoreListingEdits } from './listingRecovery';
 
 const invalid = (field, message) => { throw Object.assign(new Error(message), { field }); };
 export const paise = (text, field) => {

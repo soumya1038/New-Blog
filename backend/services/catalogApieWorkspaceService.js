@@ -84,7 +84,8 @@ const reviewView = (id) => runCatalogTransaction(async session => {
   const compiled = await submittedCompilation(draft, session);
   const evidence = draft.status === 'submitted' ? await rules.readEvidence(draft, reviewFields(draft, compiled), session) : [];
   return {
-    ...summary(draft), compiled: unpackCompilation(compiled.result), history: await reviewDecisions(draft, session),
+    ...summary(draft), submittedRevision: compiled.submittedRevision,
+    compiled: unpackCompilation(compiled.result), history: await reviewDecisions(draft, session),
     evidence: evidence.map(({ _id, kind, label, sourceVersion, categoryCompliance }) => ({
       id: String(_id), kind, label, sourceVersion,
       ...(categoryCompliance && { outcome: categoryCompliance.checks.some(check => check.outcome === 'passed') ? 'passed' : 'not_applicable' }),

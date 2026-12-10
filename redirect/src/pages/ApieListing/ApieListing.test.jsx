@@ -52,11 +52,14 @@ describe('bookmark listing editor', () => {
     expect(render('guided', 'not_applicable')).not.toContain('Conditional detail');
   });
 
-  it('restores only changed facts and sections over a newer form', () => {
+  it('resolves a changed fact explicitly over a newer form and keeps unrelated values', () => {
     const baseline = listingForm(draft, limits);
     const form = { ...baseline, facts: { ...baseline.facts, title: 'Device title' } };
     const latest = { ...baseline, facts: { title: 'Server title', imported: 'false' }, tags: 'server tag' };
-    expect(restoreListingEdits({ form, baseline }, latest)).toEqual({
+    const recovery = restoreListingEdits({ form, baseline }, latest);
+    expect(recovery.form).toEqual(latest);
+    expect(recovery.conflicts).toHaveLength(1);
+    expect(restoreListingEdits({ form, baseline }, latest, { [recovery.conflicts[0].id]: 'local' }).form).toEqual({
       ...latest, facts: { title: 'Device title', imported: 'false' },
     });
     expect(latest.facts.title).toBe('Server title');

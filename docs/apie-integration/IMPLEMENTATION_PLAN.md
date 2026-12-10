@@ -60,7 +60,7 @@ Scope is new Handmade bookmark listings in the development and test pilot. The s
 
 ### Phase 2 HTTP additions
 
-All additions are below `/api/catalog/v1`. The active schema response also carries existing catalog limits for display controls. Draft detail includes the recent review outcomes and the immutable submitted compilation when available.
+All additions are below `/api/catalog/v1`. The active schema response also carries existing catalog limits for display controls. Draft detail includes the recent review outcomes and the immutable submitted compilation when available. The admin response exposes `submittedRevision` from that compilation separately from the current draft revision.
 
 | Method and path | Inputs and behavior |
 |---|---|
@@ -77,8 +77,18 @@ Owner and reviewer roles come from the current JWT and account. Approval checks 
 
 ### Recovery, rollout and rollback
 
-Save Draft uses the existing optimistic revision and mutation receipt. Session storage keeps an unacknowledged create key. The one-hour IndexedDB copy is scoped to the account and draft and contains form values, the baseline needed to recover edits, and any pending save request. An interrupted save retries the same payload and ID. For a conflict, reload the server revision and explicitly confirm applying device edits to the form. Unrelated server fields are preserved. The seller reviews the form before issuing any new server save. A successful save or submission clears the copy. An outdated schema can be read. Create a new draft on the active schema to submit.
+Save Draft uses the existing optimistic revision and mutation receipt. Session storage keeps an unacknowledged create key. The one-hour IndexedDB copy is scoped to the account and draft and contains form values, the baseline needed to recover edits, and any pending save request. An interrupted save retries the same payload and ID. For a conflict, reload the latest server revision and compare the saved base, the device edits and the current server form. Independent edits merge automatically. Require a choice for divergent concurrent edits or inseparable structural changes. Records without a usable base require explicit selection for each difference. Choices survive refresh and apply to the revision they were made against. A second revision conflict preserves the device work and starts a fresh comparison. The seller reviews the form before issuing any new server save. A successful save or submission clears the copy. An outdated schema can be read. Create a new draft on the active schema to submit.
 
 Apply the role upgrade in [Run and rollback](#run-and-rollback) before enabling the Phase 2 rehearsal. The runtime adds inserts on photos, QC decisions and private Listings and retains read-only access to the evidence registry. Disable the flag and restart the pilot to roll back. Confirm the API returns `404` and the dashboard hides the entry. Preserve existing claims, photos, review evidence, decisions and Listings. If restoring the Phase 1 binary, use its matching frontend and backend and leave APIE disabled while evaluating any Phase 2 records and role changes. Production configuration keeps `CATALOG_APIE_ENABLED=false`.
 
 The [verification record](PROGRESS.md#phase-2-verification) includes the isolated browser fixture instructions and the results.
+
+### Phase 2 remediation behavior
+
+Recovery compares product facts by scoped field key and existing Offers by stable Variant and Offer identity. Separate commercial and measurement fields merge individually. Independent new variant combinations and gallery orders with stable membership survive. A colliding combination, identity replacement, remove-versus-edit, or competing gallery membership, order or cover changes require an explicit choice for the affected group. When a gallery change conflicts with a variant removal, the choice covers the linked variants and leaves the independent Offer edits intact. Device persistence retains the existing account and draft key, base and one-hour expiry. Applying recovery updates the form and device copy. The seller saves through the existing revision-controlled request.
+
+The reviewer sees enabled Offers from the immutable submission, with variant values, SKU, INR price, stock, applicable MRP and floor price, return days, item and packed dimensions, and the shared package, origin and delivery declarations. Each Offer shows its submitted photo membership and order, explicit cover and alt text. Early snapshots with no gallery relationship use the submitted photo membership and order. When required frozen information is absent, the screen reports it and disables approval. Review evidence displays the matching staged references and source versions. Approval issues one private Listing per enabled Offer.
+
+The editor uses the pinned field metadata for accessible hints and for explaining the server's saved diagnostics. It uses the same trimmed string length as the compiler. The compiler still controls readiness. Diagnostic codes, stored compilations and canonical hashes are preserved.
+
+For rollback, disable APIE in the pilot first and verify the routes and dashboard entry are unavailable. Revert the frontend and backend together while retaining compiled snapshots, QC history, private Listings and photos. Leave the pilot disabled when returning to the original Phase 2 recovery logic, which can overwrite unrelated Offer values. Existing stored copies are device-local and expire on the same schedule.

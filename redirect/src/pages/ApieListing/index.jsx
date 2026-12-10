@@ -5,7 +5,7 @@ import api from '../../services/api';
 import { APIE_ROOT, BOOKMARK_SCHEMA, useApieAccess } from '../../components/ApieLink';
 import { DraftEditor } from './DraftEditor';
 import { Field, primary, secondary } from './ListingFields';
-import { ListingPreview } from './ListingPreview';
+import { hasFrozenReviewDetails, ListingPreview } from './ListingPreview';
 
 const sellerPath = '/seller/bookmark-listings';
 const adminPath = '/admin/bookmark-reviews';
@@ -118,7 +118,8 @@ function ReviewEditor({ id }) {
 
   const selected = Object.fromEntries((submission?.evidence || []).map(item => [item.kind, item]));
   const evidencePresent = evidenceFields.every(([kind]) => selected[kind]);
-  const approve = evidencePresent && seen && submission?.compiled.eligible;
+  const reviewComplete = hasFrozenReviewDetails(submission?.compiled);
+  const approve = evidencePresent && seen && reviewComplete && submission?.compiled.eligible;
   const decide = async outcome => {
     if (locked.current || !submission || (outcome === 'approved' ? !approve : !reason.trim())) return;
     locked.current = true;
@@ -149,21 +150,24 @@ function ReviewEditor({ id }) {
     {!submission && !error && <p role="status" className="py-4">Loading submitted revision…</p>}
     {submission && <>
       <p role="status" className="my-2 text-sm text-[var(--text-secondary)]">
-        Submitted snapshot · Schema v{submission.compiled.schemaVersion} · Review revision {submission.revision} · {submission.status}
+        Submitted revision {submission.submittedRevision ?? submission.compiled.draftRevision + 1} · Schema v{submission.compiled.schemaVersion} · {submission.status}
       </p>
       <ListingPreview showReviewTerms compilation={submission.compiled} photoPath={photoId => `${path}/photos/${photoId}`} />
       {submission.compiled.diagnostics.length > 0 && <ul className="text-sm">
         {submission.compiled.diagnostics.map((row, index) => <li key={index}>{row.explanation}</li>)}
       </ul>}
-      <dl className="grid gap-2 py-3 text-sm sm:grid-cols-3">
-        <div><dt>Origin</dt><dd>{submission.compiled.snapshot.listing.origin?.countryCode} · {submission.compiled.snapshot.listing.origin?.importedStock ? 'Imported' : 'Domestic stock'}</dd></div>
-        <div><dt>Dispatch</dt><dd>{submission.compiled.snapshot.listing.delivery?.dispatchCountryCode} · {submission.compiled.snapshot.listing.delivery?.scope === 'domestic_only' ? 'India only' : 'Overseas included'}</dd></div>
-        <div><dt>Package</dt><dd>{submission.compiled.snapshot.listing.packageContents?.kind === 'single' ? 'Single product' : 'Other'}</dd></div>
-      </dl>
+      {!reviewComplete && <p role="alert" className="py-2 text-sm text-red-700 dark:text-red-400">
+        Some required details are unavailable in this submitted revision. Approval is disabled.
+      </p>}
       {submission.status === 'submitted' && <section className="space-y-4 border-t border-[var(--border-color)] py-4" aria-labelledby="apie-review-evidence">
         <h2 id="apie-review-evidence" className="text-lg font-semibold">Review evidence</h2>
         <dl className="space-y-2 text-sm">{evidenceFields.map(([kind, , label]) => <div key={kind} className="grid grid-cols-2 gap-2">
-          <dt>{label}</dt><dd>{selected[kind]?.label || 'No matching test record'}</dd>
+          <dt>{label}</dt><dd className="min-w-0 break-words">
+            {selected[kind]?.label || 'No matching test record'}
+            {selected[kind] && <span className="block text-xs text-[var(--text-secondary)]">
+              Reference {selected[kind].id}{selected[kind].sourceVersion && ' · Source version ' + selected[kind].sourceVersion}
+            </span>}
+          </dd>
         </div>)}</dl>
         {evidencePresent ? <label className="flex min-h-11 items-center gap-2 text-sm">
           <input type="checkbox" checked={seen} onChange={event => setSeen(event.target.checked)} />

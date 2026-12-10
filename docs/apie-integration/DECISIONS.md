@@ -53,7 +53,17 @@ Use the existing request latency/error metrics while testing. Aggregate catalog 
 
 - Use parallel lazy React routes and existing AuthContext, API client, seller navigation, tokens and form primitives. A server availability check controls discoverability in the development build. Keep access and environment decisions in Express.
 - Render the registry fields and server-provided applicability and questions in both modes from one editor state. A persisted compiler result supplies readiness and exact submission eligibility. The client converts INR strings to integer paise and sends only the Offers the seller enabled.
-- Keep claims, normalized Offers and the exact compilation as the authoritative records. Apply seller edits through the existing revision and idempotency contract. Reuse the account-and-draft IndexedDB copy with the one-hour expiry. Conflict recovery applies changed form sections after the seller confirms and requires another explicit save.
+- Keep claims, normalized Offers and the exact compilation as the authoritative records. Apply seller edits through the existing revision and idempotency contract. Reuse the account-and-draft IndexedDB copy with the one-hour expiry. Conflict recovery rebases individual edits against the latest server revision and requires a separate explicit server save.
 - Extend the existing catalog review boundary using the shared gallery, evidence and eligibility checks. Preserve the submitted compilation across decision or correction. Bind each decision to its reviewed revision, compilation and digest. Use an append-only decision and one versioned Listing per enabled Offer inside the approval transaction.
 - Mark approved Listings `apie_private` and keep legacy buyer lookup on `pilot_qc`. Use authenticated, no-store preview responses based on the frozen reviewed state. Store controlled product photos in the existing private catalog photo model. Real evidence intake remains a future acceptance gate.
 - Keep the runtime grant change to find/insert for photos, QC decisions and Listings. Evidence references are still read-only at runtime. The synthetic browser fixture and smoke use separate setup, governance and SKU roles and a fresh loopback database.
+
+### Decisions after the independent Phase 2 review
+
+| Finding | Root cause | Decision |
+|---|---|---|
+| P1-01 | Recovery reapplied broad sections, including untouched stale Offer values. One confirmation could conceal competing edits. | Compare stable identities, field values and nested measurements against the saved base. Group related configuration or gallery changes where choices cannot safely be separated. Keep revision-bound choices in the existing device copy and retain server revision checks and mutation receipts. |
+| P1-02 | Administrative review reused a combined photo list and a preview-oriented subset of frozen terms. | Read the frozen Offer and gallery relationships directly. Show private terms at the review boundary, keep the historical membership fallback and hold approval if required frozen information is missing. |
+| P2-01 | The editor presented generic `INVALID_VALUE` without the applicable rule or saved value. | Interpret pinned metadata and saved facts for accessible guidance. Preserve reason codes and persisted canonical snapshots. |
+
+The earlier 18-second local health timeout remains an operational backlog item. The readiness path is unchanged.

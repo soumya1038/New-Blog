@@ -3,12 +3,14 @@ import { Link } from 'react-router-dom';
 import api from '../../services/api';
 import { APIE_ROOT } from '../../components/ApieLink';
 import { deleteProductWorkingCopy, loadProductWorkingCopy, saveProductWorkingCopy } from '../AddProduct/useProductWorkingCopy';
-import { buildEdit, fieldAnchor, fieldKey, listingForm, restoreListingEdits } from './listingForm';
+import { buildEdit, fieldAnchor, fieldKey, listingForm, listingFormEqual, restoreListingEdits } from './listingForm';
 import { Declarations, Facts, Gallery, Offers, primary, secondary } from './ListingFields';
 import { ListingPreview } from './ListingPreview';
+import { listingDiagnostic } from './listingGuidance';
+import { RecoveryPanel } from './RecoveryPanel';
+import { hasRecoveryBase } from './listingRecovery';
 
 const draftPath = id => `${APIE_ROOT}/seller/drafts/${id}`;
-const stable = value => JSON.stringify(value);
 const message = (error, fallback) => error.response?.data?.message || error.message || fallback;
 
 export function DraftEditor({ id, userId, limits }) {
@@ -25,19 +27,30 @@ export function DraftEditor({ id, userId, limits }) {
   const [failure, setFailure] = useState(null);
   const [busy, setBusy] = useState(false);
   const [recovery, setRecovery] = useState(null);
-  const [confirmRecovery, setConfirmRecovery] = useState(false);
   const [preview, setPreview] = useState(false);
   const operation = useRef(false);
+  const deviceWrites = useRef(Promise.resolve());
   const pendingRef = useRef(null);
   const submitRef = useRef(null);
   const reopenRef = useRef(null);
   const uploadRef = useRef(null);
-  const dirty = Boolean(form && baseline && stable(form) !== stable(baseline));
+  const dirty = Boolean(form && baseline && !listingFormEqual(form, baseline));
   const editable = draft?.status === 'draft';
   const fresh = compiled?.draftRevision === draft?.revision && !dirty && !pendingRef.current;
   const displayed = editable ? compiled : draft?.submittedCompilation;
-  const diagnosticErrors = Object.fromEntries((displayed?.diagnostics || []).map(item => [fieldKey(item.field, item.variantId), item.explanation]));
+  const diagnosticMessage = item => listingDiagnostic(item, draft.schema, baseline?.facts);
+  const diagnosticErrors = Object.fromEntries((displayed?.diagnostics || []).map(item => [fieldKey(item.field, item.variantId), diagnosticMessage(item)]));
   const errors = { ...diagnosticErrors, ...(failure?.field && { [failure.field]: failure.message }) };
+  const resolution = editable && recovery?.resolution;
+  const choices = resolution && resolution.revision === draft.revision ? resolution.choices : {};
+  const reconciliation = resolution ? restoreListingEdits(recovery, baseline, choices) : null;
+
+  const writeDevice = action => {
+    const write = deviceWrites.current.catch(() => {}).then(action);
+    deviceWrites.current = write;
+    return write;
+  };
+  const clearDevice = () => writeDevice(() => deleteProductWorkingCopy(storageKey));
 
   async function load(signal) {
     const { data: { draft: row } } = await api.get(path, { signal });
@@ -67,10 +80,13 @@ export function DraftEditor({ id, userId, limits }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [path, storageKey]);
 
-  const deviceCopy = (value = form, pending = pendingRef.current) => ({ form: value, baseline, revision: draft.revision, pending });
+  const deviceCopy = (value = form, pending = pendingRef.current) => ({
+    format: 2, form: value, baseline, revision: draft.revision, pending,
+  });
   const remember = async (value, pending, announce = false) => {
     try {
-      await saveProductWorkingCopy(storageKey, deviceCopy(value, pending));
+      const copy = deviceCopy(value, pending);
+      await writeDevice(() => saveProductWorkingCopy(storageKey, copy));
       if (announce) setSaveState('Saved on this device for one hour');
     } catch {
       if (announce) setFailure({ message: 'This browser could not save the copy on this device.' });
@@ -78,15 +94,15 @@ export function DraftEditor({ id, userId, limits }) {
   };
 
   useEffect(() => {
-    if (!dirty || !editable) return;
+    if (!dirty || !editable || recovery) return;
     void remember(form, pendingRef.current);
     // Preserve the latest edits during navigation or an interrupted request.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [form, dirty, editable]);
+  }, [form, dirty, editable, recovery]);
 
   const change = callback => {
     setForm(callback);
-    if (!pendingRef.current) setFailure(null);
+    if (!pendingRef.current) setFailure(previous => previous?.conflict ? previous : null);
     setPreview(false);
     setSaveState('Unsaved changes');
   };
@@ -134,7 +150,7 @@ export function DraftEditor({ id, userId, limits }) {
     await load();
     pendingRef.current = null;
     setRecovery(null);
-    await deleteProductWorkingCopy(storageKey);
+    await clearDevice();
     setSaveState('Saved on server · validation updated');
   }, 'Saving draft…', 'Unable to save the draft.');
 
@@ -148,16 +164,36 @@ export function DraftEditor({ id, userId, limits }) {
     setPreview(false);
   }, 'Reloading server draft…', 'Unable to load the draft.');
 
+  const setResolution = next => {
+    const { id: _storageId, savedAt: _savedAt, ...copy } = recovery;
+    const record = { ...copy, resolution: next };
+    setRecovery(record);
+    void writeDevice(() => saveProductWorkingCopy(storageKey, record)).catch(() => {
+      setFailure({ message: 'The comparison could not be saved on this device.' });
+    });
+  };
+
+  const applyRecovery = value => perform(async () => {
+    const pending = hasRecoveryBase(recovery.baseline) && recovery.revision === draft.revision ? recovery.pending || null : null;
+    if (pending || !listingFormEqual(value, baseline)) {
+      const copy = deviceCopy(value, pending);
+      await writeDevice(() => saveProductWorkingCopy(storageKey, copy));
+    } else {
+      await clearDevice();
+    }
+    pendingRef.current = pending;
+    setForm(value);
+    setRecovery(null);
+    setSaveState('Device edits restored · review before saving');
+  }, 'Preparing recovered draft…', 'The recovered form could not be saved on this device.');
+
   const restore = () => {
     if (!recovery || !editable) return;
-    const older = recovery.revision !== draft.revision;
-    if (older && !confirmRecovery) { setConfirmRecovery(true); return; }
-    pendingRef.current = recovery.revision === draft.revision ? recovery.pending || null : null;
-    setForm(older ? restoreListingEdits(recovery, baseline) : recovery.form);
-    setConfirmRecovery(false);
-    setRecovery(null);
-    setFailure(null);
-    setSaveState('Device edits restored · review before saving');
+    if (hasRecoveryBase(recovery.baseline) && recovery.revision === draft.revision) {
+      void applyRecovery(recovery.form);
+    } else {
+      setResolution({ revision: draft.revision, choices: {} });
+    }
   };
 
   const upload = file => perform(async () => {
@@ -179,7 +215,7 @@ export function DraftEditor({ id, userId, limits }) {
     };
     await api.post(`${path}/submit`, submitRef.current);
     await load();
-    await deleteProductWorkingCopy(storageKey);
+    await clearDevice();
     setPreview(false);
     setSaveState('Submitted for review');
   }, 'Submitting for review…', 'Unable to submit the draft.');
@@ -233,18 +269,18 @@ export function DraftEditor({ id, userId, limits }) {
     </div>}
     {recovery && editable && <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border-color)] py-3 text-sm">
       <p>{recovery.revision === draft.revision ? 'A copy of your device edits is available.' : 'Device edits are based on an earlier server revision.'}</p>
-      <button type="button" className={secondary} disabled={busy || confirmRecovery} onClick={restore}>Restore device edits</button>
-      {recovery.pending && recovery.revision === draft.revision && <button type="button" className={secondary} disabled={busy} onClick={() => {
+      <button type="button" className={secondary} disabled={busy || Boolean(resolution)} onClick={restore}>Restore device edits</button>
+      {hasRecoveryBase(recovery.baseline) && recovery.pending && recovery.revision === draft.revision && <button type="button" className={secondary} disabled={busy} onClick={() => {
         pendingRef.current = recovery.pending; void save();
       }}>Retry previous save</button>}
-      <button type="button" className="underline" onClick={async () => {
-        await deleteProductWorkingCopy(storageKey); setRecovery(null); setConfirmRecovery(false);
+      <button type="button" className="underline" disabled={busy} onClick={async () => {
+        await clearDevice(); setRecovery(null);
       }}>Discard copy</button>
-      {confirmRecovery && <div role="group" aria-label="Confirm device recovery" className="w-full space-y-2">
-        <p>Restoring edits can replace newer answers in the sections you changed. Review the form before saving to the server.</p>
-        <button type="button" className={secondary} onClick={restore}>Apply device edits to form</button>
-        <button type="button" className="ml-3 underline" onClick={() => setConfirmRecovery(false)}>Keep server draft</button>
-      </div>}
+      {reconciliation && <RecoveryPanel record={recovery} latest={baseline} schema={draft.schema}
+        result={reconciliation} busy={busy} onChoose={(key, value) => setResolution({ revision: draft.revision,
+          choices: { ...choices, [key]: value } })}
+        onApply={() => { if (reconciliation.conflicts.every(row => row.choice)) void applyRecovery(reconciliation.form); }}
+        onClose={() => setResolution(null)} />}
     </div>}
     {displayed?.diagnostics.some(item => item.code === 'SCHEMA_OUTDATED') && <p role="alert" className="py-2 text-sm">
       This draft uses an outdated schema. Start a new bookmark draft to submit under the active schema.
@@ -252,15 +288,15 @@ export function DraftEditor({ id, userId, limits }) {
     {editable && form && <>
       <div className="sticky top-12 z-10 flex flex-wrap gap-2 border-b border-[var(--border-color)] bg-[var(--bg-primary)] py-3"
         role="group" aria-label="Draft actions">
-        <button type="button" className={secondary} disabled={busy} onClick={() => remember(form, pendingRef.current, true)}>Save on this device</button>
-        <button type="button" className={secondary} disabled={busy || failure?.conflict} onClick={save}>
+        <button type="button" className={secondary} disabled={busy || Boolean(recovery)} onClick={() => remember(form, pendingRef.current, true)}>Save on this device</button>
+        <button type="button" className={secondary} disabled={busy || failure?.conflict || Boolean(recovery)} onClick={save}>
           {pendingRef.current ? 'Retry save' : 'Save draft and validate'}
         </button>
         <button type="button" className={secondary} disabled={!fresh || busy} aria-expanded={preview} onClick={() => setPreview(!preview)}>Draft preview</button>
-        <button type="button" className={primary} disabled={!fresh || busy || !compiled?.eligible} onClick={submit}>Submit for review</button>
+        <button type="button" className={primary} disabled={!fresh || busy || !compiled?.eligible || Boolean(recovery)} onClick={submit}>Submit for review</button>
       </div>
       {preview && fresh && <ListingPreview compilation={compiled} photoPath={photoId => `${path}/photos/${photoId}`} />}
-      <fieldset disabled={busy || Boolean(pendingRef.current)} className="min-w-0">
+      <fieldset disabled={busy || Boolean(pendingRef.current) || Boolean(recovery)} className="min-w-0">
         <Facts schema={draft.schema} form={form} set={change} compilation={compiled} mode={mode} reveal={reveal} errors={errors} />
         <Offers schema={draft.schema} form={form} set={change} errors={errors} limits={limits} />
         <Declarations form={form} set={change} errors={errors} />
@@ -273,7 +309,7 @@ export function DraftEditor({ id, userId, limits }) {
           {dirty ? ' Save changes to update validation.' : compiled.eligible ? ' Ready to submit.' : ' Review the requirements below.'}
         </p>}
         <ul className="space-y-2 text-sm">{(compiled?.diagnostics || []).map((item, index) => <li key={`${item.code}-${index}`}>
-          <button type="button" className="text-left font-medium underline underline-offset-4" onClick={() => target(item)}>{item.explanation}</button>
+          <button type="button" className="text-left font-medium underline underline-offset-4" onClick={() => target(item)}>{diagnosticMessage(item)}</button>
           <p className="text-[var(--text-secondary)]">{item.resolution !== item.explanation ? item.resolution : null}</p>
         </li>)}</ul>
       </section>

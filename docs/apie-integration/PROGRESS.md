@@ -223,3 +223,46 @@ Browser PNGs are in the chat's `apie-phase-2` artifact directory. Key files are 
 | Integration documentation | `docs/apie-integration/IMPLEMENTATION_PLAN.md`, `TRACEABILITY.md`, `DECISIONS.md`, `PROGRESS.md` |
 
 **Phase 2 local decision — READY FOR INDEPENDENT REVIEW.**
+
+## Phase 2 remediation verification
+
+The independent review of `97d3bd9` returned FAIL. The remediation is a separate checkpoint on `codex/apie-phase-2`, retaining the original Phase 2 commit and the accepted Phase 1 ancestor `f655876`. The changes are scoped to the bookmark editor and reviewer. Production APIE remains disabled.
+
+### Test-first results and existing regressions
+
+| Check | Observed result |
+|---|---|
+| Reproduction on the original Phase 2 code | The first 14 regression cases yielded 13 failures and one control pass. The seller's five-pack stock reverted from 8 to 5. The competing Description values were absent, the per-Offer frozen review terms and cover were absent, and the Description diagnostic did not explain the 50-character rule. |
+| Structural checks during remediation | Before the final refinements, tests reproduced an implicit replacement Offer update, two conflicting choices for one removed Offer and its variant answers, unsafe use of an incomplete base, unnecessary conflict between independent cover changes with stable membership, and a linked variant/gallery choice that restored stale stock on a separate Offer. |
+| Full frontend suite | 200 tests across 47 files, including all 25 cases in the focused remediation suite. The suite covers same-Offer nested edits, independent additions, matching option collisions, removals, identity changes, grouped dependent relationships, legacy recovery, latest claim supersession, false, zero, withdrawal, frozen review and pinned diagnostics. |
+| Development and production builds | Both builds completed. The workspace chunk and parameterized routes are development-only. The production shared link is unavailable without an API request. Existing chunk-size warnings remain. |
+| Local catalog CI sequence | 36 passed. The sequence executed 19 Phase 1, one Phase 2, 13 legacy and Search Tag, and three SKU, variant purchase and provider guard checks, plus the schema check and three guarded resets. |
+| Authenticated backend regression | 19 Phase 1 and one Phase 2 passed in scoped MongoDB 7.0.28 fixtures. The historical BSON recovery repeated 4,708,231 → 4,416,375 → 4,124,519 bytes. Canonical hash, retries, stale revision rejection, production guard and exactly two Listings after repeated approval passed. |
+| Capacity and maintenance | Both checkout launches reached the existing 18-second health deadline at the first startup with one Offer. The scoped role check passed on both attempts. In a clean comparison copy, both tests passed at the original `97d3bd9` and with all remediated backend files. At 80,000 Offers the remediated copy recorded 1,882 ms startup, 94 ms to the first APIE response, 1,867 ms restart, 109 ms to the first APIE response after restart, and 1,067 ms explicit recertification. The original baseline recorded 2,010, 127, 1,834, 144 and 950 ms respectively. These are synthetic timings. |
+| Windows Edge seller smoke | The committed PowerShell smoke passed on the isolated fixture. It checked draft creation, keyboard mode switching, a blocking placeholder, persisted reload and device recovery. |
+
+The full frontend suite, local CI sequence, scoped authenticated runs and clean-copy capacity runs recorded zero failures and skips. The two checkout capacity failures are recorded separately. The browser walkthrough below was driven and observed in actual Edge windows using agent-desktop. It was separate from the committed automated smoke. The only fixture-specific controls staged the six synthetic evidence references and injected one interrupted PATCH.
+
+### Browser evidence
+
+| Finding | Observed walkthrough |
+|---|---|
+| P1-01 | Two distinct Edge profiles used the same synthetic seller. The second profile saved stock 8 and its competing Description. The first profile's stale save was rejected, it chose only the Description, and that choice survived refresh. A second server save then advanced the revision, changed stock on the same single-pack Offer, and added a variant. The first profile's next stale save was rejected. Its rebased save preserved the new variant, the authoritative stocks and its own price, Description and measurement. After the injected HTTP 503 and explicit retry, revision 6 reloaded with 12,990 paise for the single pack, stock 3 on that Offer, stock 8 on the five pack, and width 26 mm. |
+| P1-02 | A seller used the editor to enter all fields and attach four synthetic photographs. The submitted single pack showed its purple-design cover before the reverse, 7-day returns, 12,990 paise, stock 3 and floor 9,000 paise. The five pack showed its separate cover before its own reverse, 14-day returns, 28,955 paise, stock 8 and floor 20,000 paise. Both showed the frozen SKU, measurements and declarations. One initial queue-to-detail attempt returned Not authorized. A fresh synthetic reviewer sign-in opened it, and approved-queue navigation passed on a later attempt. With missing evidence the approval button was disabled. The reviewer rejected revision 9. The seller reopened and corrected the Description, then submitted revision 13. The reviewer confirmed six registered fixture records and approved revision 13. A read through the authenticated routes matched the canonical hash, price, return windows and photo IDs in order for both private Listings and confirmed both decisions remained in history. |
+| P2-01 | A saved 49-character Description blocked submission with “Enter at least 50 characters. The saved value has 49.” Keyboard activation of the summary moved focus to Description. A saved 50-character multiline value cleared the length error while independent gates still blocked submission. |
+| Desktop, mobile and keyboard | Desktop seller and admin flows were exercised in Edge. Keyboard controls selected the recovery choice and evidence confirmation and focused Description. The approved preview and admin review were inspected at 390 × 844 CSS pixels using Edge emulation. |
+
+The chat artifact directory `apie-phase-2-remediation` contains the actual PNGs. Key files are `01-recovery-description-conflict.png`, `01b-recovery-choice-survived-refresh.png`, `01c-second-stale-revision.png`, `01d-authoritative-stock-after-retry.png`, `02-admin-single-offer.png`, `02b-admin-five-offer.png`, `02c-admin-evidence.png`, `02d-approved-preview.png`, `03-description-guidance.png`, `03b-description-50-multiline.png` and `04-mobile-approved-390.png`. The same directory contains the test logs and `frozen-review-verification.txt`. The one-hour expiry and account/draft key were checked in the reused storage implementation. The browser run exercised refresh and separate profiles.
+
+### Changed files and remaining gates
+
+| Area | Files |
+|---|---|
+| Recovery | `redirect/src/pages/ApieListing/DraftEditor.jsx`, `listingForm.js`, `listingRecovery.js`, `RecoveryPanel.jsx` |
+| Review and validation | `redirect/src/pages/ApieListing/index.jsx`, `ListingPreview.jsx`, `ListingFields.jsx`, `listingGuidance.js`, `backend/services/catalogApieWorkspaceService.js` |
+| Regression tests | `redirect/src/pages/ApieListing/ApieListing.test.jsx`, `ApieRemediation.test.jsx`, `backend/scripts/smokeApieFoundation.js`, `smokeApieWorkspace.js` |
+| Integration documentation | `docs/apie-integration/IMPLEMENTATION_PLAN.md`, `DECISIONS.md`, `TRACEABILITY.md`, `PROGRESS.md` |
+
+The discrepancy between the checkout startup attempts and clean comparison remains in the operations backlog. The cause of the checkout timeouts is unresolved. The production gates include hosted CI, independent security acceptance, capacity and load validation, multi-node failover and backup restoration, rollout and monitoring, and real evidence intake. Use the feature-off [rollback instructions](IMPLEMENTATION_PLAN.md#phase-2-remediation-behavior) if restoring the prior UI.
+
+**Local decision — READY FOR INDEPENDENT RE-REVIEW.**

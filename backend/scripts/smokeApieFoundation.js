@@ -40,6 +40,19 @@ test('bookmark seed preserves optional typed specifications and product-only def
   assert.notEqual(canonicalHash({ a: [1, 2] }), canonicalHash({ a: [2, 1] }));
 });
 
+test('pinned Description boundary counts trimmed multiline values without changing reason codes', () => {
+  const fields = bookmarkPayload.fields.filter(field => field.key === 'description');
+  const short = 'A handmade paper bookmark with a botanical print.';
+  assert.equal(short.length, 49);
+  const blocked = compile(fields, [assertion('description', ' ' + short + ' ')]);
+  assert.equal(blocked.diagnostics.find(item => item.field === 'description').code, 'INVALID_VALUE');
+  assert.equal(blocked.resolvedFacts.length, 0);
+  const accepted = compile(fields, [assertion('description', short.slice(0, 16) + '\n' + short.slice(16))]);
+  assert.equal(accepted.resolvedFacts[0].value.length, 50);
+  assert.equal(accepted.eligible, true);
+  assert.equal(compile(fields, [assertion('description', 'TBD')]).diagnostics[0].code, 'PLACEHOLDER');
+});
+
 test('schema rejects executable operators, invalid scopes, references, values and cycles', () => {
   const a = text('a', { condition: { field: 'b', operator: 'eq', value: 'yes' } });
   const b = text('b');

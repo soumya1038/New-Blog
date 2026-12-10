@@ -3,6 +3,7 @@ import CatalogPhotoImage from '../../components/CatalogPhotoImage';
 import { InputField, SearchTagsField } from '../AddProduct/components/FormPrimitives';
 import { inputCls } from '../AddProduct/constants';
 import { fieldAnchor, fieldKey, measureFields, newOffer } from './listingForm';
+import { schemaHint } from './listingGuidance';
 
 export const primary = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--brand-primary)] px-4 text-sm font-semibold text-white hover:bg-[var(--brand-primary-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50';
 export const secondary = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border-color)] px-3 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50';
@@ -66,7 +67,7 @@ export function Facts({ schema, form, set, compilation, mode, reveal, errors }) 
           required={field.required && !blocked} disabled={blocked} errors={errors}
           options={field.type === 'boolean' ? binaryOptions : field.type === 'enum' ? field.values : undefined}
           multiline={field.key === 'description' || field.key === 'care'} type={field.type === 'number' ? 'number' : 'text'}
-          limit={field.maxLength} hint={reason} />;
+          limit={field.maxLength} hint={reason || schemaHint(field)} />;
       })}
     </div>
     <SearchTagsField id={fieldAnchor('searchKeywords')} value={form.tags} onChange={tags => set(current => ({ ...current, tags }))}

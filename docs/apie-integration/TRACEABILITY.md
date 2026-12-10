@@ -47,3 +47,13 @@
 | Scenarios 14–18. Submission, review, correction, approval and preview | The workspace service recompiles in the approval transaction and binds the six evidence references to the current submission. The authenticated regression and browser sequence verify correction history, reviewed revision, private Listing issuance and owner/admin access. |
 | Scenario 20. Desktop, mobile and keyboard | Real Windows Edge screenshots, narrow-window verification and keyboard focus checks. See the observed coverage and any gaps in [PROGRESS](PROGRESS.md#phase-2-verification). |
 | Phase 1 and production guard | The CI catalog sequence, authenticated Phase 1 suite and capacity suite retain existing acceptance checks. The Phase 2 HTTP suite also checks production mode and legacy buyer lookup denial. |
+
+### Independent Phase 2 remediation traceability
+
+| Finding | Acceptance behavior | Regression and browser evidence |
+|---|---|---|
+| P1-01 | Preserve independent edits, ask about divergent edits, retain choices through refresh and honor the server revision at save. | `ApieRemediation.test.jsx` covers paise, typed and empty values, stable identity, historical device records, concurrent edits/adds/removals, gallery membership/order/cover and a second conflict. Two Edge profiles verified a saved price of 12,990 paise and five-pack stock of 8 after a second revision rejection and an injected save interruption. |
+| P1-02 | Show each enabled Offer's frozen terms, ordered gallery and matching evidence, and hold approval if required details are missing. | `ApieRemediation.test.jsx` verifies per-Offer rendering, historical fallback and missing details. `smokeApieWorkspace.js` checks separate ordered galleries, frozen commercial terms and revision, canonical hash, audited history, and exactly two Listings after repeated approval. The browser walkthrough uses synthetic photos and evidence. |
+| P2-01 | Show the pinned length rule and explain the saved failing value while preserving server validation. | `ApieRemediation.test.jsx` verifies pinned hints, boundary cases and accessible field guidance. `smokeApieFoundation.js` verifies the server boundary and distinct placeholder diagnostic. Edge showed 49 blocked, diagnostic navigation focusing Description, and a 50-character multiline value clearing the length error. |
+
+See the [remediation verification record](PROGRESS.md#phase-2-remediation-verification) for the observed results and screenshots.

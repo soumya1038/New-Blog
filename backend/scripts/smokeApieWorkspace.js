@@ -17,6 +17,9 @@ const uri = process.env.CATALOG_APIE_TEST_URI;
 const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAMAAAACCAIAAAASFvFNAAAAFElEQVR4nGP8YG7DAAZMEIqBgQEAGeYBZyHVxXMAAAAASUVORK5CYII=', 'base64');
 const photo2 = Buffer.from('UklGRjgAAABXRUJQVlA4ICwAAADwAQCdASoDAAIAAUAmJaACdLoB+AAF9AAA/vFNr/xDPR6l4f/zBK/INyoAAA==', 'base64');
 
+const photo3 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAARSURBVBhXY1iqpfUfhBlgDABE1gfhtGwtiwAAAABJRU5ErkJggg==', 'base64');
+const photo4 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAAAAQSURBVBhXY2Bg+P8fgqEMAD/SB/nX2+9yAAAAAElFTkSuQmCC', 'base64');
+
 test('APIE workspace reviews one immutable submission and isolates private Listings', {
   skip: !uri && process.env.CATALOG_APIE_REQUIRE_INTEGRATION !== 'true' && 'requires a fresh loopback replica set',
   timeout: 90000,
@@ -95,12 +98,17 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
   const second = await upload(photo2, requestId(), 'image/webp');
   assert.equal(first.status, 200, JSON.stringify(first));
   assert.equal(second.status, 200, JSON.stringify(second));
+  const third = await upload(photo3);
+  const fourth = await upload(photo4);
+  assert.equal(third.status, 200, JSON.stringify(third));
+  assert.equal(fourth.status, 200, JSON.stringify(fourth));
   assert.deepEqual((await upload(photo, firstKey)).photo, first.photo);
   assert.equal((await call('other', 'GET', `${path}/photos/${first.photo.id}`)).status, 404);
-  assert.equal((await call(seller, 'GET', `${path}/photos`)).photos.length, 2);
+  assert.equal((await call(seller, 'GET', `${path}/photos`)).photos.length, 4);
   const dims = { weightGrams: 10, lengthMm: 150, widthMm: 25, heightMm: 2 };
-  const terms = (sku, packQuantity) => ({ sellerSku: sku, stock: 2, sellingPricePaise: 8000,
-    options: { packQuantity }, itemMeasurements: dims, packageMeasurements: dims });
+  const terms = (sku, packQuantity) => ({ sellerSku: sku, stock: packQuantity === 1 ? 0 : 8,
+    sellingPricePaise: packQuantity === 1 ? 12990 : 28955, returnWindowDays: packQuantity === 1 ? 7 : 14,
+    floorPricePaise: 7500, options: { packQuantity }, itemMeasurements: dims, packageMeasurements: dims });
   const edited = await edit(0, {
     claims: [{ field: 'title', value: 'Hand-painted paper bookmark' },
       { field: 'description', value: 'A sturdy bookmark with blue botanical artwork painted on handmade Indian paper.' }],
@@ -112,12 +120,13 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
   assert.equal(edited.status, 200, JSON.stringify(edited));
   const offerKeys = (await read()).draft.listing.offers.map(row => row.key);
   assert.equal(offerKeys.length, 2);
+  const photoIds = [first, second, third, fourth].map(row => row.photo.id);
+  const variantGalleries = [{ variantKey: offerKeys[0], photoIds: [third.photo.id, first.photo.id] },
+    { variantKey: offerKeys[1], photoIds: [fourth.photo.id, second.photo.id] }];
   const gallery = await edit(edited.draft.revision, {
-    photoIds: [first.photo.id, second.photo.id],
-    photoDetails: [{ photoId: first.photo.id, alt: 'Front', variantKeys: [offerKeys[0]] },
-      { photoId: second.photo.id, alt: 'Reverse', variantKeys: [offerKeys[1]] }],
-    variantGalleries: [{ variantKey: offerKeys[0], photoIds: [first.photo.id] },
-      { variantKey: offerKeys[1], photoIds: [second.photo.id] }],
+    photoIds,
+    photoDetails: photoIds.map((photoId, index) => ({ photoId, alt: 'Photo ' + (index + 1), variantKeys: [offerKeys[index % 2]] })),
+    variantGalleries,
   });
   assert.equal(gallery.status, 200, JSON.stringify(gallery));
   const submit = async revision => {
@@ -156,6 +165,9 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
   assert.equal(await stageApiePhase2Evidence(fixture, uri, id), 6);
   const view = (await call('reviewer', 'GET', review)).review;
   assert.equal(view.evidence.length, 6);
+  assert.equal(view.submittedRevision, current.revision);
+  assert.deepEqual(view.compiled.snapshot.listing.variantGalleries, variantGalleries);
+  assert.deepEqual(view.compiled.snapshot.listing.offers.map(row => [row.returnWindowDays, row.stock, row.floorPricePaise]), [[7, 0, 7500], [14, 8, 7500]]);
   const evidence = Object.fromEntries(Object.entries(EVIDENCE_FIELDS).map(([field, kind]) =>
     [field, view.evidence.find(row => row.kind === kind).id]));
   const approved = decision('approved', current, { evidence, compliance: 'not_applicable' });
@@ -181,7 +193,9 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
   assert.equal(result.cache, 'private, no-store');
   assert.equal(result.preview.snapshotHash, current.hash);
   assert.equal(result.preview.offers.length, 2);
-  assert.ok(result.preview.offers.every(row => row.photos.length === 1 && !row.sellerSku && row.floorPricePaise === undefined));
+  assert.ok(result.preview.offers.every(row => row.photos.length === 2 && !row.sellerSku && row.floorPricePaise === undefined));
+  assert.deepEqual(result.preview.offers.map(row => row.photos.map(photo => photo.id)), variantGalleries.map(row => row.photoIds));
+  assert.deepEqual(result.preview.offers.map(row => row.returnWindowDays), [7, 14]);
   assert.equal((await call('other', 'GET', privatePath)).status, 404);
   assert.equal((await call(null, 'GET', privatePath)).status, 401);
   assert.equal((await call('reviewer', 'GET', `${review}/preview`)).status, 200);
