@@ -14,6 +14,7 @@ import { BarLoader, PropagateLoader } from 'react-spinners';
 import AdminSellerApplications from '../components/AdminSellerApplications';
 import AdminSupportRequests from '../components/AdminSupportRequests';
 import CatalogPilotLink from '../components/CatalogPilotLink';
+import ApieLink from '../components/ApieLink';
 import SensitiveActionAuthModal from '../components/SensitiveActionAuthModal';
 import TwoFactorVerificationModal from '../components/TwoFactorVerificationModal';
 import {
@@ -1130,6 +1131,7 @@ const AdminDashboard = () => {
             {isCoAdmin ? t('Co-Admin Dashboard') : t('Admin Dashboard')}
           </h1>
           {isAdmin && <CatalogPilotLink userId={user?._id || user?.id} review />}
+          {isAdmin && <ApieLink userId={user?._id || user?.id} review />}
           {isCoAdmin && (
             <span className="bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 px-4 py-2 rounded-lg font-semibold border border-blue-200 dark:border-blue-700/50">
               {t('Read-Only Access')}

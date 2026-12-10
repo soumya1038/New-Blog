@@ -28,9 +28,10 @@ const roleDefinitions = () => {
       { role: 'catalogApieRuntime', privileges: [...catalogModels.map(model => {
         const actions = ['listIndexes'];
         if (isApieModel(model) || apieEditable.includes(model) ||
-          [models.CatalogPhoto, models.CatalogEvidenceReference].includes(model)) actions.push('find');
+          [models.CatalogPhoto, models.CatalogEvidenceReference, models.CatalogListing, models.CatalogQcDecision].includes(model)) actions.push('find');
         if (apieEditable.includes(model)) actions.push('insert', 'update');
-        if ([models.CatalogClaim, models.CatalogCompilation, models.CatalogApieMutation].includes(model)) actions.push('insert');
+        if ([models.CatalogClaim, models.CatalogCompilation, models.CatalogApieMutation,
+          models.CatalogPhoto, models.CatalogListing, models.CatalogQcDecision].includes(model)) actions.push('insert');
         if (model === models.CatalogSchemaFence) actions.push('update');
         return privilege(model, actions);
       }), privilege(User, ['find']), metadata], roles: [] },

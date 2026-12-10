@@ -71,6 +71,7 @@ const AddProduct = lazy(() => import('./pages/AddProduct'));
 const EditProduct = lazy(() => import('./pages/EditProduct'));
 const CatalogPilot = process.env.NODE_ENV === 'development'
   ? lazy(() => import('./pages/CatalogPilot')) : null;
+const ApieListing = process.env.NODE_ENV === 'development' ? lazy(() => import('./pages/ApieListing')) : null;
 const CatalogBuyerPreview = process.env.NODE_ENV === 'development'
   ? lazy(() => import('./pages/CatalogBuyerPreview')) : null;
 const CatalogOfferCheckout = process.env.NODE_ENV === 'development'
@@ -179,7 +180,8 @@ function AppContent() {
     return path || '/';
   }, [location.pathname]);
   const isCatalogSellerListing = normalizedPath === '/seller/add-product' ||
-    (process.env.NODE_ENV === 'development' && normalizedPath === '/seller/catalog-pilot');
+    (process.env.NODE_ENV === 'development' && (normalizedPath === '/seller/catalog-pilot' ||
+      normalizedPath === '/seller/bookmark-listings' || normalizedPath.startsWith('/seller/bookmark-listings/')));
   const isSellerWorkspace = normalizedPath === '/seller/dashboard' || normalizedPath === '/seller/earnings';
   const runningNativeApp = useMemo(() => isNativeApp(), []);
   const isContentActionRoute = routeMatchesAnyPrefix(normalizedPath, MOBILE_CONTENT_ACTION_PREFIXES);
@@ -646,6 +648,11 @@ function AppContent() {
             <Route path="/drafts" element={<Drafts />} />
             <Route path="/admin" element={<AdminDashboard />} />
             {process.env.NODE_ENV === 'development' && <Route path="/admin/catalog-pilot" element={<CatalogPilot review />} />}
+            {process.env.NODE_ENV === 'development' && <>
+              <Route path="/admin/bookmark-reviews" element={<ApieListing review />} />
+              <Route path="/admin/bookmark-reviews/:id" element={<ApieListing review />} />
+              <Route path="/admin/bookmark-reviews/:id/preview" element={<ApieListing review preview />} />
+            </>}
             <Route path="/verify-email/:token" element={<VerifyEmail />} />
             <Route path="/chat" element={<ChatNew />} />
             {FORUM_HISTORY_ENABLED && <Route path="/groups/:groupId/topics/:topicKey?" element={<RegisteredUserRoute><GroupTopicHistory /></RegisteredUserRoute>} />}
@@ -682,6 +689,11 @@ function AppContent() {
             <Route path="/seller/add-product" element={<AddProduct />} />
             <Route path="/seller/edit-product/:id" element={<EditProduct />} />
             {process.env.NODE_ENV === 'development' && <Route path="/seller/catalog-pilot" element={<CatalogPilot />} />}
+            {process.env.NODE_ENV === 'development' && <>
+              <Route path="/seller/bookmark-listings" element={<ApieListing />} />
+              <Route path="/seller/bookmark-listings/:id" element={<ApieListing />} />
+              <Route path="/seller/bookmark-listings/:id/preview" element={<ApieListing preview />} />
+            </>}
             <Route path="/checkout" element={<Checkout />} />
             {process.env.NODE_ENV === 'development' && <Route path="/checkout/offer-pilot/:listingId"
               element={<RegisteredUserRoute><CatalogOfferCheckout /></RegisteredUserRoute>} />}

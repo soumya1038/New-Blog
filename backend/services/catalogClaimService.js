@@ -66,11 +66,11 @@ const appendClaims = async (draft, fields, history, changes, availableVariantIds
   return [...history, ...rows.map(claimView)];
 };
 
-const loadProof = async (draft, claims, session) => {
+const loadProof = async (draft, claims, session, revision = draft.revision) => {
   const ids = claims.filter(claim => claim.source === 'document_supported' && claim.evidenceId).map(claim => claim.evidenceId);
   if (!ids.length) return new Map();
   const records = await CatalogEvidenceReference.find({
-    _id: { $in: ids }, draftId: draft._id, revision: draft.revision, 'apieReview.sellerId': draft.sellerId,
+    _id: { $in: ids }, draftId: draft._id, revision, 'apieReview.sellerId': draft.sellerId,
     'apieReview.reviewerId': { $ne: draft.sellerId },
     sourceSystem: 'synthetic_fixture',
   }).select('sourceVersion apieReview').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);

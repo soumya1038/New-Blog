@@ -1,11 +1,15 @@
 const express = require('express');
 const mongoose = require('mongoose');
-const { sellerAuth } = require('../middleware/auth');
+const multer = require('multer');
+const { sellerAuth, adminAuth } = require('../middleware/auth');
+const { mediaUploadLimiter } = require('../middleware/uploadLimiters');
 const { isCatalogRehearsalConnection, requireReplicaSetPrimary, requireCatalogIndexes } = require('../utils/catalogStorage');
 const { skuReservationsEnabled, isSellerSkuConflict } = require('../utils/catalogSellerSku');
 const { requireApieSkuCertification } = require('../services/catalogSkuStorage');
 const { activeSchema, schemaView } = require('../services/catalogSchemaRegistryService');
 const drafts = require('../services/catalogApieDraftService');
+const workspace = require('../services/catalogApieWorkspaceService');
+const { MAX_CATALOG_PHOTO_BYTES } = require('../utils/catalogQcPolicy');
 
 const router = express.Router();
 const ready = new WeakMap();
@@ -17,7 +21,7 @@ router.use((req, res, next) => {
   }
   next();
 });
-router.use(sellerAuth, async (req, res, next) => {
+const checkStorage = async (req, res, next) => {
   const db = mongoose.connection.db;
   if (!db || !skuReservationsEnabled()) return res.status(503).json({ success: false, message: 'Catalog storage unavailable.' });
   try {
@@ -33,17 +37,21 @@ router.use(sellerAuth, async (req, res, next) => {
     console.warn('[catalog-apie] Storage verification failed:', error.codeName || error.name);
     res.status(503).json({ success: false, message: 'Catalog storage unavailable.' });
   }
-});
+};
 
 const handle = (field, work) => async (req, res, next) => {
   try {
-    res.json({ success: true, [field]: await work(req.user._id, req.params, req.body) });
+    const result = await work(req.user._id, req.params, req.body, req);
+    if (field === 'binaryPhoto') {
+      return res.set({ 'Content-Type': result.mimeType, 'X-Content-Type-Options': 'nosniff' }).end(result.bytes);
+    }
+    res.json({ success: true, [field]: result });
   } catch (error) {
     if (isSellerSkuConflict(error) || error.name === 'VersionError') {
       return res.status(409).json({ success: false, message: isSellerSkuConflict(error)
         ? 'A SKU is already in use by one of your offers.' : 'This draft changed. Reload it before trying again.' });
     }
-    if ([400, 404, 409, 503].includes(error.statusCode)) {
+    if ([400, 403, 404, 409, 503].includes(error.statusCode)) {
       return res.status(error.statusCode).json({ success: false, message: error.message,
         ...(error.field && { field: error.field }), ...(error.details && { details: error.details }) });
     }
@@ -55,11 +63,41 @@ const handle = (field, work) => async (req, res, next) => {
   }
 };
 
-router.get('/schemas/:categoryKey/active', handle('schema', async (_, { categoryKey }) => schemaView(await activeSchema(categoryKey))));
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_CATALOG_PHOTO_BYTES + 1,
+  files: 1, fields: 2, fieldSize: 100 } }).single('photo');
+const receivePhoto = (req, res, next) => upload(req, res, error => {
+  if (error) return res.status(400).json({ success: false, message: 'Choose one photo up to 4 MiB.' });
+  next();
+});
+
+router.use('/admin', adminAuth, checkStorage);
+router.get('/admin/availability', handle('available', () => true));
+router.get('/admin/reviews', handle('page', (_, params, body, req) => workspace.list(null, req.query)));
+router.get('/admin/reviews/:id', handle('review', (_, { id }) => workspace.reviewView(id)));
+router.post('/admin/reviews/:id', handle('draft', (actor, { id }, body) => workspace.review(actor, id, body)));
+router.get('/admin/reviews/:id/photos/:photoId',
+  handle('binaryPhoto', (actor, { id, photoId }) => workspace.photo(actor, id, photoId, 'review')));
+router.get('/admin/reviews/:id/preview', handle('preview', (actor, { id }) => workspace.preview(actor, id, true)));
+router.get('/admin/reviews/:id/preview/photos/:photoId',
+  handle('binaryPhoto', (actor, { id, photoId }) => workspace.photo(actor, id, photoId, 'admin-preview')));
+
+router.use(sellerAuth, checkStorage);
+router.get('/schemas/:categoryKey/active', handle('schema', async (_, { categoryKey }) => ({
+  ...schemaView(await activeSchema(categoryKey)), limits: workspace.limits,
+})));
+router.get('/seller/drafts', handle('page', (seller, params, body, req) => workspace.list(seller, req.query)));
 router.post('/seller/drafts', handle('draft', (seller, _, body) => drafts.create(seller, body)));
 router.get('/seller/drafts/:id', handle('draft', (seller, { id }) => drafts.read(seller, id)));
 router.patch('/seller/drafts/:id', handle('draft', (seller, { id }, body) => drafts.patch(seller, id, body)));
 router.post('/seller/drafts/:id/compile', handle('compilation', (seller, { id }, body) => drafts.compile(seller, id, body)));
 router.post('/seller/drafts/:id/submit', handle('draft', (seller, { id }, body) => drafts.submit(seller, id, body)));
+router.post('/seller/drafts/:id/reopen', handle('draft', (seller, { id }, body) => workspace.reopen(seller, id, body)));
+router.get('/seller/drafts/:id/photos', handle('photos', (seller, { id }) => workspace.media(seller, id)));
+router.post('/seller/drafts/:id/photos', mediaUploadLimiter, receivePhoto,
+  handle('photo', (seller, { id }, body, req) => workspace.upload(seller, id, body, req.file)));
+router.get('/seller/drafts/:id/photos/:photoId', handle('binaryPhoto', (seller, { id, photoId }) => workspace.photo(seller, id, photoId)));
+router.get('/seller/drafts/:id/preview', handle('preview', (seller, { id }) => workspace.preview(seller, id)));
+router.get('/seller/drafts/:id/preview/photos/:photoId',
+  handle('binaryPhoto', (seller, { id, photoId }) => workspace.photo(seller, id, photoId, 'seller-preview')));
 
 module.exports = router;

@@ -154,3 +154,72 @@ The review found two defect families. The whole-field validator relied on a shor
 The text policy covers a bounded English grammar. Its sample results do not establish general natural-language accuracy. Database changes outside the maintenance procedure can leave certification stale. Hosted CI, independent security review, full backup and restore, multi-node failover, production load and monitoring, and real evidence intake remain separate acceptance gates. Production APIE remains disabled. Phase 2 remains subject to approval.
 
 **Local disposition: READY FOR FINAL CLOSURE REVIEW.**
+
+## Phase 2 verification
+
+The separate local branch `codex/apie-phase-2` starts at accepted Phase 1 commit `f655876`. The release candidate covers the new Handmade bookmark seller workspace, administrator decisions and authenticated approved preview.
+
+### Browser fixture
+
+Use Node 24, a checkout without `backend/.env`, and a fresh authenticated MongoDB loopback replica-set database named `lekhon_catalog_rehearsal` with direct connection. Provision the roles from `node backend/scripts/provisionCatalogStorage.js --print-roles`. Provide separate disposable accounts through `CATALOG_APIE_TEST_URI` (fixture administrator), `CATALOG_APIE_TEST_SETUP_URI`, `CATALOG_APIE_TEST_GOVERNANCE_URI`, `CATALOG_APIE_TEST_SKU_URI` and `CATALOG_APIE_TEST_RUNTIME_URI`. Build the frontend using the repository's Vite launcher with `build --mode development --outDir build-apie-acceptance` from `redirect`. Set `NODE_ENV=test` and run `node backend/scripts/startApieWorkspacePreview.js`. The process prints its loopback origin and short-lived synthetic sign-in and control URLs. Use those in a disposable browser profile. The fixture uses real marketplace components and catalog, seller and product routes with synthetic JWT sessions and a scoped runtime DB user. It uses a subset of server routes, so OAuth, sockets and other unrelated integrations are outside the fixture.
+
+The fixture's control URL supports JSON POST subpaths `disable`, `enable`, `interrupt-save`, `outdate` and `evidence`. The last accepts the synthetic draft ID as `{"id":"<draft id>"}` after submission. Other controls accept an empty object. The temporary category version includes a test field applicable when the title is “Botanical Bookmark”. Outdating activates a later version through the governance path. The preview process touches only the specified empty rehearsal database. Stop it with Ctrl+C and let the disposable replica-set runner discard the fixtures.
+
+### Scope and remaining gates
+
+The changed files cover the deployment guard, React seller and review pages, authenticated workspace routes and service, shared catalog models and helpers, narrow role grants, generated schema, CI and verification fixtures, and these integration documents. The exact manifest is `git diff --name-only f655876..HEAD` after the local checkpoint.
+
+Phase 4 retains the bounded English grammar backlog. Broader paraphrases, unsupported languages, context interpretation and semantic evidence extraction need their own policy, accuracy data and evaluation. Hosted CI, independent security acceptance, backup restoration, multi-node failover, production load and monitoring, and real evidence intake remain later acceptance gates. Direct DB changes outside the SKU maintenance runbook still require production operational controls.
+
+### Observed regression results
+
+| Check | Result |
+|---|---|
+| Full frontend Vitest suite | 46 files and 175 tests passed on Node 24. No failures or skips. |
+| Production and development build | Both builds passed. The production router has no APIE workspace route or workspace chunk. Its shared entry component returns unavailable and the backend production guard rejects APIE. Vite reported a large-chunk warning for existing application bundles. |
+| Capacity and maintenance | The isolated rerun passed 2 tests with zero failures or skips through 80,000 Offers. At 80,000, first startup was 1,837 ms and first APIE request 133 ms. Restart was 1,745 ms with a 123 ms first APIE response. Recertification took 969 ms. An earlier attempt during other local work exceeded the suite's 18-second health deadline. The successful isolated rerun used the same suite and timeout. |
+| Automated Edge smoke | Passed. Created a draft, switched modes with keyboard interaction, validated and reloaded a blocked value, then restored a device-only edit after refresh. |
+| Local catalog step from `ci-cd.yml` | 35 tests passed. This includes 18 Phase 1, 1 Phase 2, 13 legacy catalog and Search Tags, and 3 SKU, variant purchase and provider guard tests. All three guarded resets completed. No failures or skips. |
+| Authenticated MongoDB regressions | 18 Phase 1 and 1 Phase 2 tests passed with separate scoped users. The historical editable draft shrank from 4,708,231 to 4,416,375 to 4,124,519 BSON bytes. Two ambiguous commits and a dropped successful acknowledgement preserved one durable result per operation. The Phase 2 test checked immutable snapshots and two audit events, rejection and correction, stale approval denial, concurrent result replay, private photo access and the production guard. |
+| Local browser | Microsoft Edge with the actual development bundle, loopback Express routes and MongoDB 7.0.28. Browser scenarios below were observed on disposable accounts. |
+
+### Browser acceptance record
+
+| Scenario | Observed result |
+|---|---|
+| 1. Disabled feature | Dashboard hid Bookmark listings. Direct navigation displayed the unavailable message. Legacy Add Product still opened. |
+| 2. Create | A verified seller created a revision 0 draft from the gated Products entry. |
+| 3. Dynamic schema | All fields displayed typed bookmark fields supplied by the pinned registry. |
+| 4. Shared modes | Guided and All fields preserved the entered title and draft revision, including when driven by keyboard. |
+| 5. Conditional field | A synthetic field moved from unresolved to applicable after the required title saved. A later title made the field inapplicable and retained its claim. |
+| 6. Offers | Saved quantities 1 and 5 only. A duplicate SKU was rejected. Persisted prices were 14,950 and 12,809 paise with stock 0 and 4. |
+| 7. Gallery and evidence | Uploaded two synthetic PNGs using the browser's file chooser, attached both, added alt text and assigned one to each variant. Reviewed the missing-evidence block and six registered fixture records. Dimensions and declarations for the end-to-end fixture were staged through the actual API. |
+| 8. Compiler diagnostics | The placeholder message appeared under Title. Activating the summary item moved keyboard focus to Title. |
+| 9. Mandatory blocker | The placeholder remained visible in the claim-backed form and Submit for review stayed disabled. |
+| 10. Server save and reload | A fresh load showed the persisted claims, Offers and validated revision. |
+| 11. Device and interruption recovery | Refresh preserved an unsaved copy. The browser restored it on request. An injected 503 left the draft at revision 5, and Retry save advanced it to revision 6. |
+| 12. Concurrent edit | An API write changed Search Tags. The stale browser edit hit a conflict. Explicit recovery kept the local title and the server's tags. |
+| 13. Duplicate submission | A double browser activation produced one submitted revision. The scoped HTTP test replayed the exact request and checked that each unique submission had one persisted compilation. |
+| 14. Submit | Valid compiled revision 6 submitted as revision 7. |
+| 15. Reject | Reviewer denied approval without evidence and rejected revision 7 with a seller-visible reason. |
+| 16. Correct and resubmit | Seller reopened, edited the description and submitted revision 11. The first decision and superseded assertions stayed in history. |
+| 17. Approve | The reviewer confirmed six matching fixture records and approved revision 11. The resulting draft revision was 12, with the submitted hash unchanged and two private Listing IDs. |
+| 18. Private preview | Seller and reviewer saw the same two approved Offers and gallery. A distinct seller received Draft not found and could not enter the review workspace. The HTTP suite checked unauthenticated denial and isolation from legacy buyer preview. |
+| 19. Legacy workflow | The original physical and digital chooser and Physical Product form opened from Products with APIE disabled. Legacy save, review and purchase behaviors also ran in the catalog regression. |
+| 20. Mobile and keyboard | Real Edge rendered the editor and approved preview at 390 × 844 CSS pixels. Tab moved to Save on this device, keyboard operated the form and navigation, and the mobile layout wrapped its actions. |
+
+To repeat the automated seller browser smoke on Windows, open the printed seller sign-in URL in an isolated Edge window, enter Bookmark listings from Products, then run `backend/scripts/smokeApieWorkspaceBrowser.ps1 -WindowId <id> -Origin <loopback-origin>` in PowerShell 7 with agent-desktop. The test drives the foreground fixture window and asserts creation, mode switching, compiler blocking, persisted reload and separate device recovery. The longer seller/reviewer run follows the browser matrix above.
+
+Browser PNGs are in the chat's `apie-phase-2` artifact directory. Key files are `seller-inline-validation-final.png`, `seller-variant-gallery.png`, `seller-conflict-confirmation.png`, `seller-outdated-schema-final.png`, `admin-review-final.png`, `seller-approved-private-final.png`, `seller-editor-mobile-390.png`, `seller-cross-account-denied-final.png`, and `legacy-physical-form-final.png`.
+
+### Changed files
+
+| Area | Files |
+|---|---|
+| React entry | `redirect/src/App.js`, `redirect/src/components/ApieLink.jsx`, `redirect/src/pages/SellerDashboard.js`, `redirect/src/pages/AdminDashboard.js` |
+| React workspace | `redirect/src/pages/ApieListing/index.jsx`, `DraftEditor.jsx`, `ListingFields.jsx`, `listingForm.js`, `ListingPreview.jsx`, `ApieListing.test.jsx` |
+| Backend routes, storage and services | `backend/routes/catalogListingRoutes.js`, `backend/models/catalogFoundation.js`, `backend/services/catalogApieDraftService.js`, `catalogApieWorkspaceService.js`, `catalogClaimService.js`, `catalogDraftService.js`, `backend/scripts/provisionCatalogStorage.js`, `docs/catalog-schema.generated.json` |
+| Regression and local rehearsal | `.github/workflows/ci-cd.yml`, `backend/scripts/smokeApieFoundation.js`, `smokeApieWorkspace.js`, `smokeApieWorkspaceBrowser.ps1`, `startApieWorkspacePreview.js`, `apiePhase2EvidenceFixture.js` |
+| Integration documentation | `docs/apie-integration/IMPLEMENTATION_PLAN.md`, `TRACEABILITY.md`, `DECISIONS.md`, `PROGRESS.md` |
+
+**Phase 2 local decision — READY FOR INDEPENDENT REVIEW.**

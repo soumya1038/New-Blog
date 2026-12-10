@@ -309,9 +309,7 @@ const verifyGallery = async (draft, photoIds, session, distinct = false) => {
   return photos;
 };
 
-const uploadPhoto = (sellerId, id, body, file) => {
-  const revision = integer(typeof body.revision === 'string' && /^\d+$/.test(body.revision) ? Number(body.revision) : undefined, 'Revision');
-  const uploadKey = text(body.uploadKey, 'Upload key', 16, 80);
+const catalogPhotoData = file => {
   if (!file?.buffer?.length || file.buffer.length > MAX_CATALOG_PHOTO_BYTES) fail(400, 'Choose one photo up to 4 MiB.');
   const mimeType = file.mimetype;
   if (!photoMimeTypes.includes(mimeType)) fail(400, 'Only JPG, PNG, and WebP photos are supported.');
@@ -319,6 +317,13 @@ const uploadPhoto = (sellerId, id, body, file) => {
   if (signatureError) fail(400, signatureError);
   if (!completePhoto(file.buffer, mimeType)) fail(400, 'The photo file is incomplete. Upload the original file.');
   const sha256 = createHash('sha256').update(file.buffer).digest('hex');
+  return { mimeType, sha256, byteSize: file.buffer.length, bytes: file.buffer };
+};
+
+const uploadPhoto = (sellerId, id, body, file) => {
+  const revision = integer(typeof body.revision === 'string' && /^\d+$/.test(body.revision) ? Number(body.revision) : undefined, 'Revision');
+  const uploadKey = text(body.uploadKey, 'Upload key', 16, 80);
+  const photoData = catalogPhotoData(file);
 
   return runCatalogTransaction(async (session) => {
     const draft = await loadDraft(id, sellerId, session);
@@ -326,13 +331,13 @@ const uploadPhoto = (sellerId, id, body, file) => {
     if (draft.photoDetails !== undefined) text(body.alt, 'Photo description', 1, 240);
     const existing = await CatalogPhoto.findOne({ draftId: draft._id, uploadKey }).select('+sha256').session(session).maxTimeMS(QUERY_TIMEOUT_MS);
     if (existing) {
-      if (existing.sha256 !== sha256) fail(409, 'This upload key was already used for a different photo.');
+      if (existing.sha256 !== photoData.sha256) fail(409, 'This upload key was already used for a different photo.');
       return { id: existing.id };
     }
     requireRevision(draft, revision);
     if (!['draft', 'rejected'].includes(draft.status)) fail(409, 'Only editable drafts can receive new photos.');
     const photo = await new CatalogPhoto({
-      draftId: draft._id, sellerId, uploadKey, mimeType, sha256, byteSize: file.buffer.length, bytes: file.buffer,
+      draftId: draft._id, sellerId, uploadKey, ...photoData,
     }).save({ session });
     return { id: photo.id };
   });
@@ -1116,5 +1121,6 @@ module.exports = {
   readBuyerPreview, readBuyerPreviewPhoto,
   resolveBuyerPreview,
   apieDraftRules: { draftOrigin, draftDelivery, draftPackageContents, offerInput, photoIdList, detailList, parseVariantGalleries,
-    verifyGallery, originApprovalBlock, deliveryApprovalBlock, contentsApprovalBlock },
+    verifyGallery, originApprovalBlock, deliveryApprovalBlock, contentsApprovalBlock, catalogPhotoData,
+    readDraftPhoto, galleryFor, listingFields, readEvidence, linkEvidence, requireWizardSubmission },
 };

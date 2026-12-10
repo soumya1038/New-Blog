@@ -207,6 +207,8 @@ jobs:
           node scripts/generateCatalogSchema.js --check
           node --test scripts/smokeApieFoundation.js
           node scripts/resetCatalogCiFixture.js --reset-disposable-catalog-ci
+          node --test scripts/smokeApieWorkspace.js
+          node scripts/resetCatalogCiFixture.js --reset-disposable-catalog-ci
           node --test scripts/smokeCatalogFoundation.js scripts/smokeProductSearchTags.js
           node scripts/resetCatalogCiFixture.js --reset-disposable-catalog-ci
           node --test scripts/smokeCatalogSkuReservations.js scripts/smokeVariantPurchases.js scripts/smokePaymentProviderGuards.js

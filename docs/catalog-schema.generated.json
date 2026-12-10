@@ -994,7 +994,8 @@
                 "bsonType": "string",
                 "enum": [
                   "legacy_active",
-                  "pilot_qc"
+                  "pilot_qc",
+                  "apie_private"
                 ]
               },
               "policyVersion": {
@@ -1702,6 +1703,18 @@
           },
           "subjectId": {
             "bsonType": "objectId"
+          },
+          "apieCompilationId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "apieSnapshotHash": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
           },
           "revision": {
             "bsonType": [

@@ -35,3 +35,15 @@
 |---|---|---|
 | P1-01, mandatory status statements outside the original forms | R03–R04 / A05, A07 | Curated and generated cross-field cases cover exact placeholders, confirmation, unavailable information, future supply and valid overlapping prose. A separate challenge set checks additional phrasing. HTTP fixtures retain the original reported sentences as claims, preserve source hashes and history, and verify that Product projection and submission stay blocked. |
 | P1-03 compatibility, legacy scoped roles cannot read readiness | R01, R09 / A01, A16–A19 | The previously scoped setup and backfill roles reproduce the missing grant. The administrator applies the same one-action upgrade twice. The original scoped users then repeat setup and normalized backfill. A separate scoped migration account performs managed repairs, and the SKU operator runs full recertification. |
+
+## Phase 2 acceptance traceability
+
+| Scope | Implementation and acceptance evidence |
+|---|---|
+| Browser scenarios 1, 2 and 19. Gated seller navigation and preserved legacy workflow | `ApieLink`, dashboard entries and lazy routes. Desktop browser evidence covers the disabled seller dashboard, legacy Add Product chooser and new draft creation. Existing catalog and variant regressions exercise the legacy services. |
+| Scenarios 3–5. Schema fields, modes and conditional state | `ListingFields`, `DraftEditor` and the Vite component suite. The browser fixture supplies a conditional field under a synthetic schema version. The canonical bookmark schema retains its approved rules. |
+| Scenarios 6–10. Sparse Offers, gallery, evidence, inline validation and save | `listingForm` uses normalized Offers and integer paise. Browser evidence shows the two enabled quantities, gallery and compiler blocker. Authenticated HTTP regression verifies photo authorization, gallery membership, review evidence and validation. |
+| Scenarios 11–13. Device recovery, conflict and retries | `DraftEditor` uses the existing working-copy store and Phase 1 mutation receipts. Browser and authenticated HTTP evidence cover interruption, conflicting revisions, duplicate submission and exact request replay. |
+| Scenarios 14–18. Submission, review, correction, approval and preview | The workspace service recompiles in the approval transaction and binds the six evidence references to the current submission. The authenticated regression and browser sequence verify correction history, reviewed revision, private Listing issuance and owner/admin access. |
+| Scenario 20. Desktop, mobile and keyboard | Real Windows Edge screenshots, narrow-window verification and keyboard focus checks. See the observed coverage and any gaps in [PROGRESS](PROGRESS.md#phase-2-verification). |
+| Phase 1 and production guard | The CI catalog sequence, authenticated Phase 1 suite and capacity suite retain existing acceptance checks. The Phase 2 HTTP suite also checks production mode and legacy buyer lookup denial. |

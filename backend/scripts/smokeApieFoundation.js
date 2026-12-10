@@ -270,6 +270,8 @@ test('generated roles keep claims, compilations and evidence append-only or read
   assert.deepEqual(actions('catalogApieRuntime', models.CatalogSchemaFence), ['listIndexes', 'find', 'update']);
   assert.deepEqual(actions('catalogApieRuntime', models.CatalogSchemaAuditEvent), ['listIndexes', 'find']);
   assert.deepEqual(actions('catalogApieRuntime', models.CatalogCheckout), ['listIndexes']);
+  assert.deepEqual(actions('catalogApieRuntime', models.CatalogListing), ['listIndexes', 'find', 'insert']);
+  assert.deepEqual(actions('catalogApieRuntime', models.CatalogQcDecision), ['listIndexes', 'find', 'insert']);
   assert.deepEqual(actions('catalogPilotRuntime', models.CatalogEvidenceReference), ['find', 'listIndexes']);
   assert.equal(actions('catalogPilotRuntime', models.CatalogClaim), undefined);
 });
@@ -591,10 +593,10 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
       expectedRevision: 0, claims: initial.claims, offer: { ...offer, sellerSku: 'APIE-BOOK-03' } });
     for (const model of [models.CatalogClaim, models.CatalogCompilation, models.CatalogSchemaVersion, models.CatalogSchemaHead,
       models.CatalogSchemaAuditEvent, models.CatalogSkuCertification, models.CatalogSkuReadiness,
-      models.CatalogEvidenceReference, models.CatalogPhoto]) {
+      models.CatalogEvidenceReference, models.CatalogPhoto, models.CatalogListing, models.CatalogQcDecision]) {
       await assert.rejects(model.collection.updateOne({}, { $set: { unauthorized: true } }), { code: 13 });
     }
-    await assert.rejects(models.CatalogListing.collection.insertOne({}), { code: 13 });
+    await assert.rejects(models.CatalogListing.collection.deleteOne({}), { code: 13 });
     t.diagnostic('Verified runtime access against MongoDB with dedicated setup, governance and runtime users.');
     const start = performance.now();
     const peak = await Promise.all(Array.from({ length: 10 }, (_, i) => create(`apie-concurrent-editor-${i}`)));

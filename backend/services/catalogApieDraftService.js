@@ -1,6 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { isObjectIdOrHexString } = require('mongoose');
-const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogCompilation, CatalogApieMutation } = require('../models/catalogFoundation');
+const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogCompilation, CatalogApieMutation, CatalogQcDecision } = require('../models/catalogFoundation');
 const { QUERY_TIMEOUT_MS, newIdentity, createDefaultCatalogOffer, runCatalogTransaction } = require('./catalogFoundationService');
 const { apieDraftRules: rules } = require('./catalogDraftService');
 const { parseVariantOffers, saveVariantOffers, readVariantOffers } = require('./catalogVariantService');
@@ -31,7 +31,7 @@ const expectRevision = (draft, expectedRevision) => {
   if (draft.revision !== expectedRevision) fail(409, 'This draft changed. Reload it before trying again.');
 };
 const ownedDraft = async (sellerId, id, session) => {
-  const draft = await CatalogDraft.findOne({ _id: id, sellerId, apieSchemaId: { $exists: true } })
+  const draft = await CatalogDraft.findOne({ _id: id, ...(sellerId && { sellerId }), apieSchemaId: { $exists: true } })
     .select('+searchKeywords').session(session).maxTimeMS(QUERY_TIMEOUT_MS);
   if (!draft) fail(404, 'Draft not found.');
   return draft;
@@ -189,12 +189,12 @@ const draftListing = async (draft, offers, session) => {
     origin: draft.origin?.toObject(), delivery: draft.delivery?.toObject(), packageContents: draft.packageContents?.toObject() };
 };
 
-const evaluate = async (draft, schema, history, session, asOf, listing) => {
+const evaluate = async (draft, schema, history, session, asOf, listing, revision = draft.revision) => {
   const claims = currentClaims(history);
-  const proof = await loadProof(draft, claims, session);
+  const proof = await loadProof(draft, claims, session, revision);
   const active = await activeSchema(schema.categoryKey, session);
   return compileListing({ schema, current: String(active._id) === String(schema._id),
-    draftId: String(draft._id), revision: draft.revision, claims, proof, asOf, listing });
+    draftId: String(draft._id), revision, claims, proof, asOf, listing });
 };
 
 const patch = (sellerId, id, body) => {
@@ -247,20 +247,33 @@ const read = (sellerId, id) => runCatalogTransaction(async session => {
   const schema = await pinnedSchema(draft.apieSchemaId, session);
   const claims = await loadHistory(draft, session);
   const listing = await draftListing(draft, await readOffers(draft, session), session);
-  const compiled = draft.apieCompilationId && await query(CatalogCompilation.findOne({
-    _id: draft.apieCompilationId, draftId: draft._id, sellerId, schemaId: schema._id,
-  }), session);
-  if (draft.apieCompilationId && (!compiled || compiled.submittedRevision !== draft.revision ||
-    compiled.result?.snapshotHash !== compiled.snapshotHash || compiled.snapshotHash !== canonicalHash(compiled.result.snapshot))) {
-    fail(503, 'The submitted compilation is unavailable.');
-  }
-  return { ...summary(draft), schema: schemaView(schema), claims, listing,
+  const compiled = draft.apieCompilationId && await submittedCompilation(draft, session);
+  const reviewHistory = await reviewDecisions(draft, session);
+  return { ...summary(draft), schema: schemaView(schema), claims, listing, reviewHistory,
     ...(compiled && { submittedCompilation: unpackCompilation(compiled.result) }) };
 });
 
-const evaluateDraft = async (draft, schema, session, asOf) => {
+const reviewDecisions = async (draft, session) => (await query(CatalogQcDecision.find({
+  scope: 'draft', subjectId: draft._id, apieCompilationId: { $exists: true },
+}).sort({ _id: -1 }).limit(20).select('outcome reason revision createdAt'), session)).map(row => ({
+  outcome: row.outcome, reason: row.reason, revision: row.revision, at: row.createdAt,
+}));
+
+const submittedCompilation = async (draft, session) => {
+  const compiled = await query(CatalogCompilation.findOne({
+    _id: draft.apieCompilationId, draftId: draft._id, sellerId: draft.sellerId, schemaId: draft.apieSchemaId,
+  }), session);
+  const reviewed = ['approved', 'rejected'].includes(draft.status);
+  if (!compiled || compiled.submittedRevision !== draft.revision - Number(reviewed) ||
+    compiled.result?.snapshotHash !== compiled.snapshotHash || compiled.snapshotHash !== canonicalHash(compiled.result.snapshot)) {
+    fail(503, 'The submitted compilation is unavailable.');
+  }
+  return compiled;
+};
+
+const evaluateDraft = async (draft, schema, session, asOf, revision) => {
   const offers = await readOffers(draft, session);
-  return evaluate(draft, schema, await loadHistory(draft, session), session, asOf, await draftListing(draft, offers, session));
+  return evaluate(draft, schema, await loadHistory(draft, session), session, asOf, await draftListing(draft, offers, session), revision);
 };
 
 const compile = (sellerId, id, body) => {
@@ -296,4 +309,5 @@ const submit = (sellerId, id, body) => {
   });
 };
 
-module.exports = { create, read, patch, compile, submit };
+module.exports = { create, read, patch, compile, submit, ownedDraft, draftId, summary, expectRevision,
+  mutate, query, evaluateDraft, submittedCompilation, readOffers, reviewDecisions };

@@ -16,7 +16,7 @@ Routes are mounted at `/api/catalog/v1` and require the existing seller access t
 | POST `/seller/drafts/:id/submit` | `clientRequestId`, `expectedRevision`, `snapshotHash` from compile | `draft` with submitted revision, compilation ID and snapshot hash |
 
 - Claim changes include `field`, scalar `value` and `variantId` when the schema scopes the field to a variant. An optional `supersedes` identifies an active claim in the same field/scope. Use `withdraw: true` without `value` to withdraw it. An independent contradictory assertion remains visible until corrected.
-- PATCH also accepts a complete `offer` or `variantAxes` plus enabled `variantOffers`, and independent `origin`, `delivery`, `packageContents`, `searchKeywords` and gallery changes. Include ordered `photoIds` with matching `photoDetails` to update photos. There is no upload route. Testing can use registered synthetic photo records.
+- PATCH also accepts a complete `offer` or `variantAxes` plus enabled `variantOffers`, and independent `origin`, `delivery`, `packageContents`, `searchKeywords` and gallery changes. Include ordered `photoIds` with matching `photoDetails` to update photos. Phase 1 used registered synthetic photo records. The Phase 2 additions below describe the pilot upload route.
 - Request IDs contain 16–80 letters, digits, underscores or hyphens. The stored scope is authenticated seller, resource and operation. An exact retry of a successful write returns its recorded response; a different payload using the same scoped ID returns `409`. Failed transactions do not consume an ID.
 - `400` rejects malformed inputs, `401/403` denies access, `404` hides other owners' records and disabled routes, `409` rejects conflicts and blocked submissions, and `503` reports unavailable catalog storage.
 - Compile is read-only. Submit recompiles inside the transaction and compares the hash. The frozen compilation records the reviewed content revision and the resulting submitted revision. Pinned drafts under a retired version can still be read. Submitting them requires a fresh draft under the active schema in this phase.
@@ -41,4 +41,44 @@ Routes are mounted at `/api/catalog/v1` and require the existing seller access t
 4. When every maintenance writer has stopped, run `node backend/scripts/reconcileApieSellerSkus.js --certify <operator-id> <id>`. This records `pending`, verifies the exact indexes and collection UUID, installs the strict SKU-presence validator if needed, and checks every normalized key in 500-Offer batches. It issues a new verified marker only on success. Invalid data produces `invalid`. An interrupted job or audit stays closed across restarts.
 5. If the audit finds invalid values, open a new window for repairs. If provisioning or reconciliation was interrupted, first confirm the previous job has stopped, then run `--begin-maintenance <operator-id> --recover` and use the new ID. Inspect and complete interrupted work before certifying. Start the runtime only after verification succeeds.
 
-Phase 2 would add the seller dashboard experience and an authorized review boundary. Public Offer lookup, public commerce, and approval of a live evidence source each have separate milestones.
+Public Offer lookup, public commerce, and approval of a live evidence source each have separate milestones.
+
+## Phase 2 seller and reviewer workspace
+
+Scope is new Handmade bookmark listings in the development and test pilot. The seller enters from Products in the seller dashboard. The admin enters from the admin dashboard. The existing Add Product and Edit Product paths retain their current behavior. The APIE availability probe hides the entry when the backend guard is closed. Direct navigation still passes through account, feature and storage checks.
+
+| React route | Responsibilities |
+|---|---|
+| `/seller/bookmark-listings` | List owned drafts and create a draft under the active schema |
+| `/seller/bookmark-listings/:id` | Edit and save claims, Offers, declarations and gallery. Display compiler questions, field diagnostics, readiness and the exact draft or submitted preview. Show decisions and reopen a rejection. |
+| `/seller/bookmark-listings/:id/preview` | Read the approved private Listing and gallery as the owner |
+| `/admin/bookmark-reviews` | Browse submitted, rejected and approved drafts |
+| `/admin/bookmark-reviews/:id` | Inspect the frozen submission, commercial terms, gallery and registered test evidence. Reject with a reason or approve the submitted revision. |
+| `/admin/bookmark-reviews/:id/preview` | Read the approved private Listing and gallery as an admin |
+
+`ApieLink` handles entry and availability. The lazy `ApieListing` pages compose the workspace, `DraftEditor` manages mutation and recovery, `ListingFields` renders schema and listing controls, `listingForm` translates edits into existing claims and normalized Offers, and `ListingPreview` presents the draft, submitted and approved versions. Both form modes share one state and use the pinned schema. The compiler refreshes after server save and controls submission.
+
+### Phase 2 HTTP additions
+
+All additions are below `/api/catalog/v1`. The active schema response also carries existing catalog limits for display controls. Draft detail includes the recent review outcomes and the immutable submitted compilation when available.
+
+| Method and path | Inputs and behavior |
+|---|---|
+| GET `/seller/drafts` | Optional `before` ObjectId cursor. Returns up to 20 owned drafts and the next cursor. |
+| POST `/seller/drafts/:id/reopen` | `expectedRevision` and `clientRequestId`. Reopens a rejected draft while retaining prior submissions, claims and decisions. |
+| GET or POST `/seller/drafts/:id/photos` | Return owned photo metadata or upload one JPEG, PNG or WebP up to 4 MiB using multipart fields `photo`, `expectedRevision` and `clientRequestId`. An upload leaves the draft revision alone. A regular PATCH attaches it to the reviewed gallery. |
+| GET `/seller/drafts/:id/photos/:photoId` | Return owned draft image bytes |
+| GET `/admin/availability` and `/admin/reviews` | Check the admin gate and read a paginated queue. Queue parameters are `status` and `before`. |
+| GET `/admin/reviews/:id` and `/admin/reviews/:id/photos/:photoId` | Return the frozen review, matching evidence metadata and history, or the bytes of a submitted photo |
+| POST `/admin/reviews/:id` | `expectedRevision`, `clientRequestId`, `snapshotHash` and `outcome`. Supply `reason` when rejecting or six evidence reference IDs plus `compliance` when approving. |
+| GET `/seller/drafts/:id/preview` or `/admin/reviews/:id/preview` | Read approved facts, enabled Offer options, private Listing IDs and reviewed photos. Request one approved image with `/photos/:photoId` appended. |
+
+Owner and reviewer roles come from the current JWT and account. Approval checks for self-review, active schema, current revision, canonical hash, seller eligibility, the Product projection, all enabled Offers and their matching evidence in the catalog transaction. It appends a QC decision and inserts one immutable private Listing per enabled Offer. The owner and admin preview omit internal SKU, stock, floor price and evidence contents. Preview responses use private, no-store caching and private authorization for photos.
+
+### Recovery, rollout and rollback
+
+Save Draft uses the existing optimistic revision and mutation receipt. Session storage keeps an unacknowledged create key. The one-hour IndexedDB copy is scoped to the account and draft and contains form values, the baseline needed to recover edits, and any pending save request. An interrupted save retries the same payload and ID. For a conflict, reload the server revision and explicitly confirm applying device edits to the form. Unrelated server fields are preserved. The seller reviews the form before issuing any new server save. A successful save or submission clears the copy. An outdated schema can be read. Create a new draft on the active schema to submit.
+
+Apply the role upgrade in [Run and rollback](#run-and-rollback) before enabling the Phase 2 rehearsal. The runtime adds inserts on photos, QC decisions and private Listings and retains read-only access to the evidence registry. Disable the flag and restart the pilot to roll back. Confirm the API returns `404` and the dashboard hides the entry. Preserve existing claims, photos, review evidence, decisions and Listings. If restoring the Phase 1 binary, use its matching frontend and backend and leave APIE disabled while evaluating any Phase 2 records and role changes. Production configuration keeps `CATALOG_APIE_ENABLED=false`.
+
+The [verification record](PROGRESS.md#phase-2-verification) includes the isolated browser fixture instructions and the results.
