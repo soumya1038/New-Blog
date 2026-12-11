@@ -6,7 +6,7 @@ const { mediaUploadLimiter } = require('../middleware/uploadLimiters');
 const { isCatalogRehearsalConnection, requireReplicaSetPrimary, requireCatalogIndexes } = require('../utils/catalogStorage');
 const { skuReservationsEnabled, isSellerSkuConflict } = require('../utils/catalogSellerSku');
 const { requireApieSkuCertification } = require('../services/catalogSkuStorage');
-const { activeSchema, schemaView } = require('../services/catalogSchemaRegistryService');
+const { activeSchema, activeCategories, schemaView } = require('../services/catalogSchemaRegistryService');
 const drafts = require('../services/catalogApieDraftService');
 const workspace = require('../services/catalogApieWorkspaceService');
 const { MAX_CATALOG_PHOTO_BYTES } = require('../utils/catalogQcPolicy');
@@ -82,6 +82,7 @@ router.get('/admin/reviews/:id/preview/photos/:photoId',
   handle('binaryPhoto', (actor, { id, photoId }) => workspace.photo(actor, id, photoId, 'admin-preview')));
 
 router.use(sellerAuth, checkStorage);
+router.get('/schemas', handle('catalog', async () => ({ categories: await activeCategories(), limits: workspace.limits })));
 router.get('/schemas/:categoryKey/active', handle('schema', async (_, { categoryKey }) => ({
   ...schemaView(await activeSchema(categoryKey)), limits: workspace.limits,
 })));

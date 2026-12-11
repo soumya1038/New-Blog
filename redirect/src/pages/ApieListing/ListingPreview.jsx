@@ -100,7 +100,7 @@ export function ListingPreview({ compilation, approved, photoPath, showReviewTer
   const description = products.find(fact => fact.field === 'description')?.value;
   const photos = approved || showReviewTerms ? [] : (listing?.photos || []);
   return <article className="space-y-5 py-4" aria-label={approved ? 'Approved private listing' : 'Compiled listing preview'}>
-    <h2 className="text-xl font-semibold">{title || 'Untitled bookmark'}</h2>
+    <h2 className="text-xl font-semibold">{title || 'Untitled listing'}</h2>
     {description && <p className="whitespace-pre-wrap break-words text-[var(--text-secondary)]">{description}</p>}
     {products.length > 2 && <dl className="grid gap-2 text-sm sm:grid-cols-2">
       {products.filter(fact => !['title', 'description'].includes(fact.field)).map(fact => <div key={fact.field}>

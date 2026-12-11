@@ -94,3 +94,7 @@ The reviewer sees enabled Offers from the immutable submission, with variant val
 The editor uses the pinned field metadata for accessible hints and for explaining the server's saved diagnostics. It uses the same trimmed string length as the compiler. The compiler still controls readiness. Diagnostic codes, stored compilations and canonical hashes are preserved.
 
 For rollback, disable APIE in the pilot first and verify the routes and dashboard entry are unavailable. Revert the frontend and backend together while retaining compiled snapshots, QC history, private Listings and photos. Leave the pilot disabled when returning to the original Phase 2 recovery logic, which can overwrite unrelated Offer values. Existing stored copies are device-local and expire on the same schedule.
+
+## Phase 3 schema and evidence governance
+
+Use the [Phase 3 governance runbook](GOVERNANCE_RUNBOOK.md) for additive provisioning, reviewed activation, evidence events, targeted processing and rollback. Notebook uses the existing Books and stationery template and the same seller form. Private eligibility is evaluated from the current schema and evidence on request. Worker checkpoints and historical approval data remain separate. Abandoned Offer and SKU reclamation is a production requirement.

@@ -13,6 +13,7 @@ const notes = {
   AMBIGUOUS_VALUE: 'Confirm one value instead of alternatives or uncertainty.',
   CONFLICT: 'Correct or withdraw one of the conflicting claims.',
   EVIDENCE_REQUIRED: 'Obtain accepted evidence for this claim.',
+  EVIDENCE_REVOKED: 'Obtain new accepted evidence for this claim.',
   EVIDENCE_EXPIRED: 'Obtain a current review for this claim.',
   DEPENDENCY_UNRESOLVED: 'Resolve the controlling field first.',
   SCHEMA_OUTDATED: 'Start a new draft under the current schema version.',
@@ -43,10 +44,12 @@ const unpackCompilation = ({ snapshot, snapshotHash, evaluatedAt, questions }) =
 const proofState = (claim, proof, asOf) => {
   if (claim.source !== 'document_supported') return 'unconfirmed';
   const evidence = proof.get(claim.evidenceId);
-  if (!evidence || evidence.status !== 'accepted' || evidence.claimId !== claim.id || !claim.sourceHash ||
+  if (!evidence || evidence.claimId !== claim.id || !claim.sourceHash ||
     evidence.sourceHash !== claim.sourceHash || evidence.sourceVersion !== claim.sourceVersion ||
     !evidence.reviewerId || evidence.reviewerId === claim.actorRef || !evidence.reviewedAt ||
     !(evidence.reviewedAt <= asOf)) return 'unconfirmed';
+  if (evidence.revoked) return 'revoked';
+  if (evidence.status !== 'accepted') return 'unconfirmed';
   return evidence.expiresAt && evidence.expiresAt <= asOf ? 'expired' : 'accepted';
 };
 
@@ -109,9 +112,9 @@ const compileListing = ({ schema, current, draftId, revision, claims, proof = ne
       const qualified = trusted.filter(({ proof }) => !field.evidenceRequired || proof === 'accepted');
       if (!qualified.length) {
         if (field.required || trusted.length || (field.evidenceRequired && candidates.some(row => row.claim.source === 'document_supported'))) {
-          ask(field.evidenceRequired
-            ? (candidates.some(row => row.proof === 'expired') ? 'EVIDENCE_EXPIRED' : 'EVIDENCE_REQUIRED')
-            : 'MISSING_VALUE', field, variantId);
+          const code = candidates.some(row => row.proof === 'revoked') ? 'EVIDENCE_REVOKED' :
+            candidates.some(row => row.proof === 'expired') ? 'EVIDENCE_EXPIRED' : 'EVIDENCE_REQUIRED';
+          ask(field.evidenceRequired ? code : 'MISSING_VALUE', field, variantId);
         }
         continue;
       }

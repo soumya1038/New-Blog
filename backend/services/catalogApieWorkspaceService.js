@@ -4,9 +4,11 @@ const { newIdentity, runCatalogTransaction, QUERY_TIMEOUT_MS } = require('./cata
 const { apieDraftRules: rules } = require('./catalogDraftService');
 const { draftId, summary, ownedDraft, expectRevision, query, mutate, submittedCompilation, readOffers, evaluateDraft,
   reviewDecisions } = require('./catalogApieDraftService');
-const { pinnedSchema, fenceActiveSchema } = require('./catalogSchemaRegistryService');
+const { activeSchema, pinnedSchema, fenceActiveSchema } = require('./catalogSchemaRegistryService');
 const { unpackCompilation } = require('./catalogListingCompiler');
-const { bookmark, canonicalHash, only, fail, templateKey } = require('../utils/catalogSchemaRules');
+const { evidenceStates, approvedEvidence, scheduleExpiry } = require('./catalogApieEvidenceService');
+const { approvedDecision, assessApproval } = require('./catalogApieGovernanceService');
+const { hostTemplate, canonicalHash, only, fail } = require('../utils/catalogSchemaRules');
 const { EVIDENCE_FIELDS, MAX_CATALOG_PHOTOS, MIN_WIZARD_PHOTOS, MAX_WIZARD_OFFERS,
   MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 const { MAX_VARIANT_AXES } = require('../utils/catalogVariantOptions');
@@ -24,7 +26,7 @@ const list = async (sellerId, { before, status = 'submitted', submissionsOnly })
   const rows = await CatalogDraft.find(filter).select('productId status revision updatedAt').sort({ _id: -1 }).limit(pageSize + 1)
     .populate({ path: 'productId', select: 'title', options: { maxTimeMS: QUERY_TIMEOUT_MS } }).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   return { items: rows.slice(0, pageSize).map(row => ({
-    ...summary(row), title: row.productId?.title || 'Untitled bookmark', updatedAt: row.updatedAt,
+    ...summary(row), title: row.productId?.title || 'Untitled listing', updatedAt: row.updatedAt,
   })), before: rows.length > pageSize ? String(rows[pageSize - 1]._id) : null, limits };
 };
 
@@ -71,10 +73,11 @@ const reviewable = async (id, session) => {
 };
 
 const reviewFields = (draft, compilation) => {
-  const { listing, resolvedFacts } = compilation.result.snapshot;
+  const { listing, resolvedFacts, categoryKey } = compilation.result.snapshot;
+  const { category, templateKey, fields } = hostTemplate(categoryKey);
   const facts = Object.fromEntries(resolvedFacts.filter(fact => !fact.variantId).map(fact => [fact.field, fact.value]));
-  const product = { title: facts.title, description: facts.description, legacyCategory: bookmark.category, templateKey,
-    categoryAttributes: Object.fromEntries(bookmark.fields.filter(field => Object.hasOwn(facts, field.key))
+  const product = { title: facts.title, description: facts.description, legacyCategory: category, templateKey,
+    categoryAttributes: Object.fromEntries(fields.filter(field => Object.hasOwn(facts, field.key))
       .map(field => [field.key, facts[field.key]])) };
   const [offer] = listing.offers;
   return rules.listingFields(draft, product, offer, draft.variantOfferIds?.length ? listing.offers : undefined,
@@ -84,11 +87,14 @@ const reviewFields = (draft, compilation) => {
 const reviewView = (id) => runCatalogTransaction(async session => {
   const draft = await reviewable(id, session);
   const compiled = await submittedCompilation(draft, session);
-  const evidence = draft.status === 'submitted' ? await rules.readEvidence(draft, reviewFields(draft, compiled), session) : [];
+  const categoryKey = compiled.result.snapshot.categoryKey;
+  const currentSchema = String((await activeSchema(categoryKey, session))._id) === String(compiled.schemaId);
+  const evidence = currentSchema && draft.status === 'submitted' ? await rules.readEvidence(draft, reviewFields(draft, compiled), session) : [];
+  const states = await evidenceStates(draft._id, evidence.map(row => String(row._id)), new Date(), session);
   return {
-    ...summary(draft), submittedRevision: compiled.submittedRevision,
+    ...summary(draft), submittedRevision: compiled.submittedRevision, category: hostTemplate(categoryKey).label, currentSchema,
     compiled: unpackCompilation(compiled.result), history: await reviewDecisions(draft, session),
-    evidence: evidence.map(({ _id, kind, label, sourceVersion, categoryCompliance }) => ({
+    evidence: evidence.filter(row => states.get(String(row._id))?.code === null).map(({ _id, kind, label, sourceVersion, categoryCompliance }) => ({
       id: String(_id), kind, label, sourceVersion,
       ...(categoryCompliance && { outcome: categoryCompliance.checks.some(check => check.outcome === 'passed') ? 'passed' : 'not_applicable' }),
     })),
@@ -97,11 +103,10 @@ const reviewView = (id) => runCatalogTransaction(async session => {
 
 const privateListings = async (draft, compiled, session) => {
   if (draft.status !== 'approved' || !draft.lastDecisionId || !draft.listingIds?.length) fail(404, 'Approved preview is unavailable.');
-  const audit = await query(CatalogQcDecision.findOne({
-    _id: draft.lastDecisionId, subjectId: draft._id, scope: 'draft', outcome: 'approved',
-    revision: compiled.submittedRevision, apieCompilationId: compiled._id, apieSnapshotHash: compiled.snapshotHash,
-  }), session);
+  const audit = await approvedDecision(draft, compiled, session);
   if (!audit) fail(404, 'Approved preview is unavailable.');
+  const { codes } = await assessApproval(draft, compiled, audit, new Date(), session);
+  if (codes.length) fail(409, 'This approval needs revalidation.', { codes });
   const listings = await query(CatalogListing.find({
     _id: { $in: draft.listingIds }, 'approval.source': 'apie_private', 'approval.decisionId': audit._id,
     'approval.fingerprint': compiled.snapshotHash,
@@ -177,9 +182,14 @@ const review = (reviewerId, id, body) => {
       const fields = reviewFields(draft, compiled);
       const projectionHash = product => canonicalHash([product?.title, product?.description, product?.categoryAttributes || {}]);
       if (!projection || projectionHash(projection) !== projectionHash(fields)) fail(409, 'The Product projection changed.');
-      const variants = draft.variantOfferIds?.length ? await readOffers(draft, session) : [];
+      const variants = draft.variantOfferIds?.length ? await readOffers(draft, session, schema) : [];
       rules.requireWizardSubmission(draft, variants);
       linkedEvidence = await rules.linkEvidence(draft, fields, { ...body.evidence, compliance: body.compliance }, session);
+      const validity = await approvedEvidence(draft, compiled, { linkedEvidence }, new Date(), session);
+      if (validity.codes.length) fail(409, 'One or more evidence records need review.', { codes: validity.codes });
+      for (const [id, { expiresAt }] of validity.states) {
+        if (expiresAt) await scheduleExpiry(draft._id, id, expiresAt, session);
+      }
       checks = [
         { check: 'seller_store', outcome: 'passed', evidenceRef: body.evidence.sellerEvidence },
         { check: 'listing_accuracy', outcome: 'passed', evidenceRef: body.evidence.qualityEvidence },
@@ -192,7 +202,7 @@ const review = (reviewerId, id, body) => {
       apieCompilationId: compiled._id, apieSnapshotHash: compiled.snapshotHash, policyVersion: schema.payload.policyVersion,
       fingerprint: compiled.snapshotHash, actorRef: String(reviewerId), outcome, reason: outcome === 'rejected' ? reason : undefined,
       photoIds: draft.photoIds, photoDetails: draft.photoDetails, variantGalleries: draft.variantGalleries, origin: draft.origin,
-      delivery: draft.delivery, packageContents: draft.packageContents, templateKey,
+      delivery: draft.delivery, packageContents: draft.packageContents, templateKey: hostTemplate(schema.categoryKey).templateKey,
       variantOffers: variantOfferSnapshots(listing.offers), linkedEvidence, checks,
     }).save({ session });
     if (outcome === 'approved') {

@@ -10,7 +10,7 @@ const { offerWithSkuReservation } = require('../utils/catalogSellerSku');
 const { validateCatalogPriceOrder } = require('../utils/catalogOfferPricing');
 const { DEFAULT_VARIANT_KEY } = require('../utils/catalogVariantOptions');
 const { MAX_WIZARD_OFFERS, MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
-const { BOOKMARK, bookmark, templateKey, canonicalHash, orderedFields, only, fail } = require('../utils/catalogSchemaRules');
+const { hostTemplate, canonicalHash, orderedFields, only, fail } = require('../utils/catalogSchemaRules');
 const { activeSchema, pinnedSchema, fenceActiveSchema, schemaView } = require('./catalogSchemaRegistryService');
 const { currentClaims, loadHistory, appendClaims, loadProof } = require('./catalogClaimService');
 const { compileListing, packCompilation, unpackCompilation } = require('./catalogListingCompiler');
@@ -57,23 +57,26 @@ const mutate = (sellerId, resource, operation, body, work) => {
 
 const create = (sellerId, body) => {
   only(body, ['categoryKey', 'clientRequestId'], 'create draft');
-  if (body.categoryKey !== BOOKMARK) fail(404, 'Listing category unavailable.');
   return mutate(sellerId, 'drafts', 'create', body, async session => {
     const schema = await activeSchema(body.categoryKey, session);
     await fenceActiveSchema(schema, session);
+    const { category, templateKey } = hostTemplate(schema.categoryKey);
     const product = await new CatalogProduct({ ...newIdentity('LKP'), type: 'physical', apieManaged: true,
-      legacyCategory: bookmark.category, templateKey }).save({ session });
+      legacyCategory: category, templateKey }).save({ session });
     const draft = await new CatalogDraft({
       sellerId, productId: product._id, apieSchemaId: schema._id, clientRequestId: randomUUID(),
-      createFingerprint: canonicalHash(body), slug: `bookmark-${product.publicId.toLowerCase()}`,
+      createFingerprint: canonicalHash(body), slug: `${schema.categoryKey === 'handmade-bookmark' ? 'bookmark' : schema.categoryKey}-${product.publicId.toLowerCase()}`,
       requiresMeasurements: true, photoIds: [], photoDetails: [],
     }).save({ session });
     return { ...summary(draft), schemaVersion: schema.version };
   });
 };
 
-const readOffers = async (draft, session) => {
-  if (draft.variantOfferIds?.length) return readVariantOffers(draft, bookmark.category, session, templateKey);
+const readOffers = async (draft, session, schema) => {
+  if (draft.variantOfferIds?.length) {
+    const { category, templateKey } = hostTemplate((schema ?? await pinnedSchema(draft.apieSchemaId, session)).categoryKey);
+    return readVariantOffers(draft, category, session, templateKey);
+  }
   if (!draft.offerId) return [];
   const offer = await query(CatalogOffer.findOne({
     _id: draft.offerId, productId: draft.productId, sellerId: draft.sellerId, variantId: draft.variantId,
@@ -87,11 +90,12 @@ const readOffers = async (draft, session) => {
 
 const saveOffers = async (draft, schema, body, session) => {
   if (body.variantAxes !== undefined || body.variantOffers !== undefined) {
+    const { category, templateKey } = hostTemplate(schema.categoryKey);
     if (body.offer !== undefined || !Array.isArray(body.variantAxes) || !body.variantAxes.length ||
       body.variantAxes.some(axis => !schema.payload.axes.some(allowed => allowed.key === axis?.key))) {
-      fail(400, 'Choose the bookmark variant axes and provide their offers.');
+      fail(400, 'Choose the category variant axes and provide their offers.');
     }
-    const variants = parseVariantOffers(bookmark.category, body.variantAxes, body.variantOffers, row => {
+    const variants = parseVariantOffers(category, body.variantAxes, body.variantOffers, row => {
       only(row, [...offerKeys, 'options'], 'variant offer');
       return rules.offerInput(row);
     }, templateKey);
@@ -191,7 +195,7 @@ const draftListing = async (draft, offers, session) => {
 
 const evaluate = async (draft, schema, history, session, asOf, listing, revision = draft.revision) => {
   const claims = currentClaims(history);
-  const proof = await loadProof(draft, claims, session, revision);
+  const proof = await loadProof(draft, claims, session, revision, asOf);
   const active = await activeSchema(schema.categoryKey, session);
   return compileListing({ schema, current: String(active._id) === String(schema._id),
     draftId: String(draft._id), revision, claims, proof, asOf, listing });
@@ -211,10 +215,10 @@ const patch = (sellerId, id, body) => {
       body.claims.every(change => change?.withdraw === true) &&
       !patchKeys.some(key => key !== 'claims' && Object.hasOwn(body, key));
     const before = withdrawalsOnly && await evaluate(draft, schema, history, session, asOf,
-      await draftListing(draft, await readOffers(draft, session), session));
+      await draftListing(draft, await readOffers(draft, session, schema), session));
     const priorSize = before && before.diagnostics.find(item => item.code === 'COMPILATION_TOO_LARGE');
     await saveOffers(draft, schema, body, session);
-    const offers = await readOffers(draft, session);
+    const offers = await readOffers(draft, session, schema);
     await saveDeclarations(draft, body, offers, session);
     const nextHistory = await appendClaims(draft, orderedFields(schema.payload), history, body.claims === undefined ? [] : body.claims,
       new Set(offers.map(row => row.variantId)), session, Boolean(priorSize));
@@ -227,7 +231,7 @@ const patch = (sellerId, id, body) => {
       fail(409, 'The change exceeds the supported compilation size.', { diagnostics: [size] });
     }
     const facts = new Map(result.resolvedFacts.filter(fact => !fact.variantId).map(fact => [fact.field, fact.value]));
-    const categoryAttributes = Object.fromEntries(bookmark.fields.filter(field => facts.has(field.key))
+    const categoryAttributes = Object.fromEntries(hostTemplate(schema.categoryKey).fields.filter(field => facts.has(field.key))
       .map(field => [field.key, facts.get(field.key)]));
     if (draft.variantAxes?.some(axis => Object.hasOwn(categoryAttributes, axis.key))) {
       fail(400, 'A variant axis cannot also be a shared specification.');
@@ -246,7 +250,7 @@ const read = (sellerId, id) => runCatalogTransaction(async session => {
   const draft = await ownedDraft(sellerId, draftId(id), session);
   const schema = await pinnedSchema(draft.apieSchemaId, session);
   const claims = await loadHistory(draft, session);
-  const listing = await draftListing(draft, await readOffers(draft, session), session);
+  const listing = await draftListing(draft, await readOffers(draft, session, schema), session);
   const compiled = draft.apieCompilationId && await submittedCompilation(draft, session);
   const reviewHistory = await reviewDecisions(draft, session);
   return { ...summary(draft), schema: schemaView(schema), claims, listing, reviewHistory,
@@ -272,7 +276,7 @@ const submittedCompilation = async (draft, session) => {
 };
 
 const evaluateDraft = async (draft, schema, session, asOf, revision) => {
-  const offers = await readOffers(draft, session);
+  const offers = await readOffers(draft, session, schema);
   return evaluate(draft, schema, await loadHistory(draft, session), session, asOf, await draftListing(draft, offers, session), revision);
 };
 

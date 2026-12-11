@@ -278,3 +278,20 @@ Seller-facing Save Draft, Resume Draft, device-local recovery, pending-save reco
 - Development and production builds passed. The production build excludes the APIE workspace route and chunk, and the production backend guard remains in place.
 
 Verified in the chat artifact directory `apie-phase-2-single-session`. Key files include `edge-full-workflow.txt`, `edge-stale.txt`, `edge-smoke.txt`, `edge-reload-warning.txt` and `04-approved-preview.png`.
+
+## Phase 3 local checkpoint
+
+Started from the accepted single-session Phase 2 checkpoint, `d209585`, on `codex/apie-phase-3`. Notebook uses the existing Books and stationery template. Governance and evidence state remain limited to private APIE approvals. See the [governance runbook](GOVERNANCE_RUNBOOK.md) for provisioning, operator workflows and rollback.
+
+### Observed verification
+
+- The existing APIE foundation suite passed 19 checks with zero failures or skips on Node 24.23.0 and a disposable MongoDB 7.0 replica set. Separate runtime, governance, setup and SKU credentials were used. The run preserved the 4 MiB BSON budget, historical shrink steps, canonical snapshots, request receipts, transaction retry and activation/submission fencing.
+- A separate disposable database provisioned using the Phase 2 code accepted the Phase 3 role update and additive index setup twice. The active Bookmark v1 pointer and payload hash matched the Phase 2 values.
+- The authenticated workspace suite passed its parent test and three Phase 3 subtests with zero failures or skips on a fresh scoped replica-set fixture. It created and reviewed Notebook using typed fields and an existing host variant axis. It exercised retired-schema and evidence gates, same-source renewal, revocation, historical approval access, Bookmark isolation, and the production guard.
+- Separate operator processes resumed a two-approval schema job after one committed batch. A disposable MongoDB failpoint rejected the next assessment insert. The failed transaction left the prior cursor and check count unchanged. A fresh operator invocation finished without duplicating checks.
+- Two frontend APIE Vitest files passed all 31 tests. A production-mode Vite build to a temporary directory succeeded with the chunk-size and plugin-timing warnings. The generated MongoDB schema check passed for all 24 models. Browser-level picker interaction and hosted CI were not run.
+- The scoped Antigravity wrapper stopped before review because the installed version, 1.5.28, differed from its 1.5.21 pin. No delegation or AI usage occurred. Local review and regression checks proceeded.
+
+### Open work
+
+Abandoned Offer and SKU reclamation remains a production requirement. Existing SKU maintenance and backfill do not release these reservations. Real evidence intake, independent review, hosted CI and production operational acceptance remain open. Next, review the local checkpoint with the governance runbook before deciding whether to approve the next phase.

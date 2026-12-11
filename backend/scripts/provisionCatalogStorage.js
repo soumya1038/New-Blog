@@ -31,12 +31,18 @@ const roleDefinitions = () => {
           [models.CatalogPhoto, models.CatalogEvidenceReference, models.CatalogListing, models.CatalogQcDecision].includes(model)) actions.push('find');
         if (apieEditable.includes(model)) actions.push('insert', 'update');
         if ([models.CatalogClaim, models.CatalogCompilation, models.CatalogApieMutation,
-          models.CatalogPhoto, models.CatalogListing, models.CatalogQcDecision].includes(model)) actions.push('insert');
+          models.CatalogPhoto, models.CatalogListing, models.CatalogQcDecision, models.CatalogApieEvidenceExpiry].includes(model)) actions.push('insert');
         if (model === models.CatalogSchemaFence) actions.push('update');
         return privilege(model, actions);
       }), privilege(User, ['find']), metadata], roles: [] },
       { role: 'catalogApieGovernance', privileges: [
         privilege(models.CatalogDraft, ['find']),
+        privilege(models.CatalogEvidenceReference, ['find']),
+        privilege(models.CatalogQcDecision, ['find']),
+        privilege(models.CatalogCompilation, ['find']),
+        privilege(models.CatalogGovernanceJob, ['find', 'insert', 'update']),
+        privilege(models.CatalogApieEvidenceExpiry, ['find', 'insert', 'update']),
+        privilege(models.CatalogGovernanceCheck, ['find', 'insert']),
         privilege(models.CatalogSchemaVersion, ['find', 'insert', 'listIndexes']),
         privilege(models.CatalogSchemaAuditEvent, ['find', 'insert', 'listIndexes']),
         privilege(models.CatalogSchemaHead, ['find', 'insert', 'update', 'listIndexes']),

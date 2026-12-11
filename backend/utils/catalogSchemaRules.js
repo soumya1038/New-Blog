@@ -5,6 +5,15 @@ const { PILOT_POLICY_VERSION } = require('./catalogQcPolicy');
 const BOOKMARK = 'handmade-bookmark';
 const templateKey = 'bookmark-v1';
 const bookmark = physicalTemplates[templateKey];
+const categories = new Map([
+  [BOOKMARK, { ...bookmark, templateKey }],
+  ['notebook', { ...physicalTemplates['notebook-v1'], templateKey: 'notebook-v1' }],
+]);
+const hostTemplate = key => {
+  const template = categories.get(key);
+  if (!template) fail(404, 'Listing category unavailable.');
+  return template;
+};
 const keyPattern = /^[a-z][a-zA-Z0-9_]{0,63}$/;
 const reserved = new Set(['constructor', 'prototype']);
 const isObject = value => value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype;
@@ -94,7 +103,7 @@ const validValue = (field, value) => {
 };
 
 const validClaimValue = (categoryKey, field, value) => {
-  const hostField = categoryKey === BOOKMARK && field.scope === 'product' && bookmark.fields.find(row => row.key === field.key);
+  const hostField = field.scope === 'product' && categories.get(categoryKey)?.fields.find(row => row.key === field.key);
   if (hostField) {
     try { normalizeCategoryAttribute(hostField, value); } catch (error) {
       if (error.statusCode !== 400) throw error;
@@ -165,19 +174,20 @@ const orderedFields = payload => {
   return ordered;
 };
 
-const bookmarkPayload = {
-  label: bookmark.label,
+const categoryPayload = ({ label, fields, axes }) => ({
+  label,
   fulfillment: 'physical',
   policyVersion: PILOT_POLICY_VERSION,
   fields: [
     { key: 'title', label: 'Title', type: 'text', minLength: 10, maxLength: 200, scope: 'product', required: true },
     { key: 'description', label: 'Description', type: 'text', minLength: 50, maxLength: 6000, scope: 'product', required: true },
-    ...bookmark.fields.map(field => ({
+    ...fields.map(field => ({
       ...field, scope: 'product', required: false, ...(field.type === 'text' && { minLength: 1 }),
     })),
   ],
-  axes: bookmark.axes,
-};
+  axes: canonicalize(axes),
+});
+const bookmarkPayload = categoryPayload(bookmark);
 
-module.exports = { BOOKMARK, bookmark, bookmarkPayload, templateKey, canonicalize, canonicalHash, orderedFields,
+module.exports = { BOOKMARK, bookmark, bookmarkPayload, templateKey, categories, hostTemplate, categoryPayload, canonicalize, canonicalHash, orderedFields,
   only, isObject, fail, validClaimValue, qualityIssue };

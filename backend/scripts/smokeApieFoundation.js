@@ -14,7 +14,7 @@ const { newIdentity, runCatalogTransaction } = require('../services/catalogFound
 const { compileListing, packCompilation, compilationBytes, COMPILATION_BODY_BUDGET } = require('../services/catalogListingCompiler');
 const { validateCategoryAttributes } = require('../utils/catalogCategoryAttributes');
 const { currentClaims } = require('../services/catalogClaimService');
-const { registerBookmark, activateBookmark, previewActivation, pinnedSchema, fenceActiveSchema } = require('../services/catalogSchemaRegistryService');
+const { registerBookmark, activateSchema, previewActivation, pinnedSchema, fenceActiveSchema } = require('../services/catalogSchemaRegistryService');
 const { isCatalogRehearsalUri, requireReplicaSetPrimary, requireCatalogIndexes } = require('../utils/catalogStorage');
 const { BOOKMARK, bookmarkPayload, orderedFields, canonicalHash } = require('../utils/catalogSchemaRules');
 const { dropOneCommitAcknowledgement } = require('./apieTestCommitProxy');
@@ -222,6 +222,7 @@ test('required evidence needs a matching, current and accepted document claim', 
   for (const changes of [{ status: 'pending' }, { status: 'revoked' }, { sourceVersion: 'v0' }, { reviewerId: 'seller' }]) {
     assert.equal(assess(changes).diagnostics[0].code, 'EVIDENCE_REQUIRED');
   }
+  assert.equal(assess({ revoked: true }).diagnostics[0].code, 'EVIDENCE_REVOKED');
   assert.equal(assess({ expiresAt: asOf }).diagnostics[0].code, 'EVIDENCE_EXPIRED');
   assert.equal(assess({}, { ...claim, value: 'TBD' }).diagnostics[0].code, 'PLACEHOLDER');
 });
@@ -552,7 +553,8 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
   assert.deepEqual(racing.snapshot.listing.variantGalleries[0].photoIds, [...racingIds].reverse());
 
   await registerBookmark(2, payload({ label: 'Handmade bookmark updated label' }));
-  assert.equal((await previewActivation(2)).affectedDrafts, 1);
+  const impact = await previewActivation(2);
+  assert.equal(impact.affectedDrafts, 1);
   // Establish a pre-activation snapshot and prove a stale writer cannot use it.
   const oldSession = await mongoose.startSession();
   try {
@@ -561,7 +563,7 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
     const oldHead = await models.CatalogSchemaHead.findById(BOOKMARK).session(oldSession).lean();
     assert.equal(String(oldHead.schemaId), String(pinned._id));
     const [activation, attempt] = await Promise.allSettled([
-      activateBookmark({ version: 2, expectedVersion: 1, expectedAffectedDrafts: 1, actorRef: 'ci-operator' }),
+      activateSchema({ categoryKey: BOOKMARK, version: 2, expectedVersion: 1, impactHash: impact.impactHash, actorRef: 'ci-operator' }),
       http('POST', `${racingPath}/submit`, { clientRequestId: 'apie-submit-schema-race', expectedRevision: withGallery.draft.revision,
         snapshotHash: racing.snapshotHash }, 0, null),
     ]);
@@ -573,7 +575,11 @@ test('APIE replica-set acceptance: auth, retries, rollback, snapshots and schema
       assert.equal(activation.reason.statusCode, 409);
       assert.equal(attempt.value.status, 200);
       assert.equal(await models.CatalogCompilation.countDocuments(), 2);
-      await activateBookmark({ version: 2, expectedVersion: 1, expectedAffectedDrafts: 0, actorRef: 'ci-operator' });
+      const updatedImpact = await previewActivation(2);
+      assert.equal(updatedImpact.affectedDrafts, 0);
+      assert.equal(updatedImpact.affectedSubmissions, impact.affectedSubmissions + 1);
+      await activateSchema({ categoryKey: BOOKMARK, version: 2, expectedVersion: 1,
+        impactHash: updatedImpact.impactHash, actorRef: 'ci-operator' });
     }
     await assert.rejects(fenceActiveSchema(pinned, oldSession), error =>
       error.code === 112 && error.hasErrorLabel('TransientTransactionError'));

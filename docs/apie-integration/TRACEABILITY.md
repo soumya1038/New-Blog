@@ -69,3 +69,13 @@ This section supersedes seller draft-management and recovery scenarios in the hi
 | Navigation and stale revisions | The leave dialog allows keeping the form open or leaving. A browser unload receives the standard warning. A stale mutation cannot overwrite the server or submit the old revision. |
 | Correction and approval | The seller can open a rejection, complete a correction in the new session and resubmit. The reviewer uses frozen information and test evidence, and approval keeps prior decisions and private Listing cardinality. |
 | Production isolation | Production keeps the APIE gate closed. |
+
+## Phase 3 verification map
+
+| Requirement | Implementation | Focused verification |
+| --- | --- | --- |
+| R02 / A04 | `catalogSchemaRegistryService.js` and the schema CLI validate versioned definitions, preview impact and atomically activate with audit. | Workspace tests reject cycles and stale impact. The foundation test races a reviewed activation with submission. |
+| R03 / A06 | `catalogApieEvidenceService.js` and `catalogApieGovernanceService.js` retain original records and evaluate expiry, revocation and same-source renewal. | Authenticated expired and renewed approval, expired preview and photo, renewed preview with the same hash, revoked evidence hold, frozen reviewer history. |
+| R04 | The APIE schema head and listing workspace enforce live private approval eligibility. The indexed worker revalidates earlier approvals without changing their hashes. | A retired Notebook approval closes while the existing Bookmark remains available. Assessments reflect the tightened rule in the new Notebook schema. |
+| R05 | `GET /catalog/v1/schemas` supplies product types to the existing listing screen. | Authenticated Notebook workflow exercises host-specific fields, variant data, approval and preview through existing endpoints. |
+| R09 / A18 | Governance jobs, scheduled expiry and append-only assessments commit in bounded transactions with scoped roles. | Scoped CLI invocations resume from the database cursor after the preceding process exits. Production and legacy isolation checks remain in the workspace suite. |

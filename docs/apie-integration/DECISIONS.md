@@ -71,3 +71,10 @@ The earlier 18-second local health timeout remains an operational backlog item. 
 ### Phase 2 scope change
 
 Defer seller-facing draft management and recovery. Keep the editor for one page session and limit the seller list to records in the review lifecycle. Validate listing persists the fields and gallery needed for compilation and does not provide a resumption path. Keep the store, reconciliation code and idempotent service contracts available for future work. A rejected submission can enter a new correction session. Leaving an unfinished correction closes that editing session, just as leaving a new listing does. A revision conflict closes the mutation path for the current form.
+
+## Phase 3 decisions
+
+- Use Notebook from the approved Books and stationery physical rollout. Its host template supplies typed fields and variant axes. The active schema list drives the existing single-session seller form.
+- Preserve private approval snapshots. An activation applies to the approvals pinned to that category's retired version and requires new submission for a fresh approval. The worker also evaluates the old approved facts under the active rules so the operator can see which requirements need attention.
+- Reuse MongoDB transactions for durable jobs. The runtime checks live eligibility and records due times at approval. A scoped operator advances an indexed cursor or expiry item and appends an assessment in the same transaction. Each local invocation takes one expiry plus at most five approved drafts, with at most five 4 MiB compilation bodies in a schema batch. There is no scheduler or full-catalog readiness scan. Throughput thresholds, worker cadence and operational alerts need staging evidence.
+- Keep same-source renewal as an explicit reviewed decision. Host compliance deadlines remain binding and revocation closes the source for future approvals and previews. Public commerce and previously approved rights remain outside Phase 3.

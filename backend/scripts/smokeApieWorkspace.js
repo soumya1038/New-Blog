@@ -11,6 +11,7 @@ const models = require('../models/catalogFoundation');
 const User = require('../models/User');
 const { isCatalogRehearsalUri } = require('../utils/catalogStorage');
 const { EVIDENCE_FIELDS } = require('../utils/catalogQcPolicy');
+const { checkPhase3Governance } = require('./apiePhase3GovernanceFixture');
 const { stageApiePhase2Evidence } = require('./apiePhase2EvidenceFixture');
 
 const uri = process.env.CATALOG_APIE_TEST_URI;
@@ -22,7 +23,7 @@ const photo4 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAAXNS
 
 test('APIE workspace reviews one immutable submission and isolates private Listings', {
   skip: !uri && process.env.CATALOG_APIE_REQUIRE_INTEGRATION !== 'true' && 'requires a fresh loopback replica set',
-  timeout: 90000,
+  timeout: 150000,
 }, async t => {
   const setup = process.env.CATALOG_APIE_TEST_SETUP_URI || uri;
   const governance = process.env.CATALOG_APIE_TEST_GOVERNANCE_URI || uri;
@@ -210,6 +211,7 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
   assert.equal((await call(seller, 'GET', `${privatePath}/photos/${first.photo.id}`)).status, 200);
   assert.equal((await call('other', 'GET', `${privatePath}/photos/${first.photo.id}`)).status, 404);
   assert.equal((await call('other', 'GET', `/legacy/buyer-preview/${result.preview.offers[0].listingId}`)).status, 404);
+  await checkPhase3Governance({ t, fixture, uri, governance, cli, call, requestId, photo, photo2, privatePath, seller });
   process.env.NODE_ENV = 'production';
   assert.equal((await call('reviewer', 'GET', `${review}/preview`)).status, 404);
 });

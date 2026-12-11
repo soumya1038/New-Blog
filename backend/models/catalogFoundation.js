@@ -228,8 +228,8 @@ const draft = new Schema({
 draft.index({ sellerId: 1, clientRequestId: 1 }, { unique: true });
 draft.index({ sellerId: 1, _id: -1 });
 draft.index({ status: 1, _id: -1 });
-draft.index({ apieSchemaId: 1, status: 1 }, {
-  name: 'catalog_apie_schema_drafts', partialFilterExpression: { apieSchemaId: { $type: 'objectId' } },
+draft.index({ apieSchemaId: 1, status: 1, _id: 1 }, {
+  name: 'catalog_apie_schema_drafts_cursor', partialFilterExpression: { apieSchemaId: { $type: 'objectId' } },
 });
 
 const eligibilitySource = new Schema({
@@ -374,6 +374,7 @@ const evidenceReference = new Schema({
   draftId: { type: objectId, ref: 'CatalogDraft', required: true, immutable: true },
   revision: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
   label: { type: String, required: true, trim: true, maxlength: 120, immutable: true },
+  apieExpiresAt: { type: Date, immutable: true },
   apieReview: { type: new Schema({
     sellerId: { type: objectId, required: true },
     claimId: { type: objectId, required: true },
@@ -521,6 +522,9 @@ const schemaAuditEvent = new Schema({
   previousSchemaId: { type: objectId, immutable: true },
   actorRef: fixed(String),
   affectedDrafts: fixed(Number),
+  impactHash: { type: String, immutable: true },
+  affectedSubmissions: { type: Number, immutable: true },
+  affectedApprovals: { type: Number, immutable: true },
 }, options);
 schemaAuditEvent.index({ categoryKey: 1, _id: -1 });
 
@@ -584,8 +588,45 @@ const skuReadiness = new Schema({
   provisioningId: String,
 }, options);
 
+const governanceJob = new Schema({
+  _id: fixed(String),
+  kind: { ...fixed(String), enum: ['schema', 'revoke', 'renew', 'revalidate'] },
+  actorRef: fixed(String),
+  reason: { type: String, immutable: true },
+  schemaId: { type: objectId, immutable: true },
+  draftId: { type: objectId, immutable: true },
+  evidenceId: { type: objectId, immutable: true },
+  validUntil: { type: Date, immutable: true },
+  cursor: objectId,
+  completedAt: Date,
+}, options);
+governanceJob.index({ completedAt: 1, _id: 1 });
+governanceJob.index({ evidenceId: 1, kind: 1, validUntil: -1 });
+
+const evidenceExpiry = new Schema({
+  _id: fixed(String),
+  draftId: fixed(objectId),
+  evidenceId: fixed(objectId),
+  dueAt: fixed(Date),
+  completedAt: Date,
+}, options);
+evidenceExpiry.index({ completedAt: 1, dueAt: 1, _id: 1 });
+
+const governanceCheck = new Schema({
+  _id: fixed(String),
+  jobId: fixed(String),
+  draftId: fixed(objectId),
+  snapshotHash: { type: String, immutable: true },
+  activeSchemaId: { type: objectId, immutable: true },
+  codes: { type: [String], required: true, immutable: true },
+}, options);
+governanceCheck.index({ draftId: 1, _id: 1 });
+
 module.exports = {
   ...baseModels,
+  CatalogGovernanceJob: model('CatalogGovernanceJob', governanceJob),
+  CatalogApieEvidenceExpiry: model('CatalogApieEvidenceExpiry', evidenceExpiry),
+  CatalogGovernanceCheck: model('CatalogGovernanceCheck', governanceCheck),
   CatalogSchemaVersion: model('CatalogSchemaVersion', schemaVersion),
   CatalogSchemaHead: model('CatalogSchemaHead', schemaHead),
   CatalogSchemaFence: model('CatalogSchemaFence', schemaFence),

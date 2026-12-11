@@ -2,7 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { buildEdit, listingForm, newOffer, paise, restoreListingEdits } from './listingForm';
-import { Facts } from './ListingFields';
+import { Facts, Offers } from './ListingFields';
 import { ListingPreview } from './ListingPreview';
 
 const schema = {
@@ -35,6 +35,27 @@ describe('bookmark listing editor', () => {
     expect(body.variantOffers.map(offer => [offer.options.packQuantity, offer.sellingPricePaise, offer.stock]))
       .toEqual([[1, 12909, 0], [5, 12909, 0]]);
     expect(() => paise('2.119', 'sellingPrice')).toThrow('up to two decimal places');
+  });
+
+  it('renders configured Notebook fields and axes through the same controls', () => {
+    const notebookSchema = { categoryKey: 'notebook', fields: [
+      { key: 'pageCount', label: 'Page count', scope: 'product', type: 'number', min: 1, max: 100000, required: false },
+      { key: 'coverType', label: 'Cover type', scope: 'product', type: 'text', presets: ['Softcover'], required: false },
+    ], axes: [{ key: 'pageLayout', label: 'Page layout', type: 'text', presets: ['Ruled'] }] };
+    const notebook = { schema: notebookSchema, claims: [], listing: { offers: [], photos: [] } };
+    const base = listingForm(notebook, limits);
+    const form = { ...base, facts: { pageCount: '96', coverType: 'Softcover' } };
+    const result = renderToStaticMarkup(<>
+      <Facts schema={notebookSchema} form={form} set={() => {}} mode="all" errors={{}} />
+      <Offers schema={notebookSchema} form={form} set={() => {}} limits={limits} errors={{}} />
+    </>);
+    expect(result).toContain('Page count');
+    expect(result).toContain('inputMode="numeric"');
+    expect(result).toContain('Cover type');
+    expect(result).toContain('Page layout');
+    expect(buildEdit(form, base, notebook).claims).toEqual([
+      { field: 'pageCount', value: 96 }, { field: 'coverType', value: 'Softcover' },
+    ]);
   });
 
   it('shows server unresolved and inapplicable states while retaining the same form values', () => {

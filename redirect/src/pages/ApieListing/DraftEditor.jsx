@@ -309,8 +309,8 @@ export function DraftEditor({ id, userId, limits, startEditing = false }) {
     <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-color)] pb-4">
       <div>
         <Link to={startEditing ? '/seller/dashboard?section=products' : '/seller/bookmark-listings'}
-          className="text-sm underline underline-offset-4">{startEditing ? 'Seller products' : 'Bookmark listings'}</Link>
-        <h1 className="mt-2 text-2xl font-semibold">Handmade bookmark</h1>
+          className="text-sm underline underline-offset-4">{startEditing ? 'Seller products' : 'Catalog listings'}</Link>
+        <h1 className="mt-2 text-2xl font-semibold">{draft?.schema.label || 'Catalog listing'}</h1>
         <p className="mt-1 text-sm text-[var(--text-secondary)]">
           {draft ? `Schema v${draft.schema.version} · Revision ${draft.revision} · ${draft.status}` : 'Seller draft'}
         </p>
@@ -348,7 +348,7 @@ export function DraftEditor({ id, userId, limits, startEditing = false }) {
         onClose={() => setResolution(null)} />}
     </div>}
     {displayed?.diagnostics.some(item => item.code === 'SCHEMA_OUTDATED') && <p role="alert" className="py-2 text-sm">
-      This draft uses an outdated schema. Start a new bookmark draft to submit under the active schema.
+      This draft uses an outdated schema. Start a new listing to submit under the active schema.
     </p>}
     {editable && form && <>
       {!sellerDraftManagementEnabled && <p className="pb-2 text-sm text-[var(--text-secondary)]">Complete and submit this listing in this session.</p>}

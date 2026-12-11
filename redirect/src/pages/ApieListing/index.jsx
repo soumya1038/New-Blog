@@ -2,7 +2,7 @@ import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import api from '../../services/api';
-import { APIE_ROOT, BOOKMARK_SCHEMA, useApieAccess } from '../../components/ApieLink';
+import { APIE_ROOT, APIE_SCHEMAS, useApieAccess } from '../../components/ApieLink';
 import { DraftEditor } from './DraftEditor';
 import { Field, primary, secondary } from './ListingFields';
 import { hasFrozenReviewDetails, ListingPreview } from './ListingPreview';
@@ -11,7 +11,7 @@ import { sellerDraftManagementEnabled } from './listingScope';
 const sellerPath = '/seller/bookmark-listings';
 const adminPath = '/admin/bookmark-reviews';
 const endpoint = review => `${APIE_ROOT}/${review ? 'admin/reviews' : 'seller/drafts'}`;
-const getError = error => error.response?.data?.message || 'The bookmark catalog is temporarily unavailable.';
+const getError = error => error.response?.data?.message || 'The listing catalog is temporarily unavailable.';
 const evidenceFields = [
   ['seller_store', 'sellerEvidence', 'Seller and store'],
   ['listing_accuracy', 'qualityEvidence', 'Listing accuracy'],
@@ -28,6 +28,9 @@ function DraftList({ review, userId }) {
   const [status, setStatus] = useState('submitted');
   const [before, setBefore] = useState(null);
   const [error, setError] = useState(null);
+  const [categories, setCategories] = useState([]);
+  const [selectedCategory, setSelectedCategory] = useState('');
+  const categoryKey = selectedCategory || categories[0]?.categoryKey;
   const [creating, setCreating] = useState(false);
   const [activeListing, setActiveListing] = useState(null);
   const createInFlight = useRef(false);
@@ -42,8 +45,17 @@ function DraftList({ review, userId }) {
     return () => controller.abort();
   }, [path, before, status, review]);
 
+  useEffect(() => {
+    if (review) return undefined;
+    const controller = new AbortController();
+    api.get(APIE_SCHEMAS, { signal: controller.signal }).then(({ data }) => {
+      if (!controller.signal.aborted) setCategories(data.catalog.categories);
+    }).catch(error => { if (!controller.signal.aborted) setError(getError(error)); });
+    return () => controller.abort();
+  }, [review]);
+
   const create = async () => {
-    if (createInFlight.current) return;
+    if (createInFlight.current || !categoryKey) return;
     createInFlight.current = true;
     setCreating(true);
     setError(null);
@@ -54,7 +66,7 @@ function DraftList({ review, userId }) {
     } catch { /* The current request can still use an in-memory key. */ }
     request.current ||= globalThis.crypto.randomUUID();
     try {
-      const { data } = await api.post(path, { categoryKey: 'handmade-bookmark', clientRequestId: request.current });
+      const { data } = await api.post(path, { categoryKey, clientRequestId: request.current });
       if (sellerDraftManagementEnabled) try { sessionStorage.removeItem(key); } catch { /* Storage is optional. */ }
       request.current = null;
       if (sellerDraftManagementEnabled) navigate(`${sellerPath}/${data.draft.id}`);
@@ -75,14 +87,24 @@ function DraftList({ review, userId }) {
         <Link to={review ? '/admin' : '/seller/dashboard?section=products'} className="text-sm underline underline-offset-4">
           {review ? 'Admin dashboard' : 'Seller products'}
         </Link>
-        <h1 className="mt-2 text-2xl font-semibold">{review ? 'Bookmark listing reviews' : 'Bookmark listings'}</h1>
+        <h1 className="mt-2 text-2xl font-semibold">{review ? 'Catalog listing reviews' : 'Catalog listings'}</h1>
       </div>
       {review ? <label className="text-sm">Queue <select className="ml-2 min-h-11 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] px-2"
         value={status} onChange={event => { setStatus(event.target.value); setBefore(null); setPage(null); }}>
         <option value="submitted">Submitted</option><option value="approved">Approved</option><option value="rejected">Rejected</option>
-      </select></label> : <button type="button" className={primary} onClick={create} disabled={creating}>
-        {creating ? 'Starting listing…' : 'New bookmark listing'}
-      </button>}
+      </select></label> : <div className="flex flex-wrap items-end gap-2">
+        <label className="grid gap-1 text-sm">Product type
+          <select className="min-h-11 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] px-2"
+            value={categoryKey || ''} disabled={creating || Boolean(request.current) || !categories.length}
+            onChange={event => setSelectedCategory(event.target.value)}>
+            {!categories.length && <option value="">Loading types…</option>}
+            {categories.map(item => <option key={item.categoryKey} value={item.categoryKey}>{item.label}</option>)}
+          </select>
+        </label>
+        <button type="button" className={primary} onClick={create} disabled={creating || !categoryKey}>
+          {creating ? 'Starting listing…' : 'New listing'}
+        </button>
+      </div>}
     </header>
     {error && <p role="alert" className="py-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
     {!page && !error && <p role="status" className="py-4">Loading listings…</p>}
@@ -95,7 +117,7 @@ function DraftList({ review, userId }) {
         </Link>
       </li>)}
     </ul> : <p className="py-6 text-sm text-[var(--text-secondary)]">{review ? 'This queue is empty.'
-      : sellerDraftManagementEnabled ? 'Your bookmark drafts will appear here.' : 'Your submitted bookmark listings will appear here.'}</p>)}
+      : sellerDraftManagementEnabled ? 'Your listing drafts will appear here.' : 'Your submitted listings will appear here.'}</p>)}
     {(page?.before || before) && <div className="mt-4 flex gap-2">
       {before && <button type="button" className={secondary} onClick={() => setBefore(null)}>Newest</button>}
       {page?.before && <button type="button" className={secondary} onClick={() => setBefore(page.before)}>Older listings</button>}
@@ -127,7 +149,7 @@ function ReviewEditor({ id }) {
   const selected = Object.fromEntries((submission?.evidence || []).map(item => [item.kind, item]));
   const evidencePresent = evidenceFields.every(([kind]) => selected[kind]);
   const reviewComplete = hasFrozenReviewDetails(submission?.compiled);
-  const approve = evidencePresent && seen && reviewComplete && submission?.compiled.eligible;
+  const approve = submission?.currentSchema !== false && evidencePresent && seen && reviewComplete && submission?.compiled.eligible;
   const decide = async outcome => {
     if (locked.current || !submission || (outcome === 'approved' ? !approve : !reason.trim())) return;
     locked.current = true;
@@ -150,8 +172,8 @@ function ReviewEditor({ id }) {
   };
 
   return <>
-    <Link to={adminPath} className="text-sm underline underline-offset-4">Bookmark listing reviews</Link>
-    <h1 className="mt-2 text-2xl font-semibold">Review bookmark listing</h1>
+    <Link to={adminPath} className="text-sm underline underline-offset-4">Catalog listing reviews</Link>
+    <h1 className="mt-2 text-2xl font-semibold">Review {submission?.category || 'catalog listing'}</h1>
     {error && <p role="alert" className="my-2 text-sm text-red-600 dark:text-red-400">{error}
       {' '}<button type="button" className="underline" onClick={() => refresh().then(() => setError(null)).catch(error => setError(getError(error)))}>Reload review</button>
     </p>}
@@ -164,6 +186,9 @@ function ReviewEditor({ id }) {
       {submission.compiled.diagnostics.length > 0 && <ul className="text-sm">
         {submission.compiled.diagnostics.map((row, index) => <li key={index}>{row.explanation}</li>)}
       </ul>}
+      {submission.status === 'submitted' && submission.currentSchema === false && <p role="alert" className="py-2 text-sm">
+        This submission uses a retired schema. A new submission under the active schema is required for approval.
+      </p>}
       {!reviewComplete && <p role="alert" className="py-2 text-sm text-red-700 dark:text-red-400">
         Some required details are unavailable in this submitted revision. Approval is disabled.
       </p>}
@@ -223,8 +248,8 @@ function SellerEditor({ id, userId, startEditing }) {
   const [error, setError] = useState(null);
   useEffect(() => {
     const controller = new AbortController();
-    api.get(BOOKMARK_SCHEMA, { signal: controller.signal }).then(({ data }) => {
-      if (!controller.signal.aborted) setLimits(data.schema.limits);
+    api.get(APIE_SCHEMAS, { signal: controller.signal }).then(({ data }) => {
+      if (!controller.signal.aborted) setLimits(data.catalog.limits);
     }).catch(error => { if (!controller.signal.aborted) setError(getError(error)); });
     return () => controller.abort();
   }, []);
@@ -241,9 +266,9 @@ export default function ApieListing({ review = false, preview = false }) {
   const availability = useApieAccess(authorized ? userId : null, review);
   const back = review ? '/admin' : '/seller/dashboard?section=products';
   return <main className="mx-auto w-full max-w-5xl px-4 pb-12 pt-5 text-[var(--text-primary)] sm:px-6">
-    {(loading || (authorized && availability === 'checking')) ? <p role="status">Checking bookmark listings…</p>
+    {(loading || (authorized && availability === 'checking')) ? <p role="status">Checking catalog listings…</p>
       : !authorized || availability !== 'available' ? <>
-        <h1 className="text-2xl font-semibold">Bookmark listings unavailable</h1>
+        <h1 className="text-2xl font-semibold">Catalog listings unavailable</h1>
         <p role="status" className="my-3 text-sm text-[var(--text-secondary)]">
           {availability === 'offline' ? 'The catalog API is temporarily unavailable. Try again later.'
             : !userId ? 'Sign in with an authorized account to continue.' : 'This listing workflow is unavailable for your account.'}

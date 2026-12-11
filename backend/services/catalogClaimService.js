@@ -1,7 +1,8 @@
 const { Types, isObjectIdOrHexString } = require('mongoose');
-const { CatalogClaim, CatalogEvidenceReference } = require('../models/catalogFoundation');
+const { CatalogClaim } = require('../models/catalogFoundation');
 const { QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { canonicalHash, only, fail } = require('../utils/catalogSchemaRules');
+const { evidenceStates } = require('./catalogApieEvidenceService');
 
 const MAX_CLAIM_HISTORY = 512;
 // At most one repair withdrawal per claim in the original bounded ledger.
@@ -66,18 +67,19 @@ const appendClaims = async (draft, fields, history, changes, availableVariantIds
   return [...history, ...rows.map(claimView)];
 };
 
-const loadProof = async (draft, claims, session, revision = draft.revision) => {
+const loadProof = async (draft, claims, session, revision, asOf) => {
   const ids = claims.filter(claim => claim.source === 'document_supported' && claim.evidenceId).map(claim => claim.evidenceId);
-  if (!ids.length) return new Map();
-  const records = await CatalogEvidenceReference.find({
-    _id: { $in: ids }, draftId: draft._id, revision, 'apieReview.sellerId': draft.sellerId,
-    'apieReview.reviewerId': { $ne: draft.sellerId },
-    sourceSystem: 'synthetic_fixture',
-  }).select('sourceVersion apieReview').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
-  return new Map(records.map(({ _id, sourceVersion, apieReview: review }) => [String(_id), {
-    sourceVersion, claimId: String(review.claimId), sourceHash: review.sourceHash, status: review.status,
-    reviewerId: review.reviewerId && String(review.reviewerId), reviewedAt: review.reviewedAt, expiresAt: review.expiresAt,
-  }]));
+  const states = await evidenceStates(draft._id, [...new Set(ids)], asOf, session);
+  const proof = new Map();
+  for (const [id, { record, expiresAt, code }] of states) {
+    const { sourceVersion, apieReview: review } = record;
+    if (!review || record.revision !== revision || String(review.sellerId) !== String(draft.sellerId) ||
+      String(review.reviewerId) === String(draft.sellerId)) continue;
+    proof.set(id, { sourceVersion, claimId: String(review.claimId), sourceHash: review.sourceHash,
+      status: review.status, revoked: code === 'EVIDENCE_REVOKED',
+      reviewerId: review.reviewerId && String(review.reviewerId), reviewedAt: review.reviewedAt, expiresAt: expiresAt || undefined });
+  }
+  return proof;
 };
 
 module.exports = { currentClaims, loadHistory, appendClaims, loadProof };

@@ -1600,10 +1600,11 @@
         [
           {
             "apieSchemaId": 1,
-            "status": 1
+            "status": 1,
+            "_id": 1
           },
           {
-            "name": "catalog_apie_schema_drafts",
+            "name": "catalog_apie_schema_drafts_cursor",
             "partialFilterExpression": {
               "apieSchemaId": {
                 "$type": "objectId"
@@ -4936,6 +4937,12 @@
           "label": {
             "bsonType": "string"
           },
+          "apieExpiresAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
           "apieReview": {
             "required": [
               "sellerId",
@@ -5562,6 +5569,247 @@
       },
       "indexes": []
     },
+    "CatalogGovernanceJob": {
+      "collection": "cataloggovernancejobs",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "kind",
+          "actorRef"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "kind": {
+            "bsonType": "string",
+            "enum": [
+              "schema",
+              "revoke",
+              "renew",
+              "revalidate"
+            ]
+          },
+          "actorRef": {
+            "bsonType": "string"
+          },
+          "reason": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "schemaId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "draftId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "evidenceId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "validUntil": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "cursor": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "completedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "completedAt": 1,
+            "_id": 1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "evidenceId": 1,
+            "kind": 1,
+            "validUntil": -1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogApieEvidenceExpiry": {
+      "collection": "catalogapieevidenceexpiries",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "draftId",
+          "evidenceId",
+          "dueAt"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "draftId": {
+            "bsonType": "objectId"
+          },
+          "evidenceId": {
+            "bsonType": "objectId"
+          },
+          "dueAt": {
+            "bsonType": "date"
+          },
+          "completedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "completedAt": 1,
+            "dueAt": 1,
+            "_id": 1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogGovernanceCheck": {
+      "collection": "cataloggovernancechecks",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "jobId",
+          "draftId",
+          "codes"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "jobId": {
+            "bsonType": "string"
+          },
+          "draftId": {
+            "bsonType": "objectId"
+          },
+          "snapshotHash": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "activeSchemaId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "codes": {
+            "bsonType": "array",
+            "items": {
+              "bsonType": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "draftId": 1,
+            "_id": 1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
     "CatalogSchemaVersion": {
       "collection": "catalogschemaversions",
       "bsonSchema": {
@@ -5721,6 +5969,24 @@
           },
           "affectedDrafts": {
             "bsonType": "number"
+          },
+          "impactHash": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "affectedSubmissions": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "affectedApprovals": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
           },
           "_id": {
             "bsonType": "objectId"
