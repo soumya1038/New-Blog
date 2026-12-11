@@ -59,7 +59,7 @@ export function Facts({ schema, form, set, compilation, mode, reveal, errors }) 
         const awaiting = Boolean(field.condition && (!state || state === 'unresolved'));
         if (state === 'not_applicable' && mode === 'guided' && reveal !== key) return null;
         const blocked = state === 'not_applicable' || awaiting;
-        const reason = awaiting ? `Answer ${controller?.label} and save to check this field.`
+        const reason = awaiting ? `Answer ${controller?.label} and validate to check this field.`
           : state === 'not_applicable' ? 'Not applicable to the saved answers.' : undefined;
         const label = `${field.label}${field.unit ? ` (${field.unit})` : ''}${variant ? ` · ${variant}` : ''}`;
         return <Field key={key} name={field.key} variantId={variantId} label={label}
@@ -184,7 +184,7 @@ export function Gallery({ path, form, set, media, upload, errors, limits }) {
       <button type="button" className={secondary} disabled={!file}
         onClick={async () => { if (await upload(file)) setFile(null); }}>Upload photo</button>
     </div>
-    {form.axes.length > 0 && !variantOptions.length && <p className="text-sm text-[var(--text-secondary)]">Save variants before assigning their galleries.</p>}
+    {form.axes.length > 0 && !variantOptions.length && <p className="text-sm text-[var(--text-secondary)]">Validate variants before assigning their galleries.</p>}
     {form.photos.length < limits.maxPhotos && media.filter(photo => !selected.has(photo.id)).length > 0 && (
       <Field name="attachPhoto" label="Attach an uploaded photo" value="" options={media.filter(photo => !selected.has(photo.id))
         .map((photo, index) => ({ value: photo.id, label: `Uploaded photo ${index + 1}` }))}

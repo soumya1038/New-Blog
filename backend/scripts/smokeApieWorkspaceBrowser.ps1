@@ -79,20 +79,27 @@ Set-Field 'Title *' $placeholder
 Set-Field 'Description *' 'A handmade botanical bookmark with a blue leaf design.'
 Activate-Control 'Guided' 'radiobutton' 'space'
 if ((Get-Control 'Title *' 'textfield')['value'] -cne $placeholder) { throw 'Guided mode lost the title.' }
-Activate-Control 'Save draft and validate' 'button'
+Activate-Control 'Validate listing' 'button'
 Wait-Text 'Replace the placeholder with a confirmed value.'
 Assert-SubmitDisabled
 
-Press-Key 'ctrl+r'
-Wait-Text 'Saved on server'
-if ((Get-Control 'Title *' 'textfield')['value'] -cne $placeholder) { throw 'The server draft did not retain the title.' }
-Set-Field 'Title *' 'Botanical Bookmark'
-Activate-Control 'Save on this device' 'button'
-Wait-Text 'Saved on this device for one hour'
-Press-Key 'ctrl+r'
-Wait-Text 'Restore device edits'
-if ((Get-Control 'Title *' 'textfield')['value'] -cne $placeholder) { throw 'The device save changed the server draft.' }
-Activate-Control 'Restore device edits' 'button'
-if ((Get-Control 'Title *' 'textfield')['value'] -cne 'Botanical Bookmark') { throw 'Refresh recovery lost the device edit.' }
-Assert-SubmitDisabled
-Write-Output 'Browser smoke passed. Created a draft, switched modes, validated a blocking placeholder, reloaded server data, and restored unsaved device edits.'
+$inactive = @('Save on this device','Save draft and validate','Retry previous save','Retry save','Restore device edits','Discard copy')
+if (Get-Page | Where-Object { $_['role'] -eq 'button' -and $inactive -contains $_['name'] }) {
+  throw 'The listing exposed a deferred draft-management action.'
+}
+Activate-Control 'Seller products' 'link'
+Wait-Text 'Leave this listing?'
+Activate-Control 'Keep editing' 'button'
+if ((Get-Control 'Title *' 'textfield')['value'] -cne $placeholder) {
+  throw 'Cancelling navigation lost the current listing.'
+}
+Activate-Control 'Seller products' 'link'
+Wait-Text 'Leave this listing?'
+Activate-Control 'Leave listing' 'button'
+Press-Key 'alt+left'
+Wait-Text 'New bookmark listing'
+if (Get-Page | Where-Object { $_['name'] -eq 'Title *' -or
+    ($_['role'] -eq 'link' -and $_['name'] -like '*To be confirmed*') }) {
+  throw 'Returning to the listing page exposed an unfinished listing.'
+}
+Write-Output 'Browser smoke passed. Verified mode switching, compiler blocking, leave and keep-editing actions, and no seller resume or recovery controls.'

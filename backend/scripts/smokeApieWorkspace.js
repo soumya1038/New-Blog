@@ -93,6 +93,8 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
   assert.equal((await call('other', 'GET', path)).status, 404);
   assert.equal((await call('other', 'GET', '/v1/admin/availability')).status, 403);
   assert.equal((await call(seller, 'GET', '/v1/seller/drafts')).page.items[0].id, id);
+  const submissions = () => call(seller, 'GET', '/v1/seller/drafts?submissionsOnly=true');
+  assert.ok(!(await submissions()).page.items.some(item => item.id === id));
   const firstKey = requestId();
   const first = await upload(photo, firstKey);
   const second = await upload(photo2, requestId(), 'image/webp');
@@ -118,6 +120,8 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
     packageContents: { kind: 'single' }, searchKeywords: ['bookmark'],
   });
   assert.equal(edited.status, 200, JSON.stringify(edited));
+  assert.equal((await edit(0, { searchKeywords: ['stale edit'] })).status, 409);
+  assert.deepEqual((await read()).draft.listing.searchKeywords, ['bookmark']);
   const offerKeys = (await read()).draft.listing.offers.map(row => row.key);
   assert.equal(offerKeys.length, 2);
   const photoIds = [first, second, third, fourth].map(row => row.photo.id);
@@ -139,6 +143,7 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
     return { revision: result.draft.revision, hash: body.snapshotHash };
   };
   const submitted = await submit(gallery.draft.revision);
+  assert.equal((await submissions()).page.items.find(item => item.id === id)?.status, 'submitted');
   assert.equal((await call('other', 'GET', review)).status, 403);
   assert.equal((await call('reviewer', 'GET', `${review}/photos/${first.photo.id}`)).status, 200);
   const decision = (outcome, submission, fields = {}) => ({
@@ -150,12 +155,14 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
     decision('approved', submitted, { evidence: {}, compliance: 'not_applicable' }))).status, 400);
   const rejected = await call('reviewer', 'POST', review, reject);
   assert.equal(rejected.status, 200);
+  assert.equal((await submissions()).page.items.find(item => item.id === id)?.status, 'rejected');
   assert.deepEqual((await call('reviewer', 'POST', review, reject)).draft, rejected.draft);
   const readRejected = (await read()).draft;
   assert.equal(readRejected.reviewHistory[0].reason, reject.reason);
   assert.equal(readRejected.submittedCompilation.snapshotHash, submitted.hash);
   const reopened = await call(seller, 'POST', `${path}/reopen`, { expectedRevision: rejected.draft.revision, clientRequestId: requestId() });
   assert.equal(reopened.status, 200);
+  assert.ok(!(await submissions()).page.items.some(item => item.id === id));
   const description = readRejected.claims.find(row => row.field === 'description');
   const corrected = await edit(reopened.draft.revision, { claims: [{ field: 'description', supersedes: description.id,
     value: 'A hand-painted paper bookmark available as one bookmark or a pack of five matching bookmarks.' }] });
@@ -178,6 +185,7 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
   await offers.updateOne({ _id: offerId }, { $inc: { stock: -1 } });
   const [win, retry] = await Promise.all([call('reviewer', 'POST', review, approved), call('reviewer', 'POST', review, approved)]);
   assert.equal(win.status, 200, JSON.stringify(win));
+  assert.equal((await submissions()).page.items.find(item => item.id === id)?.status, 'approved');
   assert.deepEqual(win.draft, retry.draft);
   assert.equal(await fixture.collection(models.CatalogListing.collection.name).countDocuments({ 'approval.source': 'apie_private' }), 2);
   const audits = await fixture.collection(models.CatalogQcDecision.collection.name)

@@ -6,6 +6,7 @@ import { APIE_ROOT, BOOKMARK_SCHEMA, useApieAccess } from '../../components/Apie
 import { DraftEditor } from './DraftEditor';
 import { Field, primary, secondary } from './ListingFields';
 import { hasFrozenReviewDetails, ListingPreview } from './ListingPreview';
+import { sellerDraftManagementEnabled } from './listingScope';
 
 const sellerPath = '/seller/bookmark-listings';
 const adminPath = '/admin/bookmark-reviews';
@@ -28,12 +29,14 @@ function DraftList({ review, userId }) {
   const [before, setBefore] = useState(null);
   const [error, setError] = useState(null);
   const [creating, setCreating] = useState(false);
+  const [activeListing, setActiveListing] = useState(null);
   const createInFlight = useRef(false);
   const request = useRef(null);
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
-    api.get(path, { params: { before: before || undefined, ...(review && { status }) }, signal: controller.signal })
+    api.get(path, { params: { before: before || undefined, ...(review ? { status }
+      : !sellerDraftManagementEnabled && { submissionsOnly: true }) }, signal: controller.signal })
       .then(({ data }) => { if (!controller.signal.aborted) setPage(data.page); })
       .catch(error => { if (!controller.signal.aborted) setError(getError(error)); });
     return () => controller.abort();
@@ -45,15 +48,17 @@ function DraftList({ review, userId }) {
     setCreating(true);
     setError(null);
     const key = `apie-create:${userId}`;
-    try {
+    if (sellerDraftManagementEnabled) try {
       request.current ||= sessionStorage.getItem(key) || globalThis.crypto.randomUUID();
       sessionStorage.setItem(key, request.current);
-    } catch { request.current ||= globalThis.crypto.randomUUID(); }
+    } catch { /* The current request can still use an in-memory key. */ }
+    request.current ||= globalThis.crypto.randomUUID();
     try {
       const { data } = await api.post(path, { categoryKey: 'handmade-bookmark', clientRequestId: request.current });
-      try { sessionStorage.removeItem(key); } catch { /* Storage is optional. */ }
+      if (sellerDraftManagementEnabled) try { sessionStorage.removeItem(key); } catch { /* Storage is optional. */ }
       request.current = null;
-      navigate(`${sellerPath}/${data.draft.id}`);
+      if (sellerDraftManagementEnabled) navigate(`${sellerPath}/${data.draft.id}`);
+      else setActiveListing(data.draft.id);
     } catch (error) {
       setError(getError(error));
     } finally {
@@ -61,6 +66,8 @@ function DraftList({ review, userId }) {
       setCreating(false);
     }
   };
+
+  if (activeListing) return <SellerEditor key={activeListing} id={activeListing} userId={userId} startEditing />;
 
   return <>
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-color)] pb-4">
@@ -74,7 +81,7 @@ function DraftList({ review, userId }) {
         value={status} onChange={event => { setStatus(event.target.value); setBefore(null); setPage(null); }}>
         <option value="submitted">Submitted</option><option value="approved">Approved</option><option value="rejected">Rejected</option>
       </select></label> : <button type="button" className={primary} onClick={create} disabled={creating}>
-        {creating ? 'Creating draft…' : 'New bookmark listing'}
+        {creating ? 'Starting listing…' : 'New bookmark listing'}
       </button>}
     </header>
     {error && <p role="alert" className="py-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
@@ -87,7 +94,8 @@ function DraftList({ review, userId }) {
           <span className="shrink-0 text-[var(--text-secondary)]">{row.status} · Rev {row.revision}</span>
         </Link>
       </li>)}
-    </ul> : <p className="py-6 text-sm text-[var(--text-secondary)]">{review ? 'This queue is empty.' : 'Your bookmark drafts will appear here.'}</p>)}
+    </ul> : <p className="py-6 text-sm text-[var(--text-secondary)]">{review ? 'This queue is empty.'
+      : sellerDraftManagementEnabled ? 'Your bookmark drafts will appear here.' : 'Your submitted bookmark listings will appear here.'}</p>)}
     {(page?.before || before) && <div className="mt-4 flex gap-2">
       {before && <button type="button" className={secondary} onClick={() => setBefore(null)}>Newest</button>}
       {page?.before && <button type="button" className={secondary} onClick={() => setBefore(page.before)}>Older listings</button>}
@@ -210,7 +218,7 @@ function PrivatePreview({ id, review }) {
   </>;
 }
 
-function SellerEditor({ id, userId }) {
+function SellerEditor({ id, userId, startEditing }) {
   const [limits, setLimits] = useState(null);
   const [error, setError] = useState(null);
   useEffect(() => {
@@ -221,7 +229,8 @@ function SellerEditor({ id, userId }) {
     return () => controller.abort();
   }, []);
   if (error) return <p role="alert">{error}</p>;
-  return limits ? <DraftEditor id={id} userId={userId} limits={limits} /> : <p role="status">Loading listing controls…</p>;
+  return limits ? <DraftEditor id={id} userId={userId} limits={limits} startEditing={startEditing} />
+    : <p role="status">Loading listing controls…</p>;
 }
 
 export default function ApieListing({ review = false, preview = false }) {

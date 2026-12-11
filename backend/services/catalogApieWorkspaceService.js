@@ -14,9 +14,11 @@ const { variantOfferSnapshots } = require('../utils/catalogListingAccuracy');
 
 const limits = { maxPhotos: MAX_CATALOG_PHOTOS, minPhotos: MIN_WIZARD_PHOTOS, maxOffers: MAX_WIZARD_OFFERS,
   maxAxes: MAX_VARIANT_AXES, minReturnWindowDays: MIN_RETURN_WINDOW_DAYS };
-const list = async (sellerId, { before, status = 'submitted' }) => {
-  if (!sellerId && !['submitted', 'approved', 'rejected'].includes(status)) fail(400, 'Select a review queue.');
-  const filter = { ...(sellerId ? { sellerId } : { status }), apieSchemaId: { $type: 'objectId' },
+const reviewStatuses = ['submitted', 'approved', 'rejected'];
+const list = async (sellerId, { before, status = 'submitted', submissionsOnly }) => {
+  if (!sellerId && !reviewStatuses.includes(status)) fail(400, 'Select a review queue.');
+  const filter = { ...(sellerId ? { sellerId, ...(submissionsOnly === 'true' && { status: { $in: reviewStatuses } }) }
+    : { status }), apieSchemaId: { $type: 'objectId' },
     ...(before !== undefined && { _id: { $lt: draftId(before) } }) };
   const pageSize = 20;
   const rows = await CatalogDraft.find(filter).select('productId status revision updatedAt').sort({ _id: -1 }).limit(pageSize + 1)

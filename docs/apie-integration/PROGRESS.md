@@ -266,3 +266,15 @@ The chat artifact directory `apie-phase-2-remediation` contains the actual PNGs.
 The discrepancy between the checkout startup attempts and clean comparison remains in the operations backlog. The cause of the checkout timeouts is unresolved. The production gates include hosted CI, independent security acceptance, capacity and load validation, multi-node failover and backup restoration, rollout and monitoring, and real evidence intake. Use the feature-off [rollback instructions](IMPLEMENTATION_PLAN.md#phase-2-remediation-behavior) if restoring the prior UI.
 
 **Local decision — READY FOR INDEPENDENT RE-REVIEW.**
+
+## Phase 2 single-session seller scope
+
+Seller-facing Save Draft, Resume Draft, device-local recovery, pending-save recovery and cross-session reconciliation are deferred. The former UI and storage implementation remain behind the inactive workspace gate. Internal catalog records, revision checks and mutation receipts support validation, photo uploads, submission and the existing review lifecycle.
+
+- The focused frontend run passed 11 selected tests. The scoped MongoDB workspace run passed, including seller queue filtering, stale-write protection and immutable review. The browser and authenticated fixtures used a disposable source copy with longer setup waits after the original environment timed out. Application code and assertions matched the worktree.
+- The Edge smoke confirmed Guided and All fields, compiler blocking, the leave dialog, keeping edits after cancelling navigation, and the absence of resume and recovery controls after leaving. Edge also displayed its native reload warning and retained the editor when reload was cancelled.
+- In Edge, the seller entered a new bookmark and uploaded two synthetic photos in one session. Revision 3 was submitted and rejected. The seller corrected it in a new session and submitted revision 7. The reviewer confirmed six test records and approved it. The private preview showed one Listing and both photos, and the rejection remained visible in review history.
+- In a separate browser session, an intervening fixture edit advanced the server revision. The stale browser edit was blocked, the server claim remained intact and a direct URL did not reopen the unfinished listing.
+- Development and production builds passed. The production build excludes the APIE workspace route and chunk, and the production backend guard remains in place.
+
+Verified in the chat artifact directory `apie-phase-2-single-session`. Key files include `edge-full-workflow.txt`, `edge-stale.txt`, `edge-smoke.txt`, `edge-reload-warning.txt` and `04-approved-preview.png`.

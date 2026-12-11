@@ -67,3 +67,7 @@ Use the existing request latency/error metrics while testing. Aggregate catalog 
 | P2-01 | The editor presented generic `INVALID_VALUE` without the applicable rule or saved value. | Interpret pinned metadata and saved facts for accessible guidance. Preserve reason codes and persisted canonical snapshots. |
 
 The earlier 18-second local health timeout remains an operational backlog item. The readiness path is unchanged.
+
+### Phase 2 scope change
+
+Defer seller-facing draft management and recovery. Keep the editor for one page session and limit the seller list to records in the review lifecycle. Validate listing persists the fields and gallery needed for compilation and does not provide a resumption path. Keep the store, reconciliation code and idempotent service contracts available for future work. A rejected submission can enter a new correction session. Leaving an unfinished correction closes that editing session, just as leaving a new listing does. A revision conflict closes the mutation path for the current form.

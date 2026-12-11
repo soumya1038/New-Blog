@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useBlocker } from 'react-router-dom';
 import api from '../../services/api';
 import { APIE_ROOT } from '../../components/ApieLink';
 import { deleteProductWorkingCopy, loadProductWorkingCopy, saveProductWorkingCopy } from '../AddProduct/useProductWorkingCopy';
@@ -9,11 +9,12 @@ import { ListingPreview } from './ListingPreview';
 import { listingDiagnostic } from './listingGuidance';
 import { RecoveryPanel } from './RecoveryPanel';
 import { hasRecoveryBase } from './listingRecovery';
+import { sellerDraftManagementEnabled } from './listingScope';
 
 const draftPath = id => `${APIE_ROOT}/seller/drafts/${id}`;
 const message = (error, fallback) => error.response?.data?.message || error.message || fallback;
 
-export function DraftEditor({ id, userId, limits }) {
+export function DraftEditor({ id, userId, limits, startEditing = false }) {
   const path = draftPath(id);
   const storageKey = `apie-bookmark:${userId}:${id}`;
   const [draft, setDraft] = useState(null);
@@ -23,37 +24,72 @@ export function DraftEditor({ id, userId, limits }) {
   const [media, setMedia] = useState([]);
   const [mode, setMode] = useState('guided');
   const [reveal, setReveal] = useState(null);
-  const [saveState, setSaveState] = useState('Loading saved draft…');
+  const [saveState, setSaveState] = useState('Loading listing…');
   const [failure, setFailure] = useState(null);
   const [busy, setBusy] = useState(false);
   const [recovery, setRecovery] = useState(null);
   const [preview, setPreview] = useState(false);
+  const [hasWork, setHasWork] = useState(false);
+  const editingSession = useRef(startEditing);
+  const leaveDialog = useRef(null);
   const operation = useRef(false);
   const deviceWrites = useRef(Promise.resolve());
   const pendingRef = useRef(null);
+  const validationRef = useRef(null);
   const submitRef = useRef(null);
   const reopenRef = useRef(null);
   const uploadRef = useRef(null);
   const dirty = Boolean(form && baseline && !listingFormEqual(form, baseline));
-  const editable = draft?.status === 'draft';
+  const unfinished = draft?.status === 'draft';
+  const editable = unfinished && (sellerDraftManagementEnabled || editingSession.current);
+  const warnOnLeave = !sellerDraftManagementEnabled && editable && (hasWork || busy);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => warnOnLeave &&
+    currentLocation.pathname !== nextLocation.pathname);
   const fresh = compiled?.draftRevision === draft?.revision && !dirty && !pendingRef.current;
   const displayed = editable ? compiled : draft?.submittedCompilation;
   const diagnosticMessage = item => listingDiagnostic(item, draft.schema, baseline?.facts);
   const diagnosticErrors = Object.fromEntries((displayed?.diagnostics || []).map(item => [fieldKey(item.field, item.variantId), diagnosticMessage(item)]));
   const errors = { ...diagnosticErrors, ...(failure?.field && { [failure.field]: failure.message }) };
-  const resolution = editable && recovery?.resolution;
+  const resolution = sellerDraftManagementEnabled && editable && recovery?.resolution;
   const choices = resolution && resolution.revision === draft.revision ? resolution.choices : {};
   const reconciliation = resolution ? restoreListingEdits(recovery, baseline, choices) : null;
 
   const writeDevice = action => {
+    if (!sellerDraftManagementEnabled) return Promise.resolve();
     const write = deviceWrites.current.catch(() => {}).then(action);
     deviceWrites.current = write;
     return write;
   };
   const clearDevice = () => writeDevice(() => deleteProductWorkingCopy(storageKey));
 
-  async function load(signal) {
+  useEffect(() => {
+    if (!warnOnLeave) return undefined;
+    const warn = event => {
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [warnOnLeave]);
+
+  useEffect(() => {
+    const dialog = leaveDialog.current;
+    if (blocker.state === 'blocked' && !dialog.open) dialog.showModal();
+    if (blocker.state !== 'blocked' && dialog.open) dialog.close();
+  }, [blocker.state]);
+
+  async function load(signal, expectedRevision) {
     const { data: { draft: row } } = await api.get(path, { signal });
+    if (expectedRevision !== undefined && row.revision !== expectedRevision) {
+      throw Object.assign(new Error('The listing revision changed.'), { stale: true });
+    }
+    if (!sellerDraftManagementEnabled && row.status === 'draft' && !editingSession.current) {
+      if (!signal?.aborted) {
+        setDraft(row);
+        setSaveState('');
+      }
+      return;
+    }
     const initial = listingForm(row, limits);
     const result = row.status === 'draft'
       ? (await api.post(`${path}/compile`, { expectedRevision: row.revision }, { signal })).data.compilation
@@ -65,12 +101,12 @@ export function DraftEditor({ id, userId, limits }) {
     setDraft(row);
     setCompiled(result);
     setMedia(photos);
-    setSaveState('Saved on server');
+    setSaveState(sellerDraftManagementEnabled ? 'Saved on server' : '');
   }
 
   useEffect(() => {
     const controller = new AbortController();
-    Promise.all([load(controller.signal), loadProductWorkingCopy(storageKey)]).then(([, record]) => {
+    Promise.all([load(controller.signal), sellerDraftManagementEnabled && loadProductWorkingCopy(storageKey)]).then(([, record]) => {
       if (!controller.signal.aborted && record?.form) setRecovery(record);
     }).catch(error => {
       if (!controller.signal.aborted) setFailure({ message: message(error, 'The server draft is unavailable.') });
@@ -84,6 +120,7 @@ export function DraftEditor({ id, userId, limits }) {
     format: 2, form: value, baseline, revision: draft.revision, pending,
   });
   const remember = async (value, pending, announce = false) => {
+    if (!sellerDraftManagementEnabled) return;
     try {
       const copy = deviceCopy(value, pending);
       await writeDevice(() => saveProductWorkingCopy(storageKey, copy));
@@ -94,7 +131,7 @@ export function DraftEditor({ id, userId, limits }) {
   };
 
   useEffect(() => {
-    if (!dirty || !editable || recovery) return;
+    if (!sellerDraftManagementEnabled || !dirty || !editable || recovery) return;
     void remember(form, pendingRef.current);
     // Preserve the latest edits during navigation or an interrupted request.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -102,18 +139,25 @@ export function DraftEditor({ id, userId, limits }) {
 
   const change = callback => {
     setForm(callback);
+    setHasWork(true);
     if (!pendingRef.current) setFailure(previous => previous?.conflict ? previous : null);
     setPreview(false);
-    setSaveState('Unsaved changes');
+    setSaveState(sellerDraftManagementEnabled ? 'Unsaved changes' : 'Changes need validation');
   };
 
   function setError(error, fallback) {
     const response = error.response?.data;
     const status = error.response?.status;
     const text = message(error, fallback);
-    const conflict = status === 409 && /draft changed|snapshot changed|wrong revision/i.test(text);
-    setFailure({ message: conflict ? 'The server draft changed. Your device edits are available. Reload the server draft before restoring them.'
-      : status === 503 ? 'The catalog API is temporarily unavailable. Your edits are still on this device.' : text,
+    const conflict = error.stale || (status === 409 &&
+      (/draft changed|snapshot changed|wrong revision/i.test(text) || (!sellerDraftManagementEnabled &&
+        /compilation changed|only an editable draft|only a rejected draft/i.test(text))));
+    const conflictMessage = sellerDraftManagementEnabled
+      ? 'The server draft changed. Your device edits are available. Reload the server draft before restoring them.'
+      : 'This listing changed outside this session. Leave this page and start a new listing, or return to your submissions.';
+    setFailure({ message: conflict ? conflictMessage
+      : status === 503 ? sellerDraftManagementEnabled ? 'The catalog API is temporarily unavailable. Your edits are still on this device.'
+        : 'The catalog API is temporarily unavailable. Keep this page open to retain your entries.' : text,
     field: response?.field || error.field, conflict });
     if (response?.details?.diagnostics?.length) setSaveState('Blocked by validation');
     else setSaveState(conflict ? 'Revision conflict' : 'Save or request failed');
@@ -153,6 +197,21 @@ export function DraftEditor({ id, userId, limits }) {
     await clearDevice();
     setSaveState('Saved on server · validation updated');
   }, 'Saving draft…', 'Unable to save the draft.');
+
+  const validate = () => perform(async () => {
+    const edit = buildEdit(form, baseline, draft);
+    let revision = draft.revision;
+    if (Object.keys(edit).length) {
+      const payload = { ...edit, expectedRevision: revision };
+      const key = JSON.stringify(payload);
+      if (validationRef.current?.key !== key) validationRef.current = { key, id: globalThis.crypto.randomUUID() };
+      const { data } = await api.patch(path, { ...payload, clientRequestId: validationRef.current.id });
+      revision = data.draft.revision;
+    }
+    await load(undefined, revision);
+    validationRef.current = null;
+    setSaveState('Validation updated');
+  }, 'Validating listing…', 'Unable to validate the listing.');
 
   const reload = async () => perform(async () => {
     if (dirty || pendingRef.current) {
@@ -197,6 +256,7 @@ export function DraftEditor({ id, userId, limits }) {
   };
 
   const upload = file => perform(async () => {
+    setHasWork(true);
     const signature = `${file.name}:${file.size}:${file.lastModified}:${draft.revision}`;
     if (uploadRef.current?.signature !== signature) uploadRef.current = { signature, id: globalThis.crypto.randomUUID() };
     const photo = new FormData();
@@ -224,8 +284,10 @@ export function DraftEditor({ id, userId, limits }) {
     if (reopenRef.current?.expectedRevision !== draft.revision) {
       reopenRef.current = { clientRequestId: globalThis.crypto.randomUUID(), expectedRevision: draft.revision };
     }
-    await api.post(`${path}/reopen`, reopenRef.current);
-    await load();
+    const { data } = await api.post(`${path}/reopen`, reopenRef.current);
+    editingSession.current = true;
+    setHasWork(true);
+    await load(undefined, sellerDraftManagementEnabled ? undefined : data.draft.revision);
   }, 'Opening draft for corrections…', 'Unable to reopen the draft.');
 
   const target = diagnostic => {
@@ -246,7 +308,8 @@ export function DraftEditor({ id, userId, limits }) {
   return <>
     <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-color)] pb-4">
       <div>
-        <Link to="/seller/bookmark-listings" className="text-sm underline underline-offset-4">Bookmark listings</Link>
+        <Link to={startEditing ? '/seller/dashboard?section=products' : '/seller/bookmark-listings'}
+          className="text-sm underline underline-offset-4">{startEditing ? 'Seller products' : 'Bookmark listings'}</Link>
         <h1 className="mt-2 text-2xl font-semibold">Handmade bookmark</h1>
         <p className="mt-1 text-sm text-[var(--text-secondary)]">
           {draft ? `Schema v${draft.schema.version} · Revision ${draft.revision} · ${draft.status}` : 'Seller draft'}
@@ -265,9 +328,11 @@ export function DraftEditor({ id, userId, limits }) {
     <p role="status" className="py-2 text-sm text-[var(--text-secondary)]">{saveState}</p>
     {failure && <div role="alert" className="my-2 border-l-2 border-red-600 px-3 py-1 text-sm text-red-700 dark:text-red-400">
       <p>{failure.message}</p>
-      {(failure.conflict || !draft) && <button type="button" className="mt-2 underline" onClick={reload} disabled={busy}>Reload server draft</button>}
+      {(sellerDraftManagementEnabled ? failure.conflict || !draft : !draft && !failure.conflict) &&
+        <button type="button" className="mt-2 underline" onClick={sellerDraftManagementEnabled ? reload :
+          () => perform(() => load(), 'Loading listing…', 'Unable to open the listing.')} disabled={busy}>Reload listing</button>}
     </div>}
-    {recovery && editable && <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border-color)] py-3 text-sm">
+    {sellerDraftManagementEnabled && recovery && editable && <div className="flex flex-wrap items-center gap-3 border-b border-[var(--border-color)] py-3 text-sm">
       <p>{recovery.revision === draft.revision ? 'A copy of your device edits is available.' : 'Device edits are based on an earlier server revision.'}</p>
       <button type="button" className={secondary} disabled={busy || Boolean(resolution)} onClick={restore}>Restore device edits</button>
       {hasRecoveryBase(recovery.baseline) && recovery.pending && recovery.revision === draft.revision && <button type="button" className={secondary} disabled={busy} onClick={() => {
@@ -286,17 +351,22 @@ export function DraftEditor({ id, userId, limits }) {
       This draft uses an outdated schema. Start a new bookmark draft to submit under the active schema.
     </p>}
     {editable && form && <>
+      {!sellerDraftManagementEnabled && <p className="pb-2 text-sm text-[var(--text-secondary)]">Complete and submit this listing in this session.</p>}
       <div className="sticky top-12 z-10 flex flex-wrap gap-2 border-b border-[var(--border-color)] bg-[var(--bg-primary)] py-3"
-        role="group" aria-label="Draft actions">
-        <button type="button" className={secondary} disabled={busy || Boolean(recovery)} onClick={() => remember(form, pendingRef.current, true)}>Save on this device</button>
-        <button type="button" className={secondary} disabled={busy || failure?.conflict || Boolean(recovery)} onClick={save}>
-          {pendingRef.current ? 'Retry save' : 'Save draft and validate'}
+        role="group" aria-label="Listing actions">
+        {sellerDraftManagementEnabled && <button type="button" className={secondary} disabled={busy || Boolean(recovery)}
+          onClick={() => remember(form, pendingRef.current, true)}>Save on this device</button>}
+        <button type="button" className={secondary} disabled={busy || failure?.conflict || Boolean(recovery)}
+          onClick={sellerDraftManagementEnabled ? save : validate}>
+          {sellerDraftManagementEnabled ? pendingRef.current ? 'Retry save' : 'Save draft and validate' : 'Validate listing'}
         </button>
-        <button type="button" className={secondary} disabled={!fresh || busy} aria-expanded={preview} onClick={() => setPreview(!preview)}>Draft preview</button>
-        <button type="button" className={primary} disabled={!fresh || busy || !compiled?.eligible || Boolean(recovery)} onClick={submit}>Submit for review</button>
+        <button type="button" className={secondary} disabled={!fresh || busy || failure?.conflict} aria-expanded={preview}
+          onClick={() => setPreview(!preview)}>{sellerDraftManagementEnabled ? 'Draft preview' : 'Listing preview'}</button>
+        <button type="button" className={primary} disabled={!fresh || busy || failure?.conflict || !compiled?.eligible || Boolean(recovery)}
+          onClick={submit}>Submit for review</button>
       </div>
       {preview && fresh && <ListingPreview compilation={compiled} photoPath={photoId => `${path}/photos/${photoId}`} />}
-      <fieldset disabled={busy || Boolean(pendingRef.current) || Boolean(recovery)} className="min-w-0">
+      <fieldset disabled={busy || failure?.conflict || Boolean(pendingRef.current) || Boolean(recovery)} className="min-w-0">
         <Facts schema={draft.schema} form={form} set={change} compilation={compiled} mode={mode} reveal={reveal} errors={errors} />
         <Offers schema={draft.schema} form={form} set={change} errors={errors} limits={limits} />
         <Declarations form={form} set={change} errors={errors} />
@@ -306,7 +376,7 @@ export function DraftEditor({ id, userId, limits }) {
         <h2 className="font-semibold">Validation</h2>
         {compiled && <p className="text-sm text-[var(--text-secondary)]">
           {compiled.readiness.resolvedFields} of {compiled.readiness.applicableFields} applicable facts resolved.
-          {dirty ? ' Save changes to update validation.' : compiled.eligible ? ' Ready to submit.' : ' Review the requirements below.'}
+          {dirty ? ' Validate to check your changes.' : compiled.eligible ? ' Ready to submit.' : ' Review the requirements below.'}
         </p>}
         <ul className="space-y-2 text-sm">{(compiled?.diagnostics || []).map((item, index) => <li key={`${item.code}-${index}`}>
           <button type="button" className="text-left font-medium underline underline-offset-4" onClick={() => target(item)}>{diagnosticMessage(item)}</button>
@@ -314,15 +384,28 @@ export function DraftEditor({ id, userId, limits }) {
         </li>)}</ul>
       </section>
     </>}
-    {draft && !editable && <section className="space-y-3">
+    {unfinished && !editable && <p role="status" className="py-3 text-sm">Unfinished listings can only be edited in the session that started them.</p>}
+    {draft && !unfinished && <section className="space-y-3">
       <h2 className="text-lg font-semibold">{draft.status === 'submitted' ? 'Submitted revision · awaiting review'
         : draft.status === 'approved' ? 'Approved for private preview' : 'Correct and resubmit'}</h2>
-      {draft.status === 'rejected' && <button type="button" className={primary} onClick={reopen} disabled={busy}>Reopen draft</button>}
-      {draft.status === 'approved' && <Link className={primary} to="preview">Open approved private preview</Link>}
+      {draft.status === 'rejected' && <button type="button" className={primary} onClick={reopen}
+        disabled={busy || failure?.conflict}>{sellerDraftManagementEnabled ? 'Reopen draft' : 'Correct listing'}</button>}
+      {draft.status === 'approved' && <Link className={primary} to={`/seller/bookmark-listings/${id}/preview`}>Open approved private preview</Link>}
       {!!draft.reviewHistory.length && <ul className="space-y-1 text-sm">
         {draft.reviewHistory.map(row => <li key={row.revision}>Revision {row.revision} · {row.outcome}{row.reason && ` · ${row.reason}`}</li>)}
       </ul>}
       {draft.submittedCompilation && <ListingPreview compilation={draft.submittedCompilation} photoPath={photoId => `${path}/photos/${photoId}`} />}
     </section>}
+    <dialog ref={leaveDialog} aria-labelledby="apie-leave-title" onCancel={event => {
+      event.preventDefault();
+      blocker.reset?.();
+    }} className="m-auto w-[min(92vw,28rem)] rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5 text-[var(--text-primary)] backdrop:bg-black/55">
+      <h2 id="apie-leave-title" className="text-lg font-semibold">Leave this listing?</h2>
+      <p className="mt-2 text-sm text-[var(--text-secondary)]">You’ll lose access to this unfinished listing when you leave.</p>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button type="button" autoFocus className={primary} onClick={() => blocker.reset?.()}>Keep editing</button>
+        <button type="button" className={secondary} onClick={() => blocker.proceed?.()}>Leave listing</button>
+      </div>
+    </dialog>
   </>;
 }

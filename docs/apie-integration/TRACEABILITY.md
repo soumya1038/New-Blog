@@ -57,3 +57,15 @@
 | P2-01 | Show the pinned length rule and explain the saved failing value while preserving server validation. | `ApieRemediation.test.jsx` verifies pinned hints, boundary cases and accessible field guidance. `smokeApieFoundation.js` verifies the server boundary and distinct placeholder diagnostic. Edge showed 49 blocked, diagnostic navigation focusing Description, and a 50-character multiline value clearing the length error. |
 
 See the [remediation verification record](PROGRESS.md#phase-2-remediation-verification) for the observed results and screenshots.
+
+### Current Phase 2 acceptance
+
+This section supersedes seller draft-management and recovery scenarios in the historical matrix.
+
+| Requirement | Acceptance evidence |
+|---|---|
+| Save Draft, Resume Draft, device-local and pending-save recovery, and cross-session reconciliation | Deferred. The seller has no recovery actions. Returning to the queue or opening an old draft URL does not activate an unfinished editor. The active path does not touch old device copies. |
+| Single-session editing | Enter claims and commercial terms, upload media, validate with the compiler, preview and submit. Guided and All fields stay available. |
+| Navigation and stale revisions | The leave dialog allows keeping the form open or leaving. A browser unload receives the standard warning. A stale mutation cannot overwrite the server or submit the old revision. |
+| Correction and approval | The seller can open a rejection, complete a correction in the new session and resubmit. The reviewer uses frozen information and test evidence, and approval keeps prior decisions and private Listing cardinality. |
+| Production isolation | Production keeps the APIE gate closed. |

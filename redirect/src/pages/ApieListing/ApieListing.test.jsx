@@ -45,7 +45,7 @@ describe('bookmark listing editor', () => {
         applicability: [{ field: 'detail', state }] }} mode={mode} errors={{ detail: reason }} />);
     const guided = render('guided', 'unresolved');
     expect(guided).toContain('Handmade bookmark');
-    expect(guided).toContain('Answer Title and save');
+    expect(guided).toContain('Answer Title and validate');
     expect(guided).toContain('disabled=""');
     expect(render('all', 'applicable')).toContain(reason);
     expect(render('all', 'not_applicable')).toContain('Not applicable to the saved answers');

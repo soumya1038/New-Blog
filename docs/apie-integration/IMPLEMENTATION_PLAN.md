@@ -49,14 +49,14 @@ Scope is new Handmade bookmark listings in the development and test pilot. The s
 
 | React route | Responsibilities |
 |---|---|
-| `/seller/bookmark-listings` | List owned drafts and create a draft under the active schema |
-| `/seller/bookmark-listings/:id` | Edit and save claims, Offers, declarations and gallery. Display compiler questions, field diagnostics, readiness and the exact draft or submitted preview. Show decisions and reopen a rejection. |
+| `/seller/bookmark-listings` | List owned submissions and start a new listing in the current page session |
+| `/seller/bookmark-listings/:id` | Read the submitted listing and its decisions. Start an editing session to correct a rejection. |
 | `/seller/bookmark-listings/:id/preview` | Read the approved private Listing and gallery as the owner |
 | `/admin/bookmark-reviews` | Browse submitted, rejected and approved drafts |
 | `/admin/bookmark-reviews/:id` | Inspect the frozen submission, commercial terms, gallery and registered test evidence. Reject with a reason or approve the submitted revision. |
 | `/admin/bookmark-reviews/:id/preview` | Read the approved private Listing and gallery as an admin |
 
-`ApieLink` handles entry and availability. The lazy `ApieListing` pages compose the workspace, `DraftEditor` manages mutation and recovery, `ListingFields` renders schema and listing controls, `listingForm` translates edits into existing claims and normalized Offers, and `ListingPreview` presents the draft, submitted and approved versions. Both form modes share one state and use the pinned schema. The compiler refreshes after server save and controls submission.
+`ApieLink` handles entry and availability. The lazy `ApieListing` pages compose the workspace, `DraftEditor` manages the current editing session and server mutations, `ListingFields` renders schema and listing controls, `listingForm` translates edits into existing claims and normalized Offers, and `ListingPreview` presents the draft, submitted and approved versions. Both form modes share one state and use the pinned schema. Validate listing persists the inputs needed by the compiler. The compiler controls submission.
 
 ### Phase 2 HTTP additions
 
@@ -64,7 +64,7 @@ All additions are below `/api/catalog/v1`. The active schema response also carri
 
 | Method and path | Inputs and behavior |
 |---|---|
-| GET `/seller/drafts` | Optional `before` ObjectId cursor. Returns up to 20 owned drafts and the next cursor. |
+| GET `/seller/drafts` | Optional `before` ObjectId cursor. Returns up to 20 owned records and the next cursor. The seller workspace sends `submissionsOnly=true` to filter for submitted, rejected and approved records before pagination. |
 | POST `/seller/drafts/:id/reopen` | `expectedRevision` and `clientRequestId`. Reopens a rejected draft while retaining prior submissions, claims and decisions. |
 | GET or POST `/seller/drafts/:id/photos` | Return owned photo metadata or upload one JPEG, PNG or WebP up to 4 MiB using multipart fields `photo`, `expectedRevision` and `clientRequestId`. An upload leaves the draft revision alone. A regular PATCH attaches it to the reviewed gallery. |
 | GET `/seller/drafts/:id/photos/:photoId` | Return owned draft image bytes |
@@ -75,17 +75,19 @@ All additions are below `/api/catalog/v1`. The active schema response also carri
 
 Owner and reviewer roles come from the current JWT and account. Approval checks for self-review, active schema, current revision, canonical hash, seller eligibility, the Product projection, all enabled Offers and their matching evidence in the catalog transaction. It appends a QC decision and inserts one immutable private Listing per enabled Offer. The owner and admin preview omit internal SKU, stock, floor price and evidence contents. Preview responses use private, no-store caching and private authorization for photos.
 
-### Recovery, rollout and rollback
+### Single-session editing, rollout and rollback
 
-Save Draft uses the existing optimistic revision and mutation receipt. Session storage keeps an unacknowledged create key. The one-hour IndexedDB copy is scoped to the account and draft and contains form values, the baseline needed to recover edits, and any pending save request. An interrupted save retries the same payload and ID. For a conflict, reload the latest server revision and compare the saved base, the device edits and the current server form. Independent edits merge automatically. Require a choice for divergent concurrent edits or inseparable structural changes. Records without a usable base require explicit selection for each difference. Choices survive refresh and apply to the revision they were made against. A second revision conflict preserves the device work and starts a fresh comparison. The seller reviews the form before issuing any new server save. A successful save or submission clears the copy. An outdated schema can be read. Create a new draft on the active schema to submit.
+Save Draft, Resume Draft, device-local recovery, pending-save recovery and cross-session reconciliation are deferred. The existing implementations and stored records are retained behind an inactive seller-workspace gate. The active flow does not read, write or clear device copies or stored pending-create keys. The seller starts a listing from the submissions page or chooses Correct listing on a rejection. The form stays editable in that mounted page until submission. Refresh, navigation away and direct links cannot resume an unfinished listing or correction. An in-app leave dialog and the browser's before-unload prompt warn once editing begins.
+
+Validate listing uses the revision fence and mutation receipt to persist the current claims, Offers and photo assignments for compilation. An SKU reserved during validation stays with its internal Offer if the seller leaves. Photo uploads, preview and submission retain their existing contracts. Request keys can be reused in the active page. A stale revision stops editing and submission and leaves the server's newer data intact. Rejection history, correction and resubmission, and review and approval use the existing frozen submission path.
 
 Apply the role upgrade in [Run and rollback](#run-and-rollback) before enabling the Phase 2 rehearsal. The runtime adds inserts on photos, QC decisions and private Listings and retains read-only access to the evidence registry. Disable the flag and restart the pilot to roll back. Confirm the API returns `404` and the dashboard hides the entry. Preserve existing claims, photos, review evidence, decisions and Listings. If restoring the Phase 1 binary, use its matching frontend and backend and leave APIE disabled while evaluating any Phase 2 records and role changes. Production configuration keeps `CATALOG_APIE_ENABLED=false`.
 
 The [verification record](PROGRESS.md#phase-2-verification) includes the isolated browser fixture instructions and the results.
 
-### Phase 2 remediation behavior
+### Phase 2 remediation history
 
-Recovery compares product facts by scoped field key and existing Offers by stable Variant and Offer identity. Separate commercial and measurement fields merge individually. Independent new variant combinations and gallery orders with stable membership survive. A colliding combination, identity replacement, remove-versus-edit, or competing gallery membership, order or cover changes require an explicit choice for the affected group. When a gallery change conflicts with a variant removal, the choice covers the linked variants and leaves the independent Offer edits intact. Device persistence retains the existing account and draft key, base and one-hour expiry. Applying recovery updates the form and device copy. The seller saves through the existing revision-controlled request.
+The deferred recovery implementation compares product facts by scoped field key and existing Offers by stable Variant and Offer identity. Separate commercial and measurement fields merge individually. Independent new variant combinations and gallery orders with stable membership survive. A colliding combination, identity replacement, remove-versus-edit, or competing gallery membership, order or cover changes require an explicit choice for the affected group. When a gallery change conflicts with a variant removal, the choice covers the linked variants and leaves the independent Offer edits intact. Device persistence retains the existing account and draft key, base and one-hour expiry. Applying recovery updates the form and device copy. The seller saves through the existing revision-controlled request.
 
 The reviewer sees enabled Offers from the immutable submission, with variant values, SKU, INR price, stock, applicable MRP and floor price, return days, item and packed dimensions, and the shared package, origin and delivery declarations. Each Offer shows its submitted photo membership and order, explicit cover and alt text. Early snapshots with no gallery relationship use the submitted photo membership and order. When required frozen information is absent, the screen reports it and disables approval. Review evidence displays the matching staged references and source versions. Approval issues one private Listing per enabled Offer.
 
