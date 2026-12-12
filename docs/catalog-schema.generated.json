@@ -672,7 +672,26 @@
           }
         }
       },
-      "indexes": []
+      "indexes": [
+        [
+          {
+            "offerId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_legacy_offer",
+            "background": true
+          }
+        ],
+        [
+          {
+            "productId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_legacy_product",
+            "background": true
+          }
+        ]
+      ]
     },
     "CatalogListing": {
       "collection": "cataloglistings",
@@ -1616,6 +1635,33 @@
             "_id": -1
           },
           {
+            "background": true
+          }
+        ],
+        [
+          {
+            "productId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_product",
+            "background": true
+          }
+        ],
+        [
+          {
+            "offerId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_draft_offer",
+            "background": true
+          }
+        ],
+        [
+          {
+            "variantOfferIds": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_variant_offers",
             "background": true
           }
         ],
@@ -3774,6 +3820,15 @@
           {
             "background": true
           }
+        ],
+        [
+          {
+            "variantOffers.offerId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_audited_offer",
+            "background": true
+          }
         ]
       ]
     },
@@ -5581,6 +5636,15 @@
         ],
         [
           {
+            "offerId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_checkout",
+            "background": true
+          }
+        ],
+        [
+          {
             "commerceSource": 1,
             "status": 1,
             "expiresAt": 1
@@ -5691,6 +5755,15 @@
         }
       },
       "indexes": [
+        [
+          {
+            "offerId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_cart",
+            "background": true
+          }
+        ],
         [
           {
             "apieBuyerId": 1
@@ -6640,6 +6713,96 @@
         }
       },
       "indexes": []
+    },
+    "CatalogApieOfferReclamation": {
+      "collection": "catalogapieofferreclamations",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "publicOfferId",
+          "productId",
+          "variantId",
+          "sellerId",
+          "draftId",
+          "planHash",
+          "actorRef",
+          "cutoff",
+          "createdAt"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "publicOfferId": {
+            "bsonType": "string"
+          },
+          "productId": {
+            "bsonType": "string"
+          },
+          "variantId": {
+            "bsonType": "string"
+          },
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "draftId": {
+            "bsonType": "objectId"
+          },
+          "planHash": {
+            "bsonType": "string"
+          },
+          "actorRef": {
+            "bsonType": "string"
+          },
+          "cutoff": {
+            "bsonType": "date"
+          },
+          "createdAt": {
+            "bsonType": "date"
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "publicOfferId": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ],
+        [
+          {
+            "sellerId": 1,
+            "productId": 1,
+            "variantId": 1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "planHash": 1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
     }
   }
 }

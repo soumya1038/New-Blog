@@ -156,6 +156,9 @@ const legacyLink = new Schema({
   lastDecisionId: { type: objectId, ref: 'CatalogQcDecision' },
 }, options);
 
+legacyLink.index({ offerId: 1 }, { name: 'catalog_apie_reclaim_legacy_offer' });
+legacyLink.index({ productId: 1 }, { name: 'catalog_apie_reclaim_legacy_product' });
+
 const listing = new Schema({
   ...identity(),
   offerId: ref('CatalogOffer'),
@@ -232,6 +235,9 @@ draft.index({ sellerId: 1, status: 1, _id: -1 }, {
   name: 'catalog_apie_owned_approvals', partialFilterExpression: { apieSchemaId: { $type: 'objectId' } },
 });
 draft.index({ status: 1, _id: -1 });
+draft.index({ productId: 1 }, { name: 'catalog_apie_reclaim_product' });
+draft.index({ offerId: 1 }, { name: 'catalog_apie_reclaim_draft_offer' });
+draft.index({ variantOfferIds: 1 }, { name: 'catalog_apie_reclaim_variant_offers' });
 draft.index({ _id: -1, status: 1 }, { name: 'catalog_apie_commerce_discovery',
   partialFilterExpression: { status: 'approved', apieSchemaId: { $type: 'objectId' } } });
 draft.index({ apieSchemaId: 1, status: 1, _id: 1 }, {
@@ -358,6 +364,7 @@ const qcDecision = new Schema({
   }],
 }, { ...options, timestamps: { createdAt: true, updatedAt: false } });
 qcDecision.index({ scope: 1, subjectId: 1, createdAt: 1 });
+qcDecision.index({ 'variantOffers.offerId': 1 }, { name: 'catalog_apie_reclaim_audited_offer' });
 const denyQcMutation = () => { throw new Error('Catalog QC decisions are append-only.'); };
 qcDecision.pre('save', function () { if (!this.isNew) denyQcMutation(); });
 qcDecision.pre(['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'findOneAndReplace',
@@ -482,6 +489,7 @@ const checkout = new Schema({
 checkout.index({ buyerId: 1, requestId: 1 }, { unique: true });
 checkout.index({ buyerId: 1, offerId: 1 }, { unique: true, partialFilterExpression: { status: 'reserved' } });
 checkout.index({ status: 1, expiresAt: 1 });
+checkout.index({ offerId: 1 }, { name: 'catalog_apie_reclaim_checkout' });
 checkout.index({ commerceSource: 1, status: 1, expiresAt: 1 }, { name: 'catalog_apie_checkout_expiry',
   partialFilterExpression: { commerceSource: 'apie' } });
 checkout.index({ 'sandboxPayment.orderId': 1 }, {
@@ -503,6 +511,7 @@ const cartSelection = new Schema({
   lastCheckoutRequestId: String,
 }, options);
 
+cartSelection.index({ offerId: 1 }, { name: 'catalog_apie_reclaim_cart' });
 cartSelection.index({ apieBuyerId: 1 }, { name: 'catalog_apie_cart_owner', unique: true,
   partialFilterExpression: { apieBuyerId: { $type: 'objectId' } } });
 
@@ -659,6 +668,22 @@ const intelligenceEvent = new Schema({
 }, { ...options, minimize: false });
 intelligenceEvent.index({ sellerId: 1, draftId: 1, analysisId: 1, _id: 1 });
 
+const offerReclamation = new Schema({
+  _id: fixed(String),
+  publicOfferId: fixed(String),
+  productId: ref('CatalogProduct'),
+  variantId: ref('CatalogVariant'),
+  sellerId: fixed(objectId),
+  draftId: fixed(objectId),
+  planHash: fixed(String),
+  actorRef: fixed(String),
+  cutoff: fixed(Date),
+  createdAt: fixed(Date),
+}, options);
+offerReclamation.index({ publicOfferId: 1 }, { unique: true });
+offerReclamation.index({ sellerId: 1, productId: 1, variantId: 1 });
+offerReclamation.index({ planHash: 1 });
+
 module.exports = {
   ...baseModels,
   CatalogApieIntelligenceEvent: model('CatalogApieIntelligenceEvent', intelligenceEvent),
@@ -674,4 +699,5 @@ module.exports = {
   CatalogApieMutation: model('CatalogApieMutation', mutation),
   CatalogSkuCertification: model('CatalogSkuCertification', skuCertification),
   CatalogSkuReadiness: model('CatalogSkuReadiness', skuReadiness),
+  CatalogApieOfferReclamation: model('CatalogApieOfferReclamation', offerReclamation),
 };

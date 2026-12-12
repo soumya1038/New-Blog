@@ -41,6 +41,6 @@ A retired schema blocks submission and approval. Already approved private previe
 
 Disable the APIE flag and stop governance invocations. Verify that the private API and dashboard entry are unavailable. Retain the new collections, indexes, decisions, claims, compiled snapshots and private Listings. Keep older APIE binaries disabled because they lack the new policy and proof checks. No destructive schema or catalog migration is needed for local rollback.
 
-**Abandoned Offers and SKU reservations are a production requirement.** There is no supported APIE procedure to safely retire abandoned Offers and release their SKUs. The existing SKU certification, maintenance and backfill tooling verifies or populates indexes and reservations. Legacy draft/image cleanup handles different storage. Before production, agree retention, dependency checks, audit and operator recovery for reclamation. Leave the existing reservations in place during this phase.
+**Offer and SKU reclamation.** Use the [Phase 6 operations runbook](OPERATIONS_RUNBOOK.md) to preview and apply tightly scoped reclamation for eligible detached Offers. Current draft and historical references remain protected. Production retention and operator access require approval.
 
 Real evidence intake and renewal policy, production sale/capture boundaries, hosted CI, independent security acceptance, monitoring, backup restoration, multi-node failover and representative load verification remain release gates.

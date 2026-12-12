@@ -51,6 +51,14 @@ const roleDefinitions = () => {
         privilege(models.CatalogSchemaHead, ['find', 'insert', 'update', 'listIndexes']),
         privilege(models.CatalogSchemaFence, ['find', 'insert', 'update', 'listIndexes']),
       ], roles: [] },
+      { role: 'catalogApieReclaimer', privileges: [
+        ...[models.CatalogDraft, models.CatalogProduct, models.CatalogVariant, models.CatalogListing, models.CatalogCheckout,
+          models.CatalogCartSelection, models.CatalogQcDecision, models.CatalogCompilation, models.CatalogEvidenceReference,
+          models.CatalogRegionalPromotion, models.LegacyCatalogLink].map(model => privilege(model, ['find', 'listIndexes'])),
+        privilege(models.CatalogOffer, ['find', 'remove', 'listIndexes']),
+        privilege(models.CatalogApieOfferReclamation, ['find', 'insert', 'listIndexes']),
+        privilege(models.CatalogSkuReadiness, ['find']), privilege(models.CatalogSchemaFence, ['find', 'update']), metadata,
+      ], roles: [] },
       { role: 'catalogApieSkuOperator', privileges: [
         privilege(models.CatalogOffer, ['find', 'listIndexes', 'collMod']),
         privilege(models.CatalogSkuCertification, ['find', 'insert']),
@@ -108,7 +116,7 @@ const run = async () => {
         continue;
       }
       await model.createCollection();
-      if (model === models.CatalogDraft && !includeApie) {
+      if (!includeApie) {
         for (const [keys, { _autoIndex, ...indexOptions }] of catalogIndexes(model, false)) {
           await model.collection.createIndex(keys, indexOptions);
         }

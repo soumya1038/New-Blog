@@ -214,6 +214,12 @@ jobs:
           node scripts/resetCatalogCiFixture.js --reset-disposable-catalog-ci
           node --test scripts/smokeCatalogSkuReservations.js scripts/smokeVariantPurchases.js scripts/smokePaymentProviderGuards.js
 
+      - name: Verify scoped APIE commerce and operations
+        timeout-minutes: 6
+        run: |
+          node scripts/runApieOperationalChecks.js --docker --suite commerce
+          node scripts/runApieOperationalChecks.js --docker --suite operations
+
       - name: Verify chat capability integrations on MongoDB
         timeout-minutes: 4
         run: npm run smoke:chat-capability-matrix

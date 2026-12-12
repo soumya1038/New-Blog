@@ -5,9 +5,9 @@ const isCatalogRehearsalConnection = connection =>
   ['development', 'test'].includes(process.env.NODE_ENV) && connection.host === '127.0.0.1' && connection.name === rehearsalDb;
 const isCatalogPilotEnabled = connection =>
   process.env.CATALOG_PHYSICAL_PILOT_ENABLED === 'true' && isCatalogRehearsalConnection(connection);
-const isApieCommerceEnabled = connection => process.env.CATALOG_APIE_ENABLED === 'true' &&
-  process.env.CATALOG_APIE_COMMERCE_ENABLED === 'true' && isCatalogRehearsalConnection(connection) &&
-  connection.getClient()?.options.directConnection === true;
+const isApieEnabled = connection => process.env.CATALOG_APIE_ENABLED === 'true' &&
+  isCatalogRehearsalConnection(connection) && connection.getClient()?.options.directConnection === true;
+const isApieCommerceEnabled = connection => process.env.CATALOG_APIE_COMMERCE_ENABLED === 'true' && isApieEnabled(connection);
 const isCatalogRehearsalUri = (uri) => {
   if (!uri) return false;
   try {
@@ -29,7 +29,8 @@ const requireReplicaSetPrimary = async (db) => {
 const apieModels = new Set([models.CatalogSchemaVersion, models.CatalogSchemaHead, models.CatalogSchemaAuditEvent,
   models.CatalogSchemaFence, models.CatalogClaim, models.CatalogCompilation, models.CatalogApieMutation,
   models.CatalogSkuCertification, models.CatalogSkuReadiness,
-  models.CatalogGovernanceJob, models.CatalogApieEvidenceExpiry, models.CatalogGovernanceCheck, models.CatalogApieIntelligenceEvent]);
+  models.CatalogGovernanceJob, models.CatalogApieEvidenceExpiry, models.CatalogGovernanceCheck, models.CatalogApieIntelligenceEvent,
+  models.CatalogApieOfferReclamation]);
 const isApieModel = model => apieModels.has(model);
 const catalogIndexes = (model, includeApie) => model.schema.indexes()
   .filter(([, opts]) => includeApie || !opts.name?.startsWith('catalog_apie_'));
@@ -56,4 +57,4 @@ const requireCatalogIndexes = async (db, { includeApie = false } = {}) => {
 };
 
 module.exports = { rehearsalDb, isCatalogRehearsalUri, isCatalogPilotEnabled, requireReplicaSetPrimary, requireCatalogIndexes,
-  isApieModel, catalogIndexes, requireCatalogModelIndexes, isCatalogRehearsalConnection, isApieCommerceEnabled };
+  isApieModel, catalogIndexes, requireCatalogModelIndexes, isCatalogRehearsalConnection, isApieEnabled, isApieCommerceEnabled };

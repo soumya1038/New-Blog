@@ -96,3 +96,11 @@ This section supersedes seller draft-management and recovery scenarios in the hi
 | R07 / A12 | Approved catalog discovery and exact Offer selection; isolated cart; server stock, price and eligibility; immutable receipts; transactional release and idempotency. Tested in a scoped authenticated replica set and through an actual browser purchase. |
 | R08 / A13–A15 | Reused simulated payment and verified delivery address and coverage. External capture, shipping, reconciliation and operating acceptance remain open. |
 | R09 / A16–A19 | Production and feature-off guards, registered-buyer and receipt ownership, bounded queries, distinct runtime grants and additive setup. See the [commerce runbook](COMMERCE_RUNBOOK.md). |
+
+## Phase 6 operations
+
+| Requirement | Local coverage |
+|---|---|
+| R01 and R09 / A01, A16 | Indexed operator preview, stale-plan checks, append-only audit and shared fence protect attached and historical Offers. Runtime and operator write permissions are verified separately. |
+| R07–R08 / A12–A15 | Native Offer and legacy checkout fixtures exercise isolated cart and order ownership, settlement and release. Provider adapters use simulated capture, refund and coverage. |
+| R09 / A17–A19 | Admin-only redacted diagnostics, readiness and expiry monitoring, BSON archive restoration and fresh certification, real process restart and measured synthetic workloads. Hosted operations and release gates are listed in the [operations runbook](OPERATIONS_RUNBOOK.md). |

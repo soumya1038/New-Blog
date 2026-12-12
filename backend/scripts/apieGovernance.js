@@ -27,11 +27,12 @@ const run = async () => {
       evidenceId: first, actorRef: second, validUntil: new Date(third), reason: fourth,
     })],
     '--revalidate': [3, 3, () => governance.enqueueRevalidation({ draftId: first, actorRef: second, requestId: third })],
+    '--status': [0, 0, governance.readGovernanceBacklog],
     '--process': [0, 1, () => governance.processGovernanceBatch(first === undefined ? undefined : Number(first))],
   };
   const operation = Object.hasOwn(commands, command) && commands[command];
   if (!operation || args.length < operation[0] || args.length > operation[1]) {
-    throw new Error('Choose --register, --preview, --activate, --revoke, --renew, --revalidate or --process. See the APIE governance runbook.');
+    throw new Error('Choose --register, --preview, --activate, --revoke, --renew, --revalidate, --status or --process. See the APIE governance runbook.');
   }
   await mongoose.connect(uri, { autoIndex: false, autoCreate: false, serverSelectionTimeoutMS: 5000, appName: 'catalog-apie-governance' });
   await requireReplicaSetPrimary(mongoose.connection.db);

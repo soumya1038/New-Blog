@@ -92,6 +92,7 @@ const { startChatMediaCleanup } = require('./jobs/cleanupChatMediaAssets');
 const publishScheduledContent = require('./jobs/publishScheduledContent');
 const cleanupExpiredGuests = require('./jobs/cleanupExpiredGuests');
 const { startPendingPaymentExpiryJob } = require('./jobs/expirePendingPayments');
+const { apieReadiness } = require('./services/catalogApieReadinessService');
 const { startCheckoutExpiry } = require('./services/catalogCheckoutService');
 const { startBackInStockAlerts } = require('./services/backInStockAlerts');
 const { getBackgroundQueueStatus, initializeBackgroundQueues } = require('./jobs/queueService');
@@ -505,11 +506,12 @@ app.get('/health', (req, res) => {
   });
 });
 
-app.get('/ready', (req, res) => {
+app.get('/ready', async (req, res) => {
   const metrics = getMetrics();
   const queue = getBackgroundQueueStatus();
   const realtime = getRealtimeInfrastructureStatus();
-  const isReady = metrics.database === 'connected' && queue.ready && realtime.ready;
+  const apie = await apieReadiness(mongoose.connection);
+  const isReady = metrics.database === 'connected' && queue.ready && realtime.ready && apie !== 'unavailable';
 
   res.status(isReady ? 200 : 503).json({
     status: isReady ? 'ready' : 'not-ready',
@@ -519,6 +521,7 @@ app.get('/ready', (req, res) => {
       database: metrics.database,
       queue: queue.ready ? 'ready' : queue.redisStatus,
       realtime: realtime.status,
+      ...(apie !== 'disabled' && { apie }),
     }
   });
 });

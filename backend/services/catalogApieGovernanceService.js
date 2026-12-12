@@ -151,4 +151,12 @@ const processGovernanceBatch = async (batchSize = APPROVAL_BATCH) => {
   return { expiry, governance };
 };
 
-module.exports = { approvedDecision, assessApproval, changeEvidence, enqueueRevalidation, processGovernanceBatch };
+const readGovernanceBacklog = async () => {
+  const now = new Date();
+  const pending = await query(CatalogGovernanceJob.exists({ completedAt: null }));
+  const expiry = await query(CatalogApieEvidenceExpiry.findOne({ completedAt: null, dueAt: { $lte: now } })
+    .sort({ dueAt: 1, _id: 1 }).select('dueAt -_id'));
+  return { pendingGovernance: Boolean(pending), oldestOverdueEvidenceSeconds: expiry ? Math.floor((now - expiry.dueAt) / 1000) : null };
+};
+
+module.exports = { approvedDecision, assessApproval, changeEvidence, enqueueRevalidation, processGovernanceBatch, readGovernanceBacklog };

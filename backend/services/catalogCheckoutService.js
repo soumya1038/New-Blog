@@ -12,6 +12,7 @@ const sandbox = require('./catalogSandboxGateway');
 const shiprocket = require('./catalogShiprocketSandbox');
 
 const apieCommerce = require('./catalogApieCommerceService');
+const { recordExpirySweep, logCatalogIssue } = require('../utils/catalogOperationalTelemetry');
 const { fenceApieSkuMutation } = require('./catalogSkuStorage');
 
 const APIE = 'apie';
@@ -530,7 +531,14 @@ const sweepExpiredCheckouts = async (source = null) => {
       failures += 1;
     }
   }
-  if (failures) throw new Error(`${failures} checkout reservations could not be released.`);
+  if (failures) throw Object.assign(new Error('One or more reservations could not be released.'), { examined: rows.length, failures });
+  return { examined: rows.length, failures: 0 };
+};
+
+const checkoutExpiryStatus = async () => {
+  const overdue = await CatalogCheckout.findOne({ commerceSource: APIE, status: 'reserved', expiresAt: { $lte: new Date() } })
+    .sort({ expiresAt: 1 }).select('expiresAt -_id').lean().maxTimeMS(QUERY_TIMEOUT_MS);
+  return { oldestOverdueSeconds: overdue ? Math.max(0, Math.floor((Date.now() - overdue.expiresAt) / 1000)) : null };
 };
 
 const startCheckoutExpiry = () => {
@@ -542,10 +550,17 @@ const startCheckoutExpiry = () => {
     if (running) return;
     running = true;
     try {
-      if (pilotEnabled()) await sweepExpiredCheckouts();
-      if (apieEnabled()) await sweepExpiredCheckouts(APIE);
+      if (pilotEnabled()) {
+        try { await sweepExpiredCheckouts(); } catch (error) { logCatalogIssue('catalog_pilot_expiry_failed', error); }
+      }
+      if (apieEnabled()) {
+        try { recordExpirySweep(await sweepExpiredCheckouts(APIE)); }
+        catch (error) {
+          recordExpirySweep({ examined: error.examined ?? 0, failures: error.failures ?? 1 });
+          logCatalogIssue('catalog_apie_expiry_failed', error);
+        }
+      }
     }
-    catch (error) { console.warn('[catalog-checkout] Expiry sweep failed:', error.codeName || error.name); }
     finally { running = false; }
   };
   const timer = setInterval(sweep, SWEEP_INTERVAL_MS);
@@ -554,4 +569,4 @@ const startCheckoutExpiry = () => {
 };
 
 module.exports = { APIE, readCart, readCheckoutCart, confirmCartOffer, saveCart, removeCart, beginCheckout, readCheckout, finishCheckout, openSandbox, verifySandbox,
-  settleSandboxWebhook, readSandboxEarnings, checkSandboxEarningRefund, sweepExpiredCheckouts, startCheckoutExpiry };
+  settleSandboxWebhook, readSandboxEarnings, checkSandboxEarningRefund, sweepExpiredCheckouts, startCheckoutExpiry, checkoutExpiryStatus };

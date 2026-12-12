@@ -333,3 +333,22 @@ Three targeted extraction and compiler checks, three scoped workspace checks, an
 - The existing catalog foundation suite passed 11 of 12 checks, including legacy checkout with synthetic provider fixtures. Its model-name assertion fails at both the starting checkpoint and Phase 5 because it predates four already registered APIE models. The focused React listing suite passed 25 tests. The generated schema check and development and production builds passed. The production build omitted the APIE buyer catalog chunk.
 - The Node 24 launcher ran with a separate 27619/5600/3600 loopback profile. Chrome used the real login, approved discovery, five-pack selection, cart, synthetic delivery address, reservation and simulated payment. MongoDB readback showed one completed INR 289.55 order, stock reduced from two to one and the cart cleared. The test used synthetic evidence and seller-managed PIN coverage.
 - Live provider enablement, fulfillment and abandoned Offer and SKU reclamation remain production requirements. See the [commerce runbook](COMMERCE_RUNBOOK.md).
+
+## Phase 6 operational acceptance
+
+The local suite exercised the review, apply and replay path for detached Offer reclamation, including concurrent operators, protected references, stale plans, maintenance and rollback after an injected audit-insert failure. Scoped permissions and API tests denied cross-seller edits and photo access, cross-buyer receipts and settlement, seller access to admin diagnostics, and APIE access to provider order creation. The stale model-list assertion now checks the exact current model list and distinct collection names.
+
+The final measured run used Windows, Node 24.24.0, MongoDB 7.0.28 and a local single-member replica set on a Ryzen 5 4600H host with 16 GiB RAM. The catalog fixture had 100 sellers and 10,000 Listings, derived from synthetic approved records. The two primary HTTP windows ran 40 ordinary and 60 burst requests. An earlier run with a fixture assertion error still produced workload timings. Its slower throughput is included below.
+
+| Workload | Final p95 | Observed p95 across three runs | Result |
+|---|---:|---:|---|
+| Ordinary 5 requests/s | 143 ms | 138–221 ms | All 40 successful in the final window, 300 ms target met. |
+| Burst of 20 requests/s | 146 ms | 143–1,440 ms | All 60 successful in each window. The slow run completed at 16.1 requests/s. Capacity is variable. |
+| Ten simultaneous editor writes | 394 ms | 392–659 ms | All ten writes succeeded. Contention exceeded 300 ms. |
+| Ten buyers for one unit | 803 ms | 803–1,104 ms | One reservation and nine conflicts. Release restored one unit. |
+
+The final sample used 217 MiB Node RSS, 380 MiB MongoDB resident memory, 28 MongoDB connections and 50 MiB of stored data and indexes. The shared SKU fence serializes catalog writes. Checkout also coordinates against the category and exact draft. Short same-host timings show sensitivity to contention, and competing host activity was uncontrolled. Sustained and production-sized tests still need dedicated capacity, retry and saturation measurements.
+
+The final suites passed 8 operational checks, 7 native commerce checks and 12 legacy catalog checks with no failures or skips. The CI YAML parsed and both scoped suites ran locally through the native runner. The Windows Node 24 launcher served the separate 27620/5601/3601 profile with APIE readiness 200 and the expected unauthenticated API proxy response.`n`nThe final logical drill backed up 152 documents across 26 collections in 116 ms and restored and recertified in 5.20 seconds. It checked document hashes, indexes, frozen approval and order links, stock and uniqueness. The restarted backend was healthy in 2.32 seconds and autonomously released an interrupted checkout about 30.25 seconds later after the fixture deadline was advanced. Its readiness endpoint returned 503 during maintenance and the successful expiry sweep appeared in admin diagnostics.
+
+Production APIE remains disabled. Hosted CI and Docker execution in the intended environment, production load, multi-node failover, independently hosted backup recovery, real evidence, independent security and provider acceptance remain separate. See the [operations runbook](OPERATIONS_RUNBOOK.md).

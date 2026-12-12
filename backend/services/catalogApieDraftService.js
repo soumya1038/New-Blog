@@ -1,6 +1,6 @@
 const { randomUUID } = require('node:crypto');
 const { isObjectIdOrHexString } = require('mongoose');
-const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogCompilation, CatalogApieMutation, CatalogQcDecision } = require('../models/catalogFoundation');
+const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogCompilation, CatalogApieMutation, CatalogQcDecision, CatalogApieOfferReclamation } = require('../models/catalogFoundation');
 const { QUERY_TIMEOUT_MS, newIdentity, createDefaultCatalogOffer, runCatalogTransaction } = require('./catalogFoundationService');
 const { apieDraftRules: rules } = require('./catalogDraftService');
 const { parseVariantOffers, saveVariantOffers, readVariantOffers } = require('./catalogVariantService');
@@ -123,9 +123,20 @@ const saveOffers = async (draft, schema, body, session) => {
           { $set: { itemMeasurements } }, { session, runValidators: true });
       }
     } else {
-      if (variant) fail(409, 'The default variant is missing its offer.');
-      ({ variant, offer } = await createDefaultCatalogOffer(draft.productId, { ...terms, sellerId: draft.sellerId },
-        session, itemMeasurements));
+      if (variant) {
+        const reclaimed = await query(CatalogApieOfferReclamation.exists({ productId: draft.productId,
+          variantId: variant._id, sellerId: draft.sellerId }), session);
+        if (!reclaimed || draft.offerId) fail(409, 'The default variant is missing its offer.');
+        offer = await new CatalogOffer({ ...newIdentity('LKO'), ...terms, productId: draft.productId,
+          variantId: variant._id, sellerId: draft.sellerId }).save({ session });
+        if (itemMeasurements !== undefined) {
+          await CatalogVariant.updateOne({ _id: variant._id, productId: draft.productId },
+            { $set: { itemMeasurements } }, { session, runValidators: true });
+        }
+      } else {
+        ({ variant, offer } = await createDefaultCatalogOffer(draft.productId, { ...terms, sellerId: draft.sellerId },
+          session, itemMeasurements));
+      }
     }
     draft.variantId = variant._id;
     draft.offerId = offer._id;
