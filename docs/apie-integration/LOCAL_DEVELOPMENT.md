@@ -1,9 +1,8 @@
 # Start local APIE on Windows
 
-In Windows PowerShell or a VS Code PowerShell terminal on this machine, run:
+From the APIE worktree root in Windows PowerShell, run the launcher.
 
 ```powershell
-Set-Location "$env:USERPROFILE\.codex\worktrees\apie-phase-6\New Blog"
 powershell.exe -NoProfile -File .\scripts\start-apie-local.ps1
 ```
 
@@ -14,13 +13,7 @@ The launcher uses Node 24 for npm and its child processes, even if your terminal
 - Backend health: [http://127.0.0.1:5000/health](http://127.0.0.1:5000/health)
 - Logs: `%USERPROFILE%\.codex\local-data\apie-dev-mongo\startup-logs`
 
-The default ports support the original Phase 4 profile. Use a separate data directory and free ports to run Phase 6 alongside it. For example:
-
-```powershell
-powershell.exe -NoProfile -File .\scripts\start-apie-local.ps1 -MongoData <phase-5-data-directory> -MongoPort 27619 -ApiPort 5600 -WebPort 3600
-```
-
-Initialize that replica set with its selected MongoDB port. Update `MONGODB_URI`, `PORT`, `FRONTEND_URL`, `PUBLIC_SITE_URL` and `BACKEND_PUBLIC_URL` in Phase 6's ignored `backend/.env` to match. The launcher uses a same-origin Vite proxy for the selected API port. For commerce, use the additive setup and optional feature flag in the [commerce runbook](COMMERCE_RUNBOOK.md). Apply the current scoped setup and indexes from the [operations runbook](OPERATIONS_RUNBOOK.md) before launching a database prepared at an earlier checkpoint.
+Use a dedicated profile in a new worktree. Pass its initialized data directory with `-MongoData` and choose distinct free ports with `-MongoPort`, `-ApiPort` and `-WebPort`. Phase 7 used MongoDB port 27621, API port 5602 and web port 3602. Initialize that replica set with the chosen MongoDB port. Update `MONGODB_URI`, `PORT`, `FRONTEND_URL`, `PUBLIC_SITE_URL` and `BACKEND_PUBLIC_URL` in the worktree's ignored `backend/.env` to match. The launcher uses a same-origin Vite proxy for the selected API port. For commerce, use the additive setup and optional flag in the [commerce runbook](COMMERCE_RUNBOOK.md). Apply the current scoped setup and indexes from the [operations runbook](OPERATIONS_RUNBOOK.md) before launching a database prepared at an earlier checkpoint.
 
 For the existing default profile on this machine, use the local `apie_local_seller` account. Open the private credentials file in VS Code and use its password:
 

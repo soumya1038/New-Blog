@@ -1,5 +1,7 @@
 # APIE Phase 1 — Handmade bookmark backend foundation
 
+For the completed Phase 1–6 architecture, integration comparison, controlled pilot and readiness checklist, start with the [release candidate](RELEASE_CANDIDATE.md).
+
 Phase 1 adds new draft creation, typed claim edits, compilation and immutable submission for Handmade bookmark. The pilot uses the existing Express application and MongoDB catalog models. See [decisions](DECISIONS.md), [acceptance evidence](TRACEABILITY.md) and [the verification log](PROGRESS.md).
 
 ## HTTP contract

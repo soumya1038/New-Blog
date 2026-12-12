@@ -2,6 +2,8 @@
 
 Phase 6 supports an isolated development rehearsal on an authenticated loopback MongoDB replica set. Production APIE remains disabled.
 
+Use the [release candidate](RELEASE_CANDIDATE.md) for the integration sequence, pilot stop conditions and external acceptance gates. The [backlog](BACKLOG.md) records work deferred from this release.
+
 ## Reclaim detached Offers
 
 The local procedure protects submitted, rejected and approved products, current draft references, Listings, any checkout receipt or reservation, carts, evidence, QC history, legacy mappings and promotion records. Eligible Offers belong to an APIE physical product with exactly one never-submitted editable draft. Both the Offer and the draft must predate the reviewed UTC cutoff, at least 30 days ago. A buyer receipt remains protective after cancellation, expiry or completion. Attached Offers stay available to draft recovery at any age.
