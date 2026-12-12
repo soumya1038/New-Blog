@@ -1837,7 +1837,7 @@ const ArticleDetails = () => {
                 <p className="article-editorial-author-bio">{article.author.bio}</p>
               )}
               <Link to={`/user/${article.author?._id || ''}`} className="article-editorial-profile-link">
-                {t('View full profile')} <span aria-hidden="true">-></span>
+                {t('View full profile')} <span aria-hidden="true">-&gt;</span>
               </Link>
               {user?._id === article.author?._id && (
                 <div className="article-editorial-owner-tools">

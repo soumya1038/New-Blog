@@ -47,8 +47,8 @@
   },
   "scripts": {
     "sync:app-version": "node ../scripts/sync-app-version.js",
-    "prestart": "npm run sync:app-version",
-    "prebuild": "npm run sync:app-version",
+    "prestart": "node ../scripts/sync-app-version.js",
+    "prebuild": "node ../scripts/sync-app-version.js",
     "start": "node ./scripts/start.js",
     "build": "node --max_old_space_size=4096 ./scripts/build.js",
     "android:sync": "npm run build && npx cap sync android",

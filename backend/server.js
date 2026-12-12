@@ -675,9 +675,11 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
     startBackInStockAlerts(io);
     }
 
-    server.listen(process.env.PORT, '0.0.0.0', () => {
+    const bindHost = process.env.NODE_ENV === 'development' && process.env.BACKEND_BIND_HOST === '127.0.0.1'
+      ? '127.0.0.1' : '0.0.0.0';
+    server.listen(process.env.PORT, bindHost, () => {
       console.log(`✅ Server running on port ${process.env.PORT}`);
-      console.log(`✅ Server accessible at http://0.0.0.0:${process.env.PORT}`);
+      console.log(`✅ Server accessible at http://${bindHost}:${process.env.PORT}`);
       console.log('✅ Socket.io initialized');
 
       if (isSyntheticSocketLoadWorker) {
