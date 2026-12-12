@@ -101,11 +101,11 @@ const reviewView = (id) => runCatalogTransaction(async session => {
   };
 });
 
-const verifiedPrivateApproval = async (draft, compiled, session) => {
+const verifiedPrivateApproval = async (draft, compiled, session, readActiveSchema) => {
   if (draft.status !== 'approved' || !draft.lastDecisionId || !draft.listingIds?.length) fail(404, 'Approved preview is unavailable.');
   const audit = await approvedDecision(draft, compiled, session);
   if (!audit) fail(404, 'Approved preview is unavailable.');
-  const { codes, states } = await assessApproval(draft, compiled, audit, new Date(), session);
+  const { codes, states } = await assessApproval(draft, compiled, audit, new Date(), session, readActiveSchema);
   if (codes.length) fail(409, 'This approval needs revalidation.', { codes });
   const listings = await query(CatalogListing.find({
     _id: { $in: draft.listingIds }, 'approval.source': 'apie_private', 'approval.decisionId': audit._id,

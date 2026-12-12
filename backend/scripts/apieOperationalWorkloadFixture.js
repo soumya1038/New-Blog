@@ -1,6 +1,9 @@
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
+const { monitorEventLoopDelay, performance } = require('node:perf_hooks');
+const { cpus } = require('node:os');
+const { quantiles } = require('./apieOperationalWorkloadTelemetry');
 const { Types } = require('mongoose');
 const models = require('../models/catalogFoundation');
 const { newIdentity } = require('../services/catalogFoundationService');
@@ -11,7 +14,8 @@ const SAMPLE_CATALOG = 10000;
 const BATCH = 100;
 const prefix = '/api/catalog/v1';
 const buyer = prefix + '/buyer';
-const percentile = (values, fraction) => Math.round([...values].sort((a, b) => a - b)[Math.ceil(values.length * fraction) - 1]);
+const cpuTimes = () => cpus().reduce(({ idle, total }, { times }) => ({ idle: idle + times.idle,
+  total: total + Object.values(times).reduce((sum, value) => sum + value, 0) }), { idle: 0, total: 0 });
 
 async function seedReadWorkload(db, notebook, sellers) {
   const model = name => db.collection(models[name].collection.name);
@@ -75,7 +79,7 @@ async function seedReadWorkload(db, notebook, sellers) {
   return selected;
 }
 
-async function measureOperationalWorkload({ db, call, notebook }) {
+async function measureOperationalWorkload({ db, call, notebook, telemetry }) {
   const sellers = await db.collection('users').find({ isSeller: true }).toArray();
   const extra = Array.from({ length: 100 - sellers.length }, (_, index) => ({
     _id: new Types.ObjectId(), username: 'apie-fixture-load-' + index, role: 'user', isSeller: true,
@@ -107,19 +111,37 @@ async function measureOperationalWorkload({ db, call, notebook }) {
     }
   };
   const measured = async (name, count, interval, operation) => {
+    const hostStart = cpuTimes();
+    const loop = monitorEventLoopDelay({ resolution: 5 });
+    loop.enable();
+    const before = performance.eventLoopUtilization();
+    telemetry.beginWindow();
     const started = performance.now();
     const samples = await Promise.all(Array.from({ length: count }, async (_, index) => {
       if (interval) await delay(index * interval);
       const start = performance.now();
       const result = await operation(index);
-      return { latency: performance.now() - start, status: result.status, data: result.data };
+      return { latency: performance.now() - start, status: result.status,
+        launchDelayMs: Math.max(0, start - started - index * interval) };
     }));
     const duration = (performance.now() - started) / 1000;
-    const p95Ms = percentile(samples.map(row => row.latency), 0.95);
-    return { name, attempts: count, p50Ms: percentile(samples.map(row => row.latency), 0.5), p95Ms,
+    loop.disable();
+    const hostEnd = cpuTimes();
+    const status = {};
+    for (const sample of samples) (status[sample.status] ??= []).push(sample.latency);
+    const buckets = Object.fromEntries(Object.entries(status).map(([code, values]) =>
+      [code, { count: values.length, ...quantiles(values) }]));
+    const percent = codes => Math.round(10000 * samples.filter(row => codes(row.status)).length / samples.length) / 100;
+    return { name, attempts: count, ...quantiles(samples.map(row => row.latency)),
       durationMs: Math.round(duration * 1000), observedRps: Math.round(count / duration * 10) / 10,
-      status: Object.fromEntries([...new Set(samples.map(row => row.status))].map(code => [code, samples.filter(row => row.status === code).length])),
-      p95TargetMs: 300, withinTarget: p95Ms <= 300 };
+      status: Object.fromEntries(Object.entries(status).map(([code, values]) => [code, values.length])), buckets,
+      errorPercent: percent(code => code >= 400 && (name !== '10 buyers for the last unit' || code !== 409)),
+      expectedConflictPercent: name === '10 buyers for the last unit' ? percent(code => code === 409) : 0,
+      eventLoopDelayP95Ms: Math.round(loop.percentile(95) / 1e6),
+      eventLoopBusyPercent: Math.round(100 * performance.eventLoopUtilization(before).utilization),
+      scheduledLaunchP95Ms: quantiles(samples.map(row => row.launchDelayMs)).p95Ms,
+      hostBusyPercent: Math.round(100 * (1 - (hostEnd.idle - hostStart.idle) / (hostEnd.total - hostStart.total))),
+      timing: telemetry.readWindow() };
   };
 
   assert.equal((await call('GET', buyer + '/products')).data.page.items.length, 8);
@@ -138,8 +160,11 @@ async function measureOperationalWorkload({ db, call, notebook }) {
     }, actor);
   });
   assert.deepEqual(contention.status, { 200: 1, 409: 9 });
+  assert.equal((await db.collection(models.CatalogOffer.collection.name).findOne({ publicId: offer.offerId })).stock, 0);
   const receipts = db.collection(models.CatalogCheckout.collection.name);
-  const reserved = await receipts.findOne({ requestId: { $in: attempts.map(row => row.requestId) }, status: 'reserved' });
+  const matching = { requestId: { $in: attempts.map(row => row.requestId) } };
+  assert.equal(await receipts.countDocuments(matching), 1);
+  const reserved = await receipts.findOne({ ...matching, status: 'reserved' });
   assert.equal((await call('POST', buyer + '/checkouts/' + reserved.requestId + '/finish', { action: 'cancelled' }, reserved.buyerId)).status, 200);
   assert.equal((await db.collection(models.CatalogOffer.collection.name).findOne({ publicId: offer.offerId })).stock, 1);
   const { storageSize, indexSize } = await db.command({ dbStats: 1 });

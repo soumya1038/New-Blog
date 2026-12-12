@@ -1,7 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { isObjectIdOrHexString } = require('mongoose');
 const { CatalogDraft, CatalogProduct, CatalogVariant, CatalogOffer, CatalogCompilation, CatalogApieMutation, CatalogQcDecision, CatalogApieOfferReclamation } = require('../models/catalogFoundation');
-const { QUERY_TIMEOUT_MS, newIdentity, createDefaultCatalogOffer, runCatalogTransaction } = require('./catalogFoundationService');
+const { QUERY_TIMEOUT_MS, newIdentity, createDefaultCatalogOffer, runCatalogTransaction, runApieWriteTransaction } = require('./catalogFoundationService');
 const { apieDraftRules: rules } = require('./catalogDraftService');
 const { parseVariantOffers, saveVariantOffers, readVariantOffers } = require('./catalogVariantService');
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
@@ -43,7 +43,7 @@ const mutate = (sellerId, resource, operation, body, work) => {
   if (typeof requestId !== 'string' || !/^[a-zA-Z0-9_-]{16,80}$/.test(requestId)) fail(400, 'Invalid client request ID.');
   const key = { sellerId, resource, operation, requestId };
   const payloadHash = canonicalHash(body);
-  return runCatalogTransaction(async session => {
+  return runApieWriteTransaction(async session => {
     const previous = await query(CatalogApieMutation.findOne(key), session);
     if (previous) {
       if (previous.payloadHash !== payloadHash) fail(409, 'That request ID was used with a different payload.');

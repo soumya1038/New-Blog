@@ -12,6 +12,7 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const models = require('../models/catalogFoundation');
 const { seedApprovedProduct, address } = require('./apiePhase5CommerceFixture');
+const { createWorkloadTelemetry } = require('./apieOperationalWorkloadTelemetry');
 const { drillApieRestore } = require('./apieOperationalBackupFixture');
 const { isCatalogRehearsalUri } = require('../utils/catalogStorage');
 const { requireApieSkuCertification } = require('../services/catalogSkuStorage');
@@ -97,11 +98,16 @@ test('APIE operational acceptance on a scoped replica set', { timeout: 260000,
   const flags = { NODE_ENV: 'test', JWT_SECRET: secret(), CATALOG_APIE_ENABLED: 'true', CATALOG_APIE_COMMERCE_ENABLED: 'true',
     CATALOG_PILOT_SELLER_SKU_ENFORCED: 'true', CATALOG_PHYSICAL_PILOT_ENABLED: 'false' };
   Object.assign(process.env, flags);
-  await mongoose.connect(runtime, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000 });
+  const measure = process.env.CATALOG_APIE_MEASURE_CAPACITY === 'true';
+  await mongoose.connect(runtime, { autoCreate: false, autoIndex: false, serverSelectionTimeoutMS: 5000, monitorCommands: measure });
+  const telemetry = measure && createWorkloadTelemetry(mongoose.connection.getClient());
+  if (telemetry) t.after(() => telemetry.close());
   t.after(() => mongoose.disconnect());
   const operator = await new mongoose.mongo.MongoClient(reclaimer, { appName: 'apie-reclaim-fixture' }).connect();
   t.after(() => operator.close());
-  const app = express().use(express.json()).use('/api/catalog/v1', require('../routes/catalogListingRoutes'));
+  const app = express();
+  if (telemetry) app.use(telemetry.middleware);
+  app.use(express.json()).use('/api/catalog/v1', require('../routes/catalogListingRoutes'));
   const server = app.listen(0, loopback);
   await once(server, 'listening');
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -131,6 +137,14 @@ test('APIE operational acceptance on a scoped replica set', { timeout: 260000,
 
   const approved = await seedApprovedProduct(fixture);
   const notebook = await seedApprovedProduct({ ...fixture, categoryKey: 'notebook', title: 'Acceptance ruled notebook', variants: false });
+  const measureWorkload = async () => {
+    const { measureOperationalWorkload } = require('./apieOperationalWorkloadFixture');
+    t.diagnostic(JSON.stringify(await measureOperationalWorkload({ db, call, notebook, telemetry })));
+  };
+  if (process.env.CATALOG_APIE_WORKLOAD_ONLY === 'true') {
+    assert.ok(telemetry);
+    return measureWorkload();
+  }
   const catalogProduct = (await call('GET', buyer + '/products/' + approved.preview.offers[0].listingId)).data.preview;
   const [one, pack] = catalogProduct.offers;
 
@@ -321,10 +335,5 @@ test('APIE operational acceptance on a scoped replica set', { timeout: 260000,
     } finally { await runtimeServer.stop(); }
   });
 
-  if (process.env.CATALOG_APIE_MEASURE_CAPACITY === 'true') {
-    await t.test('measures ordinary traffic and bursts on the catalog planning envelope', async () => {
-      const { measureOperationalWorkload } = require('./apieOperationalWorkloadFixture');
-      t.diagnostic(JSON.stringify(await measureOperationalWorkload({ db, call, origin, flags, notebook })));
-    });
-  }
+  if (measure) await t.test('measures ordinary traffic and bursts on the catalog planning envelope', measureWorkload);
 });

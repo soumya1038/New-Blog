@@ -30,6 +30,7 @@ The retention floor limits local operator use. Production retention policy and a
 
 - Poll `/health` for liveness and `/ready` for replica primary, SKU certification and existing application dependencies. Inspect `checks.apie` when the isolated APIE profile is enabled. Readiness is bounded by indexed metadata and certification checks.
 - The admin-only `GET /api/catalog/v1/admin/operations` shows per-process request counts, conflicts, server errors, p95 and rolling error rate for fixed route groups. The last 200 samples are retained per group. At 20 samples, p95 above 300 ms and errors at or above 1% are flagged. Compare per-process metrics with aggregate history before acting on a sampled spike.
+- Each APIE process admits up to 32 concurrent or queued draft and checkout writes to reduce retries on the shared SKU fence. A full queue returns a retryable HTTP 503 before opening a transaction. Reuse the request ID. MongoDB still coordinates with other instances and operator commands.
 - Inspect the same endpoint for the most recent checkout expiry sweep, consecutive errors and the oldest overdue hold. Investigate an overdue hold after two 30-second intervals, repeated failures or a missing successful sweep after startup. Keep affected buyers informed and resolve the hold through the existing receipt and expiry workflow.
 - With the governance credentials, run `node backend/scripts/apieGovernance.js --status` for queued work and the age of due evidence. Use the existing bounded `--process` command on the approved operator schedule. Evidence checks at checkout remain synchronous.
 - Collect the JSON storage, request, readiness, expiry and reclamation events from stdout. Request events include the existing correlation ID when available. Events omit request bodies, prices, credentials, addresses and evidence. Escalate recurring errors, sustained hot-write latency, missing expiry sweeps and failed restoration before expanding a pilot. Configure retention, alert delivery and operator ownership before hosting.
@@ -47,11 +48,12 @@ Use Node 24 and a trusted local MongoDB 7 binary. The runner starts and cleans u
 ```powershell
 $env:CATALOG_APIE_TEST_MONGOD = 'C:/path/to/mongod.exe'
 node backend/scripts/runApieOperationalChecks.js --suite operations --measure
+node backend/scripts/runApieOperationalChecks.js --suite workload
 node backend/scripts/runApieOperationalChecks.js --suite commerce
 node backend/scripts/runApieOperationalChecks.js --suite legacy
 ```
 
-The operational suite checks scoped denial, stale plans, transaction rollback and command replay, a disk backup and restore, and an interrupted checkout released by the restarted backend. The optional workload uses 100 synthetic sellers and 10,000 Listings with cloned approved records, ten independent editors, a mixed 5-request/s stream, a 20-request/s burst and buyers competing for one unit. It measures HTTP requests against the actual catalog routes on a single host. Legacy tests use controlled payment and delivery fixtures including capture, refund, checkout retries and serviceability. CI defines a separate Docker-based authenticated suite alongside the existing catalog suite.
+The operational suite checks scoped denial, stale plans, transaction rollback and command replay, a disk backup and restore, and an interrupted checkout released by the restarted backend. The workload-only command skips the unrelated operational drills. The workload uses 100 synthetic sellers and 10,000 Listings with cloned approved records, ten independent editors, a mixed 5-request/s stream, a 20-request/s burst and buyers competing for one unit. It measures HTTP requests against the actual catalog routes on a single host. Legacy tests use controlled payment and delivery fixtures including capture, refund, checkout retries and serviceability. CI defines a separate Docker-based authenticated suite alongside the existing catalog suite. The [latency measurements and contention findings](PROGRESS.md#phase-6-latency-follow-up) describe the benchmark and current limits.
 
 ## External production gates
 

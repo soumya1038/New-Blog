@@ -15,8 +15,8 @@ const approvedDecision = (draft, compiled, session) => query(CatalogQcDecision.f
   revision: compiled.submittedRevision, apieCompilationId: compiled._id, apieSnapshotHash: compiled.snapshotHash,
 }), session);
 
-const assessApproval = async (draft, compiled, audit, asOf, session) => {
-  const schema = await activeSchema(compiled.result.snapshot.categoryKey, session);
+const assessApproval = async (draft, compiled, audit, asOf, session, readActiveSchema = activeSchema) => {
+  const schema = await readActiveSchema(compiled.result.snapshot.categoryKey, session);
   const { states, ids, codes } = await approvedEvidence(draft, compiled, audit, asOf, session);
   if (String(schema._id) !== String(compiled.schemaId)) codes.unshift('SCHEMA_OUTDATED');
   return { states, ids, codes, schema };

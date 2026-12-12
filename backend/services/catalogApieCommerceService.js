@@ -4,7 +4,7 @@ const { QUERY_TIMEOUT_MS, runCatalogTransaction } = require('./catalogFoundation
 const { apieDraftRules } = require('./catalogDraftService');
 const { query, submittedCompilation } = require('./catalogApieDraftService');
 const { verifiedPrivateApproval } = require('./catalogApieWorkspaceService');
-const { touchSchemaFence } = require('./catalogSchemaRegistryService');
+const { activeSchema, touchSchemaFence } = require('./catalogSchemaRegistryService');
 const { fail, hostTemplate } = require('../utils/catalogSchemaRules');
 const { OFFER_PINCODE } = require('../utils/catalogQcPolicy');
 
@@ -15,9 +15,9 @@ const unavailable = () => fail(404, 'This listing is unavailable.');
 const validId = id => typeof id === 'string' && /^[a-f0-9]{24}$/.test(id);
 const same = (left, right) => (left ?? null) === (right ?? null);
 
-async function readApprovedProduct(draft, session) {
+async function readApprovedProduct(draft, session, readActiveSchema) {
   const compiled = await submittedCompilation(draft, session);
-  const { listings, expiresAt } = await verifiedPrivateApproval(draft, compiled, session);
+  const { listings, expiresAt } = await verifiedPrivateApproval(draft, compiled, session, readActiveSchema);
   const { categoryKey, resolvedFacts, listing } = compiled.result.snapshot;
   const { label: category, axes } = hostTemplate(categoryKey);
   const facts = resolvedFacts.filter(fact => !fact.variantId);
@@ -101,10 +101,16 @@ const discover = cursor => {
   return runCatalogTransaction(async session => {
     const rows = await query(CatalogDraft.find({ ...approvedDraft, ...(cursor && { _id: { $lt: cursor } }) })
       .sort({ _id: -1 }).hint('catalog_apie_commerce_discovery').limit(PAGE_SIZE + 1), session);
+    // Candidates in one page share a MongoDB snapshot. Evidence is still evaluated per listing.
+    const schemas = new Map();
+    const readActiveSchema = async categoryKey => {
+      if (!schemas.has(categoryKey)) schemas.set(categoryKey, await activeSchema(categoryKey, session));
+      return schemas.get(categoryKey);
+    };
     const items = [];
     for (const draft of rows.slice(0, PAGE_SIZE)) {
       try {
-        const { preview } = await readApprovedProduct(draft, session);
+        const { preview } = await readApprovedProduct(draft, session, readActiveSchema);
         const first = preview.offers.find(offer => offer.checkoutAvailable && offer.inStock) || preview.offers[0];
         if (first) items.push({ title: preview.title, categoryKey: preview.categoryKey, sellerName: preview.sellerName,
           listingId: first.listingId, unitPricePaise: first.sellingPricePaise, photo: first.photos[0] });

@@ -16,7 +16,7 @@ const safeEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   /^(path|node_path|systemroot|comspec|temp|tmp|userprofile|windir|localappdata|appdata|pathext|home|systemdrive)$/i.test(key)));
 const roles = { SETUP: 'catalogPilotSetup', RUNTIME: 'catalogApieRuntime', GOVERNANCE: 'catalogApieGovernance',
   SKU: 'catalogApieSkuOperator', RECLAIMER: 'catalogApieReclaimer', PILOT_RUNTIME: 'catalogPilotRuntime' };
-const suites = { operations: 'smokeApieOperations.js', commerce: 'smokeApieCommerce.js', legacy: 'smokeCatalogFoundation.js' };
+const suites = { operations: 'smokeApieOperations.js', workload: 'smokeApieOperations.js', commerce: 'smokeApieCommerce.js', legacy: 'smokeCatalogFoundation.js' };
 const random = () => randomBytes(24).toString('hex');
 const family = 'lekhon-apie-operations-';
 
@@ -84,7 +84,8 @@ async function main() {
     else await bootstrap.db().command(rootUser);
     const rootUri = uri(rehearsalDb, 'fixtureRoot', password, 'admin');
     const env = { ...safeEnv, NODE_ENV: 'test', CATALOG_APIE_TEST_URI: rootUri, CATALOG_APIE_REQUIRE_INTEGRATION: 'true',
-      CATALOG_APIE_TEST_COMMIT_FAULT: 'true', ...(measure && { CATALOG_APIE_MEASURE_CAPACITY: 'true' }) };
+      CATALOG_APIE_TEST_COMMIT_FAULT: 'true', ...((measure || suite === 'workload') && { CATALOG_APIE_MEASURE_CAPACITY: 'true' }),
+      ...(suite === 'workload' && { CATALOG_APIE_WORKLOAD_ONLY: 'true' }) };
     const root = await new MongoClient(rootUri).connect();
     try {
       const db = root.db();

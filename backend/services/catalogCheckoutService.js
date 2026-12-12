@@ -1,7 +1,7 @@
 const { createHash, randomUUID } = require('node:crypto');
 const mongoose = require('mongoose');
 const { CatalogCartSelection, CatalogCheckout, CatalogDraft, CatalogListing, CatalogOffer, CatalogQcDecision } = require('../models/catalogFoundation');
-const { runCatalogTransaction, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
+const { runCatalogTransaction, runApieWriteTransaction, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { resolveBuyerPreview } = require('./catalogDraftService');
 const { isCatalogPilotEnabled, isApieCommerceEnabled } = require('../utils/catalogStorage');
 const { OFFER_PINCODE } = require('../utils/catalogQcPolicy');
@@ -56,6 +56,13 @@ const receipt = ({ requestId, publicListingId, publicOfferId, cartSelectionId, q
 
 const findCheckout = (buyerId, requestId, session, source = null) => CatalogCheckout.findOne({ buyerId, requestId, commerceSource: source })
   .select('+fingerprint +destinationPincode +destinationRegion +partnerCoverageCheckedAt +pricing').session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+
+const findAvailableHold = async (buyerId, offerId, source, session) => {
+  const active = await CatalogCheckout.findOne({ buyerId, offerId, status: 'reserved', commerceSource: source ?? null })
+    .session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+  if (active?.expiresAt > new Date()) fail(409, 'Finish or cancel your existing checkout before reserving more stock.');
+  return active;
+};
 
 const newerListing = async (listingId, offerId, session) => {
   const earlier = await CatalogListing.findOne({ publicId: listingId, 'approval.source': 'pilot_qc' })
@@ -192,7 +199,7 @@ const checkPartnerBeforeWrite = async (buyerId, { listingId, offerId, pincode, u
   return new Date();
 };
 
-const confirmSelection = async (buyerId, { listingId, offerId, pincode, unitPricePaise, partnerCoverageCheckedAt, destinationRegion }, session, source) => {
+const confirmSelection = async (buyerId, { listingId, offerId, pincode, unitPricePaise, partnerCoverageCheckedAt, destinationRegion }, session, source, beforeFence) => {
   const selected = await resolveSelection(buyerId, listingId, offerId, session, source);
   const { draft, listing, checkoutCoverage } = selected;
   confirmPrice(selected, unitPricePaise);
@@ -204,6 +211,7 @@ const confirmSelection = async (buyerId, { listingId, offerId, pincode, unitPric
   }
 
   if (source === APIE) {
+    if (beforeFence) await beforeFence(selected);
     await fenceApieSkuMutation(CatalogDraft.db.db, session);
     await apieCommerce.fence(selected, session);
     return selected;
@@ -294,7 +302,8 @@ const beginCheckout = async (buyerId, listingId, body, source) => {
   const destinationRegion = existing ? existing.destinationRegion : { ...verifyDeliveryAddress(address), addressFingerprint };
   const selection = { listingId, offerId, pincode, unitPricePaise, destinationRegion };
   const partnerCoverageCheckedAt = existing || source === APIE ? undefined : await checkPartnerBeforeWrite(buyerId, selection);
-  return runCatalogTransaction(async (session) => {
+  const transaction = source === APIE ? runApieWriteTransaction : runCatalogTransaction;
+  return transaction(async (session) => {
     const prior = await findCheckout(buyerId, requestId, session, source);
     if (prior) {
       if (prior.fingerprint !== fingerprint) fail(409, 'This request ID already belongs to a different checkout.');
@@ -306,18 +315,21 @@ const beginCheckout = async (buyerId, listingId, body, source) => {
         { $set: { lastCheckoutRequestId: requestId } }, { session, timestamps: false }).maxTimeMS(QUERY_TIMEOUT_MS);
       if (cart.matchedCount !== 1) fail(409, 'Your test cart changed. Reload it before starting checkout.');
     }
-    const selected = await confirmSelection(buyerId, { ...selection, partnerCoverageCheckedAt }, session, source);
+    let active;
+    const selected = await confirmSelection(buyerId, { ...selection, partnerCoverageCheckedAt }, session, source, async ({ listing, offer }) => {
+      active = await findAvailableHold(buyerId, listing.offerId, source, session);
+      // An expired hold owned by this buyer can be released and reused in this transaction.
+      if (offer.availableQuantity < quantity - (active?.quantity ?? 0)) {
+        fail(409, 'There is not enough stock for this checkout.');
+      }
+    });
     const { listing } = selected;
     const pricing = source === APIE ? null : await readPromotionPricing(selected, destinationRegion, quantity, session);
     if (pricing && (pricing.discountBreakdown.length || pricingFingerprint) && pricingFingerprint !== pricing.fingerprint) {
       fail(409, 'Confirm the price for your delivery address.', { priceQuote: quoteView(pricing) });
     }
-    const active = await CatalogCheckout.findOne({ buyerId, offerId: listing.offerId, status: 'reserved', commerceSource: source ?? null })
-      .session(session).maxTimeMS(QUERY_TIMEOUT_MS);
-    if (active) {
-      if (active.expiresAt > new Date()) fail(409, 'Finish or cancel your existing checkout before reserving more stock.');
-      await settle(active, 'expired', session);
-    }
+    if (source !== APIE) active = await findAvailableHold(buyerId, listing.offerId, source, session);
+    if (active) await settle(active, 'expired', session);
     const hold = await CatalogOffer.updateOne({ _id: listing.offerId, sellingPricePaise: unitPricePaise, stock: { $gte: quantity } },
       { $inc: { stock: -quantity } }, { session }).maxTimeMS(QUERY_TIMEOUT_MS);
     if (hold.matchedCount !== 1) fail(409, 'There is not enough stock for this checkout.');
@@ -339,7 +351,8 @@ const beginCheckout = async (buyerId, listingId, body, source) => {
 
 const requestedCheckout = (buyerId, id, action, source) => {
   const requestId = validRequestId(id);
-  return runCatalogTransaction(async (session) => {
+  const transaction = source === APIE && action !== 'reserved' ? runApieWriteTransaction : runCatalogTransaction;
+  return transaction(async (session) => {
     const checkout = await findCheckout(buyerId, requestId, session, source);
     if (!checkout) fail(404, 'Checkout is unavailable.');
     if (checkout.sandboxPayment && ['completed', 'failed'].includes(action)) {
