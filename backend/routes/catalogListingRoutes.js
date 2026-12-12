@@ -1,4 +1,5 @@
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const mongoose = require('mongoose');
 const multer = require('multer');
 const { sellerAuth, adminAuth } = require('../middleware/auth');
@@ -8,6 +9,7 @@ const { skuReservationsEnabled, isSellerSkuConflict } = require('../utils/catalo
 const { requireApieSkuCertification } = require('../services/catalogSkuStorage');
 const { activeSchema, activeCategories, schemaView } = require('../services/catalogSchemaRegistryService');
 const drafts = require('../services/catalogApieDraftService');
+const intelligence = require('../services/catalogApieIntelligenceService');
 const workspace = require('../services/catalogApieWorkspaceService');
 const { MAX_CATALOG_PHOTO_BYTES } = require('../utils/catalogQcPolicy');
 
@@ -90,6 +92,12 @@ router.get('/seller/drafts', handle('page', (seller, params, body, req) => works
 router.post('/seller/drafts', handle('draft', (seller, _, body) => drafts.create(seller, body)));
 router.get('/seller/drafts/:id', handle('draft', (seller, { id }) => drafts.read(seller, id)));
 router.patch('/seller/drafts/:id', handle('draft', (seller, { id }, body) => drafts.patch(seller, id, body)));
+const analysisLimiter = rateLimit({ windowMs:60000, max:16, keyGenerator:req => String(req.user._id),
+  message:{ success:false, message:'Too many analyses. Try again in a minute.' } });
+router.post('/seller/drafts/:id/intelligence', analysisLimiter,
+  handle('analysis', (seller, { id }, body) => intelligence.analyze(drafts, seller, id, body)));
+router.get('/seller/drafts/:id/intelligence/:analysisId',
+  handle('analysis', (seller, { id, analysisId }) => intelligence.readAnalysis(drafts, seller, id, analysisId)));
 router.post('/seller/drafts/:id/compile', handle('compilation', (seller, { id }, body) => drafts.compile(seller, id, body)));
 router.post('/seller/drafts/:id/submit', handle('draft', (seller, { id }, body) => drafts.submit(seller, id, body)));
 router.post('/seller/drafts/:id/reopen', handle('draft', (seller, { id }, body) => workspace.reopen(seller, id, body)));

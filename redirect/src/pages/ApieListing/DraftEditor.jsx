@@ -6,6 +6,7 @@ import { deleteProductWorkingCopy, loadProductWorkingCopy, saveProductWorkingCop
 import { buildEdit, fieldAnchor, fieldKey, listingForm, listingFormEqual, restoreListingEdits } from './listingForm';
 import { Declarations, Facts, Gallery, Offers, primary, secondary } from './ListingFields';
 import { ListingPreview } from './ListingPreview';
+import { IntelligencePanel, suggestionDecisions } from './IntelligencePanel';
 import { listingDiagnostic } from './listingGuidance';
 import { RecoveryPanel } from './RecoveryPanel';
 import { hasRecoveryBase } from './listingRecovery';
@@ -29,6 +30,9 @@ export function DraftEditor({ id, userId, limits, startEditing = false }) {
   const [busy, setBusy] = useState(false);
   const [recovery, setRecovery] = useState(null);
   const [preview, setPreview] = useState(false);
+  const [analysis, setAnalysis] = useState(null);
+  const [suggestionChoices, setSuggestionChoices] = useState({});
+  const analysisRequest = useRef(null);
   const [hasWork, setHasWork] = useState(false);
   const editingSession = useRef(startEditing);
   const leaveDialog = useRef(null);
@@ -45,7 +49,8 @@ export function DraftEditor({ id, userId, limits, startEditing = false }) {
   const warnOnLeave = !sellerDraftManagementEnabled && editable && (hasWork || busy);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => warnOnLeave &&
     currentLocation.pathname !== nextLocation.pathname);
-  const fresh = compiled?.draftRevision === draft?.revision && !dirty && !pendingRef.current;
+  const fresh = compiled?.draftRevision === draft?.revision && !dirty && !pendingRef.current &&
+    !Object.keys(suggestionChoices).length;
   const displayed = editable ? compiled : draft?.submittedCompilation;
   const diagnosticMessage = item => listingDiagnostic(item, draft.schema, baseline?.facts);
   const diagnosticErrors = Object.fromEntries((displayed?.diagnostics || []).map(item => [fieldKey(item.field, item.variantId), diagnosticMessage(item)]));
@@ -200,6 +205,8 @@ export function DraftEditor({ id, userId, limits, startEditing = false }) {
 
   const validate = () => perform(async () => {
     const edit = buildEdit(form, baseline, draft);
+    const review = suggestionDecisions(analysis, suggestionChoices, edit.claims);
+    if (review) edit.suggestionReview = review;
     let revision = draft.revision;
     if (Object.keys(edit).length) {
       const payload = { ...edit, expectedRevision: revision };
@@ -210,8 +217,32 @@ export function DraftEditor({ id, userId, limits, startEditing = false }) {
     }
     await load(undefined, revision);
     validationRef.current = null;
+    setAnalysis(null);
+    setSuggestionChoices({});
     setSaveState('Validation updated');
   }, 'Validating listing…', 'Unable to validate the listing.');
+
+  const analyze = source => {
+    if (!source) {
+      setAnalysis(null);
+      analysisRequest.current = null;
+      return;
+    }
+    void perform(async () => {
+      const request = { ...source, expectedRevision:draft.revision };
+      const key = JSON.stringify(request);
+      if (analysisRequest.current?.key !== key) analysisRequest.current = { key, id:globalThis.crypto.randomUUID() };
+      const { data } = await api.post(path + '/intelligence', { ...request, clientRequestId:analysisRequest.current.id });
+      setAnalysis(data.analysis);
+      analysisRequest.current = null;
+      setSaveState('Suggestions ready to review');
+    }, 'Looking for suggestions…', 'Unable to analyze this source.');
+  };
+  const chooseSuggestion = (item, choice) => {
+    setSuggestionChoices(previous => ({ ...previous, [item.id]:choice }));
+    if (choice === 'accept') change(current => ({ ...current, facts:{ ...current.facts, [item.field]:String(item.value) } }));
+    else setHasWork(true);
+  };
 
   const reload = async () => perform(async () => {
     if (dirty || pendingRef.current) {
@@ -367,6 +398,9 @@ export function DraftEditor({ id, userId, limits, startEditing = false }) {
       </div>
       {preview && fresh && <ListingPreview compilation={compiled} photoPath={photoId => `${path}/photos/${photoId}`} />}
       <fieldset disabled={busy || failure?.conflict || Boolean(pendingRef.current) || Boolean(recovery)} className="min-w-0">
+        <IntelligencePanel key={id} schema={draft.schema} revision={draft.revision} media={media} analysis={analysis}
+          choices={suggestionChoices} busy={busy} analyze={analyze} choose={chooseSuggestion} ask={target}
+          form={form} baseline={baseline} />
         <Facts schema={draft.schema} form={form} set={change} compilation={compiled} mode={mode} reveal={reveal} errors={errors} />
         <Offers schema={draft.schema} form={form} set={change} errors={errors} limits={limits} />
         <Declarations form={form} set={change} errors={errors} />

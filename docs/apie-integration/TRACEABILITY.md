@@ -79,3 +79,12 @@ This section supersedes seller draft-management and recovery scenarios in the hi
 | R04 | The APIE schema head and listing workspace enforce live private approval eligibility. The indexed worker revalidates earlier approvals without changing their hashes. | A retired Notebook approval closes while the existing Bookmark remains available. Assessments reflect the tightened rule in the new Notebook schema. |
 | R05 | `GET /catalog/v1/schemas` supplies product types to the existing listing screen. | Authenticated Notebook workflow exercises host-specific fields, variant data, approval and preview through existing endpoints. |
 | R09 / A18 | Governance jobs, scheduled expiry and append-only assessments commit in bounded transactions with scoped roles. | Scoped CLI invocations resume from the database cursor after the preceding process exits. Production and legacy isolation checks remain in the workspace suite. |
+
+## Phase 4 verification map
+
+| Requirement | Verification |
+| --- | --- |
+| R05 / A11 | The synthetic planner compares manual, fixed and adaptive effort on equivalent fields. A dependent mandatory proof remains blocked. The browser verifies advisory seller review in the shared form. |
+| R06 / A09 | Synthetic exact typed extraction, conflict abstention, native PNG/PDF OCR and authenticated owner, revision, replay and replacement checks. |
+| R06 / A10 | Positive and negative identity pairs, conflicting model, edition and pack cues, GTIN checksum and top-three recall. The integration fixture verifies matching against the seller's own approvals only. |
+| R03 / A06 | Accepting suggestions writes seller confirmation lineage. Evidence-required fields, the compiler, and existing review authority stay separate. |

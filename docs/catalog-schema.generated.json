@@ -1097,6 +1097,12 @@
               "null"
             ]
           },
+          "apieAnalysisId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
           "variantId": {
             "bsonType": [
               "string",
@@ -1585,6 +1591,22 @@
             "_id": -1
           },
           {
+            "background": true
+          }
+        ],
+        [
+          {
+            "sellerId": 1,
+            "status": 1,
+            "_id": -1
+          },
+          {
+            "name": "catalog_apie_owned_approvals",
+            "partialFilterExpression": {
+              "apieSchemaId": {
+                "$type": "objectId"
+              }
+            },
             "background": true
           }
         ],
@@ -5569,6 +5591,82 @@
       },
       "indexes": []
     },
+    "CatalogApieIntelligenceEvent": {
+      "collection": "catalogapieintelligenceevents",
+      "bsonSchema": {
+        "required": [
+          "kind",
+          "draftId",
+          "sellerId",
+          "schemaId",
+          "revision",
+          "result",
+          "_id"
+        ],
+        "properties": {
+          "kind": {
+            "bsonType": "string",
+            "enum": [
+              "analysis",
+              "review"
+            ]
+          },
+          "draftId": {
+            "bsonType": "objectId"
+          },
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "schemaId": {
+            "bsonType": "objectId"
+          },
+          "revision": {
+            "bsonType": "number"
+          },
+          "analysisId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "result": {},
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "sellerId": 1,
+            "draftId": 1,
+            "analysisId": 1,
+            "_id": 1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
     "CatalogGovernanceJob": {
       "collection": "cataloggovernancejobs",
       "bsonSchema": {
@@ -6106,6 +6204,7 @@
               "null"
             ]
           },
+          "suggestionReview": {},
           "_id": {
             "bsonType": "objectId"
           },

@@ -26,10 +26,10 @@ const requireReplicaSetPrimary = async (db) => {
 const apieModels = new Set([models.CatalogSchemaVersion, models.CatalogSchemaHead, models.CatalogSchemaAuditEvent,
   models.CatalogSchemaFence, models.CatalogClaim, models.CatalogCompilation, models.CatalogApieMutation,
   models.CatalogSkuCertification, models.CatalogSkuReadiness,
-  models.CatalogGovernanceJob, models.CatalogApieEvidenceExpiry, models.CatalogGovernanceCheck]);
+  models.CatalogGovernanceJob, models.CatalogApieEvidenceExpiry, models.CatalogGovernanceCheck, models.CatalogApieIntelligenceEvent]);
 const isApieModel = model => apieModels.has(model);
 const catalogIndexes = (model, includeApie) => model.schema.indexes()
-  .filter(([, opts]) => includeApie || opts.name !== 'catalog_apie_schema_drafts_cursor');
+  .filter(([, opts]) => includeApie || !opts.name?.startsWith('catalog_apie_'));
 const requireCatalogModelIndexes = async (db, model, includeApie) => {
   const collection = model.collection.name;
   const actual = await db.collection(collection).listIndexes({ timeoutMS: 5000 }).toArray().catch(error => {

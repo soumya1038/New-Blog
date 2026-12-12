@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { buildEdit, listingForm, newOffer, paise, restoreListingEdits } from './listingForm';
 import { Facts, Offers } from './ListingFields';
 import { ListingPreview } from './ListingPreview';
+import { suggestionDecisions } from './IntelligencePanel';
 
 const schema = {
   fields: [{ key: 'title', label: 'Title', scope: 'product', type: 'text', required: true },
@@ -35,6 +36,17 @@ describe('bookmark listing editor', () => {
     expect(body.variantOffers.map(offer => [offer.options.packQuantity, offer.sellingPricePaise, offer.stock]))
       .toEqual([[1, 12909, 0], [5, 12909, 0]]);
     expect(() => paise('2.119', 'sellingPrice')).toThrow('up to two decimal places');
+  });
+
+  it('records explicit suggestion review and keeps edited values manual', () => {
+    const analysis = { id:'analysis', suggestions:[
+      { id:'pages',field:'pageCount',value:96 },
+      { id:'cover',field:'coverType',value:'Hardcover' },
+      { id:'signed',field:'signed',value:false },
+    ] };
+    expect(suggestionDecisions(analysis,{ pages:'accept',cover:'reject',signed:'accept' },
+      [{ field:'pageCount',value:128 },{ field:'signed',value:false }]))
+      .toEqual({ analysisId:'analysis', decisions:[{ id:'cover',choice:'reject' },{ id:'signed',choice:'accept' }] });
   });
 
   it('renders configured Notebook fields and axes through the same controls', () => {

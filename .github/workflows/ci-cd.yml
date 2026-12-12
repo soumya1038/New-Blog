@@ -205,6 +205,7 @@ jobs:
           VARIANT_PURCHASE_TEST_URI: mongodb://127.0.0.1:27017/?directConnection=true
         run: |
           node scripts/generateCatalogSchema.js --check
+          node --test scripts/smokeApieIntelligence.js
           node --test scripts/smokeApieFoundation.js
           node scripts/resetCatalogCiFixture.js --reset-disposable-catalog-ci
           node --test scripts/smokeApieWorkspace.js

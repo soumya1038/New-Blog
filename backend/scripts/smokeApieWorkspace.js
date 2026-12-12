@@ -11,6 +11,7 @@ const models = require('../models/catalogFoundation');
 const User = require('../models/User');
 const { isCatalogRehearsalUri } = require('../utils/catalogStorage');
 const { EVIDENCE_FIELDS } = require('../utils/catalogQcPolicy');
+const { checkPhase4Intelligence } = require('./apiePhase4IntelligenceFixture');
 const { checkPhase3Governance } = require('./apiePhase3GovernanceFixture');
 const { stageApiePhase2Evidence } = require('./apiePhase2EvidenceFixture');
 
@@ -65,7 +66,7 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
     const form = body instanceof FormData;
     const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
       method, signal: AbortSignal.timeout(10000),
-      headers: { ...(token && { Authorization: `Bearer ${token}` }), ...(!form && { 'Content-Type': 'application/json' }) },
+      headers: { Connection:'close', ...(token && { Authorization: `Bearer ${token}` }), ...(!form && { 'Content-Type': 'application/json' }) },
       body: form ? body : JSON.stringify(body),
     });
     const type = response.headers.get('content-type') || '';
@@ -212,6 +213,8 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
   assert.equal((await call('other', 'GET', `${privatePath}/photos/${first.photo.id}`)).status, 404);
   assert.equal((await call('other', 'GET', `/legacy/buyer-preview/${result.preview.offers[0].listingId}`)).status, 404);
   await checkPhase3Governance({ t, fixture, uri, governance, cli, call, requestId, photo, photo2, privatePath, seller });
+  await checkPhase4Intelligence({ t, fixture, call, requestId, seller, firstPhoto: first.photo.id });
   process.env.NODE_ENV = 'production';
+  assert.equal((await call(seller, 'POST', path + '/intelligence', {})).status, 404);
   assert.equal((await call('reviewer', 'GET', `${review}/preview`)).status, 404);
 });

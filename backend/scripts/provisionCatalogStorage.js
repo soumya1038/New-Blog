@@ -31,7 +31,8 @@ const roleDefinitions = () => {
           [models.CatalogPhoto, models.CatalogEvidenceReference, models.CatalogListing, models.CatalogQcDecision].includes(model)) actions.push('find');
         if (apieEditable.includes(model)) actions.push('insert', 'update');
         if ([models.CatalogClaim, models.CatalogCompilation, models.CatalogApieMutation,
-          models.CatalogPhoto, models.CatalogListing, models.CatalogQcDecision, models.CatalogApieEvidenceExpiry].includes(model)) actions.push('insert');
+          models.CatalogPhoto, models.CatalogListing, models.CatalogQcDecision, models.CatalogApieEvidenceExpiry,
+          models.CatalogApieIntelligenceEvent].includes(model)) actions.push('insert');
         if (model === models.CatalogSchemaFence) actions.push('update');
         return privilege(model, actions);
       }), privilege(User, ['find']), metadata], roles: [] },

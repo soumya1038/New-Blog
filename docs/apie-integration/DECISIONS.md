@@ -78,3 +78,9 @@ Defer seller-facing draft management and recovery. Keep the editor for one page 
 - Preserve private approval snapshots. An activation applies to the approvals pinned to that category's retired version and requires new submission for a fresh approval. The worker also evaluates the old approved facts under the active rules so the operator can see which requirements need attention.
 - Reuse MongoDB transactions for durable jobs. The runtime checks live eligibility and records due times at approval. A scoped operator advances an indexed cursor or expiry item and appends an assessment in the same transaction. Each local invocation takes one expiry plus at most five approved drafts, with at most five 4 MiB compilation bodies in a schema batch. There is no scheduler or full-catalog readiness scan. Throughput thresholds, worker cadence and operational alerts need staging evidence.
 - Keep same-source renewal as an explicit reviewed decision. Host compliance deadlines remain binding and revocation closes the source for future approvals and previews. Public commerce and previously approved rights remain outside Phase 3.
+
+## Phase 4 decisions
+
+- Keep extraction conservative and local. Use the verified Windows OCR adapter for approved raster inputs and a fixed document specimen. Unsupported hosts use the same text and manual listing flow without new dependencies.
+- Make the seller review transactional with the existing patch receipt, schema fence and revision. Record analysis and review events append-only. This costs a bounded extra event per analysis and review and avoids a separate evidence intake.
+- Search the seller's bounded, indexed approved APIE records. A candidate explains its identity signals and remains advisory. A larger catalog search or semantic model requires new privacy and performance evidence.

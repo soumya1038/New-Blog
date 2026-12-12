@@ -17,6 +17,7 @@ const claimView = claim => ({
   ...(claim.sourceVersion && { sourceVersion: claim.sourceVersion }),
   ...(claim.sourceLocation && { sourceLocation: claim.sourceLocation }),
   ...(claim.evidenceId && { evidenceId: String(claim.evidenceId) }),
+  ...(claim.suggestionReview && { suggestionReview: claim.suggestionReview }),
 });
 
 const currentClaims = history => {
@@ -31,7 +32,7 @@ const loadHistory = async (draft, session) => {
   return records.map(claimView);
 };
 
-const appendClaims = async (draft, fields, history, changes, availableVariantIds, session, repairing) => {
+const appendClaims = async (draft, fields, history, changes, availableVariantIds, session, repairing, suggestionConfirmations = new Map()) => {
   if (!Array.isArray(changes) || changes.length > MAX_CLAIM_MUTATIONS) fail(400, 'Send up to 16 claim changes per save.');
   const historyLimit = repairing ? MAX_REPAIR_HISTORY : MAX_CLAIM_HISTORY;
   if (changes.length && history.length + changes.length > historyLimit) fail(409, 'This draft has reached its claim history limit.');
@@ -61,6 +62,9 @@ const appendClaims = async (draft, fields, history, changes, availableVariantIds
       revision: draft.revision + 1, field: change.field, variantId: change.variantId, source: 'seller_confirmed',
       actorRef: String(draft.sellerId), value, supersedes, withdrawn: change.withdraw === true,
       ...(value !== undefined && { sourceHash: canonicalHash(value) }),
+      ...(!change.withdraw && !change.variantId && suggestionConfirmations.has(field.key) && {
+        suggestionReview: suggestionConfirmations.get(field.key),
+      }),
     };
   });
   if (rows.length) await CatalogClaim.insertMany(rows, { session, ordered: true });

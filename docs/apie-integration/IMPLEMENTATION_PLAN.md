@@ -98,3 +98,7 @@ For rollback, disable APIE in the pilot first and verify the routes and dashboar
 ## Phase 3 schema and evidence governance
 
 Use the [Phase 3 governance runbook](GOVERNANCE_RUNBOOK.md) for additive provisioning, reviewed activation, evidence events, targeted processing and rollback. Notebook uses the existing Books and stationery template and the same seller form. Private eligibility is evaluated from the current schema and evidence on request. Worker checkpoints and historical approval data remain separate. Abandoned Offer and SKU reclamation is a production requirement.
+
+## Phase 4 advisory listing intelligence
+
+The [intelligence runbook](INTELLIGENCE_RUNBOOK.md) covers local extraction, OCR, seller review, duplicate candidates, question planning, verification and rollback. The integration stays within the shared private Bookmark and Notebook editor.

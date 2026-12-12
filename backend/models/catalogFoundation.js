@@ -193,6 +193,7 @@ const draft = new Schema({
   productId: ref('CatalogProduct'),
   apieSchemaId: { type: objectId, ref: 'CatalogSchemaVersion', immutable: true },
   apieCompilationId: { type: objectId, ref: 'CatalogCompilation' },
+  apieAnalysisId: { type: objectId, ref: 'CatalogApieIntelligenceEvent' },
   variantId: { type: String, ref: 'CatalogVariant' },
   offerId: { type: String, ref: 'CatalogOffer' },
   requiresMeasurements: Boolean,
@@ -227,6 +228,9 @@ const draft = new Schema({
 }, { ...options, versionKey: 'revision', optimisticConcurrency: true });
 draft.index({ sellerId: 1, clientRequestId: 1 }, { unique: true });
 draft.index({ sellerId: 1, _id: -1 });
+draft.index({ sellerId: 1, status: 1, _id: -1 }, {
+  name: 'catalog_apie_owned_approvals', partialFilterExpression: { apieSchemaId: { $type: 'objectId' } },
+});
 draft.index({ status: 1, _id: -1 });
 draft.index({ apieSchemaId: 1, status: 1, _id: 1 }, {
   name: 'catalog_apie_schema_drafts_cursor', partialFilterExpression: { apieSchemaId: { $type: 'objectId' } },
@@ -544,6 +548,7 @@ const claim = new Schema({
   sourceVersion: { type: String, immutable: true },
   sourceLocation: { type: String, immutable: true },
   evidenceId: { type: objectId, immutable: true },
+  suggestionReview: { type: Schema.Types.Mixed, immutable: true },
 }, options);
 claim.index({ draftId: 1, sellerId: 1, revision: 1, _id: 1 });
 
@@ -622,8 +627,20 @@ const governanceCheck = new Schema({
 }, options);
 governanceCheck.index({ draftId: 1, _id: 1 });
 
+const intelligenceEvent = new Schema({
+  kind: { ...fixed(String), enum: ['analysis', 'review'] },
+  draftId: fixed(objectId),
+  sellerId: fixed(objectId),
+  schemaId: fixed(objectId),
+  revision: fixed(Number),
+  analysisId: { type: objectId, immutable: true },
+  result: fixed(Schema.Types.Mixed),
+}, { ...options, minimize: false });
+intelligenceEvent.index({ sellerId: 1, draftId: 1, analysisId: 1, _id: 1 });
+
 module.exports = {
   ...baseModels,
+  CatalogApieIntelligenceEvent: model('CatalogApieIntelligenceEvent', intelligenceEvent),
   CatalogGovernanceJob: model('CatalogGovernanceJob', governanceJob),
   CatalogApieEvidenceExpiry: model('CatalogApieEvidenceExpiry', evidenceExpiry),
   CatalogGovernanceCheck: model('CatalogGovernanceCheck', governanceCheck),

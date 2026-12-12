@@ -295,3 +295,28 @@ Started from the accepted single-session Phase 2 checkpoint, `d209585`, on `code
 ### Open work
 
 Abandoned Offer and SKU reclamation remains a production requirement. Existing SKU maintenance and backfill do not release these reservations. Real evidence intake, independent review, hosted CI and production operational acceptance remain open. Next, review the local checkpoint with the governance runbook before deciding whether to approve the next phase.
+
+## Phase 4 local implementation
+
+Based on `c87ebce` in `codex/apie-phase-4`. See [the local intelligence runbook](INTELLIGENCE_RUNBOOK.md). No new package, external provider or production enablement was needed. The installed Antigravity version did not match the authorized wrapper pin, so no Antigravity review ran.
+
+### Synthetic evaluation
+
+| Slice | Observed result |
+| --- | --- |
+| Text extraction | 23 fixtures, 29 exact typed matches, 0 incorrect suggestions and 2 missed attributes. Precision 100% and recall 93.5%. Misses were a number written in words and an implicit material statement. |
+| Native OCR | One controlled PNG and one single-page test PDF yielded both expected fields each. Invalid PNG bytes returned the manual-entry fallback. |
+| Identity | 20 pairs, 9 true positives, 9 true negatives and 2 missed paraphrases. Accuracy 90%, precision 100%, recall and top-three retrieval recall 81.8%. |
+| Modeled effort | 6 scenarios with the same compiler gates. Manual 48 units, fixed 32, adaptive 33. Adaptive saved 31.25% versus manual and cost one unit more than fixed on this corpus. |
+
+These fixtures represent selected source and conflict cases. They provide no evidence of real seller effort or launch-level recall.
+
+### Focused regressions
+
+The intelligence suite passed 4 checks, authenticated workspace passed 6, foundation passed 19, and the two React listing suites passed 32 tests. No failures or skips in those runs. The authenticated tests verified owner scoping, old source and revision rejection, exact-value binding, idempotent acceptance, archived rejection and production closure. The scoped PDF test checked that an evidence-required field stayed out of suggestions. The production build succeeded with APIE editor assets excluded, and the generated MongoDB schema check passed.
+
+### Browser and operator evidence
+
+- Windows Edge completed the shared Notebook flow on disposable local storage. The seller used keyboard controls to analyze Product notes, accepted Title, Description and Page count, rejected Cover type, and entered the remaining seller details and two photos in the browser. Browser submission passed the deterministic compiler. No seller fields or media were staged through the API.
+- The reviewer approved that submission in Edge after the fixture registered six synthetic evidence references. The private preview showed both photos. Authenticated readback verified the three accepted source records, the archived rejection, absence of Cover type from resolved facts and the same immutable snapshot hash after approval.
+- The browser walkthrough used text suggestions. Native PNG and PDF checks ran separately, and the scoped API verified the controlled PDF after fixing its Windows machine-path setup. The two quoted extraction misses and the matching recall shortfall remain evaluation limits. Touch and reduced-motion settings were not exercised in the browser run.

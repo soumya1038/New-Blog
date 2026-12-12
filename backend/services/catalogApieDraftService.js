@@ -15,9 +15,10 @@ const { activeSchema, pinnedSchema, fenceActiveSchema, schemaView } = require('.
 const { currentClaims, loadHistory, appendClaims, loadProof } = require('./catalogClaimService');
 const { compileListing, packCompilation, unpackCompilation } = require('./catalogListingCompiler');
 const { fenceApieSkuMutation } = require('./catalogSkuStorage');
+const { bindReviews, recordReviews } = require('./catalogApieIntelligenceService');
 
 const patchKeys = ['claims', 'offer', 'variantAxes', 'variantOffers', 'searchKeywords', 'origin', 'delivery', 'packageContents',
-  'photoIds', 'photoDetails', 'variantGalleries'];
+  'photoIds', 'photoDetails', 'variantGalleries', 'suggestionReview'];
 const offerKeys = ['sellingPricePaise', 'mrpPaise', 'floorPricePaise', 'stock', 'sellerSku', 'returnWindowDays',
   'itemMeasurements', 'packageMeasurements'];
 const query = (read, session) => read.lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
@@ -210,6 +211,7 @@ const patch = (sellerId, id, body) => {
     if (draft.status !== 'draft') fail(409, 'Only an editable draft can be updated.');
     const schema = await pinnedSchema(draft.apieSchemaId, session);
     const history = await loadHistory(draft, session);
+    const reviews = await bindReviews(draft, schema, body, session);
     const asOf = new Date();
     const withdrawalsOnly = Array.isArray(body.claims) && body.claims.length > 0 &&
       body.claims.every(change => change?.withdraw === true) &&
@@ -221,7 +223,7 @@ const patch = (sellerId, id, body) => {
     const offers = await readOffers(draft, session, schema);
     await saveDeclarations(draft, body, offers, session);
     const nextHistory = await appendClaims(draft, orderedFields(schema.payload), history, body.claims === undefined ? [] : body.claims,
-      new Set(offers.map(row => row.variantId)), session, Boolean(priorSize));
+      new Set(offers.map(row => row.variantId)), session, Boolean(priorSize), reviews.confirmations);
     // A claim-only save must still advance the draft's optimistic version.
     draft.markModified('updatedAt');
     await draft.save({ session });
@@ -242,6 +244,7 @@ const patch = (sellerId, id, body) => {
     const updated = await CatalogProduct.updateOne({ _id: draft.productId, apieManaged: true },
       { $set: set, $unset: unset }, { session });
     if (!updated.matchedCount) fail(409, 'The draft product is unavailable.');
+    await recordReviews(draft, reviews, session);
     return summary(draft);
   });
 };
