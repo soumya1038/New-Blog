@@ -1,0 +1,27 @@
+# APIE Phase 5 commerce rehearsal
+
+Phase 5 makes approved Bookmark and Notebook products purchasable in an authenticated local rehearsal. It uses the existing pilot cart, Offer inventory, checkout receipt, expiry worker and simulated payment actions. The buyer enters at `/marketplace/apie` or through the development marketplace profile. Each choice points to an exact Listing, Variant and Offer. The cart drawer displays the APIE test cart and links to its checkout.
+
+## Local setup
+
+1. Use a separate loopback replica set and synthetic accounts. Follow [Local development](LOCAL_DEVELOPMENT.md) for the Windows launcher and ports. Apply the current scoped roles with `provisionCatalogStorage.js --apply-apie-roles` using role-admin credentials while catalog writers are stopped. The APIE runtime adds read/insert/update permissions on checkout receipts and read/insert/update/remove permissions on cart rows. Existing audit, evidence and governance responsibilities continue with their current roles. MongoDB grants apply to whole collections, so the rehearsal database must be separated from any live or shared commerce data.
+2. Run `provisionCatalogStorage.js --apie` with the setup account. This adds named indexes for discovery, buyer cart ownership and reservation expiry. It leaves the existing documents and legacy cart keys in place. Keep SKU certification current and use its maintenance procedure for Offer storage changes.
+3. Add `CATALOG_APIE_COMMERCE_ENABLED=true` to the isolated runtime profile. The API requires APIE and commerce flags, an authenticated registered account, a direct loopback rehearsal connection and a certified replica set. Discovery and receipt responses use private, no-store caching. Enable both development flags only on the rehearsal database.
+4. Approve a synthetic listing with domestic seller-managed shipping, an explicit dispatch PIN and at least one covered destination PIN. All variants share the approved dispatch and destination declaration. An approved listing without this route can be viewed but is unavailable for checkout. The test verifies an address against the existing postal directory and the Listing's frozen coverage.
+5. Choose the exact Offer and quantity, add it to the test cart, enter a synthetic address and reserve stock. The reservation offers simulated payment success, failure and cancellation. A completed test receipt is the local order record. Exporting to legacy orders, sending payments, booking shipments, and fulfillment are outside this rehearsal.
+
+## State and rollback
+
+- Checkout checks the approved snapshot, active category schema, evidence and seller and Offer eligibility when reserving and when completing payment. Checkout and supported governance writes share the category fence. A failed eligibility recheck releases the hold. Historical approval and completed order snapshots stay available to their authorized readers.
+- The reservation and stock decrement commit together. The buyer and request ID identify the receipt. A retry with the same input returns its recorded state. A different input using that request ID fails. Failure, cancellation and expiry restore stock in the same transaction as the terminal receipt state.
+- An order records the public product, Variant, Listing and Offer identifiers, frozen title and selected options, the approval hash, INR unit price and total, quantity, verified region and delivery method. The full delivery address is used for validation and contributes to a fingerprint. The rehearsal stores the exact PIN privately.
+- The worker checks the expiry index every 30 seconds and releases up to 20 APIE holds per pass. A buyer receipt read also expires a past-due hold. Transactions and the persisted receipt govern retry after process or connection failure. SKU maintenance pauses commerce writes. Recertify and restart an enabled runtime so due releases can resume.
+- To retire an isolated rehearsal, resolve pending reservations before turning off the commerce flag. Keep the additive data and indexes for history. When APIE commerce is off, its worker leaves those receipts dormant until a subsequent enabled startup.
+
+## Production gates
+
+Discovery reads up to eight approved draft candidates per page and one additional cursor candidate. Approval and evidence are checked on demand. Each catalog transaction has bounded per-query execution and bounded per-listing Offer and photo counts. The SKU and category fences serialize coordination writes. Production contention, saturation, reconciliation alerts, hosted integration, backups and multi-node behavior need independent measurement. Use existing expiry sweep warnings and receipt status during local troubleshooting.
+
+Production APIE remains disabled. Release still requires authorized payment and logistics acceptance, durable provider reconciliation and fulfillment, real evidence and operating policies, and independent security and operational verification. Abandoned Offer and SKU reclamation remains a production requirement. The existing certification and backfill tooling keeps reservations in place and has no supported reclamation operation.
+
+The authorized disposable regression uses `node --test backend/scripts/smokeApieCommerce.js` with `CATALOG_APIE_REQUIRE_INTEGRATION=true` on an empty authenticated replica set. Set `CATALOG_APIE_TEST_URI` and `CATALOG_APIE_TEST_SETUP_URI`, `CATALOG_APIE_TEST_GOVERNANCE_URI`, `CATALOG_APIE_TEST_SKU_URI` and `CATALOG_APIE_TEST_RUNTIME_URI` to dedicated root, setup, governance, SKU and runtime connections.

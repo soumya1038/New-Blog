@@ -101,11 +101,11 @@ const reviewView = (id) => runCatalogTransaction(async session => {
   };
 });
 
-const privateListings = async (draft, compiled, session) => {
+const verifiedPrivateApproval = async (draft, compiled, session) => {
   if (draft.status !== 'approved' || !draft.lastDecisionId || !draft.listingIds?.length) fail(404, 'Approved preview is unavailable.');
   const audit = await approvedDecision(draft, compiled, session);
   if (!audit) fail(404, 'Approved preview is unavailable.');
-  const { codes } = await assessApproval(draft, compiled, audit, new Date(), session);
+  const { codes, states } = await assessApproval(draft, compiled, audit, new Date(), session);
   if (codes.length) fail(409, 'This approval needs revalidation.', { codes });
   const listings = await query(CatalogListing.find({
     _id: { $in: draft.listingIds }, 'approval.source': 'apie_private', 'approval.decisionId': audit._id,
@@ -115,8 +115,12 @@ const privateListings = async (draft, compiled, session) => {
     compiled.result.snapshot.listing.offers.some(offer => !listings.some(row => row.offerId === offer.offerId))) {
     fail(404, 'Approved preview is unavailable.');
   }
-  return listings;
+  const expiresAt = [...states.values()].reduce((earliest, state) =>
+    state.expiresAt && (!earliest || state.expiresAt < earliest) ? state.expiresAt : earliest, null);
+  return { listings, expiresAt };
 };
+
+const privateListings = async (draft, compiled, session) => (await verifiedPrivateApproval(draft, compiled, session)).listings;
 
 const preview = (actor, id, reviewer = false) => runCatalogTransaction(async session => {
   const draft = await ownedDraft(reviewer ? null : actor, draftId(id), session);
@@ -228,4 +232,4 @@ const review = (reviewerId, id, body) => {
   });
 };
 
-module.exports = { limits, list, reopen, media, upload, photo, reviewView, review, preview, reviewFields };
+module.exports = { limits, list, reopen, media, upload, photo, reviewView, review, preview, reviewFields, verifiedPrivateApproval };

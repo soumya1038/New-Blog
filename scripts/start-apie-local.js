@@ -11,9 +11,9 @@ const frontend = path.join(root, 'redirect');
 const fromBackend = createRequire(path.join(backend, 'package.json'));
 const fromFrontend = createRequire(path.join(frontend, 'package.json'));
 const host = '127.0.0.1';
-const mongoPort = 27019;
-const apiPort = 5000;
-const webPort = 3000;
+const [npmCli, mongoExe, data] = process.argv.slice(2, 5).map(value => path.resolve(value));
+const [mongoPort, apiPort, webPort] = [27019, 5000, 3000].map((value, index) =>
+  Number(process.argv[index + 5] ?? value));
 const replicaSet = 'apie_local_rs';
 const children = [];
 
@@ -29,9 +29,9 @@ function localConfig() {
   const expected = {
     NODE_ENV: 'development',
     PORT: String(apiPort),
-    FRONTEND_URL: 'http://localhost:3000',
-    PUBLIC_SITE_URL: 'http://localhost:3000',
-    BACKEND_PUBLIC_URL: 'http://localhost:5000',
+    FRONTEND_URL: `http://localhost:${webPort}`,
+    PUBLIC_SITE_URL: `http://localhost:${webPort}`,
+    BACKEND_PUBLIC_URL: `http://localhost:${apiPort}`,
     CATALOG_APIE_ENABLED: 'true',
     CATALOG_PHYSICAL_PILOT_ENABLED: 'false',
     CATALOG_PILOT_SELLER_SKU_ENFORCED: 'true',
@@ -39,13 +39,17 @@ function localConfig() {
     QUEUE_ENABLED: 'false',
     GROQ_API_KEY: 'local-offline-no-provider-access',
   };
-  const localKeys = ['MONGODB_URI', 'JWT_SECRET', 'JWT_EXPIRE', 'ENCRYPTION_KEY', 'API_KEY_HASH_SECRET',
+  const localKeys = ['CATALOG_APIE_COMMERCE_ENABLED', 'MONGODB_URI', 'JWT_SECRET', 'JWT_EXPIRE', 'ENCRYPTION_KEY', 'API_KEY_HASH_SECRET',
     'VERIFICATION_CODE_PEPPER', 'TWO_FACTOR_SECRET', 'TEMPORARY_STATE_SECRET', 'CONTENT_VIEW_HASH_SECRET'];
   if (Object.keys(config).some(key => !Object.hasOwn(expected, key) && !localKeys.includes(key)) ||
       Object.entries(expected).some(([key, value]) => config[key] !== value)) {
     throw new Error('backend/.env does not match the isolated APIE profile. Check LOCAL_DEVELOPMENT.md.');
   }
-  if (!/^mongodb:\/\/catalogDevRuntime:[\w-]+@127\.0\.0\.1:27019\/lekhon_catalog_rehearsal\?directConnection=true$/.test(config.MONGODB_URI || '')) {
+  if (config.CATALOG_APIE_COMMERCE_ENABLED !== undefined && !['true', 'false'].includes(config.CATALOG_APIE_COMMERCE_ENABLED)) {
+    throw new Error('Omit CATALOG_APIE_COMMERCE_ENABLED or set it to true for offline commerce rehearsal.');
+  }
+  const localUri = /^mongodb:\/\/catalogDevRuntime:[\w-]+@127\.0\.0\.1:(\d+)\/lekhon_catalog_rehearsal\?directConnection=true$/;
+  if (Number(localUri.exec(config.MONGODB_URI || '')?.[1]) !== mongoPort) {
     throw new Error('backend/.env must use the authenticated local APIE runtime MongoDB URI.');
   }
   fromBackend('./utils/envValidation').assertValidEnvironment({ profile: 'server', env: config });
@@ -121,7 +125,10 @@ async function main() {
   if (process.platform !== 'win32' || process.versions.node.split('.')[0] !== '24') {
     throw new Error('Run the Windows PowerShell launcher with Node.js 24.');
   }
-  const [npmCli, mongoExe, data] = process.argv.slice(2).map(value => path.resolve(value));
+  if (new Set([mongoPort, apiPort, webPort]).size !== 3 ||
+      [mongoPort, apiPort, webPort].some(port => !Number.isInteger(port) || port < 1024 || port > 65535)) {
+    throw new Error('Choose three distinct local ports between 1024 and 65535.');
+  }
   const keyFile = path.join(data, 'mongo-keyfile');
   for (const file of [npmCli, mongoExe, keyFile, path.join(data, 'WiredTiger'), path.join(__dirname, 'sync-app-version.js')]) {
     requireFile(file);
@@ -144,7 +151,7 @@ async function main() {
   const env = childEnvironment();
   console.log(`Starting local APIE with Node ${process.version} in ${root}`);
   const mongo = startProcess('mongo', mongoExe, [
-    '--dbpath', data, '--replSet', replicaSet, '--bind_ip', host, '--port', String(mongoPort), '--keyFile', keyFile, '--auth',
+    '--dbpath', data, '--replSet', replicaSet, '--bind_ip', host, '--port', String(mongoPort), '--keyFile', keyFile, '--auth', '--wiredTigerCacheSizeGB', '0.25',
   ], data, env, logs);
   const { MongoClient } = fromBackend('mongoose').mongo;
   const client = new MongoClient(config.MONGODB_URI, { serverSelectionTimeoutMS: 1_500 });
@@ -158,18 +165,23 @@ async function main() {
   }
   const api = startProcess('backend', process.execPath, [npmCli, 'run', 'dev'], backend,
     { ...env, BACKEND_BIND_HOST: host }, logs);
+  const commerceStatus = config.CATALOG_APIE_COMMERCE_ENABLED === 'true' ? 401 : 404;
   await waitFor(api, async () => await checkHttp(apiPort, '/health', 200) &&
-    await checkHttp(apiPort, '/api/catalog/v1/schemas', 401));
+    await checkHttp(apiPort, '/api/catalog/v1/schemas', 401) &&
+    await checkHttp(apiPort, '/api/catalog/v1/buyer/availability', commerceStatus));
   const web = startProcess('frontend', process.execPath,
-    [npmCli, 'start', '--', '--host', host, '--strictPort'], frontend, env, logs);
+    [npmCli, 'start', '--', '--host', host, '--port', String(webPort), '--strictPort'], frontend,
+    { ...env, APIE_LOCAL_PROXY_PORT: String(apiPort) }, logs);
   await waitFor(web, async () => await checkHttp(webPort, '/', 200, '/@vite/client') &&
     await checkHttp(webPort, '/src/index.js', 200) &&
-    await checkHttp(webPort, '/api/catalog/v1/schemas', 401), 90_000);
+    await checkHttp(webPort, '/api/catalog/v1/schemas', 401) &&
+    await checkHttp(webPort, '/api/catalog/v1/buyer/availability', commerceStatus), 90_000);
 
   for (const service of children) service.child.unref();
-  console.log('App: http://localhost:3000/');
-  console.log('Seller listings: http://localhost:3000/seller/bookmark-listings');
-  console.log('Backend health: http://127.0.0.1:5000/health');
+  console.log(`App: http://localhost:${webPort}/`);
+  if (commerceStatus === 401) console.log(`Buyer rehearsal: http://localhost:${webPort}/marketplace/apie`);
+  console.log(`Seller listings: http://localhost:${webPort}/seller/bookmark-listings`);
+  console.log(`Backend health: http://127.0.0.1:${apiPort}/health`);
   console.log(`Logs: ${logs}`);
   console.log(`Process IDs (frontend, backend, MongoDB): ${web.child.pid}, ${api.child.pid}, ${mongo.child.pid}`);
 }

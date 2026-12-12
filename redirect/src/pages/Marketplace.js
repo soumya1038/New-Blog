@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AuthContext }     from '../context/AuthContext';
 import api                 from '../services/api';
 import ProductCard         from '../components/ProductCard';
+import { useCatalogPilotAvailability } from '../components/CatalogPilotLink';
 import CartDrawer          from '../components/CartDrawer';
 import MarketplaceState    from '../components/MarketplaceState';
 import { addGuestCartItem, getGuestCartCount } from '../utils/guestCart';
@@ -453,6 +454,8 @@ const ProductQuickPreview = ({
 
 const Marketplace = () => {
   const { user } = useContext(AuthContext);
+  const apieCommerce = useCatalogPilotAvailability(user && !user.isGuest ? user._id || user.id : null,
+    '/catalog/v1/buyer/availability');
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const suggestionsRequestRef = useRef(0);
@@ -1460,6 +1463,10 @@ const Marketplace = () => {
 
                     <div className="my-2 border-t border-[var(--border-color)]" />
 
+                    {apieCommerce === 'available' && <Link to="/marketplace/apie" onClick={() => setMarketProfileOpen(false)}
+                      className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm text-[var(--text-primary)] hover:bg-[var(--bg-secondary)]">
+                      <FaStore className="text-amber-500" /> Approved products · test checkout
+                    </Link>}
                     {user.isSeller ? (
                       <>
                         <Link

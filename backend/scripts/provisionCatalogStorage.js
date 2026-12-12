@@ -33,6 +33,8 @@ const roleDefinitions = () => {
         if ([models.CatalogClaim, models.CatalogCompilation, models.CatalogApieMutation,
           models.CatalogPhoto, models.CatalogListing, models.CatalogQcDecision, models.CatalogApieEvidenceExpiry,
           models.CatalogApieIntelligenceEvent].includes(model)) actions.push('insert');
+        if ([models.CatalogCheckout, models.CatalogCartSelection].includes(model)) actions.push('find', 'insert', 'update');
+        if (model === models.CatalogCartSelection) actions.push('remove');
         if (model === models.CatalogSchemaFence) actions.push('update');
         return privilege(model, actions);
       }), privilege(User, ['find']), metadata], roles: [] },

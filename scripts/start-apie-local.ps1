@@ -3,7 +3,10 @@ param(
     [string]$NodeExe = '',
     [string]$MongoExe = (Join-Path $env:USERPROFILE '.codex/tooling/mongodb-win32-x86_64-windows-7.0.28/bin/mongod.exe'),
     [string]$MongoData = (Join-Path $env:USERPROFILE '.codex/local-data/apie-dev-mongo'),
-    [string]$NpmCli = ''
+    [string]$NpmCli = '',
+    [ValidateRange(1024,65535)][int]$MongoPort = 27019,
+    [ValidateRange(1024,65535)][int]$ApiPort = 5000,
+    [ValidateRange(1024,65535)][int]$WebPort = 3000
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,5 +31,5 @@ if (!$NpmCli) {
 }
 if (!$NpmCli) { throw 'npm CLI is required. Install Node.js 24 with npm or set -NpmCli.' }
 
-& $NodeExe (Join-Path $PSScriptRoot 'start-apie-local.js') $NpmCli $MongoExe $MongoData
+& $NodeExe (Join-Path $PSScriptRoot 'start-apie-local.js') $NpmCli $MongoExe $MongoData $MongoPort $ApiPort $WebPort
 if ($LASTEXITCODE) { exit $LASTEXITCODE }

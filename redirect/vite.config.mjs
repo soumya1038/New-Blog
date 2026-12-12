@@ -50,6 +50,9 @@ const buildClientEnvDefinitions = (mode) => {
   return definitions;
 };
 
+const proxyPort = Number(process.env.APIE_LOCAL_PROXY_PORT);
+const localProxy = `http://127.0.0.1:${Number.isInteger(proxyPort) && proxyPort >= 1024 && proxyPort <= 65535 ? proxyPort : 5000}`;
+
 export default defineConfig(({ mode }) => ({
   plugins: [
     jsxInJsPlugin(),
@@ -76,16 +79,16 @@ export default defineConfig(({ mode }) => ({
     strictPort: false,
     proxy: {
       '/api': {
-        target: 'http://127.0.0.1:5000',
+        target: localProxy,
         changeOrigin: true,
       },
       '/socket.io': {
-        target: 'http://127.0.0.1:5000',
+        target: localProxy,
         changeOrigin: true,
         ws: true,
       },
       '/uploads': {
-        target: 'http://127.0.0.1:5000',
+        target: localProxy,
         changeOrigin: true,
       },
     },

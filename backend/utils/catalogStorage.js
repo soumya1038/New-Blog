@@ -5,6 +5,9 @@ const isCatalogRehearsalConnection = connection =>
   ['development', 'test'].includes(process.env.NODE_ENV) && connection.host === '127.0.0.1' && connection.name === rehearsalDb;
 const isCatalogPilotEnabled = connection =>
   process.env.CATALOG_PHYSICAL_PILOT_ENABLED === 'true' && isCatalogRehearsalConnection(connection);
+const isApieCommerceEnabled = connection => process.env.CATALOG_APIE_ENABLED === 'true' &&
+  process.env.CATALOG_APIE_COMMERCE_ENABLED === 'true' && isCatalogRehearsalConnection(connection) &&
+  connection.getClient()?.options.directConnection === true;
 const isCatalogRehearsalUri = (uri) => {
   if (!uri) return false;
   try {
@@ -53,4 +56,4 @@ const requireCatalogIndexes = async (db, { includeApie = false } = {}) => {
 };
 
 module.exports = { rehearsalDb, isCatalogRehearsalUri, isCatalogPilotEnabled, requireReplicaSetPrimary, requireCatalogIndexes,
-  isApieModel, catalogIndexes, requireCatalogModelIndexes, isCatalogRehearsalConnection };
+  isApieModel, catalogIndexes, requireCatalogModelIndexes, isCatalogRehearsalConnection, isApieCommerceEnabled };

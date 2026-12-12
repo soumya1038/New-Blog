@@ -81,7 +81,8 @@ export function Offers({ schema, form, set, errors, limits }) {
     ...current, axes: checked ? [...current.axes, key] : current.axes.filter(axis => axis !== key),
     offers: (checked || current.axes.length > 1 ? current.offers : current.offers.slice(0, 1))
       .map(row => ({ ...row, key: undefined, variantId: undefined })),
-    delivery: checked ? { ...current.delivery, method: '', dispatchPincode: '', destinationPincodes: '' } : current.delivery,
+    delivery: checked && current.delivery.method === 'platform_partner'
+      ? { ...current.delivery, method: '', dispatchPincode: '', destinationPincodes: '' } : current.delivery,
     galleries: [],
   }));
   return <section id={fieldAnchor('offers')} tabIndex={-1} className={section} aria-labelledby="apie-offers">
@@ -146,14 +147,15 @@ export function Declarations({ form, set, errors }) {
         change={change('delivery', 'dispatchCountryCode')} limit={2} />
       <Field name="delivery" label="Delivery scope" value={form.delivery.scope} change={change('delivery', 'scope')} errors={errors}
         options={[{ value: 'domestic_only', label: 'India only' }, { value: 'includes_cross_border', label: 'Includes overseas delivery' }]} />
-      {!form.axes.length && <Field name="deliveryMethod" label="Shipping method (optional)" value={form.delivery.method}
+      <Field name="deliveryMethod" label="Shipping method (optional)" value={form.delivery.method}
         change={change('delivery', 'method')} errors={errors}
-        options={[{ value: 'seller_managed', label: 'Seller managed' }, { value: 'platform_partner', label: 'Marketplace partner' }]} />}
-      {!form.axes.length && form.delivery.method && <Field name="dispatchPincode" label="Dispatch PIN" value={form.delivery.dispatchPincode}
+        options={[{ value: 'seller_managed', label: 'Seller managed' },
+          ...(!form.axes.length ? [{ value: 'platform_partner', label: 'Marketplace partner' }] : [])]} />
+      {form.delivery.method && <Field name="dispatchPincode" label="Dispatch PIN" value={form.delivery.dispatchPincode}
         change={change('delivery', 'dispatchPincode')} errors={errors} limit={6} type="number" />}
-      {!form.axes.length && form.delivery.method === 'seller_managed' && <Field name="destinationPincodes" label="Destination PINs"
+      {form.delivery.method === 'seller_managed' && <Field name="destinationPincodes" label="Destination PINs"
         value={form.delivery.destinationPincodes} change={change('delivery', 'destinationPincodes')} errors={errors}
-        hint="Separate each PIN with a comma." />}
+        hint="Separate each PIN with a comma. Test checkout uses these destinations." />}
       <Field name="packageContents" label="Package contents" value={form.packageKind}
         change={packageKind => set(current => ({ ...current, packageKind }))} errors={errors}
         options={[{ value: 'single', label: 'Single product' }]} />

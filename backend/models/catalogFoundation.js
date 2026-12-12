@@ -232,6 +232,8 @@ draft.index({ sellerId: 1, status: 1, _id: -1 }, {
   name: 'catalog_apie_owned_approvals', partialFilterExpression: { apieSchemaId: { $type: 'objectId' } },
 });
 draft.index({ status: 1, _id: -1 });
+draft.index({ _id: -1, status: 1 }, { name: 'catalog_apie_commerce_discovery',
+  partialFilterExpression: { status: 'approved', apieSchemaId: { $type: 'objectId' } } });
 draft.index({ apieSchemaId: 1, status: 1, _id: 1 }, {
   name: 'catalog_apie_schema_drafts_cursor', partialFilterExpression: { apieSchemaId: { $type: 'objectId' } },
 });
@@ -434,6 +436,19 @@ const sandboxEarning = new Schema({
 }, { _id: false });
 
 const checkout = new Schema({
+  commerceSource: { type: String, enum: ['apie'], immutable: true },
+  orderLine: { type: new Schema({
+    productId: { type: String, required: true },
+    variantId: { type: String, required: true },
+    title: { type: String, required: true },
+    options: Schema.Types.Mixed,
+    sellerName: { type: String, required: true },
+    returnWindowDays,
+    currency: { type: String, enum: ['INR'], required: true },
+    approvalHash: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
+    totalPaise: { ...nonnegativeInteger, required: true },
+    deliveryMethod: { type: String, enum: ['seller_managed'], required: true },
+  }, { _id: false }), immutable: true },
   buyerId: { type: objectId, ref: 'User', required: true, immutable: true },
   requestId: { type: String, required: true, immutable: true },
   fingerprint: { type: String, required: true, immutable: true, select: false },
@@ -467,6 +482,8 @@ const checkout = new Schema({
 checkout.index({ buyerId: 1, requestId: 1 }, { unique: true });
 checkout.index({ buyerId: 1, offerId: 1 }, { unique: true, partialFilterExpression: { status: 'reserved' } });
 checkout.index({ status: 1, expiresAt: 1 });
+checkout.index({ commerceSource: 1, status: 1, expiresAt: 1 }, { name: 'catalog_apie_checkout_expiry',
+  partialFilterExpression: { commerceSource: 'apie' } });
 checkout.index({ 'sandboxPayment.orderId': 1 }, {
   unique: true, partialFilterExpression: { 'sandboxPayment.orderId': { $type: 'string' } },
 });
@@ -475,6 +492,7 @@ checkout.index({ 'sandboxPayment.earning.sellerId': 1, 'sandboxPayment.earning.p
 });
 
 const cartSelection = new Schema({
+  apieBuyerId: { type: objectId, ref: 'User', immutable: true },
   _id: { type: objectId, ref: 'User', required: true },
   selectionId: { type: String, required: true },
   listingId: { type: String, required: true },
@@ -484,6 +502,9 @@ const cartSelection = new Schema({
   unitPricePaise: { ...nonnegativeInteger, required: true },
   lastCheckoutRequestId: String,
 }, options);
+
+cartSelection.index({ apieBuyerId: 1 }, { name: 'catalog_apie_cart_owner', unique: true,
+  partialFilterExpression: { apieBuyerId: { $type: 'objectId' } } });
 
 const baseModels = {
   CatalogProduct: model('CatalogProduct', product),

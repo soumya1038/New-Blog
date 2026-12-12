@@ -2,15 +2,18 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const mongoose = require('mongoose');
 const multer = require('multer');
-const { sellerAuth, adminAuth } = require('../middleware/auth');
+const { protect, sellerAuth, adminAuth } = require('../middleware/auth');
 const { mediaUploadLimiter } = require('../middleware/uploadLimiters');
-const { isCatalogRehearsalConnection, requireReplicaSetPrimary, requireCatalogIndexes } = require('../utils/catalogStorage');
+const { isCatalogRehearsalConnection, isApieCommerceEnabled, requireReplicaSetPrimary, requireCatalogIndexes } = require('../utils/catalogStorage');
 const { skuReservationsEnabled, isSellerSkuConflict } = require('../utils/catalogSellerSku');
 const { requireApieSkuCertification } = require('../services/catalogSkuStorage');
 const { activeSchema, activeCategories, schemaView } = require('../services/catalogSchemaRegistryService');
 const drafts = require('../services/catalogApieDraftService');
 const intelligence = require('../services/catalogApieIntelligenceService');
 const workspace = require('../services/catalogApieWorkspaceService');
+const buyer = require('../services/catalogApieCommerceService');
+const checkout = require('../services/catalogCheckoutService');
+const { deliveryStates } = require('../utils/catalogPostalDirectory');
 const { MAX_CATALOG_PHOTO_BYTES } = require('../utils/catalogQcPolicy');
 
 const router = express.Router();
@@ -47,7 +50,7 @@ const handle = (field, work) => async (req, res, next) => {
     if (field === 'binaryPhoto') {
       return res.set({ 'Content-Type': result.mimeType, 'X-Content-Type-Options': 'nosniff' }).end(result.bytes);
     }
-    res.json({ success: true, [field]: result });
+    res.json({ success: true, ...(field ? { [field]: result } : result) });
   } catch (error) {
     if (isSellerSkuConflict(error) || error.name === 'VersionError') {
       return res.status(409).json({ success: false, message: isSellerSkuConflict(error)
@@ -55,7 +58,9 @@ const handle = (field, work) => async (req, res, next) => {
     }
     if ([400, 403, 404, 409, 503].includes(error.statusCode)) {
       return res.status(error.statusCode).json({ success: false, message: error.message,
-        ...(error.field && { field: error.field }), ...(error.details && { details: error.details }) });
+        ...(error.field && { field: error.field }), ...(error.details && { details: error.details }),
+        ...(error.districtOptions && { districtOptions: error.districtOptions }),
+        ...(error.replacementListingId && { replacementListingId: error.replacementListingId }) });
     }
     if (['MongoServerError', 'MongoNetworkError', 'MongoServerSelectionError', 'MongoOperationTimeoutError'].includes(error.name)) {
       console.warn('[catalog-apie] Request failed:', error.codeName || error.name);
@@ -82,6 +87,32 @@ router.get('/admin/reviews/:id/photos/:photoId',
 router.get('/admin/reviews/:id/preview', handle('preview', (actor, { id }) => workspace.preview(actor, id, true)));
 router.get('/admin/reviews/:id/preview/photos/:photoId',
   handle('binaryPhoto', (actor, { id, photoId }) => workspace.photo(actor, id, photoId, 'admin-preview')));
+
+router.use('/buyer', (req, res, next) => {
+  res.set('X-Robots-Tag', 'noindex');
+  if (!isApieCommerceEnabled(mongoose.connection)) return res.status(404).json({ success: false, message: 'Not found.' });
+  next();
+}, protect, (req, res, next) => {
+  if (req.user.isGuest || req.user.role === 'guest') {
+    return res.status(403).json({ success: false, message: 'A registered account is required.' });
+  }
+  next();
+}, checkStorage);
+const { APIE } = checkout;
+router.get('/buyer/availability', handle('available', () => true));
+router.get('/buyer/products', handle('page', (_, params, body, req) => buyer.discover(req.query.cursor)));
+router.get('/buyer/products/:id', handle('preview', (_, { id }) => buyer.details(id)));
+router.get('/buyer/products/:id/photos/:photoId', handle('binaryPhoto', (_, { id, photoId }) => buyer.photo(id, photoId)));
+router.get('/buyer/cart', handle('cart', actor => checkout.readCart(actor, APIE)));
+router.put('/buyer/cart', handle('cart', (actor, _, body) => checkout.saveCart(actor, body || {}, APIE)));
+router.delete('/buyer/cart/:id', handle('cart', (actor, { id }) => checkout.removeCart(actor, id, APIE)));
+router.get('/buyer/cart/checkout', handle(null, async actor => ({ ...await checkout.readCheckoutCart(actor, APIE), deliveryStates })));
+router.post('/buyer/cart/:id/confirm-offer', handle(null, async (actor, { id }, body) =>
+  ({ ...await checkout.confirmCartOffer(actor, id, body || {}, APIE), deliveryStates })));
+router.post('/buyer/:id/checkout', handle('checkout', (actor, { id }, body) => checkout.beginCheckout(actor, id, body || {}, APIE)));
+router.get('/buyer/checkouts/:id', handle('checkout', (actor, { id }) => checkout.readCheckout(actor, id, APIE)));
+router.post('/buyer/checkouts/:id/finish', handle('checkout', (actor, { id }, body) => checkout.finishCheckout(actor, id, body?.action, APIE)));
+router.use('/buyer', (req, res) => res.status(404).json({ success: false, message: 'Not found.' }));
 
 router.use(sellerAuth, checkStorage);
 router.get('/schemas', handle('catalog', async () => ({ categories: await activeCategories(), limits: workspace.limits })));

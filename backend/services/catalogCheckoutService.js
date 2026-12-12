@@ -3,7 +3,7 @@ const mongoose = require('mongoose');
 const { CatalogCartSelection, CatalogCheckout, CatalogDraft, CatalogListing, CatalogOffer, CatalogQcDecision } = require('../models/catalogFoundation');
 const { runCatalogTransaction, QUERY_TIMEOUT_MS } = require('./catalogFoundationService');
 const { resolveBuyerPreview } = require('./catalogDraftService');
-const { isCatalogPilotEnabled } = require('../utils/catalogStorage');
+const { isCatalogPilotEnabled, isApieCommerceEnabled } = require('../utils/catalogStorage');
 const { OFFER_PINCODE } = require('../utils/catalogQcPolicy');
 const { normalizeDistrict } = require('../utils/catalogPostalDirectory');
 const { normalizeDeliveryAddress, verifyDeliveryAddress } = require('../utils/catalogDeliveryAddress');
@@ -11,6 +11,11 @@ const { readPromotionPricing, quoteView, discountView } = require('./catalogProm
 const sandbox = require('./catalogSandboxGateway');
 const shiprocket = require('./catalogShiprocketSandbox');
 
+const apieCommerce = require('./catalogApieCommerceService');
+const { fenceApieSkuMutation } = require('./catalogSkuStorage');
+
+const APIE = 'apie';
+const cartOwner = (buyerId, source) => source === APIE ? { apieBuyerId: buyerId } : { _id: buyerId };
 const HOLD_TIME_MS = 15 * 60 * 1000;
 const SWEEP_LIMIT = 20;
 const SWEEP_INTERVAL_MS = 30 * 1000;
@@ -36,18 +41,19 @@ const checkoutCartView = cart => ({
 });
 
 const receipt = ({ requestId, publicListingId, publicOfferId, cartSelectionId, quantity, unitPricePaise, status, expiresAt,
-  sandboxPayment, destinationRegion, pricing }) => ({
+  sandboxPayment, destinationRegion, pricing, commerceSource, orderLine }) => ({
   requestId, listingId: publicListingId, offerId: publicOfferId, quantity, unitPricePaise, status, expiresAt,
   ...(pricing?.discountBreakdown?.length && { baseUnitPricePaise: pricing.baseUnitPricePaise,
     discountBreakdown: discountView(pricing.discountBreakdown) }),
   ...(destinationRegion?.state && { destinationState: destinationRegion.state }),
   ...(cartSelectionId && { cartSelectionId }),
-  ...(cartSelectionId && status === 'reserved' && sandbox.sandboxKeyId() && { sandboxAvailable: true }),
+  ...(orderLine && { orderLine: orderLine.toObject({ flattenMaps: true }) }),
+  ...(commerceSource !== APIE && cartSelectionId && status === 'reserved' && sandbox.sandboxKeyId() && { sandboxAvailable: true }),
   ...(sandboxPayment && { sandboxStarted: true, sandboxOrderReady: Boolean(sandboxPayment.orderId && (!pricing || sandboxPayment.readyAt)) }),
   ...(sandboxPayment?.capturedPaymentId && status !== 'completed' && { sandboxReviewRequired: true }),
 });
 
-const findCheckout = (buyerId, requestId, session) => CatalogCheckout.findOne({ buyerId, requestId })
+const findCheckout = (buyerId, requestId, session, source = null) => CatalogCheckout.findOne({ buyerId, requestId, commerceSource: source })
   .select('+fingerprint +destinationPincode +destinationRegion +partnerCoverageCheckedAt +pricing').session(session).maxTimeMS(QUERY_TIMEOUT_MS);
 
 const newerListing = async (listingId, offerId, session) => {
@@ -71,32 +77,33 @@ const newerListing = async (listingId, offerId, session) => {
   return undefined;
 };
 
-const resolveSelection = async (buyerId, listingId, offerId, session) => {
+const resolveSelection = async (buyerId, listingId, offerId, session, source) => {
   let selected;
   try {
-    selected = await resolveBuyerPreview(listingId, session);
+    selected = source === APIE ? await apieCommerce.resolveBuyerOffer(listingId, session) : await resolveBuyerPreview(listingId, session);
   } catch (error) {
+    if (source === APIE && [404, 409].includes(error.statusCode)) fail(409, 'This Offer is no longer available.');
     if (error.statusCode !== 404) throw error;
     const replacementListingId = await newerListing(listingId, offerId, session);
     if (replacementListingId) fail(409, 'The Offer changed. Open the latest listing to confirm the current price and terms.', { replacementListingId });
     fail(409, 'This Offer is no longer available.');
   }
   const { draft, checkoutCoverage, preview } = selected;
-  const offer = preview.offers[0];
+  const offer = selected.offer || preview.offers[0];
   if (!checkoutCoverage || offer?.offerId !== offerId) fail(409, 'Select the approved single Offer for this checkout.');
   if (String(draft.sellerId) === String(buyerId)) fail(403, 'Use a buyer account to rehearse checkout for this Offer.');
   return { ...selected, offer };
 };
 
-const readCart = async (buyerId) => {
-  const cart = await CatalogCartSelection.findById(buyerId).lean().maxTimeMS(QUERY_TIMEOUT_MS);
+const readCart = async (buyerId, source) => {
+  const cart = await CatalogCartSelection.findOne(cartOwner(buyerId, source)).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   return cart ? cartView(cart) : null;
 };
 
-const currentCartOffer = async (buyerId, cart, session) => {
+const currentCartOffer = async (buyerId, cart, session, source) => {
   let selected;
   try {
-    selected = await resolveSelection(buyerId, cart.listingId, cart.offerId, session);
+    selected = await resolveSelection(buyerId, cart.listingId, cart.offerId, session, source);
   } catch (error) {
     if (error.statusCode !== 409) throw error;
     if (!error.replacementListingId) return { state: 'unavailable' };
@@ -108,25 +115,25 @@ const currentCartOffer = async (buyerId, cart, session) => {
     unitPricePaise: offer.sellingPricePaise, returnWindowDays: offer.returnWindowDays,
   };
   const changed = approved.listingId !== cart.listingId || approved.unitPricePaise !== cart.unitPricePaise;
-  return { state: !offer.inStock ? 'unavailable' : changed ? 'changed' : 'current', offer: approved };
+  return { state: !offer.inStock || (source === APIE && offer.availableQuantity < cart.quantity) ? 'unavailable' : changed ? 'changed' : 'current', offer: approved };
 };
 
-const readCheckoutCart = buyerId => runCatalogTransaction(async session => {
-  const cart = await CatalogCartSelection.findById(buyerId).lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+const readCheckoutCart = (buyerId, source) => runCatalogTransaction(async session => {
+  const cart = await CatalogCartSelection.findOne(cartOwner(buyerId, source)).lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
   if (!cart) return { cart: null };
-  return { cart: checkoutCartView(cart), ...await currentCartOffer(buyerId, cart, session) };
+  return { cart: checkoutCartView(cart), ...await currentCartOffer(buyerId, cart, session, source) };
 });
 
-const confirmCartOffer = (buyerId, id, { listingId, unitPricePaise }) => {
+const confirmCartOffer = (buyerId, id, { listingId, unitPricePaise }, source) => {
   const selectionId = validRequestId(id, 'cart selection');
   if (typeof listingId !== 'string' || listingId.length > 40 || !Number.isSafeInteger(unitPricePaise) || unitPricePaise < 0) {
     fail(400, 'Confirm the displayed Offer price and terms.');
   }
   return runCatalogTransaction(async session => {
-    const filter = { _id: buyerId, selectionId };
+    const filter = { ...cartOwner(buyerId, source), selectionId };
     const cart = await CatalogCartSelection.findOne(filter).lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
     if (!cart) fail(409, 'Your test cart changed. Reload it before confirming.');
-    const { state, offer } = await currentCartOffer(buyerId, cart, session);
+    const { state, offer } = await currentCartOffer(buyerId, cart, session, source);
     if (state === 'unavailable' || offer.listingId !== listingId || offer.unitPricePaise !== unitPricePaise) {
       fail(409, 'The Offer changed again. Review its current price and terms.');
     }
@@ -137,25 +144,26 @@ const confirmCartOffer = (buyerId, id, { listingId, unitPricePaise }) => {
   });
 };
 
-const saveCart = (buyerId, { listingId, offerId, quantity }) => {
+const saveCart = (buyerId, { listingId, offerId, quantity }, source) => {
   validQuantity(quantity);
   if (typeof listingId !== 'string' || listingId.length > 40 || typeof offerId !== 'string' || offerId.length > 40) {
     fail(400, 'Select a valid Offer.');
   }
   return runCatalogTransaction(async (session) => {
-    const { preview, offer } = await resolveSelection(buyerId, listingId, offerId, session);
-    if (!offer.inStock) fail(409, 'This Offer is out of stock.');
+    const { preview, offer } = await resolveSelection(buyerId, listingId, offerId, session, source);
+    if (!offer.inStock || (source === APIE && quantity > offer.availableQuantity)) fail(409, 'This Offer is out of stock.');
     const values = { selectionId: randomUUID(), listingId, offerId, quantity, unitPricePaise: offer.sellingPricePaise, title: preview.title };
-    await CatalogCartSelection.updateOne({ _id: buyerId }, { $set: values, $unset: { lastCheckoutRequestId: 1 } },
+    const insert = source === APIE ? { $setOnInsert: { _id: new mongoose.Types.ObjectId() } } : {};
+    await CatalogCartSelection.updateOne(cartOwner(buyerId, source), { ...insert, $set: values, $unset: { lastCheckoutRequestId: 1 } },
       { session, upsert: true, runValidators: true }).maxTimeMS(QUERY_TIMEOUT_MS);
     return cartView(values);
   });
 };
 
-const removeCart = async (buyerId, id) => {
+const removeCart = async (buyerId, id, source) => {
   const selectionId = validRequestId(id, 'cart selection');
-  await CatalogCartSelection.deleteOne({ _id: buyerId, selectionId }).maxTimeMS(QUERY_TIMEOUT_MS);
-  return readCart(buyerId);
+  await CatalogCartSelection.deleteOne({ ...cartOwner(buyerId, source), selectionId }).maxTimeMS(QUERY_TIMEOUT_MS);
+  return readCart(buyerId, source);
 };
 
 const confirmPrice = ({ preview, offer }, unitPricePaise) => {
@@ -183,8 +191,8 @@ const checkPartnerBeforeWrite = async (buyerId, { listingId, offerId, pincode, u
   return new Date();
 };
 
-const confirmSelection = async (buyerId, { listingId, offerId, pincode, unitPricePaise, partnerCoverageCheckedAt, destinationRegion }, session) => {
-  const selected = await resolveSelection(buyerId, listingId, offerId, session);
+const confirmSelection = async (buyerId, { listingId, offerId, pincode, unitPricePaise, partnerCoverageCheckedAt, destinationRegion }, session, source) => {
+  const selected = await resolveSelection(buyerId, listingId, offerId, session, source);
   const { draft, listing, checkoutCoverage } = selected;
   confirmPrice(selected, unitPricePaise);
   confirmSellingState(checkoutCoverage, destinationRegion);
@@ -192,6 +200,12 @@ const confirmSelection = async (buyerId, { listingId, offerId, pincode, unitPric
     if (!partnerCoverageCheckedAt) fail(503, 'Delivery could not be confirmed. Try again shortly.', { field: 'pincode' });
   } else if (checkoutCoverage.destinationPincodes?.length && !checkoutCoverage.destinationPincodes.includes(pincode)) {
     outsideCoverage();
+  }
+
+  if (source === APIE) {
+    await fenceApieSkuMutation(CatalogDraft.db.db, session);
+    await apieCommerce.fence(selected, session);
+    return selected;
   }
 
   // Serialize checkout with changes to the approval pointer and publication holds.
@@ -224,13 +238,20 @@ const settle = async (checkout, action, session) => {
   const status = checkout.expiresAt <= new Date() ? 'expired' : action;
   if (status === 'reserved') return receipt(checkout);
   if (status === 'completed') {
-    const selected = await confirmSelection(checkout.buyerId, checkoutSelection(checkout), session);
+    let selected;
+    try {
+      selected = await confirmSelection(checkout.buyerId, checkoutSelection(checkout), session, checkout.commerceSource);
+    } catch (error) {
+      if (checkout.commerceSource === APIE && error.statusCode === 409) return settle(checkout, 'failed', session);
+      throw error;
+    }
     if (!checkout.sandboxPayment) await verifyReservedPrice(checkout, selected, session);
     else if (selected.checkoutFloorPricePaise != null && checkout.unitPricePaise < selected.checkoutFloorPricePaise) {
       fail(409, 'The reserved price is no longer available.');
     }
     if (checkout.expiresAt <= new Date()) return settle(checkout, 'expired', session);
   } else {
+    if (checkout.commerceSource === APIE) await fenceApieSkuMutation(CatalogDraft.db.db, session);
     const restored = await CatalogOffer.updateOne({ _id: checkout.offerId, stock: { $lte: Number.MAX_SAFE_INTEGER - checkout.quantity } },
       { $inc: { stock: checkout.quantity } }, { session }).maxTimeMS(QUERY_TIMEOUT_MS);
     if (restored.matchedCount !== 1) throw new Error('Checkout stock could not be restored.');
@@ -238,13 +259,13 @@ const settle = async (checkout, action, session) => {
   checkout.status = status;
   await checkout.save({ session });
   if (status === 'completed' && checkout.cartSelectionId) {
-    await CatalogCartSelection.deleteOne({ _id: checkout.buyerId, selectionId: checkout.cartSelectionId }, { session })
+    await CatalogCartSelection.deleteOne({ ...cartOwner(checkout.buyerId, checkout.commerceSource), selectionId: checkout.cartSelectionId }, { session })
       .maxTimeMS(QUERY_TIMEOUT_MS);
   }
   return receipt(checkout);
 };
 
-const beginCheckout = async (buyerId, listingId, body) => {
+const beginCheckout = async (buyerId, listingId, body, source) => {
   const { offerId, quantity, unitPricePaise, cartSelectionId, pricingFingerprint } = body;
   const requestId = validRequestId(body.requestId);
   if (cartSelectionId !== undefined) validRequestId(cartSelectionId, 'cart selection');
@@ -256,7 +277,7 @@ const beginCheckout = async (buyerId, listingId, body) => {
   if (pricingFingerprint !== undefined && (typeof pricingFingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(pricingFingerprint))) {
     fail(400, 'Confirm the current checkout price.');
   }
-  const existing = await findCheckout(buyerId, requestId, null);
+  const existing = await findCheckout(buyerId, requestId, null, source);
   const hasLegacyAddress = existing && !existing.destinationRegion?.addressFingerprint && body.deliveryAddress === undefined;
   const address = hasLegacyAddress ? null : normalizeDeliveryAddress(body.deliveryAddress);
   const pincode = address?.pincode ?? body.pincode;
@@ -271,26 +292,26 @@ const beginCheckout = async (buyerId, listingId, body) => {
   ])).digest('hex');
   const destinationRegion = existing ? existing.destinationRegion : { ...verifyDeliveryAddress(address), addressFingerprint };
   const selection = { listingId, offerId, pincode, unitPricePaise, destinationRegion };
-  const partnerCoverageCheckedAt = existing ? undefined : await checkPartnerBeforeWrite(buyerId, selection);
+  const partnerCoverageCheckedAt = existing || source === APIE ? undefined : await checkPartnerBeforeWrite(buyerId, selection);
   return runCatalogTransaction(async (session) => {
-    const prior = await findCheckout(buyerId, requestId, session);
+    const prior = await findCheckout(buyerId, requestId, session, source);
     if (prior) {
       if (prior.fingerprint !== fingerprint) fail(409, 'This request ID already belongs to a different checkout.');
       return settle(prior, 'reserved', session);
     }
 
     if (cartSelectionId) {
-      const cart = await CatalogCartSelection.updateOne({ _id: buyerId, selectionId: cartSelectionId, listingId, offerId, quantity, unitPricePaise },
+      const cart = await CatalogCartSelection.updateOne({ ...cartOwner(buyerId, source), selectionId: cartSelectionId, listingId, offerId, quantity, unitPricePaise },
         { $set: { lastCheckoutRequestId: requestId } }, { session, timestamps: false }).maxTimeMS(QUERY_TIMEOUT_MS);
       if (cart.matchedCount !== 1) fail(409, 'Your test cart changed. Reload it before starting checkout.');
     }
-    const selected = await confirmSelection(buyerId, { ...selection, partnerCoverageCheckedAt }, session);
+    const selected = await confirmSelection(buyerId, { ...selection, partnerCoverageCheckedAt }, session, source);
     const { listing } = selected;
-    const pricing = await readPromotionPricing(selected, destinationRegion, quantity, session);
-    if ((pricing.discountBreakdown.length || pricingFingerprint) && pricingFingerprint !== pricing.fingerprint) {
+    const pricing = source === APIE ? null : await readPromotionPricing(selected, destinationRegion, quantity, session);
+    if (pricing && (pricing.discountBreakdown.length || pricingFingerprint) && pricingFingerprint !== pricing.fingerprint) {
       fail(409, 'Confirm the price for your delivery address.', { priceQuote: quoteView(pricing) });
     }
-    const active = await CatalogCheckout.findOne({ buyerId, offerId: listing.offerId, status: 'reserved' })
+    const active = await CatalogCheckout.findOne({ buyerId, offerId: listing.offerId, status: 'reserved', commerceSource: source ?? null })
       .session(session).maxTimeMS(QUERY_TIMEOUT_MS);
     if (active) {
       if (active.expiresAt > new Date()) fail(409, 'Finish or cancel your existing checkout before reserving more stock.');
@@ -300,19 +321,25 @@ const beginCheckout = async (buyerId, listingId, body) => {
       { $inc: { stock: -quantity } }, { session }).maxTimeMS(QUERY_TIMEOUT_MS);
     if (hold.matchedCount !== 1) fail(409, 'There is not enough stock for this checkout.');
 
-    const checkout = new CatalogCheckout({ buyerId, requestId, fingerprint, cartSelectionId, offerId: listing.offerId, listingId: listing._id,
+    const orderLine = source === APIE ? {
+      productId: selected.preview.productId, variantId: selected.offer.variantId, title: selected.preview.title,
+      options: selected.offer.options, sellerName: selected.preview.sellerName, returnWindowDays: selected.offer.returnWindowDays,
+      currency: selected.offer.currency, approvalHash: selected.snapshotHash, totalPaise: unitPricePaise * quantity,
+      deliveryMethod: selected.checkoutCoverage.method,
+    } : undefined;
+    const checkout = new CatalogCheckout({ commerceSource: source, orderLine, buyerId, requestId, fingerprint, cartSelectionId, offerId: listing.offerId, listingId: listing._id,
       publicOfferId: offerId, publicListingId: listingId, destinationPincode: pincode, destinationRegion,
-      quantity, unitPricePaise: pricing.unitPricePaise, pricing, partnerCoverageCheckedAt,
+      quantity, unitPricePaise: pricing?.unitPricePaise ?? unitPricePaise, pricing: pricing ?? undefined, partnerCoverageCheckedAt,
       status: 'reserved', expiresAt: new Date(Date.now() + HOLD_TIME_MS) });
     await checkout.save({ session });
     return receipt(checkout);
   });
 };
 
-const requestedCheckout = (buyerId, id, action) => {
+const requestedCheckout = (buyerId, id, action, source) => {
   const requestId = validRequestId(id);
   return runCatalogTransaction(async (session) => {
-    const checkout = await findCheckout(buyerId, requestId, session);
+    const checkout = await findCheckout(buyerId, requestId, session, source);
     if (!checkout) fail(404, 'Checkout is unavailable.');
     if (checkout.sandboxPayment && ['completed', 'failed'].includes(action)) {
       fail(409, 'Check the Razorpay test payment to confirm this checkout.');
@@ -321,10 +348,10 @@ const requestedCheckout = (buyerId, id, action) => {
   });
 };
 
-const readCheckout = (buyerId, requestId) => requestedCheckout(buyerId, requestId, 'reserved');
-const finishCheckout = (buyerId, requestId, action) => {
+const readCheckout = (buyerId, requestId, source) => requestedCheckout(buyerId, requestId, 'reserved', source);
+const finishCheckout = (buyerId, requestId, action, source) => {
   if (!['completed', 'failed', 'cancelled'].includes(action)) fail(400, 'Choose a valid checkout action.');
-  return requestedCheckout(buyerId, requestId, action);
+  return requestedCheckout(buyerId, requestId, action, source);
 };
 
 const paymentTerms = checkout => ({
@@ -492,13 +519,13 @@ const checkSandboxEarningRefund = async (sellerId, id) => {
   return earning;
 };
 
-const sweepExpiredCheckouts = async () => {
-  const rows = await CatalogCheckout.find({ status: 'reserved', expiresAt: { $lte: new Date() } })
+const sweepExpiredCheckouts = async (source = null) => {
+  const rows = await CatalogCheckout.find({ commerceSource: source, status: 'reserved', expiresAt: { $lte: new Date() } })
     .sort({ expiresAt: 1 }).limit(SWEEP_LIMIT).select('buyerId requestId').lean().maxTimeMS(QUERY_TIMEOUT_MS);
   let failures = 0;
   for (const row of rows) {
     try {
-      await readCheckout(row.buyerId, row.requestId);
+      await readCheckout(row.buyerId, row.requestId, source);
     } catch {
       failures += 1;
     }
@@ -507,12 +534,17 @@ const sweepExpiredCheckouts = async () => {
 };
 
 const startCheckoutExpiry = () => {
-  if (!isCatalogPilotEnabled(mongoose.connection)) return () => {};
+  const pilotEnabled = () => isCatalogPilotEnabled(mongoose.connection);
+  const apieEnabled = () => isApieCommerceEnabled(mongoose.connection);
+  if (!pilotEnabled() && !apieEnabled()) return () => {};
   let running = false;
   const sweep = async () => {
-    if (running || !isCatalogPilotEnabled(mongoose.connection)) return;
+    if (running) return;
     running = true;
-    try { await sweepExpiredCheckouts(); }
+    try {
+      if (pilotEnabled()) await sweepExpiredCheckouts();
+      if (apieEnabled()) await sweepExpiredCheckouts(APIE);
+    }
     catch (error) { console.warn('[catalog-checkout] Expiry sweep failed:', error.codeName || error.name); }
     finally { running = false; }
   };
@@ -521,5 +553,5 @@ const startCheckoutExpiry = () => {
   return () => clearInterval(timer);
 };
 
-module.exports = { readCart, readCheckoutCart, confirmCartOffer, saveCart, removeCart, beginCheckout, readCheckout, finishCheckout, openSandbox, verifySandbox,
+module.exports = { APIE, readCart, readCheckoutCart, confirmCartOffer, saveCart, removeCart, beginCheckout, readCheckout, finishCheckout, openSandbox, verifySandbox,
   settleSandboxWebhook, readSandboxEarnings, checkSandboxEarningRefund, sweepExpiredCheckouts, startCheckoutExpiry };

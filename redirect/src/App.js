@@ -74,6 +74,7 @@ const CatalogPilot = process.env.NODE_ENV === 'development'
 const ApieListing = process.env.NODE_ENV === 'development' ? lazy(() => import('./pages/ApieListing')) : null;
 const CatalogBuyerPreview = process.env.NODE_ENV === 'development'
   ? lazy(() => import('./pages/CatalogBuyerPreview')) : null;
+const ApieBuyerCatalog = process.env.NODE_ENV === 'development' ? lazy(() => import('./pages/ApieBuyerCatalog')) : null;
 const CatalogOfferCheckout = process.env.NODE_ENV === 'development'
   ? lazy(() => import('./pages/CatalogOfferCheckout')) : null;
 const MyOrders = lazy(() => import('./pages/MyOrders'));
@@ -681,6 +682,11 @@ function AppContent() {
             <Route path="/marketplace" element={<Marketplace />} />
             {process.env.NODE_ENV === 'development' && <Route path="/marketplace/catalog-preview/:listingId"
               element={<RegisteredUserRoute><CatalogBuyerPreview /></RegisteredUserRoute>} />}
+            {process.env.NODE_ENV === 'development' && <>
+              <Route path="/marketplace/apie" element={<RegisteredUserRoute><ApieBuyerCatalog /></RegisteredUserRoute>} />
+              <Route path="/marketplace/apie/:listingId" element={<RegisteredUserRoute><CatalogBuyerPreview apie /></RegisteredUserRoute>} />
+              <Route path="/checkout/offer-apie/:listingId" element={<RegisteredUserRoute><CatalogOfferCheckout apie /></RegisteredUserRoute>} />
+            </>}
             <Route path="/marketplace/:slug" element={<ProductDetail />} />
             <Route path="/store/:username" element={<StorePage />} />
             <Route path="/become-seller" element={<BecomeASeller />} />

@@ -183,7 +183,9 @@ const draftListing = async (draft, offers, session) => {
   const declarationBlocks = {
     origin: rules.originApprovalBlock(draft.origin),
     delivery: rules.deliveryApprovalBlock(draft.delivery) ||
-      (draft.delivery?.method && draft.variantOfferIds?.length ? 'This delivery review covers one default Offer.' : null),
+      (draft.delivery?.method && draft.variantOfferIds?.length &&
+        (draft.delivery.method !== 'seller_managed' || !draft.delivery.destinationPincodes?.length)
+        ? 'For variant Offers, choose seller-managed shipping and list the covered destination PINs.' : null),
     packageContents: rules.contentsApprovalBlock(draft.packageContents),
     photos: draft.variantOfferIds?.length && photos.some(photo => !photo.variantKeys?.length)
       ? 'Move or remove photos outside the variant galleries.' : null,

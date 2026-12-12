@@ -88,3 +88,11 @@ This section supersedes seller draft-management and recovery scenarios in the hi
 | R06 / A09 | Synthetic exact typed extraction, conflict abstention, native PNG/PDF OCR and authenticated owner, revision, replay and replacement checks. |
 | R06 / A10 | Positive and negative identity pairs, conflicting model, edition and pack cues, GTIN checksum and top-three recall. The integration fixture verifies matching against the seller's own approvals only. |
 | R03 / A06 | Accepting suggestions writes seller confirmation lineage. Evidence-required fields, the compiler, and existing review authority stay separate. |
+
+## Phase 5 commerce
+
+| Requirement | Local coverage |
+|---|---|
+| R07 / A12 | Approved catalog discovery and exact Offer selection; isolated cart; server stock, price and eligibility; immutable receipts; transactional release and idempotency. Tested in a scoped authenticated replica set and through an actual browser purchase. |
+| R08 / A13–A15 | Reused simulated payment and verified delivery address and coverage. External capture, shipping, reconciliation and operating acceptance remain open. |
+| R09 / A16–A19 | Production and feature-off guards, registered-buyer and receipt ownership, bounded queries, distinct runtime grants and additive setup. See the [commerce runbook](COMMERCE_RUNBOOK.md). |

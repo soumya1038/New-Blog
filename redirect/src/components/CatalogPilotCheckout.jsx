@@ -2,7 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
 
-const endpoint = '/catalog-pilot/buyer-preview';
+const pilotEndpoint = '/catalog-pilot/buyer-preview';
+const apieEndpoint = '/catalog/v1/buyer';
 const actionClass = 'min-h-11 rounded-lg border border-[var(--border-color)] px-3 py-2 text-sm font-semibold disabled:opacity-50';
 const money = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 const discountNames = { sellerCoupon: 'Seller discount', platformEvent: 'Platform discount' };
@@ -28,9 +29,13 @@ const loadSandboxCheckout = () => new Promise((resolve, reject) => {
   document.head.appendChild(script);
 });
 
-export default function CatalogPilotCheckout({ listingId, offer, fromCart, cartKey, cartSelection, deliveryStates = [], onComplete, onOfferChanged }) {
-  const storageKey = `${fromCart ? 'catalog-cart-checkout' : 'catalog-checkout'}:${cartKey || listingId}`;
-  const legacyCartStorageKey = fromCart && cartKey && cartKey !== listingId ? `catalog-cart-checkout:${listingId}` : null;
+export default function CatalogPilotCheckout({ listingId, offer, fromCart, cartKey, cartSelection, deliveryStates = [], onComplete, onOfferChanged, apie = false }) {
+  const endpoint = apie ? apieEndpoint : pilotEndpoint;
+  const checkoutRoot = apie ? '/checkout/offer-apie' : '/checkout/offer-pilot';
+  const productRoot = apie ? '/marketplace/apie' : '/marketplace/catalog-preview';
+  const cartOnly = apie && !fromCart;
+  const storageKey = `${apie ? 'apie-cart-checkout' : fromCart ? 'catalog-cart-checkout' : 'catalog-checkout'}:${cartKey || listingId}`;
+  const legacyCartStorageKey = !apie && fromCart && cartKey && cartKey !== listingId ? `catalog-cart-checkout:${listingId}` : null;
   const selectionId = cartSelection?.selectionId;
   const lastCheckoutRequestId = cartSelection?.lastCheckoutRequestId;
   const pending = useRef(null);
@@ -68,7 +73,7 @@ export default function CatalogPilotCheckout({ listingId, offer, fromCart, cartK
         else setProblem({ message: 'Unable to load the previous checkout. Reload to try again.' });
       }).finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [storageKey, legacyCartStorageKey, lastCheckoutRequestId, selectionId]);
+  }, [endpoint, storageKey, legacyCartStorageKey, lastCheckoutRequestId, selectionId]);
 
   useEffect(() => {
     if (checkout?.status !== 'reserved') return undefined;
@@ -81,7 +86,7 @@ export default function CatalogPilotCheckout({ listingId, offer, fromCart, cartK
         .catch(() => {});
     }, Math.max(0, new Date(checkout.expiresAt).getTime() - Date.now()) + 1000);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [checkout]);
+  }, [checkout, endpoint]);
 
   const run = async (work) => {
     if (busy) return;
@@ -173,17 +178,17 @@ export default function CatalogPilotCheckout({ listingId, offer, fromCart, cartK
     setProblem(null);
   };
 
-  const canFinishReservation = !cartSelection || (offer && checkout?.listingId === listingId && checkout?.cartSelectionId === selectionId);
+  const canFinishReservation = !cartSelection || ((offer || apie) && checkout?.listingId === listingId && checkout?.cartSelectionId === selectionId);
   if (!offer && !checkout && !busy && !problem) return null;
   return (
     <section aria-label="Test checkout" className="space-y-3 rounded-xl border border-[var(--border-color)] p-4">
-      <h2 className="font-semibold">Test checkout</h2>
+      <h2 className="font-semibold">{cartOnly ? 'Test cart' : 'Test checkout'}</h2>
       {problem?.message && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{problem.message}</p>}
       {problem?.replacementListingId && (onOfferChanged
         ? <button className={actionClass} type="button" onClick={onOfferChanged}>Review the current Offer</button>
         : problem.replacementListingId === listingId
         ? <button className={actionClass} type="button" onClick={() => window.location.reload()}>Reload the current price</button>
-        : <Link className="inline-flex min-h-11 items-center underline" to={`/marketplace/catalog-preview/${problem.replacementListingId}`}>View the updated Offer</Link>)}
+        : <Link className="inline-flex min-h-11 items-center underline" to={`${productRoot}/${problem.replacementListingId}`}>View the updated Offer</Link>)}
       {checkout?.discountBreakdown?.length > 0 && ['reserved', 'completed'].includes(checkout.status) && (
         <ul aria-label="Applied discounts" className="space-y-1 text-sm">
           {checkout.discountBreakdown.map(({ source, unitDiscountPaise }) => (
@@ -210,9 +215,10 @@ export default function CatalogPilotCheckout({ listingId, offer, fromCart, cartK
         {checkout.status !== 'completed' && checkout.sandboxOrderReady && !checkout.sandboxReviewRequired &&
           <button className={actionClass} disabled={busy} type="button" onClick={() => verifySandbox()}>Check Razorpay test payment</button>}
         {offer && (!cartSelection || checkout.status !== 'completed') && <button className={actionClass} type="button" onClick={startAgain}>Start another test checkout</button>}
-      </> : offer && <form className="space-y-3" onSubmit={reserve}>
+      </> : offer && <form className="space-y-3" onSubmit={cartOnly ? event => { event.preventDefault(); addToCart(); } : reserve}>
         <fieldset className="grid min-w-0 gap-3 sm:grid-cols-2" disabled={busy || retrying}>
-          <legend className="mb-2 text-sm font-semibold">Delivery address in India</legend>
+          {!cartOnly && <legend className="mb-2 text-sm font-semibold">Delivery address in India</legend>}
+          {!cartOnly && <>
           {addressFields.map(({ name, label, autoComplete, maxLength, type = 'text', wide, optional }) => (
             <label key={name} className={`space-y-1 text-sm ${wide ? 'sm:col-span-2' : ''}`}>{label}
               <input required={!optional} type={type} value={address[name]} onChange={event => changeAddress(name, event.target.value)}
@@ -239,10 +245,11 @@ export default function CatalogPilotCheckout({ listingId, offer, fromCart, cartK
               {districtOptions.map(({ district: name, state }) => <option key={name} value={name}>{name} · {state}</option>)}
             </select>
           </label>}
+          </>}
           <label className="space-y-1 text-sm">Quantity
             <input required value={quantity} readOnly={Boolean(cartSelection)} onChange={event => {
               setQuantity(event.target.value); setAdded(false); setPriceQuote(null);
-            }} type="number" min={1} max={10}
+            }} type="number" min={1} max={cartOnly ? Math.min(10, offer.availableQuantity) : 10}
               className={`block w-full ${actionClass}`} />
           </label>
         </fieldset>
@@ -254,9 +261,9 @@ export default function CatalogPilotCheckout({ listingId, offer, fromCart, cartK
           <div className="flex justify-between gap-2 font-semibold"><dt>Test checkout total</dt><dd>{money.format(priceQuote.unitPricePaise * Number(quantity) / 100)}</dd></div>
         </dl>}
         <div className="flex flex-wrap gap-2">
-          <button className={actionClass} disabled={busy} type="submit">{retrying ? 'Retry reservation' : priceQuote ? 'Confirm price and reserve' : 'Reserve stock for test'}</button>
-          {!cartSelection && <button className={actionClass} disabled={busy || retrying} type="button" onClick={addToCart}>Add to test cart</button>}
-          {added && <Link className={`inline-flex items-center ${actionClass}`} to={`/checkout/offer-pilot/${offer.offerId}`}>Go to test checkout</Link>}
+          {!cartOnly && <button className={actionClass} disabled={busy} type="submit">{retrying ? 'Retry reservation' : priceQuote ? 'Confirm price and reserve' : 'Reserve stock for test'}</button>}
+          {!cartSelection && <button className={actionClass} disabled={busy || retrying} type={cartOnly ? 'submit' : 'button'} onClick={cartOnly ? undefined : addToCart}>Add to test cart</button>}
+          {added && <Link className={`inline-flex items-center ${actionClass}`} to={`${checkoutRoot}/${offer.offerId}`}>Go to test checkout</Link>}
         </div>
       </form>}
     </section>

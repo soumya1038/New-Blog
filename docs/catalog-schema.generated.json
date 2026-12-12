@@ -1621,6 +1621,22 @@
         ],
         [
           {
+            "_id": -1,
+            "status": 1
+          },
+          {
+            "name": "catalog_apie_commerce_discovery",
+            "partialFilterExpression": {
+              "status": "approved",
+              "apieSchemaId": {
+                "$type": "objectId"
+              }
+            },
+            "background": true
+          }
+        ],
+        [
+          {
             "apieSchemaId": 1,
             "status": 1,
             "_id": 1
@@ -5173,6 +5189,71 @@
           "_id"
         ],
         "properties": {
+          "commerceSource": {
+            "bsonType": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "apie",
+              null
+            ]
+          },
+          "orderLine": {
+            "required": [
+              "productId",
+              "variantId",
+              "title",
+              "sellerName",
+              "currency",
+              "approvalHash",
+              "totalPaise",
+              "deliveryMethod"
+            ],
+            "properties": {
+              "productId": {
+                "bsonType": "string"
+              },
+              "variantId": {
+                "bsonType": "string"
+              },
+              "title": {
+                "bsonType": "string"
+              },
+              "options": {},
+              "sellerName": {
+                "bsonType": "string"
+              },
+              "returnWindowDays": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "currency": {
+                "bsonType": "string",
+                "enum": [
+                  "INR"
+                ]
+              },
+              "approvalHash": {
+                "bsonType": "string"
+              },
+              "totalPaise": {
+                "bsonType": "number"
+              },
+              "deliveryMethod": {
+                "bsonType": "string",
+                "enum": [
+                  "seller_managed"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
           "buyerId": {
             "bsonType": "objectId"
           },
@@ -5500,6 +5581,20 @@
         ],
         [
           {
+            "commerceSource": 1,
+            "status": 1,
+            "expiresAt": 1
+          },
+          {
+            "name": "catalog_apie_checkout_expiry",
+            "partialFilterExpression": {
+              "commerceSource": "apie"
+            },
+            "background": true
+          }
+        ],
+        [
+          {
             "sandboxPayment.orderId": 1
           },
           {
@@ -5542,6 +5637,12 @@
           "unitPricePaise"
         ],
         "properties": {
+          "apieBuyerId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
           "_id": {
             "bsonType": "objectId"
           },
@@ -5589,7 +5690,23 @@
           }
         }
       },
-      "indexes": []
+      "indexes": [
+        [
+          {
+            "apieBuyerId": 1
+          },
+          {
+            "name": "catalog_apie_cart_owner",
+            "unique": true,
+            "partialFilterExpression": {
+              "apieBuyerId": {
+                "$type": "objectId"
+              }
+            },
+            "background": true
+          }
+        ]
+      ]
     },
     "CatalogApieIntelligenceEvent": {
       "collection": "catalogapieintelligenceevents",

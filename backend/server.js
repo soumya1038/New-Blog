@@ -671,9 +671,9 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
     }
 
     startPendingPaymentExpiryJob();
-    startCheckoutExpiry();
     startBackInStockAlerts(io);
     }
+    startCheckoutExpiry();
 
     const bindHost = process.env.NODE_ENV === 'development' && process.env.BACKEND_BIND_HOST === '127.0.0.1'
       ? '127.0.0.1' : '0.0.0.0';

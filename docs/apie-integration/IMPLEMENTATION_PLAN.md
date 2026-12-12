@@ -102,3 +102,7 @@ Use the [Phase 3 governance runbook](GOVERNANCE_RUNBOOK.md) for additive provisi
 ## Phase 4 advisory listing intelligence
 
 The [intelligence runbook](INTELLIGENCE_RUNBOOK.md) covers local extraction, OCR, seller review, duplicate candidates, question planning, verification and rollback. The integration stays within the shared private Bookmark and Notebook editor.
+
+## Phase 5 development commerce
+
+From the accepted Phase 4 and startup checkpoint, the development buyer path reuses the native Offer and checkout services with Phase 3 approval and evidence checks. Scope is physical Bookmark and Notebook products, one Offer per test cart, simulated payment and seller-managed fixture PIN coverage. See the [commerce runbook](COMMERCE_RUNBOOK.md) for setup, rollback and remaining production gates.
