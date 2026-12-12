@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { buildEdit, listingForm, newOffer, paise, restoreListingEdits } from './listingForm';
 import { Facts, Offers } from './ListingFields';
 import { ListingPreview } from './ListingPreview';
-import { suggestionDecisions } from './IntelligencePanel';
+import { IntelligencePanel, suggestionDecisions } from './IntelligencePanel';
 
 const schema = {
   fields: [{ key: 'title', label: 'Title', scope: 'product', type: 'text', required: true },
@@ -47,6 +47,17 @@ describe('bookmark listing editor', () => {
     expect(suggestionDecisions(analysis,{ pages:'accept',cover:'reject',signed:'accept' },
       [{ field:'pageCount',value:128 },{ field:'signed',value:false }]))
       .toEqual({ analysisId:'analysis', decisions:[{ id:'cover',choice:'reject' },{ id:'signed',choice:'accept' }] });
+  });
+
+  it('prompts for a definite value and shows the source of an ambiguous field', () => {
+    const result = renderToStaticMarkup(<IntelligencePanel schema={{ categoryKey: 'notebook' }} revision={1} media={[]}
+      analysis={{ revision: 1, suggestions: [], matches: [], plan: {}, issues: [{
+        field: 'coverType', label: 'Cover type', code: 'UNCERTAIN_SOURCE', reason: 'AMBIGUOUS_VALUE',
+        provenance: { location: 'Line 1', excerpt: 'Cover type: Hardcover vs Softcover' },
+      }] }} choices={{}} busy={false} />);
+    expect(result).toContain('Enter one definite value.');
+    expect(result).toContain('Cover type: Hardcover vs Softcover');
+    expect(result).not.toContain('Use Cover type');
   });
 
   it('renders configured Notebook fields and axes through the same controls', () => {

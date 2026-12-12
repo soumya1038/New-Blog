@@ -72,6 +72,9 @@ const statementText = normalized => normalized.replace(/\s+/gu, ' ')
   .replace(/\b(we|they|you)['’]re\b/gu, '$1 are')
   .replace(/\bi['’]m\b/gu, 'i am');
 
+const alternativeSeparator = /\s(?:or[,:]?\s|\(?(?:vs(?:\.\s*|\s+)|versus\s+))\S|\S\s*\|\s*\S/u;
+const alternativeList = /^(?:(?:(?:choose|choice|decide|select|pick) )?between \S.* and \S|one of\s*:\s*\S.*[,;]\s*\S)/u;
+
 const qualityIssue = (field, value) => {
   if (typeof value !== 'string') return null;
   const normalized = qualityText(value);
@@ -86,7 +89,8 @@ const qualityIssue = (field, value) => {
     }
     const parts = normalized.split('/');
     const ambiguousSlash = parts.length > 1 && !parts.every(part => /\d+(?:\.\d+)?\s*%\s*\p{L}/u.test(part));
-    if (ambiguousSlash || /(?:\s\bor\b\s|\b(?:maybe|possibly|probably|not sure|unknown|pending|tbd)\b)/u.test(normalized)) {
+    if (ambiguousSlash || alternativeSeparator.test(statement) || alternativeList.test(statement) ||
+      /\b(?:maybe|possibly|probably|not sure|unknown|pending|tbd)\b/u.test(normalized)) {
       return 'AMBIGUOUS_VALUE';
     }
   }

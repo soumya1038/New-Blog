@@ -47,6 +47,74 @@ test('synthetic extraction measures exact typed values, abstention and provenanc
   assert.deepEqual(output.issues.map(row=>row.code),['CONFLICT']);
 });
 
+const coverAlternatives = [
+  'Hardcover vs Softcover',
+  'Hardcover VS. Softcover',
+  'Hardcover vs.Softcover',
+  'Hardcover versus Softcover',
+  'Hardcover or Softcover',
+  'Either hardcover or softcover',
+  'Choose between hardcover and softcover',
+  'One of: hardcover, softcover',
+  'Hardcover / Softcover',
+  'Hardcover | Softcover',
+];
+
+test('single-value extraction flags explicit alternatives with original source provenance', () => {
+  const shape = schema('notebook');
+  for (const [label, field, value] of [
+    ...coverAlternatives.map(value => ['Cover type', 'coverType', value]),
+    ['Page count', 'pageCount', '96 vs 144'],
+  ]) {
+    const source = notes(label + ': ' + value);
+    const result = extractSuggestions(shape, [source]);
+    assert.deepEqual(result.suggestions, [], value);
+    const [issue] = result.issues;
+    assert.equal(issue?.field, field, value);
+    assert.equal(issue.code, 'UNCERTAIN_SOURCE', value);
+    assert.equal(issue.reason, 'AMBIGUOUS_VALUE', value);
+    assert.equal(issue.provenance.sourceHash, source.hash);
+    assert.equal(issue.provenance.sourceVersion, source.version);
+    assert.ok(issue.provenance.extractorVersion);
+    assert.equal(issue.provenance.excerpt, source.text);
+    assert.equal(issue.provenance.location, 'Line 1');
+  }
+  const correctedPlusAmbiguous = extractSuggestions(shape, [
+    notes('Cover type: Hardcover'), notes('Cover type: Softcover versus Hardcover'),
+  ]);
+  assert.deepEqual(correctedPlusAmbiguous.suggestions, []);
+  assert.equal(correctedPlusAmbiguous.issues[0].reason, 'AMBIGUOUS_VALUE');
+});
+
+test('compiler leaves confirmed alternatives unresolved and keeps legitimate compounds and prose', () => {
+  const title = 'Hardcover vs. Softcover Field Guide';
+  const description = 'Choose between pencil and pen for notes. The guide compares ruled versus plain pages.';
+  const confirmed = (field, value) => ({ id:field, field, value, source:'seller_confirmed' });
+  const compile = (category, field, value) => compileListing({
+    schema:schema(category), current:true, draftId:'fixture', revision:1, asOf:new Date('2026-01-01Z'),
+    claims:[confirmed('title', title), confirmed('description', description), confirmed(field, value)],
+  });
+  for (const [field, value] of [
+    ...coverAlternatives.map(value => ['coverType', value]),
+    ['pageCount', '96 vs 144'],
+  ]) {
+    const result = compile('notebook', field, value);
+    assert.equal(result.eligible, false, value);
+    assert.deepEqual(result.diagnostics.map(row => [row.field, row.code]), [[field, 'AMBIGUOUS_VALUE']], value);
+    assert.ok(result.questions.some(row => row.field === field && row.reason === 'AMBIGUOUS_VALUE'));
+    assert.deepEqual(result.resolvedFacts.map(row => row.value), [title, description], value);
+  }
+  for (const material of ['Paper and linen', '60% cotton / 40% linen', 'Cotton + linen', 'Paper, cotton and linen']) {
+    const result = compile('handmade-bookmark', 'material', material);
+    assert.equal(result.eligible, true, material);
+    assert.equal(result.resolvedFacts.find(row => row.field === 'material')?.value, material);
+    assert.equal(extractSuggestions(schema('handmade-bookmark'), [notes('Material: ' + material)]).suggestions[0]?.value, material);
+  }
+  assert.equal(compile('notebook', 'coverType', 'Hardcover').eligible, true);
+  assert.deepEqual(extractSuggestions(schema('notebook'), [notes('Title: ' + title + '\nDescription: ' + description)])
+    .suggestions.map(row => row.value), [title, description]);
+});
+
 test('synthetic identity measures pair accuracy and top-three candidate recovery', t => {
   let tp=0,fp=0,fn=0,tn=0,top3=0;
   for (const [left,right,positive,options={}] of pairs) {

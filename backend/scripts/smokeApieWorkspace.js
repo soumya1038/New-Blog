@@ -213,7 +213,7 @@ test('APIE workspace reviews one immutable submission and isolates private Listi
   assert.equal((await call('other', 'GET', `${privatePath}/photos/${first.photo.id}`)).status, 404);
   assert.equal((await call('other', 'GET', `/legacy/buyer-preview/${result.preview.offers[0].listingId}`)).status, 404);
   await checkPhase3Governance({ t, fixture, uri, governance, cli, call, requestId, photo, photo2, privatePath, seller });
-  await checkPhase4Intelligence({ t, fixture, call, requestId, seller, firstPhoto: first.photo.id });
+  await checkPhase4Intelligence({ t, fixture, call, requestId, seller, firstPhoto: first.photo.id, photo, photo2 });
   process.env.NODE_ENV = 'production';
   assert.equal((await call(seller, 'POST', path + '/intelligence', {})).status, 404);
   assert.equal((await call('reviewer', 'GET', `${review}/preview`)).status, 404);

@@ -63,8 +63,14 @@ export function IntelligencePanel({ schema, revision, media, analysis, choices, 
             </div>}
         </li>;
       })}</ul>
-      {analysis.issues.map(issue => <p key={issue.field} className="text-sm">{issue.label}: {issue.code === 'CONFLICT'
-        ? 'The source gives conflicting values. Enter the correct value.' : 'Check the unclear value and enter it yourself.'}</p>)}
+      {analysis.issues.map(issue => <div key={issue.field} className="space-y-1 text-sm">
+        <p>{issue.label}: {issue.code === 'CONFLICT' ? 'The source gives conflicting values. Enter the correct value.'
+          : issue.reason === 'AMBIGUOUS_VALUE' ? 'Enter one definite value.'
+          : 'Check the unclear value and enter it yourself.'}</p>
+        {issue.provenance && <blockquote className="break-words text-[var(--text-secondary)]">
+          {issue.provenance.location}: {issue.provenance.excerpt}
+        </blockquote>}
+      </div>)}
       {!!analysis.matches.length && <section aria-label="Possible matches in your catalog">
         <h3 className="font-semibold">Possible matches in your catalog</h3>
         <ul className="space-y-2">{analysis.matches.map((match,index) => <li key={index} className="text-sm">

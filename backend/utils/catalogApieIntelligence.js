@@ -1,6 +1,6 @@
 const { canonicalHash, orderedFields, qualityIssue, validClaimValue } = require('./catalogSchemaRules');
 
-const ENGINE = 'catalog-rules-1';
+const ENGINE = 'catalog-rules-2';
 const SOURCE_LIMIT = 5000;
 const MAX_SUGGESTIONS = 16;
 const unresolvedLabel = /^(?:t\.?\s*b\.?\s*c\.?|undecided|not applicable|coming soon)$/iu;
@@ -36,12 +36,14 @@ const extractSuggestions = (schema, sources) => {
   const candidates = new Map();
   const add = (field, raw, source, lineNo, excerpt, prose) => {
     const value = typed(field, raw);
-    const valid = value !== undefined && !unresolvedLabel.test(raw.trim()) && !qualityIssue(field, value) && validClaimValue(schema.categoryKey, field, value);
+    const issue = qualityIssue(field, value ?? raw);
+    const valid = value !== undefined && !unresolvedLabel.test(raw.trim()) && !issue &&
+      validClaimValue(schema.categoryKey, field, value);
     const method = source.method === 'notes' ? prose ? 'constrained_prose' : 'explicit_label' : source.method;
     const provenance = { method, sourceHash: source.hash, sourceVersion: source.version, extractorVersion: ENGINE,
       location: source.method === 'document_ocr' ? 'Page 1, line ' + lineNo : 'Line ' + lineNo, excerpt: excerpt.slice(0, 240) };
     if (!candidates.has(field.key)) candidates.set(field.key, []);
-    candidates.get(field.key).push({ value, valid, provenance });
+    candidates.get(field.key).push({ value, valid, issue, provenance });
   };
   for (const source of sources) {
     source.text.split(/\r?\n/).forEach((line, index) => {
@@ -61,7 +63,10 @@ const extractSuggestions = (schema, sources) => {
     if (!rows) continue;
     const values = new Set(rows.filter(row => row.valid).map(row => canonicalHash(row.value)));
     if (values.size !== 1 || rows.some(row => !row.valid)) {
-      issues.push({ field: field.key, label: field.label, code: values.size > 1 ? 'CONFLICT' : 'UNCERTAIN_SOURCE' });
+      const ambiguous = rows.find(row => row.issue === 'AMBIGUOUS_VALUE');
+      issues.push({ field: field.key, label: field.label, code: values.size > 1 ? 'CONFLICT' : 'UNCERTAIN_SOURCE',
+        ...(ambiguous && { reason: ambiguous.issue, provenance: ambiguous.provenance }),
+      });
       continue;
     }
     if (suggestions.length >= MAX_SUGGESTIONS) continue;
