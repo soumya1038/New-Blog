@@ -47,9 +47,9 @@
   },
   "scripts": {
     "sync:app-version": "node ../scripts/sync-app-version.js",
-    "prestart": "node ../scripts/sync-app-version.js",
+    "prestart": "node ../scripts/run-local-node.js ../scripts/sync-app-version.js",
     "prebuild": "node ../scripts/sync-app-version.js",
-    "start": "node ./scripts/start.js",
+    "start": "node ../scripts/run-local-node.js ./scripts/start.js",
     "build": "node --max_old_space_size=4096 ./scripts/build.js",
     "android:sync": "npm run build && npx cap sync android",
     "android:open": "npx cap open android",
@@ -90,7 +90,7 @@
     "help:visual-evidence": "node ../scripts/create-help-visual-evidence-packet.js",
     "help:visual-readiness": "node ../scripts/report-help-visual-readiness.js",
     "help:visual-worksheet": "node ../scripts/create-help-visual-evidence-worksheet.js",
-    "dev": "node ./scripts/start.js",
+    "dev": "node ../scripts/run-local-node.js ./scripts/start.js",
     "cron": "node cron-worker.js",
     "start:all": "concurrently \"npm run dev\" \"npm run cron\""
   },

@@ -100,6 +100,7 @@ scripts/
 scripts/*
 !scripts/scan-tracked-secrets.js
 !scripts/sync-app-version.js
+!scripts/run-local-node.js
 !scripts/start-apie-local.ps1
 !scripts/start-apie-local.js
 !scripts/create-help-accessibility-verification-packet.js

@@ -6,10 +6,12 @@ scrubClientEnv();
 
 const vitePackagePath = require.resolve('vite/package.json');
 const viteBinPath = path.join(path.dirname(vitePackagePath), require(vitePackagePath).bin.vite);
+const args = process.argv.slice(2);
+const host = args.some(arg => arg === '--host' || arg.startsWith('--host=')) ? [] : ['--host', '127.0.0.1'];
 
 const result = spawnSync(
   process.execPath,
-  [viteBinPath, '--host', '0.0.0.0', ...process.argv.slice(2)],
+  [viteBinPath, ...host, ...args],
   {
     stdio: 'inherit',
     env: process.env,

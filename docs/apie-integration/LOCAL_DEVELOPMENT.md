@@ -1,5 +1,35 @@
 # Start local APIE on Windows
 
+## Separate development terminals
+
+Install Node.js 24 LTS with npm and run `npm ci --no-audit --no-fund` once from the repository root. The root lockfile covers both workspaces. The development scripts use Node 24 or the bundled Windows Node 24 at `%USERPROFILE%\.codex\tooling\node-24.24.0\node.exe` when available. The bundled fallback lets an existing system npm start development without changing the system Node installation. Use Node 24 with npm for workspace installs and builds.
+
+Prepare the authenticated loopback replica set and scoped account in [one-time setup](#one-time-setup-for-another-machine-or-checkout). Configure the APIE backend in the ignored `backend/.env` using the values below. Set `BACKEND_BIND_HOST=127.0.0.1` for separate terminal startup and `PORT=5000`. Match the MongoDB port to the selected profile. Set `FRONTEND_URL` and `PUBLIC_SITE_URL` to `http://localhost:3000` and `BACKEND_PUBLIC_URL` to `http://localhost:5000`. In the ignored `redirect/.env`, set `REACT_APP_API_URL=` so Vite proxies to port 5000. Keep provider credentials out of the isolated profile. Enable `CATALOG_APIE_COMMERCE_ENABLED=true` only if you need the offline checkout rehearsal.
+
+On the machine with the prepared integration fixture, start MongoDB in a separate PowerShell terminal if port 27622 is free.
+
+```powershell
+$data = Get-Content "$env:USERPROFILE\.codex\local-data\apie-integration\launcher-path.txt"
+$mongo = "$env:USERPROFILE\.codex\tooling\mongodb-win32-x86_64-windows-7.0.28\bin\mongod.exe"
+& $mongo --dbpath $data --replSet apie_local_rs --bind_ip 127.0.0.1 --port 27622 --keyFile (Join-Path $data 'mongo-keyfile') --auth --wiredTigerCacheSizeGB 0.25
+```
+
+From the repository root, in separate PowerShell or VS Code terminals, run the backend and frontend commands.
+
+```powershell
+cd backend
+npm run dev
+```
+
+```powershell
+cd redirect
+npm start
+```
+
+Open [the app](http://localhost:3000/login) and check [API readiness](http://127.0.0.1:5000/ready). The frontend startup synchronizes the display version from `redirect/package.json`. The frontend listens on loopback by default. A LAN rehearsal can explicitly pass `npm start -- --host 0.0.0.0`. Production APIE flags stay off.
+
+## Optional combined launcher
+
 From the APIE worktree root in Windows PowerShell, run the launcher.
 
 ```powershell

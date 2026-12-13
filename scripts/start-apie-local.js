@@ -39,10 +39,11 @@ function localConfig() {
     QUEUE_ENABLED: 'false',
     GROQ_API_KEY: 'local-offline-no-provider-access',
   };
-  const localKeys = ['CATALOG_APIE_COMMERCE_ENABLED', 'MONGODB_URI', 'JWT_SECRET', 'JWT_EXPIRE', 'ENCRYPTION_KEY', 'API_KEY_HASH_SECRET',
+  const localKeys = ['BACKEND_BIND_HOST', 'CATALOG_APIE_COMMERCE_ENABLED', 'MONGODB_URI', 'JWT_SECRET', 'JWT_EXPIRE', 'ENCRYPTION_KEY', 'API_KEY_HASH_SECRET',
     'VERIFICATION_CODE_PEPPER', 'TWO_FACTOR_SECRET', 'TEMPORARY_STATE_SECRET', 'CONTENT_VIEW_HASH_SECRET'];
   if (Object.keys(config).some(key => !Object.hasOwn(expected, key) && !localKeys.includes(key)) ||
-      Object.entries(expected).some(([key, value]) => config[key] !== value)) {
+      Object.entries(expected).some(([key, value]) => config[key] !== value) ||
+      (config.BACKEND_BIND_HOST !== undefined && config.BACKEND_BIND_HOST !== host)) {
     throw new Error('backend/.env does not match the isolated APIE profile. Check LOCAL_DEVELOPMENT.md.');
   }
   if (config.CATALOG_APIE_COMMERCE_ENABLED !== undefined && !['true', 'false'].includes(config.CATALOG_APIE_COMMERCE_ENABLED)) {
