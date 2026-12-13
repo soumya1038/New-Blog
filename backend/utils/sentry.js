@@ -1,4 +1,8 @@
 const Sentry = require('@sentry/node');
+const {
+  sanitizeSentryCaptureContext,
+  sanitizeSentryEvent,
+} = require('./operationalPrivacy');
 
 let sentryEnabled = false;
 let processHandlersRegistered = false;
@@ -12,7 +16,10 @@ const buildSentryOptions = () => ({
   dsn: process.env.SENTRY_DSN,
   environment: process.env.SENTRY_ENVIRONMENT || process.env.NODE_ENV || 'development',
   release: process.env.SENTRY_RELEASE || `backend@${process.env.npm_package_version || 'unknown'}`,
-  tracesSampleRate: parseSampleRate(process.env.SENTRY_TRACES_SAMPLE_RATE, 0.1)
+  tracesSampleRate: parseSampleRate(process.env.SENTRY_TRACES_SAMPLE_RATE, 0.1),
+  sendDefaultPii: false,
+  beforeSend: sanitizeSentryEvent,
+  beforeSendTransaction: sanitizeSentryEvent,
 });
 
 const registerProcessHandlers = () => {
@@ -60,7 +67,7 @@ const captureException = (error, context = {}) => {
   if (!sentryEnabled) return null;
 
   return Sentry.withScope((scope) => {
-    const { tags, extras, user, level } = context;
+    const { tags, extras, level } = sanitizeSentryCaptureContext(context);
 
     if (tags) {
       Object.entries(tags).forEach(([key, value]) => scope.setTag(key, String(value)));
@@ -70,7 +77,7 @@ const captureException = (error, context = {}) => {
       Object.entries(extras).forEach(([key, value]) => scope.setExtra(key, value));
     }
 
-    if (user) scope.setUser(user);
+    scope.setUser(null);
     if (level) scope.setLevel(level);
 
     return Sentry.captureException(error);

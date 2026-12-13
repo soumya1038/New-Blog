@@ -10,7 +10,10 @@ import { getCartProductId, getCartLineKey } from '../utils/cartLine';
 
 const FREE_SHIPPING_THRESHOLD = 1000;
 const CART_QTY_SYNC_DELAY_MS = 2000;
-const testCartPath = '/catalog-pilot/buyer-preview/cart';
+const testCartProfiles = [
+  { path: '/catalog-pilot/buyer-preview/cart', checkout: '/checkout/offer-pilot', label: 'Test Offer' },
+  { path: '/catalog/v1/buyer/cart', checkout: '/checkout/offer-apie', label: 'APIE test Offer' },
+];
 const testCartMoney = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 
 const CartDrawer = ({ open, onClose }) => {
@@ -42,23 +45,30 @@ const CartDrawer = ({ open, onClose }) => {
     const request = new AbortController();
     setTestSelection(null);
     setTestCartError('');
-    api.get(testCartPath, { signal: request.signal })
-      .then(({ data }) => { if (!request.signal.aborted) setTestSelection({ buyerId, cart: data.cart }); })
-      .catch(() => {});
+    Promise.all(testCartProfiles.map(async profile => {
+      try {
+        const { data } = await api.get(profile.path, { signal: request.signal });
+        return data.cart ? { ...profile, cart: data.cart } : null;
+      } catch { return null; }
+    })).then(rows => {
+      if (!request.signal.aborted) setTestSelection({ buyerId, rows: rows.filter(Boolean) });
+    });
     return () => request.abort();
   }, [open, buyerId, user?.isGuest, user?.role]);
 
-  const testCart = testSelection?.buyerId === buyerId && testSelection?.cart;
-  const removeTestCart = async () => {
+  const registered = process.env.NODE_ENV === 'development' && user && !user.isGuest && user.role !== 'guest';
+  const testCarts = registered && testSelection?.buyerId === buyerId ? testSelection.rows : [];
+  const removeTestCart = async ({ path, cart: selected }) => {
     setTestCartError('');
     try {
-      const { data } = await api.delete(`${testCartPath}/${testCart.selectionId}`);
-      setTestSelection({ buyerId, cart: data.cart });
+      const { data } = await api.delete(`${path}/${selected.selectionId}`);
+      setTestSelection(current => current?.buyerId === buyerId ? { buyerId,
+        rows: current.rows.flatMap(row => row.path !== path ? [row] : data.cart ? [{ ...row, cart: data.cart }] : []),
+      } : current);
     } catch {
       setTestCartError('Unable to remove the test Offer. Try again.');
     }
   };
-  const showTestCart = process.env.NODE_ENV === 'development' && Boolean(user && !user.isGuest && user.role !== 'guest' && testCart);
 
   useEffect(() => () => {
     Object.values(qtyTimersRef.current).forEach(clearTimeout);
@@ -153,7 +163,7 @@ const CartDrawer = ({ open, onClose }) => {
           <h2 className="font-bold text-[var(--text-primary)] flex items-center gap-2">
             <FaShoppingBag className="text-violet-500" /> Cart
             <span className="text-xs bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300 px-1.5 py-0.5 rounded-full font-semibold">
-              {cart.items.length + Number(showTestCart)}
+              {cart.items.length + testCarts.length}
             </span>
           </h2>
           <button onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--bg-secondary)] text-[var(--text-muted)]">
@@ -163,17 +173,18 @@ const CartDrawer = ({ open, onClose }) => {
 
         {/* Items */}
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
-          {showTestCart && <section aria-label="Test cart" className="space-y-2 rounded-lg border border-[var(--border-color)] p-3">
-            <h3 className="text-sm font-semibold">Test Offer</h3>
+          {testCarts.map(({ path, checkout, label, cart: testCart }) => <section key={path} aria-label={label}
+            className="space-y-2 rounded-lg border border-[var(--border-color)] p-3">
+            <h3 className="text-sm font-semibold">{label}</h3>
             <p className="break-words">{testCart.title}</p>
             <p className="text-sm">{testCart.quantity} units · {testCartMoney.format(testCart.quantity * testCart.unitPricePaise / 100)}</p>
-            {testCartError && <p role="alert" className="text-sm">{testCartError}</p>}
             <div className="flex flex-wrap gap-3 text-sm">
-              <Link className="inline-flex min-h-11 items-center underline" to={`/checkout/offer-pilot/${testCart.offerId}`} onClick={onClose}>Test checkout</Link>
-              <button type="button" className="min-h-11 underline" onClick={removeTestCart}>Remove test Offer</button>
+              <Link className="inline-flex min-h-11 items-center underline" to={`${checkout}/${testCart.offerId}`} onClick={onClose}>Test checkout</Link>
+              <button type="button" className="min-h-11 underline" onClick={() => removeTestCart({ path, cart: testCart })}>Remove test Offer</button>
             </div>
-          </section>}
-          {cart.items.length === 0 && !showTestCart ? (
+          </section>)}
+          {testCartError && <p role="alert" className="text-sm">{testCartError}</p>}
+          {cart.items.length === 0 && !testCarts.length ? (
             <div className="flex flex-col items-center justify-center h-full gap-3 text-[var(--text-muted)]">
               <FaShoppingBag size={44} className="opacity-30" />
               <p className="text-sm">Your cart is empty</p>

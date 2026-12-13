@@ -15,7 +15,6 @@
           "_id",
           "publicId",
           "type",
-          "title",
           "legacyCategory"
         ],
         "properties": {
@@ -31,8 +30,17 @@
               "physical"
             ]
           },
+          "apieManaged": {
+            "bsonType": [
+              "bool",
+              "null"
+            ]
+          },
           "title": {
-            "bsonType": "string"
+            "bsonType": [
+              "string",
+              "null"
+            ]
           },
           "description": {
             "bsonType": [
@@ -664,7 +672,26 @@
           }
         }
       },
-      "indexes": []
+      "indexes": [
+        [
+          {
+            "offerId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_legacy_offer",
+            "background": true
+          }
+        ],
+        [
+          {
+            "productId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_legacy_product",
+            "background": true
+          }
+        ]
+      ]
     },
     "CatalogListing": {
       "collection": "cataloglistings",
@@ -986,7 +1013,8 @@
                 "bsonType": "string",
                 "enum": [
                   "legacy_active",
-                  "pilot_qc"
+                  "pilot_qc",
+                  "apie_private"
                 ]
               },
               "policyVersion": {
@@ -1075,6 +1103,24 @@
           },
           "productId": {
             "bsonType": "string"
+          },
+          "apieSchemaId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "apieCompilationId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "apieAnalysisId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
           },
           "variantId": {
             "bsonType": [
@@ -1569,10 +1615,85 @@
         ],
         [
           {
+            "sellerId": 1,
             "status": 1,
             "_id": -1
           },
           {
+            "name": "catalog_apie_owned_approvals",
+            "partialFilterExpression": {
+              "apieSchemaId": {
+                "$type": "objectId"
+              }
+            },
+            "background": true
+          }
+        ],
+        [
+          {
+            "status": 1,
+            "_id": -1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "productId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_product",
+            "background": true
+          }
+        ],
+        [
+          {
+            "offerId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_draft_offer",
+            "background": true
+          }
+        ],
+        [
+          {
+            "variantOfferIds": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_variant_offers",
+            "background": true
+          }
+        ],
+        [
+          {
+            "_id": -1,
+            "status": 1
+          },
+          {
+            "name": "catalog_apie_commerce_discovery",
+            "partialFilterExpression": {
+              "status": "approved",
+              "apieSchemaId": {
+                "$type": "objectId"
+              }
+            },
+            "background": true
+          }
+        ],
+        [
+          {
+            "apieSchemaId": 1,
+            "status": 1,
+            "_id": 1
+          },
+          {
+            "name": "catalog_apie_schema_drafts_cursor",
+            "partialFilterExpression": {
+              "apieSchemaId": {
+                "$type": "objectId"
+              }
+            },
             "background": true
           }
         ]
@@ -1667,6 +1788,18 @@
           },
           "subjectId": {
             "bsonType": "objectId"
+          },
+          "apieCompilationId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "apieSnapshotHash": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
           },
           "revision": {
             "bsonType": [
@@ -3687,6 +3820,15 @@
           {
             "background": true
           }
+        ],
+        [
+          {
+            "variantOffers.offerId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_audited_offer",
+            "background": true
+          }
         ]
       ]
     },
@@ -4888,6 +5030,62 @@
           "label": {
             "bsonType": "string"
           },
+          "apieExpiresAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "apieReview": {
+            "required": [
+              "sellerId",
+              "claimId",
+              "sourceHash",
+              "status"
+            ],
+            "properties": {
+              "sellerId": {
+                "bsonType": "objectId"
+              },
+              "claimId": {
+                "bsonType": "objectId"
+              },
+              "sourceHash": {
+                "bsonType": "string"
+              },
+              "status": {
+                "bsonType": "string",
+                "enum": [
+                  "accepted",
+                  "rejected",
+                  "revoked",
+                  "pending"
+                ]
+              },
+              "reviewerId": {
+                "bsonType": [
+                  "objectId",
+                  "null"
+                ]
+              },
+              "reviewedAt": {
+                "bsonType": [
+                  "date",
+                  "null"
+                ]
+              },
+              "expiresAt": {
+                "bsonType": [
+                  "date",
+                  "null"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
           "_id": {
             "bsonType": "objectId"
           },
@@ -5046,6 +5244,71 @@
           "_id"
         ],
         "properties": {
+          "commerceSource": {
+            "bsonType": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "apie",
+              null
+            ]
+          },
+          "orderLine": {
+            "required": [
+              "productId",
+              "variantId",
+              "title",
+              "sellerName",
+              "currency",
+              "approvalHash",
+              "totalPaise",
+              "deliveryMethod"
+            ],
+            "properties": {
+              "productId": {
+                "bsonType": "string"
+              },
+              "variantId": {
+                "bsonType": "string"
+              },
+              "title": {
+                "bsonType": "string"
+              },
+              "options": {},
+              "sellerName": {
+                "bsonType": "string"
+              },
+              "returnWindowDays": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "currency": {
+                "bsonType": "string",
+                "enum": [
+                  "INR"
+                ]
+              },
+              "approvalHash": {
+                "bsonType": "string"
+              },
+              "totalPaise": {
+                "bsonType": "number"
+              },
+              "deliveryMethod": {
+                "bsonType": "string",
+                "enum": [
+                  "seller_managed"
+                ]
+              }
+            },
+            "bsonType": [
+              "object",
+              "null"
+            ]
+          },
           "buyerId": {
             "bsonType": "objectId"
           },
@@ -5373,6 +5636,29 @@
         ],
         [
           {
+            "offerId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_checkout",
+            "background": true
+          }
+        ],
+        [
+          {
+            "commerceSource": 1,
+            "status": 1,
+            "expiresAt": 1
+          },
+          {
+            "name": "catalog_apie_checkout_expiry",
+            "partialFilterExpression": {
+              "commerceSource": "apie"
+            },
+            "background": true
+          }
+        ],
+        [
+          {
             "sandboxPayment.orderId": 1
           },
           {
@@ -5415,6 +5701,12 @@
           "unitPricePaise"
         ],
         "properties": {
+          "apieBuyerId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
           "_id": {
             "bsonType": "objectId"
           },
@@ -5462,7 +5754,1055 @@
           }
         }
       },
+      "indexes": [
+        [
+          {
+            "offerId": 1
+          },
+          {
+            "name": "catalog_apie_reclaim_cart",
+            "background": true
+          }
+        ],
+        [
+          {
+            "apieBuyerId": 1
+          },
+          {
+            "name": "catalog_apie_cart_owner",
+            "unique": true,
+            "partialFilterExpression": {
+              "apieBuyerId": {
+                "$type": "objectId"
+              }
+            },
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogApieIntelligenceEvent": {
+      "collection": "catalogapieintelligenceevents",
+      "bsonSchema": {
+        "required": [
+          "kind",
+          "draftId",
+          "sellerId",
+          "schemaId",
+          "revision",
+          "result",
+          "_id"
+        ],
+        "properties": {
+          "kind": {
+            "bsonType": "string",
+            "enum": [
+              "analysis",
+              "review"
+            ]
+          },
+          "draftId": {
+            "bsonType": "objectId"
+          },
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "schemaId": {
+            "bsonType": "objectId"
+          },
+          "revision": {
+            "bsonType": "number"
+          },
+          "analysisId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "result": {},
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "sellerId": 1,
+            "draftId": 1,
+            "analysisId": 1,
+            "_id": 1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogGovernanceJob": {
+      "collection": "cataloggovernancejobs",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "kind",
+          "actorRef"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "kind": {
+            "bsonType": "string",
+            "enum": [
+              "schema",
+              "revoke",
+              "renew",
+              "revalidate"
+            ]
+          },
+          "actorRef": {
+            "bsonType": "string"
+          },
+          "reason": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "schemaId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "draftId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "evidenceId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "validUntil": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "cursor": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "completedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "completedAt": 1,
+            "_id": 1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "evidenceId": 1,
+            "kind": 1,
+            "validUntil": -1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogApieEvidenceExpiry": {
+      "collection": "catalogapieevidenceexpiries",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "draftId",
+          "evidenceId",
+          "dueAt"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "draftId": {
+            "bsonType": "objectId"
+          },
+          "evidenceId": {
+            "bsonType": "objectId"
+          },
+          "dueAt": {
+            "bsonType": "date"
+          },
+          "completedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "completedAt": 1,
+            "dueAt": 1,
+            "_id": 1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogGovernanceCheck": {
+      "collection": "cataloggovernancechecks",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "jobId",
+          "draftId",
+          "codes"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "jobId": {
+            "bsonType": "string"
+          },
+          "draftId": {
+            "bsonType": "objectId"
+          },
+          "snapshotHash": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "activeSchemaId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "codes": {
+            "bsonType": "array",
+            "items": {
+              "bsonType": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "draftId": 1,
+            "_id": 1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogSchemaVersion": {
+      "collection": "catalogschemaversions",
+      "bsonSchema": {
+        "required": [
+          "categoryKey",
+          "version",
+          "payload",
+          "payloadHash",
+          "_id"
+        ],
+        "properties": {
+          "categoryKey": {
+            "bsonType": "string"
+          },
+          "version": {
+            "bsonType": "number"
+          },
+          "payload": {},
+          "payloadHash": {
+            "bsonType": "string"
+          },
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "categoryKey": 1,
+            "version": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogSchemaHead": {
+      "collection": "catalogschemaheads",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "schemaId"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "schemaId": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
       "indexes": []
+    },
+    "CatalogSchemaFence": {
+      "collection": "catalogschemafences",
+      "bsonSchema": {
+        "required": [
+          "_id"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "fence": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": []
+    },
+    "CatalogSchemaAuditEvent": {
+      "collection": "catalogschemaauditevents",
+      "bsonSchema": {
+        "required": [
+          "categoryKey",
+          "schemaId",
+          "actorRef",
+          "affectedDrafts",
+          "_id"
+        ],
+        "properties": {
+          "categoryKey": {
+            "bsonType": "string"
+          },
+          "schemaId": {
+            "bsonType": "objectId"
+          },
+          "previousSchemaId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "actorRef": {
+            "bsonType": "string"
+          },
+          "affectedDrafts": {
+            "bsonType": "number"
+          },
+          "impactHash": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "affectedSubmissions": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "affectedApprovals": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "categoryKey": 1,
+            "_id": -1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogClaim": {
+      "collection": "catalogclaims",
+      "bsonSchema": {
+        "required": [
+          "draftId",
+          "sellerId",
+          "schemaId",
+          "revision",
+          "field",
+          "source",
+          "actorRef",
+          "_id"
+        ],
+        "properties": {
+          "draftId": {
+            "bsonType": "objectId"
+          },
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "schemaId": {
+            "bsonType": "objectId"
+          },
+          "revision": {
+            "bsonType": "number"
+          },
+          "field": {
+            "bsonType": "string"
+          },
+          "variantId": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "bsonType": "string",
+            "enum": [
+              "seller_confirmed",
+              "document_supported",
+              "inferred"
+            ]
+          },
+          "actorRef": {
+            "bsonType": "string"
+          },
+          "value": {},
+          "withdrawn": {
+            "bsonType": [
+              "bool",
+              "null"
+            ]
+          },
+          "supersedes": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "sourceHash": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceVersion": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "sourceLocation": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "evidenceId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "suggestionReview": {},
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "draftId": 1,
+            "sellerId": 1,
+            "revision": 1,
+            "_id": 1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogCompilation": {
+      "collection": "catalogcompilations",
+      "bsonSchema": {
+        "required": [
+          "draftId",
+          "sellerId",
+          "schemaId",
+          "draftRevision",
+          "submittedRevision",
+          "snapshotHash",
+          "result",
+          "_id"
+        ],
+        "properties": {
+          "draftId": {
+            "bsonType": "objectId"
+          },
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "schemaId": {
+            "bsonType": "objectId"
+          },
+          "draftRevision": {
+            "bsonType": "number"
+          },
+          "submittedRevision": {
+            "bsonType": "number"
+          },
+          "snapshotHash": {
+            "bsonType": "string"
+          },
+          "result": {},
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "draftId": 1,
+            "draftRevision": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogApieMutation": {
+      "collection": "catalogapiemutations",
+      "bsonSchema": {
+        "required": [
+          "sellerId",
+          "resource",
+          "operation",
+          "requestId",
+          "payloadHash",
+          "result",
+          "_id"
+        ],
+        "properties": {
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "resource": {
+            "bsonType": "string"
+          },
+          "operation": {
+            "bsonType": "string"
+          },
+          "requestId": {
+            "bsonType": "string"
+          },
+          "payloadHash": {
+            "bsonType": "string"
+          },
+          "result": {},
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "sellerId": 1,
+            "resource": 1,
+            "operation": 1,
+            "requestId": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogSkuCertification": {
+      "collection": "catalogskucertifications",
+      "bsonSchema": {
+        "required": [
+          "contract",
+          "runId",
+          "actorRef",
+          "outcome",
+          "_id"
+        ],
+        "properties": {
+          "contract": {
+            "bsonType": "string"
+          },
+          "runId": {
+            "bsonType": "string"
+          },
+          "actorRef": {
+            "bsonType": "string"
+          },
+          "outcome": {
+            "bsonType": "string",
+            "enum": [
+              "maintenance",
+              "pending",
+              "verified",
+              "invalid"
+            ]
+          },
+          "scanned": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "invalid": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "collectionId": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "contract": 1,
+            "_id": -1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "CatalogSkuReadiness": {
+      "collection": "catalogskureadinesses",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "runId",
+          "outcome"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "runId": {
+            "bsonType": "string"
+          },
+          "outcome": {
+            "bsonType": "string",
+            "enum": [
+              "maintenance",
+              "pending",
+              "verified",
+              "invalid"
+            ]
+          },
+          "collectionId": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "fenceProtocol": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "provisioningId": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": []
+    },
+    "CatalogApieOfferReclamation": {
+      "collection": "catalogapieofferreclamations",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "publicOfferId",
+          "productId",
+          "variantId",
+          "sellerId",
+          "draftId",
+          "planHash",
+          "actorRef",
+          "cutoff",
+          "createdAt"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "string"
+          },
+          "publicOfferId": {
+            "bsonType": "string"
+          },
+          "productId": {
+            "bsonType": "string"
+          },
+          "variantId": {
+            "bsonType": "string"
+          },
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "draftId": {
+            "bsonType": "objectId"
+          },
+          "planHash": {
+            "bsonType": "string"
+          },
+          "actorRef": {
+            "bsonType": "string"
+          },
+          "cutoff": {
+            "bsonType": "date"
+          },
+          "createdAt": {
+            "bsonType": "date"
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "publicOfferId": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ],
+        [
+          {
+            "sellerId": 1,
+            "productId": 1,
+            "variantId": 1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "planHash": 1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
     }
   }
 }

@@ -38,9 +38,12 @@ const compactCloudinaryPublicIds = (values = []) => {
   return ids;
 };
 
-const deleteCloudinaryPublicIdAcrossResourceTypes = async (value) => {
+const deleteCloudinaryPublicIdAcrossResourceTypes = async (value, { requireConfirmation = false } = {}) => {
   const publicId = normalizeCloudinaryPublicId(value);
-  if (!publicId) return false;
+  if (!publicId) {
+    if (requireConfirmation) throw new Error('Cloudinary cleanup has no valid storage reference');
+    return false;
+  }
 
   const results = await Promise.allSettled(
     CLOUDINARY_RESOURCE_TYPES.flatMap((resourceType) =>
@@ -51,6 +54,14 @@ const deleteCloudinaryPublicIdAcrossResourceTypes = async (value) => {
       }))
     )
   );
+
+  if (requireConfirmation && !results.every(result => (
+    result.status === 'fulfilled' && ['ok', 'not found'].includes(result.value?.result)
+  ))) {
+    throw Object.assign(new Error('Cloudinary could not confirm removal across resource types'), {
+      code: 'MEDIA_DELETION_UNCONFIRMED',
+    });
+  }
 
   const hasCloudinaryResponse = results.some((result) => result.status === 'fulfilled');
   if (!hasCloudinaryResponse) {

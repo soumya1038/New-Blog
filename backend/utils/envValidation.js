@@ -54,6 +54,17 @@ const SECRET_KEYS = [
   ...DEDICATED_SECRET_KEYS,
   'TURN_STATIC_AUTH_SECRET',
   'RAZORPAY_WEBHOOK_SECRET',
+  'WEB_PUSH_VAPID_PRIVATE_KEY',
+  'CHAT_SEARCH_HMAC_SECRET',
+  'CHAT_GROUP_POLICY_HMAC_SECRET',
+  'CHAT_GROUP_CALL_RECORDING_S3_SECRET_KEY',
+  'CHAT_GROUP_CALL_RECORDING_S3_SESSION_TOKEN',
+  'CHAT_LIVE_STREAM_HLS_S3_SECRET_KEY',
+  'CHAT_LIVE_STREAM_HLS_S3_SESSION_TOKEN',
+  'CHAT_LIVE_STREAM_HLS_CDN_SIGNING_SECRET',
+  'CHAT_BOT_TOKEN_PEPPER',
+  'CHAT_ROLLOUT_HASH_SECRET',
+  'CHAT_OPERATIONAL_EXPORT_BEARER_TOKEN',
 ];
 
 const getValue = (env, key) => String(env[key] || '').trim();
@@ -319,6 +330,83 @@ const INTEGER_RULES = [
   ['SOCKET_DIRECT_CALL_SESSION_TTL_SECONDS', 60, 24 * 60 * 60],
   ['SOCKET_DIRECT_CALL_SESSION_MAX_ENTRIES', 100, 100000],
   ['CALL_QUERY_MAX_TIME_MS', 100, 30000],
+  ['TURN_CREDENTIAL_TTL_SECONDS', 60, 3600],
+  ['TURN_CREDENTIAL_ISSUE_LIMIT_PER_MINUTE', 1, 120],
+  ['CHAT_DIRECT_CALL_RING_TIMEOUT_SECONDS', 5, 120],
+  ['CHAT_DIRECT_CALL_ACTIVE_LEASE_SECONDS', 60, 24 * 60 * 60],
+  ['CHAT_DIRECT_CALL_RETENTION_REVIEW_DAYS', 1, 3650],
+  ['CHAT_DIRECT_CALL_EXPIRY_BATCH_SIZE', 1, 500],
+  ['CHAT_DIRECT_CALL_REPORT_RETENTION_REVIEW_DAYS', 1, 3650],
+  ['CHAT_DIRECT_CALL_DIAGNOSTIC_RETENTION_REVIEW_DAYS', 1, 3650],
+  ['CHAT_DIRECT_CALL_DIAGNOSTIC_MIN_AGGREGATE_SAMPLES', 2, 100],
+  ['CHAT_DIRECT_CALL_INITIATION_LIMIT_PER_MINUTE', 1, 120],
+  ['CHAT_DIRECT_CALL_INITIATION_LIMIT_PER_DAY', 1, 1000],
+  ['CHAT_DIRECT_CALL_PEER_INITIATION_LIMIT_PER_HOUR', 1, 120],
+  ['CHAT_GROUP_CALL_MAX_PARTICIPANTS', 2, 10000],
+  ['CHAT_GROUP_CALL_GRANT_TTL_SECONDS', 60, 3600],
+  ['CHAT_GROUP_CALL_RETENTION_REVIEW_DAYS', 1, 3650],
+  ['CHAT_GROUP_CALL_PROVIDER_COMMAND_INTERVAL_MS', 250, 60000],
+  ['CHAT_GROUP_CALL_PROVIDER_COMMAND_LEASE_MS', 5000, 300000],
+  ['CHAT_GROUP_CALL_PROVIDER_COMMAND_BATCH_SIZE', 1, 500],
+  ['CHAT_GROUP_CALL_PROVIDER_COMMAND_MAX_ATTEMPTS', 1, 50],
+  ['CHAT_GROUP_CALL_RECONCILIATION_INTERVAL_MS', 5000, 3600000],
+  ['CHAT_GROUP_CALL_RECONCILIATION_LEASE_MS', 30000, 3600000],
+  ['CHAT_GROUP_CALL_RECONCILIATION_ROOM_LIMIT', 1, 1000],
+  ['CHAT_GROUP_CALL_RECONCILIATION_PARTICIPANT_LIMIT', 2, 10000],
+  ['CHAT_GROUP_CALL_RECONCILIATION_REPAIR_LIMIT', 1, 5000],
+  ['CHAT_GROUP_CALL_RECONCILIATION_MISSING_ROOM_GRACE_SECONDS', 10, 3600],
+  ['CHAT_GROUP_CALL_RECONCILIATION_JOINING_GRACE_SECONDS', 10, 3600],
+  ['CHAT_GROUP_CALL_RECORDING_CONSENT_WINDOW_SECONDS', 30, 3600],
+  ['CHAT_GROUP_CALL_RECORDING_MAX_PARTICIPANTS', 1, 1000],
+  ['CHAT_GROUP_CALL_RECORDING_WORKER_INTERVAL_MS', 1000, 60000],
+  ['CHAT_GROUP_CALL_RECORDING_WORKER_LEASE_MS', 5000, 300000],
+  ['CHAT_GROUP_CALL_RECORDING_WORKER_BATCH_SIZE', 1, 100],
+  ['CHAT_GROUP_CALL_RECORDING_WORKER_MAX_ATTEMPTS', 1, 50],
+  ['CHAT_GROUP_CALL_RECORDING_URL_TTL_SECONDS', 60, 900],
+  ['CHAT_GROUP_CALL_RECORDING_RETENTION_REVIEW_DAYS', 1, 3650],
+  ['CHAT_GROUP_CALL_RECORDING_STORAGE_TIMEOUT_MS', 1000, 60000],
+  ['CHAT_LIVE_STREAM_SFU_MAX_PUBLISHERS', 1, 100],
+  ['CHAT_LIVE_STREAM_SFU_MAX_VIEWERS', 1, 10000],
+  ['CHAT_LIVE_STREAM_SFU_VERIFIED_VIEWER_CAPACITY', 0, 10000],
+  ['CHAT_LIVE_STREAM_HLS_MAX_PUBLISHERS', 1, 100],
+  ['CHAT_LIVE_STREAM_HLS_VERIFIED_VIEWER_CAPACITY', 0, 500000],
+  ['CHAT_LIVE_STREAM_MAX_DEVICES_PER_USER', 1, 10],
+  ['CHAT_LIVE_STREAM_MAX_SCHEDULED_PER_CHANNEL', 1, 500],
+  ['CHAT_LIVE_STREAM_GRANT_TTL_SECONDS', 60, 3600],
+  ['CHAT_LIVE_STREAM_JOIN_RESERVATION_SECONDS', 60, 3600],
+  ['CHAT_LIVE_STREAM_RETENTION_REVIEW_DAYS', 1, 3650],
+  ['CHAT_LIVE_STREAM_PROVIDER_COMMAND_INTERVAL_MS', 250, 60000],
+  ['CHAT_LIVE_STREAM_PROVIDER_COMMAND_LEASE_MS', 5000, 300000],
+  ['CHAT_LIVE_STREAM_PROVIDER_COMMAND_BATCH_SIZE', 1, 500],
+  ['CHAT_LIVE_STREAM_PROVIDER_COMMAND_MAX_ATTEMPTS', 1, 50],
+  ['CHAT_LIVE_STREAM_HLS_WORKER_INTERVAL_MS', 1000, 60000],
+  ['CHAT_LIVE_STREAM_HLS_WORKER_LEASE_MS', 5000, 300000],
+  ['CHAT_LIVE_STREAM_HLS_WORKER_BATCH_SIZE', 1, 100],
+  ['CHAT_LIVE_STREAM_HLS_WORKER_MAX_ATTEMPTS', 1, 50],
+  ['CHAT_LIVE_STREAM_HLS_SEGMENT_SECONDS', 2, 10],
+  ['CHAT_LIVE_STREAM_HLS_MANIFEST_TOKEN_TTL_SECONDS', 30, 300],
+  ['CHAT_BOT_RETENTION_REVIEW_DAYS', 1, 3650],
+  ['CHAT_BOT_MAX_OWNED_BOTS', 1, 500],
+  ['CHAT_BOT_MAX_TEAM_MEMBERS', 1, 500],
+  ['CHAT_BOT_MAX_ACTIVE_TOKENS', 1, 100],
+  ['CHAT_BOT_TOKEN_MAX_TTL_DAYS', 1, 3650],
+  ['CHAT_BOT_DEFAULT_REQUESTS_PER_MINUTE', 1, 10000],
+  ['CHAT_BOT_DEFAULT_UPDATES_PER_MINUTE', 1, 10000],
+  ['CHAT_BOT_DEFAULT_MESSAGES_PER_MINUTE', 1, 10000],
+  ['CHAT_BOT_UPDATE_MAX_BYTES', 1024, 1024 * 1024],
+  ['CHAT_BOT_WEBHOOK_TIMEOUT_MS', 1000, 30000],
+  ['CHAT_BOT_WEBHOOK_MAX_RESPONSE_BYTES', 1024, 65536],
+  ['CHAT_BOT_WEBHOOK_WORKER_INTERVAL_MS', 250, 60000],
+  ['CHAT_BOT_WEBHOOK_WORKER_LEASE_MS', 5000, 300000],
+  ['CHAT_BOT_WEBHOOK_WORKER_BATCH_SIZE', 1, 100],
+  ['CHAT_BOT_WEBHOOK_MAX_ATTEMPTS', 1, 50],
+  ['CHAT_BOT_MAX_INSTALLATIONS_PER_CONVERSATION', 1, 200],
+  ['CHAT_GROUP_CALL_INVITATION_BATCH_LIMIT', 1, 500],
+  ['CHAT_GROUP_CALL_REMINDER_LEAD_MINUTES', 1, 1440],
+  ['CHAT_GROUP_CALL_REMINDER_INTERVAL_MS', 1000, 60000],
+  ['CHAT_GROUP_CALL_REMINDER_LEASE_MS', 5000, 300000],
+  ['CHAT_GROUP_CALL_REMINDER_BATCH_SIZE', 1, 500],
+  ['CHAT_GROUP_CALL_REMINDER_MAX_ATTEMPTS', 1, 50],
   ['NOTIFICATION_LIST_DEFAULT_LIMIT', 1, 500],
   ['NOTIFICATION_LIST_MAX_LIMIT', 1, 500],
   ['NOTIFICATION_LIST_MAX_PAGE', 1, 10000],
@@ -335,6 +423,8 @@ const INTEGER_RULES = [
   ['BG_REMOVER_WARMUP_RATE_LIMIT_MAX', 1, 1000],
   ['GROUP_MAX_MEMBERS', 2, 1000],
   ['GROUP_MEMBER_ADD_MAX', 1, 500],
+  ['CHAT_CHANNEL_MAX_SUBSCRIBERS', 2, 50000000],
+  ['CHAT_CHANNEL_MAX_ADMINISTRATORS', 1, 1000],
   ['GROUP_CALL_HISTORY_MAX_LIMIT', 1, 500],
   ['COMMENT_MAX_THREAD_DEPTH', 1, 100],
   ['COMMENT_DESCENDANT_DELETE_MAX', 1, 50000],
@@ -446,6 +536,7 @@ const INTEGER_RULES = [
   ['QUEUE_FALLBACK_JOB_DEDUPE_TTL_MS', 1000, 60 * 60 * 1000],
   ['QUEUE_FALLBACK_JOB_DEDUPE_MAX_ENTRIES', 100, 100000],
   ['QUEUE_REDIS_READY_TIMEOUT_MS', 1000, 60000],
+  ['CHAT_REALTIME_REDIS_STARTUP_TIMEOUT_MS', 1000, 60000],
   ['QUEUE_SCHEDULER_COMMAND_TIMEOUT_MS', 1000, 60000],
   ['ALERT_MAX_MEMORY_MB', 1, 1048576],
   ['ALERT_MAX_AVG_RESPONSE_MS', 1, 300000],
@@ -454,6 +545,17 @@ const INTEGER_RULES = [
   ['ALERT_SLOW_REQUEST_MS', 1, 300000],
   ['ALERT_ACTIVE_USER_WINDOW_MS', 1000, 24 * 60 * 60 * 1000],
   ['ALERT_ROUTE_STATS_MAX_ENTRIES', 50, 10000],
+  ['CHAT_OPERATIONAL_SAMPLE_LIMIT', 100, 10000],
+  ['CHAT_OPERATIONAL_LOG_SLOW_MS', 100, 300000],
+  ['CHAT_SOCKET_RECEIPT_ACK_TIMEOUT_MS', 500, 30000],
+  ['CHAT_OPERATIONAL_BACKLOG_PROBE_INTERVAL_MS', 10000, 3600000],
+  ['CHAT_OPERATIONAL_OUTBOX_BACKLOG_WARN', 1, 10000000],
+  ['CHAT_OPERATIONAL_OUTBOX_OLDEST_WARN_MS', 1000, 86400000],
+  ['CHAT_SYNC_EVIDENCE_MAX_RUN_MS', 10000, 3600000],
+  ['CHAT_OPERATIONAL_EXPORT_INTERVAL_MS', 10000, 3600000],
+  ['CHAT_OPERATIONAL_EXPORT_TIMEOUT_MS', 1000, 30000],
+  ['CHAT_OPERATIONAL_ALERT_MIN_SAMPLES', 10, 10000],
+  ['CHAT_ROLLOUT_PERCENT', 0, 100],
   ['BREVO_EMAIL_TIMEOUT_MS', 1000, 60000],
   ['BREVO_SMS_TIMEOUT_MS', 1000, 60000],
   ['OAUTH_PROVIDER_TIMEOUT_MS', 1000, 60000],
@@ -485,6 +587,672 @@ const validateEnvironment = ({ profile = 'server', env = process.env } = {}) => 
 
   if (isProduction) {
     PRODUCTION_REQUIRED.forEach((key) => required.add(key));
+  }
+  if (getValue(env, 'CHAT_PHASE2_SEARCH_ENABLED') === 'true') required.add('CHAT_SEARCH_HMAC_SECRET');
+  if (getValue(env, 'CHAT_PHASE2_PUSH_ENABLED') === 'true') {
+    const firebaseConfigured = Boolean(getValue(env, 'FIREBASE_PROJECT_ID'));
+    const webPushConfigured = ['WEB_PUSH_VAPID_SUBJECT', 'WEB_PUSH_VAPID_PUBLIC_KEY', 'WEB_PUSH_VAPID_PRIVATE_KEY'].every(key => getValue(env, key));
+    if (!firebaseConfigured && !webPushConfigured) errors.push('CHAT_PHASE2_PUSH_ENABLED requires FIREBASE_PROJECT_ID or a complete Web Push VAPID configuration');
+  }
+  if (getValue(env, 'CHAT_PHASE2_MEDIA_PIPELINE_ENABLED') === 'true') {
+    ['CLOUDINARY_CLOUD_NAME', 'CLOUDINARY_API_KEY', 'CLOUDINARY_API_SECRET', 'CLAMAV_HOST'].forEach(key => required.add(key));
+    if (getValue(env, 'CHAT_MEDIA_SCANNER_ENABLED') !== 'true') errors.push('CHAT_PHASE2_MEDIA_PIPELINE_ENABLED requires CHAT_MEDIA_SCANNER_ENABLED=true');
+    if (getValue(env, 'CHAT_MEDIA_CLEANUP_ENABLED') !== 'true') errors.push('CHAT_PHASE2_MEDIA_PIPELINE_ENABLED requires CHAT_MEDIA_CLEANUP_ENABLED=true');
+  }
+  for (const flag of ['CHAT_PHASE2_SAVED_MEDIA_FORWARD_ENABLED', 'CHAT_PHASE2_DIRECT_MEDIA_FORWARD_ENABLED', 'CHAT_PHASE3_GROUP_MEDIA_FORWARD_ENABLED']) {
+    if (getValue(env, flag) !== 'true') continue;
+    for (const dependency of ['CHAT_PHASE2_CHAT_ORGANIZATION_ENABLED', 'CHAT_PHASE2_MESSAGE_LIFECYCLE_ENABLED',
+      'CHAT_PHASE2_RICH_MESSAGES_ENABLED', 'CHAT_PHASE2_MEDIA_PIPELINE_ENABLED', 'CHAT_ORDERED_COMMANDS_ENABLED']) {
+      if (getValue(env, dependency) !== 'true') errors.push(`${flag} requires ${dependency}=true`);
+    }
+  }
+  if (getValue(env, 'CHAT_PHASE3_GROUP_MEDIA_FORWARD_ENABLED') === 'true') {
+    for (const dependency of ['CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED', 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED',
+      'CHAT_PHASE3_GROUP_ANTI_ABUSE_ENABLED', 'CHAT_PHASE3_GROUP_SCALE_ENABLED']) {
+      if (getValue(env, dependency) !== 'true') errors.push(`CHAT_PHASE3_GROUP_MEDIA_FORWARD_ENABLED requires ${dependency}=true`);
+    }
+    if (getValue(env, 'CHAT_OUTBOX_ENABLED') === 'false') errors.push('CHAT_PHASE3_GROUP_MEDIA_FORWARD_ENABLED requires the chat outbox');
+  }
+  if (getValue(env, 'CHAT_PHASE3_TOPIC_MEDIA_FORWARD_ENABLED') === 'true') {
+    for (const dependency of ['CHAT_PHASE3_GROUP_MEDIA_FORWARD_ENABLED', 'CHAT_PHASE3_FORUM_TOPICS_ENABLED']) {
+      if (getValue(env, dependency) !== 'true') errors.push(`CHAT_PHASE3_TOPIC_MEDIA_FORWARD_ENABLED requires ${dependency}=true`);
+    }
+  }
+  if (
+    getValue(env, 'CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED') === 'true'
+    && getValue(env, 'CHAT_ORDERED_COMMANDS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED requires CHAT_ORDERED_COMMANDS_ENABLED=true');
+  }
+  if (
+    getValue(env, 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED requires CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED=true');
+  }
+  if (
+    getValue(env, 'CHAT_PHASE3_GROUP_INVITES_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE3_GROUP_INVITES_ENABLED requires CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED=true');
+  }
+  if (
+    getValue(env, 'CHAT_PHASE3_GROUP_DISCOVERY_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE3_GROUP_DISCOVERY_ENABLED requires CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED=true');
+  }
+  if (
+    getValue(env, 'CHAT_PHASE3_GROUP_AUDIT_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE3_GROUP_AUDIT_ENABLED requires CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED=true');
+  }
+  if (
+    getValue(env, 'CHAT_PHASE3_GROUP_EXPERIENCE_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE3_GROUP_EXPERIENCE_ENABLED requires CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED=true');
+  }
+  if (getValue(env, 'CHAT_PHASE3_GROUP_ANTI_ABUSE_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE3_GROUP_ANTI_ABUSE_ENABLED requires CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED=true');
+    }
+    required.add('CHAT_GROUP_POLICY_HMAC_SECRET');
+  }
+  if (getValue(env, 'CHAT_PHASE3_FORUM_TOPICS_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE3_FORUM_TOPICS_ENABLED requires CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE2_SEARCH_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE3_FORUM_TOPICS_ENABLED requires CHAT_PHASE2_SEARCH_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE3_GROUP_EXPERIENCE_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE3_FORUM_TOPICS_ENABLED requires CHAT_PHASE3_GROUP_EXPERIENCE_ENABLED=true');
+    }
+  }
+  if (
+    getValue(env, 'CHAT_PHASE3_GROUP_SCALE_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE3_GROUP_SCALE_ENABLED requires CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED=true');
+  }
+  if (getValue(env, 'CHAT_PHASE4_CHANNEL_FOUNDATION_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_ORDERED_COMMANDS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE4_CHANNEL_FOUNDATION_ENABLED requires CHAT_ORDERED_COMMANDS_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE4_CHANNEL_FOUNDATION_ENABLED requires CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED=true');
+    }
+  }
+  if (getValue(env, 'CHAT_PHASE4_CHANNEL_POSTS_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE4_CHANNEL_FOUNDATION_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE4_CHANNEL_POSTS_ENABLED requires CHAT_PHASE4_CHANNEL_FOUNDATION_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE2_SEARCH_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE4_CHANNEL_POSTS_ENABLED requires CHAT_PHASE2_SEARCH_ENABLED=true');
+    }
+  }
+  if (
+    getValue(env, 'CHAT_PHASE4_CHANNEL_ENGAGEMENT_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE4_CHANNEL_POSTS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE4_CHANNEL_ENGAGEMENT_ENABLED requires CHAT_PHASE4_CHANNEL_POSTS_ENABLED=true');
+  }
+  if (
+    getValue(env, 'CHAT_PHASE4_CHANNEL_SCHEDULING_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE4_CHANNEL_POSTS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE4_CHANNEL_SCHEDULING_ENABLED requires CHAT_PHASE4_CHANNEL_POSTS_ENABLED=true');
+  }
+  if (getValue(env, 'CHAT_PHASE4_CHANNEL_RICH_POSTS_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE4_CHANNEL_POSTS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE4_CHANNEL_RICH_POSTS_ENABLED requires CHAT_PHASE4_CHANNEL_POSTS_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE2_RICH_MESSAGES_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE4_CHANNEL_RICH_POSTS_ENABLED requires CHAT_PHASE2_RICH_MESSAGES_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE2_MEDIA_PIPELINE_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE4_CHANNEL_RICH_POSTS_ENABLED requires CHAT_PHASE2_MEDIA_PIPELINE_ENABLED=true');
+    }
+  }
+  if (getValue(env, 'CHAT_PHASE4_CHANNEL_ACCESS_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE4_CHANNEL_FOUNDATION_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE4_CHANNEL_ACCESS_ENABLED requires CHAT_PHASE4_CHANNEL_FOUNDATION_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE2_SEARCH_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE4_CHANNEL_ACCESS_ENABLED requires CHAT_PHASE2_SEARCH_ENABLED=true');
+    }
+  }
+  if (getValue(env, 'CHAT_PHASE4_CHANNEL_DISCUSSIONS_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE4_CHANNEL_POSTS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE4_CHANNEL_DISCUSSIONS_ENABLED requires CHAT_PHASE4_CHANNEL_POSTS_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE4_CHANNEL_DISCUSSIONS_ENABLED requires CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED=true');
+    }
+  }
+  if (getValue(env, 'CHAT_PHASE4_CHANNEL_ANALYTICS_ENABLED') === 'true') {
+    for (const dependency of [
+      'CHAT_PHASE4_CHANNEL_ENGAGEMENT_ENABLED',
+      'CHAT_PHASE4_CHANNEL_RICH_POSTS_ENABLED',
+      'CHAT_PHASE4_CHANNEL_ACCESS_ENABLED',
+      'CHAT_PHASE4_CHANNEL_DISCUSSIONS_ENABLED',
+    ]) {
+      if (getValue(env, dependency) !== 'true') {
+        errors.push(`CHAT_PHASE4_CHANNEL_ANALYTICS_ENABLED requires ${dependency}=true`);
+      }
+    }
+  }
+  if (getValue(env, 'CHAT_PHASE4_CHANNEL_MODERATION_ENABLED') === 'true') {
+    for (const dependency of [
+      'CHAT_PHASE4_CHANNEL_POSTS_ENABLED',
+      'CHAT_PHASE4_CHANNEL_ACCESS_ENABLED',
+    ]) {
+      if (getValue(env, dependency) !== 'true') {
+        errors.push(`CHAT_PHASE4_CHANNEL_MODERATION_ENABLED requires ${dependency}=true`);
+      }
+    }
+  }
+  if (
+    getValue(env, 'CHAT_PHASE5_DIRECT_CALL_FOUNDATION_ENABLED') === 'true'
+    && getValue(env, 'CHAT_ORDERED_COMMANDS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE5_DIRECT_CALL_FOUNDATION_ENABLED requires CHAT_ORDERED_COMMANDS_ENABLED=true');
+  }
+  if (
+    isProduction
+    && getValue(env, 'CHAT_PHASE5_DIRECT_CALL_FOUNDATION_ENABLED') === 'true'
+  ) {
+    required.add('REDIS_URL');
+  }
+  if (getValue(env, 'CHAT_PHASE5_DIRECT_CALL_RELAY_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE5_DIRECT_CALL_FOUNDATION_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE5_DIRECT_CALL_RELAY_ENABLED requires CHAT_PHASE5_DIRECT_CALL_FOUNDATION_ENABLED=true');
+    }
+    required.add('TURN_STATIC_AUTH_SECRET');
+    required.add('TURN_REGIONS_JSON');
+    if (isProduction) required.add('REDIS_URL');
+    const rawRegions = getValue(env, 'TURN_REGIONS_JSON');
+    if (rawRegions) {
+      try {
+        const regions = JSON.parse(rawRegions);
+        if (!Array.isArray(regions) || regions.length < 1 || regions.length > 8) {
+          errors.push('TURN_REGIONS_JSON must contain 1-8 regions');
+        } else if (regions.some(region => (
+          !region
+          || typeof region.id !== 'string'
+          || !Array.isArray(region.turnUrls)
+          || region.turnUrls.length < 1
+        ))) {
+          errors.push('TURN_REGIONS_JSON regions require id and non-empty turnUrls');
+        }
+      } catch {
+        errors.push('TURN_REGIONS_JSON must be valid JSON');
+      }
+    }
+  }
+  if (
+    getValue(env, 'CHAT_PHASE5_DIRECT_CALL_SAFETY_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE5_DIRECT_CALL_FOUNDATION_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE5_DIRECT_CALL_SAFETY_ENABLED requires CHAT_PHASE5_DIRECT_CALL_FOUNDATION_ENABLED=true');
+  }
+  if (getValue(env, 'CHAT_PHASE6_GROUP_CALL_FOUNDATION_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE6_GROUP_CALL_FOUNDATION_ENABLED requires CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE6_GROUP_CALL_FOUNDATION_ENABLED requires CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED=true');
+    }
+    required.add('LIVEKIT_API_KEY');
+    required.add('LIVEKIT_API_SECRET');
+    required.add('LIVEKIT_WS_URL');
+  }
+  if (
+    getValue(env, 'CHAT_PHASE6_VOICE_CHAT_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE6_GROUP_CALL_FOUNDATION_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE6_VOICE_CHAT_ENABLED requires CHAT_PHASE6_GROUP_CALL_FOUNDATION_ENABLED=true');
+  }
+  if (
+    getValue(env, 'CHAT_PHASE6_PROVIDER_RECONCILIATION_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE6_GROUP_CALL_FOUNDATION_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE6_PROVIDER_RECONCILIATION_ENABLED requires CHAT_PHASE6_GROUP_CALL_FOUNDATION_ENABLED=true');
+  }
+  if (getValue(env, 'CHAT_PHASE6_RECORDING_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE6_GROUP_CALL_FOUNDATION_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE6_RECORDING_ENABLED requires CHAT_PHASE6_GROUP_CALL_FOUNDATION_ENABLED=true');
+    }
+    for (const key of [
+      'CHAT_GROUP_CALL_RECORDING_CONSENT_VERSION',
+      'CHAT_GROUP_CALL_RECORDING_S3_BUCKET',
+      'CHAT_GROUP_CALL_RECORDING_S3_REGION',
+      'CHAT_GROUP_CALL_RECORDING_S3_ACCESS_KEY',
+      'CHAT_GROUP_CALL_RECORDING_S3_SECRET_KEY',
+    ]) {
+      required.add(key);
+    }
+    if (
+      getValue(env, 'CHAT_GROUP_CALL_RECORDING_PRIVATE_BUCKET_CONFIRMED')
+      !== 'true'
+    ) {
+      errors.push('CHAT_PHASE6_RECORDING_ENABLED requires CHAT_GROUP_CALL_RECORDING_PRIVATE_BUCKET_CONFIRMED=true');
+    }
+    const recordingEndpoint = getValue(
+      env,
+      'CHAT_GROUP_CALL_RECORDING_S3_ENDPOINT'
+    );
+    if (recordingEndpoint) {
+      const parsedEndpoint = parseUrl(recordingEndpoint);
+      if (
+        !parsedEndpoint
+        || parsedEndpoint.protocol !== 'https:'
+        || parsedEndpoint.username
+        || parsedEndpoint.password
+        || parsedEndpoint.search
+        || parsedEndpoint.hash
+        || (isProduction && isLocalHost(parsedEndpoint.hostname))
+      ) {
+        errors.push('CHAT_GROUP_CALL_RECORDING_S3_ENDPOINT must be an HTTPS origin without credentials, query, fragment, or production localhost');
+      }
+    }
+  }
+  if (getValue(env, 'CHAT_PHASE6_LIVE_STREAM_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE4_CHANNEL_FOUNDATION_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE6_LIVE_STREAM_ENABLED requires CHAT_PHASE4_CHANNEL_FOUNDATION_ENABLED=true');
+    }
+    required.add('LIVEKIT_API_KEY');
+    required.add('LIVEKIT_API_SECRET');
+    required.add('LIVEKIT_WS_URL');
+    const verifiedSfuCapacity = parseInteger(
+      getValue(env, 'CHAT_LIVE_STREAM_SFU_VERIFIED_VIEWER_CAPACITY')
+    );
+    if (
+      verifiedSfuCapacity > 0
+      && !/^[A-Za-z0-9][A-Za-z0-9_.:-]{7,159}$/.test(
+        getValue(env, 'CHAT_LIVE_STREAM_SFU_CAPACITY_EVIDENCE_ID')
+      )
+    ) {
+      errors.push('CHAT_LIVE_STREAM_SFU_VERIFIED_VIEWER_CAPACITY requires CHAT_LIVE_STREAM_SFU_CAPACITY_EVIDENCE_ID');
+    }
+  }
+  if (getValue(env, 'CHAT_PHASE6_LIVE_STREAM_HLS_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE6_LIVE_STREAM_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE6_LIVE_STREAM_HLS_ENABLED requires CHAT_PHASE6_LIVE_STREAM_ENABLED=true');
+    }
+    for (const key of [
+      'CHAT_LIVE_STREAM_HLS_S3_BUCKET',
+      'CHAT_LIVE_STREAM_HLS_S3_REGION',
+      'CHAT_LIVE_STREAM_HLS_S3_ACCESS_KEY',
+      'CHAT_LIVE_STREAM_HLS_S3_SECRET_KEY',
+      'CHAT_LIVE_STREAM_HLS_CDN_BASE_URL',
+      'CHAT_LIVE_STREAM_HLS_CDN_SIGNING_SECRET',
+      'CHAT_LIVE_STREAM_HLS_CAPACITY_EVIDENCE_ID',
+      'CHAT_LIVE_STREAM_HLS_VERIFIED_VIEWER_CAPACITY',
+    ]) {
+      required.add(key);
+    }
+    if (getValue(env, 'CHAT_LIVE_STREAM_HLS_PRIVATE_BUCKET_CONFIRMED') !== 'true') {
+      errors.push('CHAT_PHASE6_LIVE_STREAM_HLS_ENABLED requires CHAT_LIVE_STREAM_HLS_PRIVATE_BUCKET_CONFIRMED=true');
+    }
+    if (getValue(env, 'CHAT_LIVE_STREAM_HLS_EDGE_ADMISSION_CONFIRMED') !== 'true') {
+      errors.push('CHAT_PHASE6_LIVE_STREAM_HLS_ENABLED requires CHAT_LIVE_STREAM_HLS_EDGE_ADMISSION_CONFIRMED=true');
+    }
+    const verifiedHlsCapacity = parseInteger(
+      getValue(env, 'CHAT_LIVE_STREAM_HLS_VERIFIED_VIEWER_CAPACITY')
+    );
+    if (!verifiedHlsCapacity || verifiedHlsCapacity < 1) {
+      errors.push('CHAT_PHASE6_LIVE_STREAM_HLS_ENABLED requires a positive CHAT_LIVE_STREAM_HLS_VERIFIED_VIEWER_CAPACITY');
+    }
+    if (
+      !/^[A-Za-z0-9][A-Za-z0-9_.:-]{7,159}$/.test(
+        getValue(env, 'CHAT_LIVE_STREAM_HLS_CAPACITY_EVIDENCE_ID')
+      )
+    ) {
+      errors.push('CHAT_LIVE_STREAM_HLS_CAPACITY_EVIDENCE_ID must identify reviewed capacity evidence');
+    }
+    for (const key of [
+      'CHAT_LIVE_STREAM_HLS_S3_ENDPOINT',
+      'CHAT_LIVE_STREAM_HLS_CDN_BASE_URL',
+    ]) {
+      const value = getValue(env, key);
+      if (!value) continue;
+      const parsed = parseUrl(value);
+      if (
+        !parsed
+        || parsed.protocol !== 'https:'
+        || parsed.username
+        || parsed.password
+        || parsed.search
+        || parsed.hash
+        || (isProduction && isLocalHost(parsed.hostname))
+      ) {
+        errors.push(`${key} must be an HTTPS URL without credentials, query, fragment, or production localhost`);
+      }
+    }
+  }
+  if (getValue(env, 'CHAT_PHASE7_BOT_FOUNDATION_ENABLED') === 'true') {
+    required.add('CHAT_BOT_TOKEN_PEPPER');
+    if (
+      getValue(env, 'CHAT_BOT_TOKEN_PEPPER')
+      && getValue(env, 'CHAT_BOT_TOKEN_PEPPER').length < MIN_SECRET_LENGTH
+    ) {
+      errors.push(`CHAT_BOT_TOKEN_PEPPER must be at least ${MIN_SECRET_LENGTH} characters`);
+    }
+    if (
+      isProduction
+      && getValue(env, 'CHAT_PHASE7_BOT_GOVERNANCE_ENABLED') !== 'true'
+    ) {
+      errors.push('CHAT_PHASE7_BOT_FOUNDATION_ENABLED requires CHAT_PHASE7_BOT_GOVERNANCE_ENABLED=true in production');
+    }
+  }
+  if (
+    getValue(env, 'CHAT_PHASE7_BOT_GOVERNANCE_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE7_BOT_FOUNDATION_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE7_BOT_GOVERNANCE_ENABLED requires CHAT_PHASE7_BOT_FOUNDATION_ENABLED=true');
+  }
+  if (
+    getValue(env, 'CHAT_PHASE7_BOT_UPDATES_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE7_BOT_FOUNDATION_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE7_BOT_UPDATES_ENABLED requires CHAT_PHASE7_BOT_FOUNDATION_ENABLED=true');
+  }
+  if (getValue(env, 'CHAT_PHASE7_BOT_INTERACTIONS_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE7_BOT_UPDATES_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_INTERACTIONS_ENABLED requires CHAT_PHASE7_BOT_UPDATES_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_INTERACTIONS_ENABLED requires CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_INTERACTIONS_ENABLED requires CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE3_GROUP_AUDIT_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_INTERACTIONS_ENABLED requires CHAT_PHASE3_GROUP_AUDIT_ENABLED=true');
+    }
+  }
+  if (
+    getValue(env, 'CHAT_PHASE7_BOT_ACTIONS_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE7_BOT_INTERACTIONS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE7_BOT_ACTIONS_ENABLED requires CHAT_PHASE7_BOT_INTERACTIONS_ENABLED=true');
+  }
+  if (getValue(env, 'CHAT_PHASE7_BOT_DIRECT_CHATS_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE7_BOT_ACTIONS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_DIRECT_CHATS_ENABLED requires CHAT_PHASE7_BOT_ACTIONS_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE2_SEARCH_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_DIRECT_CHATS_ENABLED requires CHAT_PHASE2_SEARCH_ENABLED=true');
+    }
+  }
+  if (
+    getValue(env, 'CHAT_PHASE7_BOT_CALLBACKS_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE7_BOT_ACTIONS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE7_BOT_CALLBACKS_ENABLED requires CHAT_PHASE7_BOT_ACTIONS_ENABLED=true');
+  }
+  if (getValue(env, 'CHAT_BOT_CALLBACK_EXPIRY_SECONDS')) {
+    const callbackExpiry = Number(
+      getValue(env, 'CHAT_BOT_CALLBACK_EXPIRY_SECONDS')
+    );
+    if (
+      !Number.isSafeInteger(callbackExpiry)
+      || callbackExpiry < 30
+      || callbackExpiry > 3600
+    ) {
+      errors.push('CHAT_BOT_CALLBACK_EXPIRY_SECONDS must be an integer from 30 to 3600');
+    }
+  }
+  if (
+    getValue(env, 'CHAT_PHASE7_BOT_INLINE_MODE_ENABLED') === 'true'
+    && getValue(env, 'CHAT_PHASE7_BOT_ACTIONS_ENABLED') !== 'true'
+  ) {
+    errors.push('CHAT_PHASE7_BOT_INLINE_MODE_ENABLED requires CHAT_PHASE7_BOT_ACTIONS_ENABLED=true');
+  }
+  if (getValue(env, 'CHAT_BOT_INLINE_QUERY_EXPIRY_SECONDS')) {
+    const inlineExpiry = Number(
+      getValue(env, 'CHAT_BOT_INLINE_QUERY_EXPIRY_SECONDS')
+    );
+    if (
+      !Number.isSafeInteger(inlineExpiry)
+      || inlineExpiry < 30
+      || inlineExpiry > 900
+    ) {
+      errors.push('CHAT_BOT_INLINE_QUERY_EXPIRY_SECONDS must be an integer from 30 to 900');
+    }
+  }
+  if (getValue(env, 'CHAT_PHASE7_BOT_POLLS_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE7_BOT_ACTIONS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_POLLS_ENABLED requires CHAT_PHASE7_BOT_ACTIONS_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE7_BOT_UPDATES_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_POLLS_ENABLED requires CHAT_PHASE7_BOT_UPDATES_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE2_RICH_MESSAGES_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_POLLS_ENABLED requires CHAT_PHASE2_RICH_MESSAGES_ENABLED=true');
+    }
+  }
+  if (getValue(env, 'CHAT_PHASE7_BOT_MEDIA_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE7_BOT_ACTIONS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_MEDIA_ENABLED requires CHAT_PHASE7_BOT_ACTIONS_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE2_RICH_MESSAGES_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_MEDIA_ENABLED requires CHAT_PHASE2_RICH_MESSAGES_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE2_MEDIA_PIPELINE_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_MEDIA_ENABLED requires CHAT_PHASE2_MEDIA_PIPELINE_ENABLED=true');
+    }
+  }
+  if (getValue(env, 'CHAT_PHASE7_BOT_STREAMING_DRAFTS_ENABLED') === 'true') {
+    if (getValue(env, 'CHAT_PHASE7_BOT_ACTIONS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_STREAMING_DRAFTS_ENABLED requires CHAT_PHASE7_BOT_ACTIONS_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE7_BOT_DIRECT_CHATS_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_STREAMING_DRAFTS_ENABLED requires CHAT_PHASE7_BOT_DIRECT_CHATS_ENABLED=true');
+    }
+    if (getValue(env, 'CHAT_PHASE2_SEARCH_ENABLED') !== 'true') {
+      errors.push('CHAT_PHASE7_BOT_STREAMING_DRAFTS_ENABLED requires CHAT_PHASE2_SEARCH_ENABLED=true');
+    }
+  }
+  if (getValue(env, 'CHAT_BOT_STREAMING_DRAFT_EXPIRY_SECONDS')) {
+    const draftExpiry = Number(
+      getValue(env, 'CHAT_BOT_STREAMING_DRAFT_EXPIRY_SECONDS')
+    );
+    if (
+      !Number.isSafeInteger(draftExpiry)
+      || draftExpiry < 5
+      || draftExpiry > 120
+    ) {
+      errors.push('CHAT_BOT_STREAMING_DRAFT_EXPIRY_SECONDS must be an integer from 5 to 120');
+    }
+  }
+  const operationalTelemetryEnabled = getValue(
+    env,
+    'CHAT_PHASE9_OPERATIONAL_TELEMETRY_ENABLED'
+  );
+  const chatDeviceManagementEnabled = getValue(env, 'CHAT_PHASE9_DEVICE_MANAGEMENT_ENABLED');
+  if (chatDeviceManagementEnabled && !['true', 'false'].includes(chatDeviceManagementEnabled)) {
+    errors.push('CHAT_PHASE9_DEVICE_MANAGEMENT_ENABLED must be true or false');
+  }
+  if (
+    operationalTelemetryEnabled
+    && !['true', 'false'].includes(operationalTelemetryEnabled)
+  ) {
+    errors.push(
+      'CHAT_PHASE9_OPERATIONAL_TELEMETRY_ENABLED must be true or false'
+    );
+  }
+  const socketReceiptAckEnabled = getValue(
+    env,
+    'CHAT_SOCKET_RECEIPT_ACK_ENABLED'
+  );
+  if (
+    socketReceiptAckEnabled
+    && !['true', 'false'].includes(socketReceiptAckEnabled)
+  ) {
+    errors.push('CHAT_SOCKET_RECEIPT_ACK_ENABLED must be true or false');
+  }
+  if (
+    socketReceiptAckEnabled === 'true'
+    && operationalTelemetryEnabled !== 'true'
+  ) {
+    errors.push(
+      'CHAT_SOCKET_RECEIPT_ACK_ENABLED requires CHAT_PHASE9_OPERATIONAL_TELEMETRY_ENABLED=true'
+    );
+  }
+  const backlogProbeEnabled = getValue(
+    env,
+    'CHAT_PHASE9_BACKLOG_PROBE_ENABLED'
+  );
+  if (
+    backlogProbeEnabled
+    && !['true', 'false'].includes(backlogProbeEnabled)
+  ) {
+    errors.push('CHAT_PHASE9_BACKLOG_PROBE_ENABLED must be true or false');
+  }
+  if (
+    backlogProbeEnabled === 'true'
+    && operationalTelemetryEnabled !== 'true'
+  ) {
+    errors.push(
+      'CHAT_PHASE9_BACKLOG_PROBE_ENABLED requires CHAT_PHASE9_OPERATIONAL_TELEMETRY_ENABLED=true'
+    );
+  }
+  const pushBacklogProbeEnabled = getValue(env, 'CHAT_PHASE9_PUSH_BACKLOG_PROBE_ENABLED');
+  if (pushBacklogProbeEnabled && !['true', 'false'].includes(pushBacklogProbeEnabled)) {
+    errors.push('CHAT_PHASE9_PUSH_BACKLOG_PROBE_ENABLED must be true or false');
+  }
+  if (pushBacklogProbeEnabled === 'true') {
+    if (operationalTelemetryEnabled !== 'true') errors.push('CHAT_PHASE9_PUSH_BACKLOG_PROBE_ENABLED requires CHAT_PHASE9_OPERATIONAL_TELEMETRY_ENABLED=true');
+    if (getValue(env, 'CHAT_PHASE2_PUSH_ENABLED') !== 'true') errors.push('CHAT_PHASE9_PUSH_BACKLOG_PROBE_ENABLED requires CHAT_PHASE2_PUSH_ENABLED=true');
+  }
+  const syncCompletionEvidenceEnabled = getValue(
+    env,
+    'CHAT_PHASE9_SYNC_COMPLETION_EVIDENCE_ENABLED'
+  );
+  if (
+    syncCompletionEvidenceEnabled
+    && !['true', 'false'].includes(syncCompletionEvidenceEnabled)
+  ) {
+    errors.push(
+      'CHAT_PHASE9_SYNC_COMPLETION_EVIDENCE_ENABLED must be true or false'
+    );
+  }
+  if (
+    syncCompletionEvidenceEnabled === 'true'
+    && operationalTelemetryEnabled !== 'true'
+  ) {
+    errors.push(
+      'CHAT_PHASE9_SYNC_COMPLETION_EVIDENCE_ENABLED requires CHAT_PHASE9_OPERATIONAL_TELEMETRY_ENABLED=true'
+    );
+  }
+  const operationalExportEnabled = getValue(
+    env,
+    'CHAT_PHASE9_OPERATIONAL_EXPORT_ENABLED'
+  );
+  if (
+    operationalExportEnabled
+    && !['true', 'false'].includes(operationalExportEnabled)
+  ) {
+    errors.push(
+      'CHAT_PHASE9_OPERATIONAL_EXPORT_ENABLED must be true or false'
+    );
+  }
+  if (operationalExportEnabled === 'true') {
+    if (operationalTelemetryEnabled !== 'true') {
+      errors.push(
+        'CHAT_PHASE9_OPERATIONAL_EXPORT_ENABLED requires CHAT_PHASE9_OPERATIONAL_TELEMETRY_ENABLED=true'
+      );
+    }
+    const exportUrl = parseUrl(
+      getValue(env, 'CHAT_OPERATIONAL_EXPORT_URL')
+    );
+    if (
+      !exportUrl
+      || exportUrl.protocol !== 'https:'
+      || exportUrl.username
+      || exportUrl.password
+      || exportUrl.hash
+      || (isProduction && isLocalHost(exportUrl.hostname))
+    ) {
+      errors.push(
+        'CHAT_OPERATIONAL_EXPORT_URL must be a non-local HTTPS URL without credentials or fragment'
+      );
+    }
+    if (
+      getValue(env, 'CHAT_OPERATIONAL_EXPORT_BEARER_TOKEN').length
+      < MIN_SECRET_LENGTH
+    ) {
+      errors.push(
+        'CHAT_PHASE9_OPERATIONAL_EXPORT_ENABLED requires CHAT_OPERATIONAL_EXPORT_BEARER_TOKEN with at least 32 characters'
+      );
+    }
+  }
+  const stagedRolloutEnabled = getValue(
+    env,
+    'CHAT_PHASE9_STAGED_ROLLOUT_ENABLED'
+  );
+  if (
+    stagedRolloutEnabled
+    && !['true', 'false'].includes(stagedRolloutEnabled)
+  ) {
+    errors.push(
+      'CHAT_PHASE9_STAGED_ROLLOUT_ENABLED must be true or false'
+    );
+  }
+  const rolloutEmergencyPaused = getValue(
+    env,
+    'CHAT_ROLLOUT_EMERGENCY_PAUSED'
+  );
+  if (
+    rolloutEmergencyPaused
+    && !['true', 'false'].includes(rolloutEmergencyPaused)
+  ) {
+    errors.push('CHAT_ROLLOUT_EMERGENCY_PAUSED must be true or false');
+  }
+  const rolloutStage = getValue(env, 'CHAT_ROLLOUT_STAGE');
+  if (
+    rolloutStage
+    && !['off', 'staff', 'trusted', 'percentage', 'full'].includes(
+      rolloutStage
+    )
+  ) {
+    errors.push(
+      'CHAT_ROLLOUT_STAGE must be off, staff, trusted, percentage, or full'
+    );
+  }
+  const trustedRolloutHashes = splitEnvList(
+    getValue(env, 'CHAT_ROLLOUT_TRUSTED_SUBJECT_HASHES')
+  );
+  if (
+    trustedRolloutHashes.some(hash => !/^[a-f0-9]{64}$/.test(hash))
+  ) {
+    errors.push(
+      'CHAT_ROLLOUT_TRUSTED_SUBJECT_HASHES must contain only SHA-256 hashes'
+    );
+  }
+  if (stagedRolloutEnabled === 'true') {
+    if (!getValue(env, 'CHAT_ROLLOUT_HASH_SECRET')) {
+      errors.push(
+        'CHAT_PHASE9_STAGED_ROLLOUT_ENABLED requires CHAT_ROLLOUT_HASH_SECRET'
+      );
+    }
+    if (!rolloutStage || rolloutStage === 'off') {
+      errors.push(
+        'CHAT_PHASE9_STAGED_ROLLOUT_ENABLED requires an active CHAT_ROLLOUT_STAGE'
+      );
+    }
+    if (
+      rolloutStage === 'percentage'
+      && Number(getValue(env, 'CHAT_ROLLOUT_PERCENT')) <= 0
+    ) {
+      errors.push(
+        'percentage rollout requires CHAT_ROLLOUT_PERCENT greater than 0'
+      );
+    }
   }
 
   required.forEach((key) => {

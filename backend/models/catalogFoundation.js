@@ -110,7 +110,8 @@ const variantGalleries = { type: [new Schema({
 const product = new Schema({
   ...identity(),
   type: { type: String, enum: ['physical'], required: true },
-  title: { type: String, required: true },
+  apieManaged: { type: Boolean, immutable: true },
+  title: { type: String, required() { return this.apieManaged !== true; } },
   description: String,
   legacyCategory: { type: String, required: true },
   templateKey,
@@ -155,6 +156,9 @@ const legacyLink = new Schema({
   lastDecisionId: { type: objectId, ref: 'CatalogQcDecision' },
 }, options);
 
+legacyLink.index({ offerId: 1 }, { name: 'catalog_apie_reclaim_legacy_offer' });
+legacyLink.index({ productId: 1 }, { name: 'catalog_apie_reclaim_legacy_product' });
+
 const listing = new Schema({
   ...identity(),
   offerId: ref('CatalogOffer'),
@@ -168,7 +172,7 @@ const listing = new Schema({
   verifiedDelivery: { type: verifiedPhysicalDelivery, immutable: true },
   packageContents: { type: physicalPackage, immutable: true },
   approval: {
-    source: { type: String, enum: ['legacy_active', 'pilot_qc'], required: true, immutable: true },
+    source: { type: String, enum: ['legacy_active', 'pilot_qc', 'apie_private'], required: true, immutable: true },
     policyVersion: { type: String, required: true, immutable: true },
     fingerprint: { type: String, required: true, immutable: true },
     decisionId: { type: objectId, ref: 'CatalogQcDecision', immutable: true },
@@ -190,6 +194,9 @@ const draft = new Schema({
   clientRequestId: { type: String, required: true, immutable: true },
   createFingerprint: { type: String, required: true, immutable: true, select: false },
   productId: ref('CatalogProduct'),
+  apieSchemaId: { type: objectId, ref: 'CatalogSchemaVersion', immutable: true },
+  apieCompilationId: { type: objectId, ref: 'CatalogCompilation' },
+  apieAnalysisId: { type: objectId, ref: 'CatalogApieIntelligenceEvent' },
   variantId: { type: String, ref: 'CatalogVariant' },
   offerId: { type: String, ref: 'CatalogOffer' },
   requiresMeasurements: Boolean,
@@ -224,7 +231,18 @@ const draft = new Schema({
 }, { ...options, versionKey: 'revision', optimisticConcurrency: true });
 draft.index({ sellerId: 1, clientRequestId: 1 }, { unique: true });
 draft.index({ sellerId: 1, _id: -1 });
+draft.index({ sellerId: 1, status: 1, _id: -1 }, {
+  name: 'catalog_apie_owned_approvals', partialFilterExpression: { apieSchemaId: { $type: 'objectId' } },
+});
 draft.index({ status: 1, _id: -1 });
+draft.index({ productId: 1 }, { name: 'catalog_apie_reclaim_product' });
+draft.index({ offerId: 1 }, { name: 'catalog_apie_reclaim_draft_offer' });
+draft.index({ variantOfferIds: 1 }, { name: 'catalog_apie_reclaim_variant_offers' });
+draft.index({ _id: -1, status: 1 }, { name: 'catalog_apie_commerce_discovery',
+  partialFilterExpression: { status: 'approved', apieSchemaId: { $type: 'objectId' } } });
+draft.index({ apieSchemaId: 1, status: 1, _id: 1 }, {
+  name: 'catalog_apie_schema_drafts_cursor', partialFilterExpression: { apieSchemaId: { $type: 'objectId' } },
+});
 
 const eligibilitySource = new Schema({
   sourceRecordId: { type: objectId, required: true },
@@ -310,6 +328,8 @@ const qcDecision = new Schema({
   eventKey: { type: String, required: true, unique: true },
   scope: { type: String, enum: ['draft', 'legacy'], required: true },
   subjectId: { type: objectId, required: true },
+  apieCompilationId: { type: objectId, ref: 'CatalogCompilation', immutable: true },
+  apieSnapshotHash: { type: String, match: /^[a-f0-9]{64}$/, immutable: true },
   revision: Number,
   fingerprint: String,
   policyVersion: { type: String, required: true },
@@ -344,6 +364,7 @@ const qcDecision = new Schema({
   }],
 }, { ...options, timestamps: { createdAt: true, updatedAt: false } });
 qcDecision.index({ scope: 1, subjectId: 1, createdAt: 1 });
+qcDecision.index({ 'variantOffers.offerId': 1 }, { name: 'catalog_apie_reclaim_audited_offer' });
 const denyQcMutation = () => { throw new Error('Catalog QC decisions are append-only.'); };
 qcDecision.pre('save', function () { if (!this.isNew) denyQcMutation(); });
 qcDecision.pre(['updateOne', 'updateMany', 'findOneAndUpdate', 'replaceOne', 'findOneAndReplace',
@@ -366,6 +387,16 @@ const evidenceReference = new Schema({
   draftId: { type: objectId, ref: 'CatalogDraft', required: true, immutable: true },
   revision: { type: Number, required: true, min: 0, validate: Number.isSafeInteger, immutable: true },
   label: { type: String, required: true, trim: true, maxlength: 120, immutable: true },
+  apieExpiresAt: { type: Date, immutable: true },
+  apieReview: { type: new Schema({
+    sellerId: { type: objectId, required: true },
+    claimId: { type: objectId, required: true },
+    sourceHash: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
+    status: { type: String, required: true, enum: ['accepted', 'rejected', 'revoked', 'pending'] },
+    reviewerId: objectId,
+    reviewedAt: Date,
+    expiresAt: Date,
+  }, { _id: false }), immutable: true },
 }, options);
 evidenceReference.index({ draftId: 1, revision: 1, kind: 1 }, { unique: true });
 
@@ -412,6 +443,19 @@ const sandboxEarning = new Schema({
 }, { _id: false });
 
 const checkout = new Schema({
+  commerceSource: { type: String, enum: ['apie'], immutable: true },
+  orderLine: { type: new Schema({
+    productId: { type: String, required: true },
+    variantId: { type: String, required: true },
+    title: { type: String, required: true },
+    options: Schema.Types.Mixed,
+    sellerName: { type: String, required: true },
+    returnWindowDays,
+    currency: { type: String, enum: ['INR'], required: true },
+    approvalHash: { type: String, required: true, match: /^[a-f0-9]{64}$/ },
+    totalPaise: { ...nonnegativeInteger, required: true },
+    deliveryMethod: { type: String, enum: ['seller_managed'], required: true },
+  }, { _id: false }), immutable: true },
   buyerId: { type: objectId, ref: 'User', required: true, immutable: true },
   requestId: { type: String, required: true, immutable: true },
   fingerprint: { type: String, required: true, immutable: true, select: false },
@@ -445,6 +489,9 @@ const checkout = new Schema({
 checkout.index({ buyerId: 1, requestId: 1 }, { unique: true });
 checkout.index({ buyerId: 1, offerId: 1 }, { unique: true, partialFilterExpression: { status: 'reserved' } });
 checkout.index({ status: 1, expiresAt: 1 });
+checkout.index({ offerId: 1 }, { name: 'catalog_apie_reclaim_checkout' });
+checkout.index({ commerceSource: 1, status: 1, expiresAt: 1 }, { name: 'catalog_apie_checkout_expiry',
+  partialFilterExpression: { commerceSource: 'apie' } });
 checkout.index({ 'sandboxPayment.orderId': 1 }, {
   unique: true, partialFilterExpression: { 'sandboxPayment.orderId': { $type: 'string' } },
 });
@@ -453,6 +500,7 @@ checkout.index({ 'sandboxPayment.earning.sellerId': 1, 'sandboxPayment.earning.p
 });
 
 const cartSelection = new Schema({
+  apieBuyerId: { type: objectId, ref: 'User', immutable: true },
   _id: { type: objectId, ref: 'User', required: true },
   selectionId: { type: String, required: true },
   listingId: { type: String, required: true },
@@ -463,7 +511,11 @@ const cartSelection = new Schema({
   lastCheckoutRequestId: String,
 }, options);
 
-module.exports = {
+cartSelection.index({ offerId: 1 }, { name: 'catalog_apie_reclaim_cart' });
+cartSelection.index({ apieBuyerId: 1 }, { name: 'catalog_apie_cart_owner', unique: true,
+  partialFilterExpression: { apieBuyerId: { $type: 'objectId' } } });
+
+const baseModels = {
   CatalogProduct: model('CatalogProduct', product),
   CatalogVariant: model('CatalogVariant', variant),
   CatalogOffer: model('CatalogOffer', offer),
@@ -476,4 +528,176 @@ module.exports = {
   CatalogRegionalPromotion: model('CatalogRegionalPromotion', regionalPromotion),
   CatalogCheckout: model('CatalogCheckout', checkout),
   CatalogCartSelection: model('CatalogCartSelection', cartSelection),
+};
+
+const fixed = type => ({ type, required: true, immutable: true });
+const schemaVersion = new Schema({
+  categoryKey: fixed(String),
+  version: fixed(Number),
+  payload: fixed(Schema.Types.Mixed),
+  payloadHash: fixed(String),
+}, options);
+schemaVersion.index({ categoryKey: 1, version: 1 }, { unique: true });
+
+const schemaHead = new Schema({
+  _id: { type: String, required: true },
+  schemaId: { type: objectId, required: true },
+}, options);
+
+// Separate keys fence schema activation and SKU maintenance. Pointer writes use separate roles.
+const schemaFence = new Schema({
+  _id: { type: String, required: true },
+  fence: nonnegativeInteger,
+}, options);
+
+const schemaAuditEvent = new Schema({
+  categoryKey: fixed(String),
+  schemaId: fixed(objectId),
+  previousSchemaId: { type: objectId, immutable: true },
+  actorRef: fixed(String),
+  affectedDrafts: fixed(Number),
+  impactHash: { type: String, immutable: true },
+  affectedSubmissions: { type: Number, immutable: true },
+  affectedApprovals: { type: Number, immutable: true },
+}, options);
+schemaAuditEvent.index({ categoryKey: 1, _id: -1 });
+
+const claim = new Schema({
+  draftId: fixed(objectId),
+  sellerId: fixed(objectId),
+  schemaId: fixed(objectId),
+  revision: fixed(Number),
+  field: fixed(String),
+  variantId: { type: String, immutable: true },
+  source: { ...fixed(String), enum: ['seller_confirmed', 'document_supported', 'inferred'] },
+  actorRef: fixed(String),
+  value: { type: Schema.Types.Mixed, immutable: true },
+  withdrawn: { type: Boolean, immutable: true },
+  supersedes: { type: objectId, immutable: true },
+  sourceHash: { type: String, immutable: true },
+  sourceVersion: { type: String, immutable: true },
+  sourceLocation: { type: String, immutable: true },
+  evidenceId: { type: objectId, immutable: true },
+  suggestionReview: { type: Schema.Types.Mixed, immutable: true },
+}, options);
+claim.index({ draftId: 1, sellerId: 1, revision: 1, _id: 1 });
+
+const compilation = new Schema({
+  draftId: fixed(objectId),
+  sellerId: fixed(objectId),
+  schemaId: fixed(objectId),
+  draftRevision: fixed(Number),
+  submittedRevision: fixed(Number),
+  snapshotHash: fixed(String),
+  result: fixed(Schema.Types.Mixed),
+}, { ...options, minimize: false });
+compilation.index({ draftId: 1, draftRevision: 1 }, { unique: true });
+
+const mutation = new Schema({
+  sellerId: fixed(objectId),
+  resource: fixed(String),
+  operation: fixed(String),
+  requestId: fixed(String),
+  payloadHash: fixed(String),
+  result: fixed(Schema.Types.Mixed),
+}, options);
+mutation.index({ sellerId: 1, resource: 1, operation: 1, requestId: 1 }, { unique: true });
+
+const skuCertification = new Schema({
+  contract: fixed(String),
+  runId: fixed(String),
+  actorRef: fixed(String),
+  outcome: { ...fixed(String), enum: ['maintenance', 'pending', 'verified', 'invalid'] },
+  scanned: { type: Number, immutable: true },
+  invalid: { type: Number, immutable: true },
+  collectionId: { type: String, immutable: true },
+}, options);
+skuCertification.index({ contract: 1, _id: -1 });
+
+const skuReadiness = new Schema({
+  _id: { type: String, required: true },
+  runId: { type: String, required: true },
+  outcome: { type: String, required: true, enum: ['maintenance', 'pending', 'verified', 'invalid'] },
+  collectionId: String,
+  fenceProtocol: Number,
+  provisioningId: String,
+}, options);
+
+const governanceJob = new Schema({
+  _id: fixed(String),
+  kind: { ...fixed(String), enum: ['schema', 'revoke', 'renew', 'revalidate'] },
+  actorRef: fixed(String),
+  reason: { type: String, immutable: true },
+  schemaId: { type: objectId, immutable: true },
+  draftId: { type: objectId, immutable: true },
+  evidenceId: { type: objectId, immutable: true },
+  validUntil: { type: Date, immutable: true },
+  cursor: objectId,
+  completedAt: Date,
+}, options);
+governanceJob.index({ completedAt: 1, _id: 1 });
+governanceJob.index({ evidenceId: 1, kind: 1, validUntil: -1 });
+
+const evidenceExpiry = new Schema({
+  _id: fixed(String),
+  draftId: fixed(objectId),
+  evidenceId: fixed(objectId),
+  dueAt: fixed(Date),
+  completedAt: Date,
+}, options);
+evidenceExpiry.index({ completedAt: 1, dueAt: 1, _id: 1 });
+
+const governanceCheck = new Schema({
+  _id: fixed(String),
+  jobId: fixed(String),
+  draftId: fixed(objectId),
+  snapshotHash: { type: String, immutable: true },
+  activeSchemaId: { type: objectId, immutable: true },
+  codes: { type: [String], required: true, immutable: true },
+}, options);
+governanceCheck.index({ draftId: 1, _id: 1 });
+
+const intelligenceEvent = new Schema({
+  kind: { ...fixed(String), enum: ['analysis', 'review'] },
+  draftId: fixed(objectId),
+  sellerId: fixed(objectId),
+  schemaId: fixed(objectId),
+  revision: fixed(Number),
+  analysisId: { type: objectId, immutable: true },
+  result: fixed(Schema.Types.Mixed),
+}, { ...options, minimize: false });
+intelligenceEvent.index({ sellerId: 1, draftId: 1, analysisId: 1, _id: 1 });
+
+const offerReclamation = new Schema({
+  _id: fixed(String),
+  publicOfferId: fixed(String),
+  productId: ref('CatalogProduct'),
+  variantId: ref('CatalogVariant'),
+  sellerId: fixed(objectId),
+  draftId: fixed(objectId),
+  planHash: fixed(String),
+  actorRef: fixed(String),
+  cutoff: fixed(Date),
+  createdAt: fixed(Date),
+}, options);
+offerReclamation.index({ publicOfferId: 1 }, { unique: true });
+offerReclamation.index({ sellerId: 1, productId: 1, variantId: 1 });
+offerReclamation.index({ planHash: 1 });
+
+module.exports = {
+  ...baseModels,
+  CatalogApieIntelligenceEvent: model('CatalogApieIntelligenceEvent', intelligenceEvent),
+  CatalogGovernanceJob: model('CatalogGovernanceJob', governanceJob),
+  CatalogApieEvidenceExpiry: model('CatalogApieEvidenceExpiry', evidenceExpiry),
+  CatalogGovernanceCheck: model('CatalogGovernanceCheck', governanceCheck),
+  CatalogSchemaVersion: model('CatalogSchemaVersion', schemaVersion),
+  CatalogSchemaHead: model('CatalogSchemaHead', schemaHead),
+  CatalogSchemaFence: model('CatalogSchemaFence', schemaFence),
+  CatalogSchemaAuditEvent: model('CatalogSchemaAuditEvent', schemaAuditEvent),
+  CatalogClaim: model('CatalogClaim', claim),
+  CatalogCompilation: model('CatalogCompilation', compilation),
+  CatalogApieMutation: model('CatalogApieMutation', mutation),
+  CatalogSkuCertification: model('CatalogSkuCertification', skuCertification),
+  CatalogSkuReadiness: model('CatalogSkuReadiness', skuReadiness),
+  CatalogApieOfferReclamation: model('CatalogApieOfferReclamation', offerReclamation),
 };

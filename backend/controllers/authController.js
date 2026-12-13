@@ -1,4 +1,5 @@
 const User = require('../models/User');
+const { changeAccountPassword } = require('../services/chatSocketSessionService');
 const generateToken = require('../utils/generateToken');
 const { validateEmail } = require('../utils/emailValidator');
 const { enqueueEmailJob } = require('../jobs/queueService');
@@ -2788,13 +2789,7 @@ exports.confirmForgotPasswordChange = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid confirmation request' });
     }
 
-    await User.updateOne(
-      { _id: user._id },
-      {
-        $set: { password: passwordHash, mustChangePasswordAfterGoogle: false },
-        $inc: { authVersion: 1 },
-      }
-    );
+    await changeAccountPassword({ userId: user._id, passwordHash, io: req.app?.get?.('io') });
     await consumeVerificationCode(verification.record);
     await deleteVerificationCodes({ email: normalizedEmail, types: ['forgotPassword', 'forgotPasswordChange'] });
 
@@ -2904,13 +2899,7 @@ exports.confirmAuthenticatedPasswordChange = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid password change request' });
     }
 
-    await User.updateOne(
-      { _id: user._id },
-      {
-        $set: { password: passwordHash, mustChangePasswordAfterGoogle: false },
-        $inc: { authVersion: 1 },
-      }
-    );
+    await changeAccountPassword({ userId: user._id, passwordHash, io: req.app?.get?.('io') });
 
     await sendAccountMessage({
       user,

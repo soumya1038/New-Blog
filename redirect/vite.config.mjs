@@ -4,7 +4,7 @@ import { transform } from 'esbuild';
 import { defineConfig, loadEnv, normalizePath } from 'vite';
 
 const require = createRequire(import.meta.url);
-const { allowedClientEnvKeys, scrubClientEnv } = require('./scripts/scrubClientEnv');
+const { allowedClientEnvKeys, publicChatFlagEnvKeys, scrubClientEnv } = require('./scripts/scrubClientEnv');
 const srcJsFileRE = /\/src\/.*\.js$/;
 
 const jsxInJsPlugin = () => ({
@@ -43,11 +43,15 @@ const buildClientEnvDefinitions = (mode) => {
   };
 
   allowedClientEnvKeys.forEach((key) => {
-    definitions[`process.env.${key}`] = JSON.stringify(env[key] || '');
+    const value = publicChatFlagEnvKeys.has(key) ? String(env[key] === 'true') : env[key] || '';
+    definitions[`process.env.${key}`] = JSON.stringify(value);
   });
 
   return definitions;
 };
+
+const proxyPort = Number(process.env.APIE_LOCAL_PROXY_PORT);
+const localProxy = `http://127.0.0.1:${Number.isInteger(proxyPort) && proxyPort >= 1024 && proxyPort <= 65535 ? proxyPort : 5000}`;
 
 export default defineConfig(({ mode }) => ({
   plugins: [
@@ -63,21 +67,28 @@ export default defineConfig(({ mode }) => ({
     exclude: /node_modules/,
     jsx: 'react-jsx',
   },
+  optimizeDeps: {
+    rolldownOptions: {
+      moduleTypes: {
+        '.js': 'jsx',
+      },
+    },
+  },
   server: {
     port: 3000,
     strictPort: false,
     proxy: {
       '/api': {
-        target: 'http://localhost:5000',
+        target: localProxy,
         changeOrigin: true,
       },
       '/socket.io': {
-        target: 'http://localhost:5000',
+        target: localProxy,
         changeOrigin: true,
         ws: true,
       },
       '/uploads': {
-        target: 'http://localhost:5000',
+        target: localProxy,
         changeOrigin: true,
       },
     },

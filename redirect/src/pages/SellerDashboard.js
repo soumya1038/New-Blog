@@ -4,6 +4,7 @@ import { AuthContext }        from '../context/AuthContext';
 import api                    from '../services/api';
 import StarRating             from '../components/StarRating';
 import { useCatalogPilotAvailability } from '../components/CatalogPilotLink';
+import ApieLink from '../components/ApieLink';
 import SellerDashboardLayout, { sellerDashboardPath, sellerSectionCommands, sellerSections, useViewport } from '../components/SellerDashboardLayout';
 import SellerRevenueTrend from '../components/SellerRevenueTrend';
 import { getSafeImageUrl }    from '../utils/safeMediaUrls';
@@ -520,11 +521,14 @@ const SellerDashboard = () => {
         {/* ══ PRODUCTS ══════════════════════════════════════════════════════════ */}
         {tab === 'products' && (
           <div className="space-y-4">
-            <div className="flex justify-between items-center">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-bold text-[var(--text-primary)]">My Products ({products.length})</h2>
-              <Link to="/seller/add-product" className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold hover:bg-violet-700 transition-colors">
-                <FaPlus size={10} /> Add Product
-              </Link>
+              <div className="flex flex-wrap items-center gap-2">
+                <ApieLink userId={isSeller ? user?._id || user?.id : null} />
+                <Link to="/seller/add-product" className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold hover:bg-violet-700 transition-colors">
+                  <FaPlus size={10} /> Add Product
+                </Link>
+              </div>
             </div>
 
             <ScrollableTable minWidth={920}>

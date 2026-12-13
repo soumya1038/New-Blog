@@ -124,6 +124,52 @@ const deleteCacheKey = async (key) => {
   }
 };
 
+const incrementCacheCounter = async (
+  key,
+  ttlSeconds = DEFAULT_CACHE_TTL_SECONDS
+) => {
+  if (!key) return { count: 0, ttlSeconds: 0, distributed: false };
+  const ttl = parsePositiveInt(ttlSeconds, DEFAULT_CACHE_TTL_SECONDS);
+
+  if (redisConnected && redisClient?.isOpen) {
+    const result = await redisClient.eval(
+      `
+        local count = redis.call('INCR', KEYS[1])
+        if count == 1 then
+          redis.call('EXPIRE', KEYS[1], ARGV[1])
+        end
+        local remaining = redis.call('TTL', KEYS[1])
+        return { count, remaining }
+      `,
+      {
+        keys: [key],
+        arguments: [String(ttl)],
+      }
+    );
+    const count = Number(result?.[0] || 0);
+    const remaining = Number(result?.[1] || 0);
+    return {
+      count,
+      ttlSeconds: remaining > 0 ? remaining : ttl,
+      distributed: true,
+    };
+  }
+
+  pruneExpiredMemoryEntries();
+  const current = memoryCache.get(key);
+  const count = Number(current?.value || 0) + 1;
+  const expiresAt = current?.expiresAt > Date.now()
+    ? current.expiresAt
+    : Date.now() + ttl * 1000;
+  memoryCache.set(key, { value: count, expiresAt });
+  pruneExpiredMemoryEntries();
+  return {
+    count,
+    ttlSeconds: Math.max(1, Math.ceil((expiresAt - Date.now()) / 1000)),
+    distributed: false,
+  };
+};
+
 const invalidateCacheByPrefixes = async (prefixes = []) => {
   const safePrefixes = [...new Set(prefixes.filter(Boolean))];
   if (!safePrefixes.length) return 0;
@@ -168,5 +214,6 @@ module.exports = {
   getCache,
   setCache,
   deleteCacheKey,
+  incrementCacheCounter,
   invalidateCacheByPrefixes
 };

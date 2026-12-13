@@ -86,6 +86,150 @@ export const policyDocuments = [
     owners: ['Privacy', 'Legal'],
   }),
   draftPolicy({
+    slug: 'messaging-cloud-history',
+    title: 'Messaging and Cloud History Notice',
+    summary:
+      'How private and group messages, multi-device history, calls, and related technical records are intended to work.',
+    owners: ['Privacy', 'Legal', 'Security', 'Product', 'Engineering'],
+    blockingDecisionIds: ['D-004', 'D-017'],
+    sections: [
+      {
+        heading: 'Scope and security boundary',
+        paragraphs: [
+          'This draft covers direct messages, group messages, attachments, reactions, delivery and read state, device synchronization, and technical records used to operate voice and video calls.',
+          'Ordinary Lekhon chats are intended to use encrypted network connections and managed encryption at rest. They are cloud chats, not end-to-end encrypted or Secret Chats: Lekhon systems and authorized service providers can process message content when needed to deliver, synchronize, secure, support, or lawfully operate the service.',
+          'Group topics follow the parent group’s membership and history rules, including when searching or acting on a message. Hidden topics remain available to eligible group owners and administrators, but are not included in new push notifications. Hiding a topic does not recall messages or notifications already received.',
+        ],
+      },
+      {
+        heading: 'Cloud history and retention',
+        paragraphs: [
+          'Cloud history is intended to remain available across signed-in devices until a user uses an applicable deletion control or an approved retention rule removes it. Deleting a local app, signing out, clearing device storage, muting, archiving, or blocking a person does not by itself delete server-stored message history.',
+        ],
+        bullets: [
+          'Delete for me and delete for everyone must remain clearly separate controls wherever both are supported.',
+          'An auto-delete setting applies only when the product displays its duration, scope, and effective point clearly.',
+          'Deletion from active systems may not immediately remove limited backup, security, abuse-prevention, or legally preserved copies; access to such copies must remain restricted.',
+          'During an approved migration, legacy conversations may temporarily follow the documented legacy retention fallback until their migration is verified.',
+        ],
+        unresolved:
+          'D-017 must establish the final message-retention promise, backup deletion window, legal-hold exceptions, and behavior for unmigrated legacy chats before this notice can become effective.',
+      },
+      {
+        heading: 'Devices, synchronization, and service providers',
+        paragraphs: [
+          'Lekhon intends to store conversation membership, ordered message events, delivery and read cursors, and limited device-session metadata so history and state can synchronize across devices. Device identifiers used by the sync system should be pseudonymous or cryptographically transformed where practical.',
+          'Messaging may rely on database, cache and realtime, media storage, push notification, and call infrastructure providers. Those providers may process the minimum information required for their role under approved access, security, retention, residency, and subprocessor terms.',
+        ],
+        unresolved:
+          'Privacy and Legal must approve the final data inventory, provider and subprocessor list, regional processing statement, notification previews, and device-session retention period.',
+      },
+      {
+        heading: 'Push notifications and device badges',
+        paragraphs: [
+          'When a person deliberately enables chat notifications, Lekhon stores an encrypted device push token or browser subscription and sends a generic alert through the configured push provider. The provider payload is designed to say only that a new message is available; it does not include message text or the sender name.',
+          'A generic notification still uses technical identifiers needed to open the correct conversation, update a badge, prevent duplicate delivery, and process an authenticated mark-as-read action inside Lekhon. Push providers and device operating systems may process and retain delivery metadata under their own approved terms.',
+        ],
+        bullets: [
+          'Notification permission is requested only after the person selects Enable notifications and can be withdrawn in Lekhon and device or browser settings.',
+          'Muting a conversation suppresses eligible push alerts for that account; a sender choosing silent delivery suppresses sound and push without changing cloud delivery, unread state, or in-app visibility.',
+          'Invalid or disabled subscriptions are revoked, and push retry records must contain only the generic payload rather than message content or sender identity.',
+        ],
+        unresolved:
+          'Privacy, Legal, Security, and Product must approve push providers, regional transfers, delivery-record and token retention, operating-system preview behavior, account-deletion handling, and final notification wording before production enablement.',
+      },
+      {
+        heading: 'Contacts, locations, and polls',
+        paragraphs: [
+          'Contact cards, precise coordinates, live-location updates, poll choices, and quiz responses are message content. They may be stored in cloud history, synchronized to conversation participants, and processed under the same ordinary-cloud-chat boundary described above.',
+          'Lekhon should request device location only after a person deliberately chooses a location-sharing control. Opening an attachment menu must not itself request location or address-book permission. People should review contact details and coordinates before sending and share another person’s details only when they have permission to do so.',
+        ],
+        bullets: [
+          'Recipients may be able to copy, save, forward, or otherwise retain shared contact and location information even after the sender stops sharing or deletes their own copy.',
+          'A live-location composer must show its duration and provide a stop control; static location sharing sends a fixed coordinate.',
+          'Polls must identify whether voting is anonymous or visible and whether multiple answers or quiz scoring are enabled before a vote is submitted.',
+        ],
+        unresolved:
+          'Privacy and Legal must approve final precise-location retention, live-location background behavior, poll-voter visibility, and contact-data wording before these features are enabled in production.',
+      },
+      {
+        heading: 'Attachments and automated safety processing',
+        paragraphs: [
+          'Chat attachments may be held in a non-deliverable processing area while automated file-type and malware checks run. An attachment should not become available to conversation participants unless required checks report it ready.',
+          'Files identified as malicious may be quarantined, blocked, and retained in limited form when necessary for security, abuse prevention, incident investigation, or legal obligations. Automated scanning reduces risk but cannot guarantee that every delivered file is safe; recipients should still use care with downloads and links.',
+          'After a clean scan, Lekhon may create bounded image previews and compatible audio or video versions. These derivatives remain protected chat media: access requires current conversation authorization, and provider URLs are not intentionally exposed by the derivative proxy.',
+        ],
+        bullets: [
+          'Abandoned uploads and failed processing records are removed after configured operational windows. Quarantined files follow a longer approved evidence-retention window and are not removed while an authorized preservation hold is active.',
+          'Provider objects are deleted before a record is marked deleted; limited deletion evidence is then removed after its approved period.',
+          'Chat derivative responses use private no-store behavior. Provider-side caches and backup copies remain governed by the final provider and retention approvals.',
+        ],
+        unresolved:
+          'Security, Privacy, and Legal must approve scanner and transformation providers, quarantine access, malicious-file evidence retention, false-positive review, derivative/cache retention, deletion handling, preservation holds, and user notice before the secure media pipeline is enabled in production.',
+      },
+      {
+        heading: 'Drafts, scheduling, and personal organization',
+        paragraphs: [
+          'When synchronized drafts are enabled, unfinished message text may be encrypted and stored in Lekhon cloud systems so it can appear on the person’s other signed-in devices. Clearing a draft removes the active draft record; backup and legally preserved copies remain subject to the approved retention decision.',
+          'Scheduled messages, Saved Messages, archive state, folders, and personal pins are intended to be account-level cloud data. Archive, mute, folder, and pin choices do not delete the underlying conversation or change another participant’s copy.',
+        ],
+        bullets: [
+          'A scheduled message must show its intended send time and remain editable or cancelable before durable dispatch begins.',
+          'Silent delivery changes notification behavior only; it does not make a message hidden, unreadable, or exempt from normal cloud history.',
+          'Saved Messages text, files, and albums are intended for the account owner and their signed-in devices. Files use the same private cloud storage and automated safety processing as other chat attachments. Saved Messages are not end-to-end encrypted personal storage.',
+          'Eligible text forwarded to Saved Messages becomes a separate private cloud copy. Editing or deleting the original does not by itself change an accepted copy. Protected and explicitly auto-deleting messages cannot be saved by forwarding, and eligible legacy messages keep their existing expiry.',
+          'If attachment forwarding is enabled, permitted files are stored as separate private copies and checked by the existing attachment safety process. Removing an original or a saved copy does not by itself remove the other, subject to the applicable retention and lawful-access rules.',
+          'If forwarding attachments to another account is enabled, a permitted copy is sent to the selected recipient after current messaging and source restrictions are checked. The copy does not give the recipient access to the original chat, and removing the original does not by itself recall a delivered copy.',
+          'If forwarding attachments to a group is enabled, an accepted copy becomes a group message. Group membership, history access and moderation rules govern who can open it. Forwarding does not grant access to the original chat or make the copy private to the person who forwarded it.',
+          'If a group topic is available as a forwarding destination, the copy appears in the selected topic and follows the topic’s posting rules and the group’s history and retention rules.',
+        ],
+        unresolved:
+          'Privacy, Legal, Product, and Engineering must approve draft retention, scheduled-message cancellation timing, Saved Messages limits, notification semantics, and account-deletion handling before production enablement.',
+      },
+      {
+        heading: 'Message search',
+        paragraphs: [
+          'When cloud message search is enabled, Lekhon may derive keyed search tokens from message text and store those tokens with message, conversation, sender, and timestamp references. The search index is designed not to store plaintext message text, but derived tokens can still reveal limited patterns such as repeated terms and must be protected as message-related personal data.',
+          'Search results and surrounding jump context are returned only after current conversation membership and message-deletion controls are checked. A message deleted for a person must not appear in that personâ€™s results; a message deleted for everyone or removed by retention must no longer remain searchable.',
+        ],
+        bullets: [
+          'Search queries and plaintext result snippets must not be written to application logs or analytics by default.',
+          'Search is an ordinary cloud-processing feature and does not create end-to-end encrypted or zero-knowledge search.',
+          'Index creation, key rotation, deletion, backups, and migration must follow the approved message-retention and access-control decisions.',
+          'Sender, date, and message-type filters are applied only after active conversation scope is established. Rich-message labels, captions, file names, and bounded string fields may contribute keyed tokens when those message types are searchable.',
+        ],
+        unresolved:
+          'Security, Privacy, and Legal must approve derived-token leakage risk, key generation and rotation, index and backup deletion timelines, migration controls, and user-facing search wording before production enablement.',
+      },
+      {
+        heading: 'Auto-delete, spoilers, and limited-view media',
+        paragraphs: [
+          'An auto-delete duration applies only to messages sent after the displayed setting change; it does not retroactively shorten existing messages. Expiry removes eligible active-system records through the media-aware cleanup process, while restricted backups, legal holds, safety evidence, and recipient copies remain subject to the approved retention decision.',
+          'Spoiler formatting conceals text in the ordinary timeline until a participant chooses to reveal it. It is a presentation control, not additional encryption, and authorized Lekhon systems still process the text for delivery and keyed cloud search; search results conceal the matching spoiler text until the message is opened.',
+          'View-once media permits one server-authorized access by each recipient account and uses a short-lived media URL. A no-download choice removes Lekhon download controls where supported, but neither control can prevent screenshots, screen recording, another camera, modified clients, operating-system capture, or a recipient retaining content by other means.',
+        ],
+        bullets: [
+          'The sender can continue to access their own view-once item while it remains in their cloud history; recipient consumption is recorded as account-level synchronized state.',
+          'Changing auto-delete, choosing view once, and disabling download must be deliberate actions with their scope shown before sending or saving.',
+          'View receipts and expired-media cleanup must follow the approved access, retention, deletion, backup, and legal-hold rules.',
+        ],
+        unresolved:
+          'Privacy, Legal, Security, and Product must approve timer choices, legacy and backup behavior, view-receipt retention, sender visibility, abuse-report evidence handling, and the no-capture limitation wording before production enablement.',
+      },
+      {
+        heading: 'User controls, safety, and account deletion',
+        bullets: [
+          'People can use available block, mute, clear, delete, and safety-reporting controls without those controls being presented as equivalent actions.',
+          'Reports may include selected messages and related technical context when a person deliberately submits them for safety review.',
+          'Access to message content for support, safety, security, or legal work must be authorized, limited, and auditable.',
+          'Voice and video call content is not intended to be recorded by Lekhon unless a future recording feature obtains explicit participant notice and approval; call metadata may still be retained for operation, security, and history.',
+        ],
+        unresolved:
+          'D-004 must define account-deletion effects, participant-copy behavior, safety evidence, appeals, statutory preservation, and final erasure timelines.',
+      },
+    ],
+  }),
+  draftPolicy({
     slug: 'community-guidelines',
     title: 'Community Guidelines',
     summary: 'Rules for public content, comments, messages, groups, calls, stories, products, and reviews.',
@@ -322,7 +466,7 @@ export const policyDocuments = [
   draftPolicy({
     slug: 'cancellations-returns-refunds',
     title: 'Cancellation, Return, and Refund Policy',
-    summary: 'Current cancellation behavior and the unresolved return and refund rules.',
+    summary: 'Order cancellation, physical return requests, and how refunds are handled.',
     owners: ['Commerce', 'Finance', 'Legal', 'Support'],
     blockingDecisionIds: ['D-008', 'D-009', 'D-012', 'D-013'],
     sections: [
@@ -339,15 +483,21 @@ export const policyDocuments = [
         ],
       },
       {
-        heading: 'Returns',
-        paragraphs: [
-          'The current return button is not connected to a full return workflow. Buyers are directed to support for shipped or delivered product concerns.',
+        heading: 'Physical returns and order problems',
+        bullets: [
+          'From your order details, choose the affected item, reason and quantity, describe what happened, and select an available resolution. The purchase records the standard return window of at least seven days from recorded delivery. Sellers may offer a longer window.',
+          'Eligible clothing and footwear can be returned for fit. Change-of-mind requests on electronics and hygiene items require unopened goods. Food and perishable items accept problem claims. Their change-of-mind returns are unavailable.',
+          'For visible damage, wrong items and clothing or footwear claims involving the item, attach a photo or explain why one is unavailable. Describe defects, missing parts or a difference from the listing. For a missing or late delivery, tell us what happened so we can check the order records.',
+          'The seller reviews routine requests. Lekhon reviews exceptions, including late and missing delivery claims, reported problems after the standard window, and appeals against seller decisions. Previous purchase and request counts may help Lekhon review the case. The evidence and circumstances determine the decision.',
+          'The first physical rollout defaults to seller-paid shipping and handling for eligible returns. After approval, check your order for the seller’s pickup booking or request self-shipping instructions. Keep your courier receipt if you self-ship. The seller records receipt and inspects the item before the case proceeds to refund or replacement.',
+          'Lekhon checks replacement stock when you submit your request. If the item is unavailable, contact Customer Care from the return case. They review the buyer’s and seller’s accounts and the evidence before deciding. A switch to a refund is recorded after you agree.',
+          'Once an eligible item refund is confirmed, you can follow its status from the return. A confirmed replacement appears as a linked order with no additional charge.',
         ],
       },
       {
         heading: 'Required decisions',
         unresolved:
-          'Return windows, eligible reasons, item condition, evidence, return shipping cost, service disputes, digital goods, partial refunds, failed gateway refunds, and appeal rights must be approved before this policy becomes effective.',
+          'Any buyer-paid exceptions, carrier integration, exchanges, service disputes, digital goods, and the manual refund exceptions require approval before this policy becomes effective.',
       },
     ],
   }),

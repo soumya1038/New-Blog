@@ -4,6 +4,8 @@ New draft decisions use `physical-qc-v22` for a listing restricted to selected s
 
 Reviewers use the [approved evidence checklist](catalog-qc-evidence-checklist.md) for each subcategory. Keep a listing pending whenever another potentially regulated category could apply and its rules or accepted evidence are unresolved.
 
+The [APIE Phase 1 compiler](apie-integration/IMPLEMENTATION_PLAN.md) gates submission to a frozen, private draft snapshot. The Bookmark v1 seed reuses existing category rules. Claim evidence in this phase uses synthetic registry metadata. The existing requirements for origin, delivery, listing accuracy, seller eligibility, package evidence and an authorized append-only QC decision still apply at approval.
+
 ## Mandatory checks
 
 | Check | Applies to | Required evidence |

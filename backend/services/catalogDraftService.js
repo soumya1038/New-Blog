@@ -291,7 +291,7 @@ const draftInput = (body) => {
 };
 
 const loadDraft = async (id, sellerId, session = null) => {
-  const filter = { _id: validId(id) };
+  const filter = { _id: validId(id), apieSchemaId: { $exists: false } };
   if (sellerId) filter.sellerId = sellerId;
   const draft = await CatalogDraft.findOne(filter).select('+searchKeywords').session(session).maxTimeMS(QUERY_TIMEOUT_MS);
   if (!draft) fail(404, 'Draft not found.');
@@ -299,18 +299,17 @@ const loadDraft = async (id, sellerId, session = null) => {
 };
 
 const verifyGallery = async (draft, photoIds, session, distinct = false) => {
-  if (!photoIds.length) return;
+  if (!photoIds.length) return [];
   const photos = await CatalogPhoto.find({ _id: { $in: photoIds }, draftId: draft._id, sellerId: draft.sellerId })
-    .select('+sha256 _id').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
+    .select('_id mimeType byteSize +sha256').lean().session(session).maxTimeMS(QUERY_TIMEOUT_MS);
   if (photos.length !== photoIds.length) fail(409, 'One or more photos are unavailable for this draft.', 'photos');
   if (distinct && new Set(photos.map(photo => photo.sha256)).size !== photos.length) {
     fail(400, 'The gallery includes duplicate images. Remove the duplicate and assign the original wherever it applies.', 'photos');
   }
+  return photos;
 };
 
-const uploadPhoto = (sellerId, id, body, file) => {
-  const revision = integer(typeof body.revision === 'string' && /^\d+$/.test(body.revision) ? Number(body.revision) : undefined, 'Revision');
-  const uploadKey = text(body.uploadKey, 'Upload key', 16, 80);
+const catalogPhotoData = file => {
   if (!file?.buffer?.length || file.buffer.length > MAX_CATALOG_PHOTO_BYTES) fail(400, 'Choose one photo up to 4 MiB.');
   const mimeType = file.mimetype;
   if (!photoMimeTypes.includes(mimeType)) fail(400, 'Only JPG, PNG, and WebP photos are supported.');
@@ -318,6 +317,13 @@ const uploadPhoto = (sellerId, id, body, file) => {
   if (signatureError) fail(400, signatureError);
   if (!completePhoto(file.buffer, mimeType)) fail(400, 'The photo file is incomplete. Upload the original file.');
   const sha256 = createHash('sha256').update(file.buffer).digest('hex');
+  return { mimeType, sha256, byteSize: file.buffer.length, bytes: file.buffer };
+};
+
+const uploadPhoto = (sellerId, id, body, file) => {
+  const revision = integer(typeof body.revision === 'string' && /^\d+$/.test(body.revision) ? Number(body.revision) : undefined, 'Revision');
+  const uploadKey = text(body.uploadKey, 'Upload key', 16, 80);
+  const photoData = catalogPhotoData(file);
 
   return runCatalogTransaction(async (session) => {
     const draft = await loadDraft(id, sellerId, session);
@@ -325,13 +331,13 @@ const uploadPhoto = (sellerId, id, body, file) => {
     if (draft.photoDetails !== undefined) text(body.alt, 'Photo description', 1, 240);
     const existing = await CatalogPhoto.findOne({ draftId: draft._id, uploadKey }).select('+sha256').session(session).maxTimeMS(QUERY_TIMEOUT_MS);
     if (existing) {
-      if (existing.sha256 !== sha256) fail(409, 'This upload key was already used for a different photo.');
+      if (existing.sha256 !== photoData.sha256) fail(409, 'This upload key was already used for a different photo.');
       return { id: existing.id };
     }
     requireRevision(draft, revision);
     if (!['draft', 'rejected'].includes(draft.status)) fail(409, 'Only editable drafts can receive new photos.');
     const photo = await new CatalogPhoto({
-      draftId: draft._id, sellerId, uploadKey, mimeType, sha256, byteSize: file.buffer.length, bytes: file.buffer,
+      draftId: draft._id, sellerId, uploadKey, ...photoData,
     }).save({ session });
     return { id: photo.id };
   });
@@ -709,7 +715,8 @@ const createDraft = (sellerId, body) => {
   const createInput = returnWindowDays === MIN_RETURN_WINDOW_DAYS ? { ...input, offer: offerFields } : input;
   const createFingerprint = snapshotHash({ ...createInput, photoDetails, variantGalleries });
   return runCatalogTransaction(async (session) => {
-    const existing = await CatalogDraft.findOne({ sellerId, clientRequestId }).select('+searchKeywords +createFingerprint')
+    const existing = await CatalogDraft.findOne({ sellerId, clientRequestId, apieSchemaId: { $exists: false } })
+      .select('+searchKeywords +createFingerprint')
       .session(session).maxTimeMS(QUERY_TIMEOUT_MS);
     if (existing) {
       const historicalRetry = existing.photoDetails === undefined && body.photoDetails === undefined &&
@@ -1086,7 +1093,7 @@ const getDraft = (sellerId, id) => runCatalogTransaction(async (session) =>
 
 const listDrafts = async (sellerId, before, status = 'submitted') => {
   if (!sellerId && !['submitted', 'approved'].includes(status)) fail(400, 'Select a valid review queue.');
-  const filter = sellerId ? { sellerId } : { status };
+  const filter = { ...(sellerId ? { sellerId } : { status }), apieSchemaId: { $exists: false } };
   if (before !== undefined) filter._id = { $lt: validId(before) };
   const pageSize = 20;
   const rows = await CatalogDraft.find(filter).select('_id productId status').sort({ _id: -1 })
@@ -1113,4 +1120,7 @@ module.exports = {
   createDraft, getDraft, editDraft, stageOfferRevision, submitDraft, reviewDraft, listDrafts, uploadPhoto, readPhoto, readApprovedPreview, readApprovedPreviewPhoto,
   readBuyerPreview, readBuyerPreviewPhoto,
   resolveBuyerPreview,
+  apieDraftRules: { draftOrigin, draftDelivery, draftPackageContents, offerInput, photoIdList, detailList, parseVariantGalleries,
+    verifyGallery, originApprovalBlock, deliveryApprovalBlock, contentsApprovalBlock, catalogPhotoData,
+    readDraftPhoto, galleryFor, listingFields, readEvidence, linkEvidence, requireWizardSubmission },
 };

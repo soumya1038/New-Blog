@@ -24,6 +24,9 @@ api.interceptors.request.use(config => {
   }
 
   const token = getAuthToken();
+  if (config.authSessionMatches && !config.authSessionMatches(token)) {
+    throw new axios.CanceledError('Request session changed');
+  }
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
@@ -41,7 +44,7 @@ api.interceptors.response.use(
       const token = getAuthToken();
       
       // Only show session expired if user actually had a token (was logged in)
-      if (token) {
+      if (token && (!error.config?.authSessionMatches || error.config.authSessionMatches(token))) {
         // Check if guest session expired
         if (error.response?.data?.guestExpired) {
           clearAuthSession();

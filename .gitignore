@@ -86,13 +86,22 @@ frontend/.env
 # Keep existing history, but ignore new documentation/script changes going forward.
 # The Help Center planning pack is intentionally version-controlled.
 docs/*
+!docs/apie-integration/
+!docs/apie-integration/LOCAL_DEVELOPMENT.md
+!docs/telegram-like-chat-master-roadmap.md
+!docs/telegram-chat-implementation/
+!docs/telegram-chat-implementation/**
 !docs/help-center-planning/
 !docs/help-center-planning/**
 !docs/mobile-app-implementation-guidelines.md
+!docs/returns-workflow.md
 scripts/
 !scripts/
 scripts/*
 !scripts/scan-tracked-secrets.js
+!scripts/sync-app-version.js
+!scripts/start-apie-local.ps1
+!scripts/start-apie-local.js
 !scripts/create-help-accessibility-verification-packet.js
 !scripts/create-help-android-evidence-packet.js
 !scripts/create-help-android-verification-worksheet.js

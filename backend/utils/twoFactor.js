@@ -4,6 +4,7 @@ const User = require('../models/User');
 const { decrypt } = require('./encryption');
 const { logError } = require('./safeErrorLog');
 const { getDedicatedSecret } = require('./secrets');
+const { isChatDeviceManagementEnabled } = require('./chatFeatureFlags');
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const ISSUER = process.env.TWO_FACTOR_ISSUER || 'Lekhon';
@@ -30,6 +31,7 @@ const ACTION_LABELS = {
   disable_2fa: 'turn off two-factor authentication',
   generate_api_key: 'generate an API key',
   revoke_api_key: 'revoke an API key',
+  revoke_chat_device: 'disconnect a chat device registration',
   admin_delete_user: 'delete this user account as an admin',
   admin_suspend_user: 'change this user suspension as an admin',
   admin_toggle_verification: 'change this user verification status as an admin',
@@ -39,11 +41,15 @@ const ACTION_LABELS = {
   admin_delete_content: 'delete this content as an admin',
   admin_review_seller_application: 'review this seller application as an admin',
   admin_mark_payout_paid: 'mark this payout as paid as an admin',
+  admin_issue_item_return_refund: 'issue this item return refund',
   admin_review_price_change: 'review this price-change request as an admin',
   admin_revoke_seller: 'revoke this seller status as an admin',
   admin_update_support_request: 'update this support request as an admin',
   transfer_group_ownership: 'transfer this group ownership',
 };
+
+const isSensitiveActionAvailable = action => Object.hasOwn(ACTION_LABELS, action)
+  && (action !== 'revoke_chat_device' || isChatDeviceManagementEnabled());
 
 const getSigningSecret = () => getDedicatedSecret({ key: 'TWO_FACTOR_SECRET' });
 
@@ -453,6 +459,7 @@ const requireTwoFactorForAction = (action) => async (req, res, next) => {
 
 module.exports = {
   ACTION_LABELS,
+  isSensitiveActionAvailable,
   CHALLENGE_TTL_MS,
   MAX_ATTEMPTS,
   PASSWORD_ATTEMPT_LIMIT,

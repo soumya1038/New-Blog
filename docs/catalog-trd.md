@@ -2,6 +2,8 @@
 
 ## Top pending PDP integration
 
+The [APIE release candidate](apie-integration/RELEASE_CANDIDATE.md) supports Bookmark and Notebook in isolated development or test storage, including approved Listings and a native Offer rehearsal with atomic reservations. See the [commerce runbook](apie-integration/COMMERCE_RUNBOOK.md) for the guarded local flow. Public marketplace placement and fixed-price bundles remain release dependencies.
+
 **Fixed-price bundles.** Frequently bought together is already routed through `GET /api/marketplace/:id/frequently-bought-together` and `POST /api/marketplace/cart/selection`. Those endpoints recommend and add separately priced items. The buyer-facing catalog still needs live seller Offer IDs and a stock reservation path for named component Offers before fixed-price bundle routes can serve buyers. The pilot package-content declaration is used for QC and does not supply live component Offer IDs.
 
 ### Fixed-price bundle API contract

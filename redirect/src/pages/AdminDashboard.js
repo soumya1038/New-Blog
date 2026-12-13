@@ -3,6 +3,7 @@ import { useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AuthContext } from '../context/AuthContext';
 import api from '../services/api';
+import { AdminReturnQueue } from '../components/OrderReturns';
 import { TbBrandBlogger } from "react-icons/tb";
 import { FaUsers, FaUserCheck, FaTrash, FaBan, FaCheckCircle, FaEye, FaSearch, FaUserShield, FaUserTie, FaTimes, FaServer, FaExclamationTriangle, FaChartLine, FaBug, FaTachometerAlt, FaEnvelope, FaStore, FaMoneyBillWave, FaRupeeSign, FaHeadset } from 'react-icons/fa';
 import { GoVerified, GoUnverified } from 'react-icons/go';
@@ -13,6 +14,7 @@ import { BarLoader, PropagateLoader } from 'react-spinners';
 import AdminSellerApplications from '../components/AdminSellerApplications';
 import AdminSupportRequests from '../components/AdminSupportRequests';
 import CatalogPilotLink from '../components/CatalogPilotLink';
+import ApieLink from '../components/ApieLink';
 import SensitiveActionAuthModal from '../components/SensitiveActionAuthModal';
 import TwoFactorVerificationModal from '../components/TwoFactorVerificationModal';
 import {
@@ -1129,6 +1131,7 @@ const AdminDashboard = () => {
             {isCoAdmin ? t('Co-Admin Dashboard') : t('Admin Dashboard')}
           </h1>
           {isAdmin && <CatalogPilotLink userId={user?._id || user?.id} review />}
+          {isAdmin && <ApieLink userId={user?._id || user?.id} review />}
           {isCoAdmin && (
             <span className="bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 px-4 py-2 rounded-lg font-semibold border border-blue-200 dark:border-blue-700/50">
               {t('Read-Only Access')}
@@ -1196,6 +1199,14 @@ const AdminDashboard = () => {
             <FaRupeeSign size={14} />
             {t('Price Changes')}
           </button>
+          {isAdmin && (
+            <button
+              onClick={() => setActiveTab('returns')}
+              className={`px-3 py-2 font-semibold whitespace-nowrap text-sm md:text-base ${activeTab === 'returns' ? 'border-b-2 border-[var(--brand-primary)] text-[var(--brand-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
+            >
+              Returns
+            </button>
+          )}
           <button
             onClick={() => setActiveTab('support')}
             className={`px-3 py-2 font-semibold whitespace-nowrap text-sm md:text-base flex items-center gap-1.5 ${activeTab === 'support' ? 'border-b-2 border-[var(--brand-primary)] text-[var(--brand-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
@@ -1993,11 +2004,21 @@ const AdminDashboard = () => {
           />
         )}
 
+        {activeTab === 'returns' && isAdmin && (
+          <div className="space-y-4">
+            <AdminReturnQueue />
+            <AdminReturnQueue refunds runAdminProtectedAction={runAdminProtectedAction} adminStepUpConfig={adminStepUpConfig} />
+          </div>
+        )}
+
         {activeTab === 'support' && (
-          <AdminSupportRequests
-            runAdminProtectedAction={runAdminProtectedAction}
-            adminStepUpConfig={adminStepUpConfig}
-          />
+          <div className="space-y-4">
+            {isAdmin && <AdminReturnQueue customerCare />}
+            <AdminSupportRequests
+              runAdminProtectedAction={runAdminProtectedAction}
+              adminStepUpConfig={adminStepUpConfig}
+            />
+          </div>
         )}
 
         {/* Blogs Tab */}

@@ -6,6 +6,14 @@ const {
   sendMessage,
   getConversations,
   getMessages,
+  editMessage,
+  sendRichMessage,
+  sendMediaMessages,
+  getPollState,
+  votePoll,
+  updateLiveLocation,
+  stopLiveLocation,
+  forwardMessages,
   deleteMessage,
   getUnreadCount,
   searchUsers,
@@ -25,16 +33,50 @@ const {
   unpinMessage,
   getPinnedMessages,
   getGroupMessages,
-  sendGroupMessage
+  sendGroupMessage,
+  getDirectDraft,
+  putDirectDraft,
+  createScheduledMessage,
+  listScheduledMessages,
+  cancelScheduledMessage,
+  sendSavedMessage,
+  forwardToSavedMessages,
+  getSavedMessages,
+  sendSavedMediaMessages,
+  sendSavedForwardedMedia,
+  sendDirectForwardedMedia,
+  sendGroupForwardedMedia,
+  sendTopicForwardedMedia,
 } = require('../controllers/messageController');
 
 router.post('/', protect, trackActivity, sendMessage);
+router.post('/forward', protect, trackActivity, forwardMessages);
+router.post('/forward-media', protect, trackActivity, sendDirectForwardedMedia);
+router.post('/group/forward-media', protect, trackActivity, sendGroupForwardedMedia);
+router.post('/topic/forward-media', protect, trackActivity, sendTopicForwardedMedia);
+router.post('/rich', protect, trackActivity, sendRichMessage);
+router.post('/media', protect, trackActivity, sendMediaMessages);
+router.get('/drafts/direct/:receiverId', protect, trackActivity, getDirectDraft);
+router.put('/drafts/direct/:receiverId', protect, trackActivity, putDirectDraft);
+router.post('/scheduled', protect, trackActivity, createScheduledMessage);
+router.get('/scheduled', protect, trackActivity, listScheduledMessages);
+router.delete('/scheduled/:id', protect, trackActivity, cancelScheduledMessage);
+router.post('/saved', protect, trackActivity, sendSavedMessage);
+router.get('/saved', protect, trackActivity, getSavedMessages);
+router.post('/saved/forward', protect, trackActivity, forwardToSavedMessages);
+router.post('/saved/media', protect, trackActivity, sendSavedMediaMessages);
+router.post('/saved/forward-media', protect, trackActivity, sendSavedForwardedMedia);
+router.get('/:id/poll', protect, trackActivity, getPollState);
+router.post('/:id/poll-vote', protect, trackActivity, votePoll);
+router.patch('/:id/live-location', protect, trackActivity, updateLiveLocation);
+router.post('/:id/live-location/stop', protect, trackActivity, stopLiveLocation);
 router.get('/conversations', protect, trackActivity, getConversations);
 router.get('/unread-count', protect, trackActivity, getUnreadCount);
 router.get('/search-users', protect, trackActivity, searchUsers);
 router.get('/blocked-users', protect, trackActivity, getBlockedUsers);
 router.get('/muted-users', protect, trackActivity, getMutedUsers);
 router.get('/:userId', protect, trackActivity, getMessages);
+router.patch('/:id', protect, trackActivity, editMessage);
 router.delete('/:id', protect, trackActivity, deleteMessage);
 router.delete('/conversation/:userId', protect, trackActivity, deleteConversation);
 router.delete('/clear/:userId', protect, trackActivity, clearChat);

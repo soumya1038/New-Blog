@@ -1,4 +1,5 @@
 const User = require('../models/User');
+const { changeAccountPassword } = require('../services/chatSocketSessionService');
 const Blog = require('../models/Blog');
 const Article = require('../models/Article');
 const Notification = require('../models/Notification');
@@ -44,6 +45,7 @@ const {
 } = require('../utils/passwordPolicy');
 const {
   ACTION_LABELS,
+  isSensitiveActionAvailable,
   buildTwoFactorStatus,
   createVerifiedActionToken,
   getPasswordAttemptState,
@@ -164,7 +166,6 @@ const buildPublicProfile = (user, { relationship, visibleStatuses, counts }) => 
     isVerified: user.isVerified,
     isSeller: user.isSeller,
     role: user.role,
-    lastSeen: user.lastSeen,
     statuses: canViewProfile ? sanitizeStatusesForViewer(visibleStatuses, relationship) : [],
     hasActiveStatus: canViewProfile && visibleStatuses.length > 0,
     blogCount: counts.blogCount,
@@ -652,13 +653,7 @@ exports.confirmPasswordChange = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid password change request' });
     }
 
-    await User.updateOne(
-      { _id: user._id },
-      {
-        $set: { password: passwordHash, mustChangePasswordAfterGoogle: false },
-        $inc: { authVersion: 1 },
-      }
-    );
+    await changeAccountPassword({ userId: user._id, passwordHash, io: req.app?.get?.('io') });
 
     await sendAccountMessage({
       user,
@@ -981,7 +976,7 @@ exports.verifySensitiveActionPassword = async (req, res) => {
     const action = String(req.body.action || '').trim();
     const password = normalizePasswordInput(req.body?.password);
 
-    if (!ACTION_LABELS[action]) {
+    if (!isSensitiveActionAvailable(action)) {
       return res.status(400).json({ success: false, message: 'Unsupported sensitive action' });
     }
 

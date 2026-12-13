@@ -11,13 +11,13 @@ const regions = new Intl.DisplayNames(['en-IN'], { type: 'region' });
 const label = (offer) => formatVariantLabel(offer.options, offer.customOptionLabels) || 'Standard';
 const promotionAmount = ({ kind, value }) => kind === 'percent' ? `${value / 100}%` : money.format(value / 100);
 
-function OfferGallery({ listingId, photos }) {
+function OfferGallery({ photoRoot, photos }) {
   const [index, setIndex] = useState(0);
   const photo = photos[index];
   if (!photo) return null;
   return (
     <section aria-label="Product photos">
-      <CatalogPhotoImage key={photo.id} path={`/catalog-pilot/buyer-preview/${listingId}/photos/${photo.id}`} alt={photo.alt} />
+      <CatalogPhotoImage key={photo.id} path={`${photoRoot}/photos/${photo.id}`} alt={photo.alt} />
       {photos.length > 1 && (
         <div className="mt-2 flex items-center justify-between gap-3 text-sm">
           <button type="button" className="min-h-11 px-2 underline disabled:opacity-50" disabled={index === 0}
@@ -31,11 +31,14 @@ function OfferGallery({ listingId, photos }) {
   );
 }
 
-function BuyerPreview({ listingId }) {
+function BuyerPreview({ listingId, apie }) {
+  const productRoot = apie ? '/marketplace/apie' : root;
+  const endpoint = apie ? '/catalog/v1/buyer/products' : '/catalog-pilot/buyer-preview';
+  const photoRoot = endpoint + '/' + encodeURIComponent(listingId);
   const [result, setResult] = useState(null);
   useEffect(() => {
     const request = new AbortController();
-    api.get(`/catalog-pilot/buyer-preview/${encodeURIComponent(listingId)}`, { signal: request.signal })
+    api.get(photoRoot, { signal: request.signal })
       .then(({ data }) => {
         if (!request.signal.aborted) setResult({ preview: data.preview });
       })
@@ -43,13 +46,13 @@ function BuyerPreview({ listingId }) {
         if (!request.signal.aborted) setResult({});
       });
     return () => request.abort();
-  }, [listingId]);
+  }, [photoRoot]);
 
   const preview = result?.preview;
   const offer = preview?.offers?.find(row => row.listingId === listingId);
   if (!offer) return <>
     <p role="status" className="text-[var(--text-secondary)]">{result ? 'This buyer preview is unavailable.' : 'Loading buyer preview…'}</p>
-    {result && <CatalogPilotCheckout listingId={listingId} />}
+    {result && !apie && <CatalogPilotCheckout listingId={listingId} />}
   </>;
   const details = [
     ['Product origin', preview.origin?.countryCode && regions.of(preview.origin.countryCode)],
@@ -61,7 +64,7 @@ function BuyerPreview({ listingId }) {
 
   return (
     <article className="grid min-w-0 gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:gap-8">
-      <OfferGallery listingId={listingId} photos={offer.photos} />
+      <OfferGallery photoRoot={photoRoot} photos={offer.photos} />
       <div className="min-w-0 space-y-5">
         <header className="space-y-2">
           <p className="text-sm text-[var(--text-secondary)]">{preview.category}</p>
@@ -75,7 +78,7 @@ function BuyerPreview({ listingId }) {
               <p className="text-sm text-[var(--text-secondary)]">MRP <s>{money.format(offer.mrpPaise / 100)}</s></p>
             )}
           </div>
-          <p className="text-sm font-medium">{offer.inStock ? 'In stock' : 'Out of stock'}</p>
+          <p className="text-sm font-medium">{offer.inStock ? (apie ? offer.availableQuantity + ' in stock' : 'In stock') : 'Out of stock'}</p>
           {(preview.sellerPromotion || preview.platformPromotion) && <ul aria-label="Available promotions" className="space-y-1 text-sm">
             {preview.sellerPromotion && <li>Seller discount · {promotionAmount(preview.sellerPromotion)} off ·{' '}
               {preview.sellerPromotion.states.length ? preview.sellerPromotion.states.join(', ') : 'All eligible delivery regions'}</li>}
@@ -86,7 +89,7 @@ function BuyerPreview({ listingId }) {
           {preview.offers.length > 1 && (
             <nav aria-label="Product options" className="flex flex-wrap gap-2">
               {preview.offers.map(row => (
-                <Link key={row.listingId} to={`${root}/${row.listingId}`} aria-current={row.listingId === listingId ? 'page' : undefined}
+                <Link key={row.listingId} to={`${productRoot}/${row.listingId}`} aria-current={row.listingId === listingId ? 'page' : undefined}
                   className="inline-flex min-h-11 max-w-full items-center gap-1 rounded-lg border border-[var(--border-color)] px-3 py-2 text-sm aria-[current=page]:border-current aria-[current=page]:font-semibold">
                   <span className="break-words [overflow-wrap:anywhere]">{label(row)}{!row.inStock && ' · Out of stock'}</span>
                 </Link>
@@ -95,7 +98,9 @@ function BuyerPreview({ listingId }) {
           )}
           <p className="break-all text-xs text-[var(--text-secondary)]">Offer {offer.offerId}</p>
         </section>
-        {preview.checkoutAvailable && <CatalogPilotCheckout listingId={listingId} offer={offer} deliveryStates={preview.deliveryStates || []} />}
+        {(apie ? offer.checkoutAvailable && offer.inStock : preview.checkoutAvailable) &&
+          <CatalogPilotCheckout listingId={listingId} offer={offer} deliveryStates={preview.deliveryStates || []} apie={apie} />}
+        {apie && !offer.checkoutAvailable && <p className="text-sm">Test checkout requires seller-managed delivery coverage.</p>}
         <p className="whitespace-pre-wrap break-words text-sm leading-6">{preview.description}</p>
         <dl className="grid grid-cols-2 gap-3 border-t border-[var(--border-color)] pt-4 text-sm">
           {details.filter(([, value]) => value).map(([key, value]) => (
@@ -127,14 +132,14 @@ function BuyerPreview({ listingId }) {
   );
 }
 
-export default function CatalogBuyerPreview() {
+export default function CatalogBuyerPreview({ apie = false }) {
   const { listingId } = useParams();
   return (
     <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
       <p className="mb-5 border-b border-[var(--border-color)] pb-3 text-sm font-medium text-[var(--text-secondary)]">
-        Development preview
+        {apie ? <Link to="/marketplace/apie" className="inline-flex min-h-11 items-center underline">Back to approved products</Link> : 'Development preview'}
       </p>
-      <BuyerPreview key={listingId} listingId={listingId} />
+      <BuyerPreview key={listingId} listingId={listingId} apie={apie} />
     </main>
   );
 }

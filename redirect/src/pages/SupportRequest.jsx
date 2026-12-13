@@ -43,6 +43,7 @@ const categoriesByMode = {
     'Impersonation',
     'Spam or scam',
     'Unsafe message or group',
+    'Product listing issue',
     'Product or seller fraud',
     'Review abuse',
     'Copyright or intellectual property',

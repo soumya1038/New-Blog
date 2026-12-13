@@ -1,0 +1,544 @@
+openapi: 3.1.0
+info:
+  title: Lekhon Bot API
+  version: 1.0.0-development
+  description: >
+    Versioned bot automation contract. This development schema does not
+    authorize public traffic or represent a production availability claim.
+servers:
+  - url: https://api.example.invalid/api/bot/v1
+    description: Replace with the reviewed environment origin.
+security:
+  - botBearer: []
+tags:
+  - name: Identity
+  - name: Updates
+  - name: Commands
+  - name: Messages
+  - name: Interactions
+  - name: Media
+  - name: Drafts
+paths:
+  /me:
+    get:
+      tags: [Identity]
+      operationId: getMe
+      responses:
+        "200":
+          $ref: "#/components/responses/BotSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+  /updates:
+    get:
+      tags: [Updates]
+      operationId: getUpdates
+      parameters:
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+      responses:
+        "200":
+          description: Ordered update page.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/SuccessEnvelope"
+                  - type: object
+                    properties:
+                      result:
+                        type: array
+                        items:
+                          $ref: "#/components/schemas/Update"
+        default:
+          $ref: "#/components/responses/BotError"
+  /commands:
+    get:
+      tags: [Commands]
+      operationId: getCommands
+      responses:
+        "200":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+    put:
+      tags: [Commands]
+      operationId: setCommands
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope, commands]
+              properties:
+                scope:
+                  type: object
+                  additionalProperties: true
+                commands:
+                  type: array
+                  maxItems: 100
+                  items:
+                    type: object
+                    required: [command, description]
+                    properties:
+                      command:
+                        type: string
+                      description:
+                        type: string
+                expectedVersion:
+                  type: integer
+                  minimum: 0
+      responses:
+        "200":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+  /messages:
+    post:
+      tags: [Messages]
+      operationId: sendMessage
+      description: An exact retry returns the committed message only while it remains available and the bot retains current access to the target.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversation_id, text]
+              properties:
+                conversation_id:
+                  $ref: "#/components/schemas/ObjectId"
+                topic_id:
+                  $ref: "#/components/schemas/NullableObjectId"
+                text:
+                  type: string
+                  minLength: 1
+                  maxLength: 4000
+                reply_markup:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "200":
+          $ref: "#/components/responses/GenericSuccess"
+        "201":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+  /answer-callback-query:
+    post:
+      tags: [Interactions]
+      operationId: answerCallbackQuery
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [callback_query_id]
+              properties:
+                callback_query_id:
+                  $ref: "#/components/schemas/Uuid"
+                text:
+                  type: string
+                  maxLength: 200
+                show_alert:
+                  type: boolean
+      responses:
+        "200":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+  /answer-inline-query:
+    post:
+      tags: [Interactions]
+      operationId: answerInlineQuery
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [inline_query_id, results]
+              properties:
+                inline_query_id:
+                  $ref: "#/components/schemas/Uuid"
+                results:
+                  type: array
+                  maxItems: 50
+                  items:
+                    type: object
+                    additionalProperties: true
+                next_offset:
+                  type: string
+                cache_time_seconds:
+                  type: integer
+                  minimum: 0
+                  maximum: 300
+                is_personal:
+                  const: true
+      responses:
+        "200":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+  /polls:
+    post:
+      tags: [Messages]
+      operationId: sendPoll
+      description: An exact retry requires current target access and an available poll. It does not create another poll or reserve another sequence.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversation_id, poll]
+              properties:
+                conversation_id:
+                  $ref: "#/components/schemas/ObjectId"
+                topic_id:
+                  $ref: "#/components/schemas/NullableObjectId"
+                poll:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "200":
+          $ref: "#/components/responses/GenericSuccess"
+        "201":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+  /polls/{messageId}/close:
+    post:
+      tags: [Messages]
+      operationId: closePoll
+      description: An exact closure retry checks current access to the poll target and does not repeat the closure.
+      parameters:
+        - $ref: "#/components/parameters/MessageId"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      responses:
+        "200":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+  /media-assets:
+    post:
+      tags: [Media]
+      operationId: uploadMedia
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [conversation_id, kind, file]
+              properties:
+                conversation_id:
+                  $ref: "#/components/schemas/ObjectId"
+                topic_id:
+                  $ref: "#/components/schemas/NullableObjectId"
+                kind:
+                  type: string
+                  enum:
+                    - image
+                    - video
+                    - audio
+                    - voice
+                    - video_note
+                    - document
+                    - gif
+                    - sticker
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "201":
+          $ref: "#/components/responses/GenericSuccess"
+        "202":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+  /media-assets/{assetId}:
+    get:
+      tags: [Media]
+      operationId: getMedia
+      parameters:
+        - name: assetId
+          in: path
+          required: true
+          schema:
+            $ref: "#/components/schemas/ObjectId"
+      responses:
+        "200":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+  /media-groups:
+    post:
+      tags: [Media, Messages]
+      operationId: sendMediaGroup
+      description: An identical retry returns the committed album only while the bot retains target access and all messages and linked assets remain available. An unavailable item refuses the whole retry without undoing or repeating the original send.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversation_id, file_ids]
+              properties:
+                conversation_id:
+                  $ref: "#/components/schemas/ObjectId"
+                topic_id:
+                  $ref: "#/components/schemas/NullableObjectId"
+                file_ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 10
+                  uniqueItems: true
+                  items:
+                    $ref: "#/components/schemas/ObjectId"
+                caption:
+                  type: string
+                  maxLength: 1000
+      responses:
+        "200":
+          $ref: "#/components/responses/GenericSuccess"
+        "201":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+  /message-drafts/{draftKey}:
+    put:
+      tags: [Drafts]
+      operationId: updateMessageDraft
+      parameters:
+        - $ref: "#/components/parameters/DraftKey"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        $ref: "#/components/requestBodies/DraftMutation"
+      responses:
+        "200":
+          $ref: "#/components/responses/GenericSuccess"
+        "202":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+  /message-drafts/{draftKey}/finalize:
+    post:
+      tags: [Drafts]
+      operationId: finalizeMessageDraft
+      parameters:
+        - $ref: "#/components/parameters/DraftKey"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        $ref: "#/components/requestBodies/DraftMutation"
+      responses:
+        "200":
+          $ref: "#/components/responses/GenericSuccess"
+        "201":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+  /message-drafts/{draftKey}/cancel:
+    post:
+      tags: [Drafts]
+      operationId: cancelMessageDraft
+      parameters:
+        - $ref: "#/components/parameters/DraftKey"
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [conversation_id, expected_version]
+              properties:
+                conversation_id:
+                  $ref: "#/components/schemas/ObjectId"
+                expected_version:
+                  type: integer
+                  minimum: 1
+      responses:
+        "200":
+          $ref: "#/components/responses/GenericSuccess"
+        default:
+          $ref: "#/components/responses/BotError"
+components:
+  securitySchemes:
+    botBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: lkn_bot_v1
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 160
+        pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+    MessageId:
+      name: messageId
+      in: path
+      required: true
+      schema:
+        $ref: "#/components/schemas/ObjectId"
+    DraftKey:
+      name: draftKey
+      in: path
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+        pattern: "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
+  requestBodies:
+    DraftMutation:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [conversation_id]
+            properties:
+              conversation_id:
+                $ref: "#/components/schemas/ObjectId"
+              expected_version:
+                type:
+                  - integer
+                  - "null"
+                minimum: 1
+              text:
+                type: string
+                minLength: 1
+                maxLength: 4000
+  responses:
+    BotSuccess:
+      description: Bot identity.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/SuccessEnvelope"
+              - type: object
+                properties:
+                  result:
+                    $ref: "#/components/schemas/Bot"
+    GenericSuccess:
+      description: Successful method result.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/SuccessEnvelope"
+    BotError:
+      description: Stable bot API error envelope.
+      headers:
+        Retry-After:
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorEnvelope"
+  schemas:
+    ObjectId:
+      type: string
+      pattern: "^[a-fA-F0-9]{24}$"
+    NullableObjectId:
+      type:
+        - string
+        - "null"
+      pattern: "^[a-fA-F0-9]{24}$"
+    Uuid:
+      type: string
+      format: uuid
+    SuccessEnvelope:
+      type: object
+      required: [ok, result]
+      properties:
+        ok:
+          const: true
+        result: {}
+        idempotent_replay:
+          type: boolean
+    ErrorEnvelope:
+      type: object
+      required: [ok, error]
+      properties:
+        ok:
+          const: false
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              pattern: "^[A-Z][A-Z0-9_]*$"
+            message:
+              type: string
+            retry_after:
+              type: integer
+              minimum: 1
+    Bot:
+      type: object
+      required:
+        - bot_id
+        - username
+        - display_name
+        - environment
+        - privacy_mode
+        - verification_status
+      properties:
+        bot_id:
+          $ref: "#/components/schemas/Uuid"
+        username:
+          type: string
+        display_name:
+          type: string
+        environment:
+          type: string
+          enum: [test, production]
+        privacy_mode:
+          type: string
+          enum: [enabled, disabled]
+        verification_status:
+          type: string
+          enum: [unverified, pending, verified, rejected]
+    Update:
+      type: object
+      required: [api_version, update_id, sequence, type, payload]
+      properties:
+        api_version:
+          const: v1
+        update_id:
+          $ref: "#/components/schemas/Uuid"
+        sequence:
+          type: integer
+          minimum: 1
+        type:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time

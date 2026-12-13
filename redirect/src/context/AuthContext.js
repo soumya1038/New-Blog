@@ -1,5 +1,6 @@
 import React, { createContext, useState, useEffect, useCallback } from 'react';
 import api from '../services/api';
+import socketService from '../services/socket';
 import {
   clearAuthSession,
   getAuthToken,
@@ -77,6 +78,8 @@ export const AuthProvider = ({ children }) => {
     };
 
     const handleAuthSessionChanged = (event) => {
+      const socket = socketService.getSocket();
+      if (socket && socket.auth?.token !== getAuthToken()) socketService.disconnect();
       if (event.detail?.user) {
         setUser(event.detail.user);
         return;

@@ -1,0 +1,14 @@
+# APIE deferred work and research backlog
+
+| Item | Current limit and prerequisite |
+| --- | --- |
+| Seller draft management and recovery | The accepted scope is a single seller session. Save, resume, device recovery and cross-session reconciliation remain deferred. Verify revision-aware merging, media and per-variant stock preservation before enabling any recovery interface. |
+| Detached Offer retention | Phase 6 supplies a reviewed operator procedure for eligible detached Offers. Attached, submitted and historically referenced records remain protected. Agree production retention, operator access and procedures for direct maintenance and recertification before any production reclamation. |
+| Commerce expansion | Actual payments, dispatch, fulfillment, refunds, payout reconciliation and public catalog integration await their release decisions and provider evidence. Advanced bundles require an approved public Offer and component reservation contract. Digital products, mixed fulfillment and entitlements remain out of scope. |
+| Evidence and schemas | Real evidence intake, retention and provenance verification need an operating policy and authorization. Schema changes can be targeted and rehearsed locally. Existing approvals need a fresh review after a schema change to regain current eligibility. |
+| Extraction and information quality | Bounded whole-statement English rules and explicit field cues support the approved categories. Multilingual and implicit text, number words and broad natural-language understanding need separate evaluation. The synthetic set produced 29 exact matches, two misses and zero wrong suggestions (100% precision, 93.5% recall). |
+| Matching | The approved seller's recent, same-template catalog is the candidate source. Older products, paraphrases, cross-seller search, image similarity and external GTIN verification remain outside the current matcher. Synthetic pair accuracy was 90% and recall was 81.8%, including top-three retrieval recall. Matching remains advisory. |
+| OCR | The native Windows adapter was evaluated on a controlled PNG, single-page PDF and invalid PNG fixture. Wider formats, languages, page layouts, operating systems, throughput and error coverage remain unverified. Manual entry remains available. |
+| Adaptive questioning | Six modeled scenarios cost 48 manual, 32 fixed and 33 adaptive effort units under the same compiler rules. Fixed questioning remains available. These are synthetic costs. Collect annotated inputs and actual seller timings before claiming better seller performance or ranking quality. |
+
+See the [historical evaluation](PROGRESS.md#synthetic-evaluation), [intelligence operating limits](INTELLIGENCE_RUNBOOK.md#authority-storage-and-limits) and [production readiness checklist](RELEASE_CANDIDATE.md#production-readiness-checklist).

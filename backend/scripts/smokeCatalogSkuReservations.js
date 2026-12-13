@@ -82,7 +82,7 @@ test('pilot SKU reservations block races and preserve disabled offers after a co
   };
   const listing = {
     title: 'Synthetic paper ornament', description: 'A synthetic item used only for SKU reservation integration checks.',
-    category: 'Handmade and local goods', stock: 0, sellingPricePaise: 100,
+    category: 'Handmade and local goods', stock: 0, sellingPricePaise: 100, photoIds: [], photoDetails: [],
   };
   const create = (sellerSku, suffix, seller) => request('POST', '/drafts', { ...listing, sellerSku, clientRequestId: `sku-test-request-${suffix}` }, seller);
   assert.equal((await request('GET', '/availability')).status, 503);
@@ -107,7 +107,8 @@ test('pilot SKU reservations block races and preserve disabled offers after a co
 
   const red = { ...listing, options: { color: 'Red' }, sellerSku: 'RED' };
   const blue = { ...listing, options: { color: 'Blue' }, sellerSku: 'BLUE' };
-  const group = { ...listing, variantAxes: [{ key: 'color', values: ['Red', 'Blue'] }], clientRequestId: 'grouped-sku-test-request' };
+  const group = { ...listing, variantAxes: [{ key: 'color', values: ['Red', 'Blue'] }],
+    variantGalleries: [], clientRequestId: 'grouped-sku-test-request' };
   const beforeGroup = await offers.countDocuments();
   const rejected = await request('POST', '/drafts', { ...group, variantOffers: [red, { ...blue, sellerSku: 'summer' }] });
   assert.equal(rejected.status, 409, JSON.stringify(rejected));

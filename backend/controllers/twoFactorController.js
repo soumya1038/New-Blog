@@ -5,6 +5,7 @@ const { sendSms } = require('../utils/mailService');
 const { getActiveVerificationCode } = require('../utils/verificationCodes');
 const {
   ACTION_LABELS,
+  isSensitiveActionAvailable,
   CHALLENGE_TTL_MS,
   MAX_ATTEMPTS,
   buildOtpAuthUrl,
@@ -391,7 +392,7 @@ exports.createTwoFactorChallenge = async (req, res) => {
     const action = String(req.body.action || '').trim();
     const method = String(req.body.method || '').trim();
 
-    if (!ACTION_LABELS[action]) {
+    if (!isSensitiveActionAvailable(action)) {
       return res.status(400).json({ success: false, message: 'Unsupported two-factor action' });
     }
 

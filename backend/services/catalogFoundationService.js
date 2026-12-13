@@ -132,6 +132,22 @@ const runCatalogTransaction = async (work) => {
   }
 };
 
+const MAX_APIE_WRITES_IN_PROCESS = 32;
+let apieWriteTail = Promise.resolve();
+let apieWritesInProcess = 0;
+
+// A local queue keeps requests from spinning on the shared SKU fence. MongoDB still
+// enforces the fence and all transaction checks across processes and operators.
+const runApieWriteTransaction = work => {
+  if (apieWritesInProcess >= MAX_APIE_WRITES_IN_PROCESS) {
+    throw Object.assign(new Error('Catalog writes are busy. Retry the same request shortly.'), { statusCode: 503 });
+  }
+  apieWritesInProcess += 1;
+  const result = apieWriteTail.then(() => runCatalogTransaction(work)).finally(() => { apieWritesInProcess -= 1; });
+  apieWriteTail = result.then(() => undefined, () => undefined);
+  return result;
+};
+
 const rehearseLegacyProduct = (legacyId, assessment) => runCatalogTransaction(async (session) => {
   const source = await Product.findById(legacyId).select(LEGACY_FIELDS).session(session).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   const plan = planLegacyProduct(source);
@@ -170,5 +186,5 @@ const createPhysicalCatalogRecords = async (productFields, offerFields, session,
 
 module.exports = {
   LEGACY_FIELDS, QUERY_TIMEOUT_MS, planLegacyProduct, assessLegacyPublication, rehearseLegacyProduct,
-  newIdentity, runCatalogTransaction, createPhysicalCatalogRecords, createDefaultCatalogOffer,
+  newIdentity, runCatalogTransaction, runApieWriteTransaction, createPhysicalCatalogRecords, createDefaultCatalogOffer,
 };

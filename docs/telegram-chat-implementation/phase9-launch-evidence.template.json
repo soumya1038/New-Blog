@@ -1,0 +1,58 @@
+{
+  "schema": "lekhon.chat.launch-evidence.v2",
+  "commitSha": "PENDING_FULL_GIT_SHA",
+  "generatedAt": "PENDING_ISO_TIMESTAMP",
+  "environment": {
+    "productionShaped": false,
+    "applicationInstances": 0,
+    "realRedis": false,
+    "providerBackupRestore": false,
+    "externalMediaVerified": false,
+    "region": "PENDING"
+  },
+  "approvals": [
+    { "role": "product", "approver": "PENDING", "status": "pending", "approvedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "role": "engineering", "approver": "PENDING", "status": "pending", "approvedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "role": "security", "approver": "PENDING", "status": "pending", "approvedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "role": "privacy_legal", "approver": "PENDING", "status": "pending", "approvedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "role": "support", "approver": "PENDING", "status": "pending", "approvedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "role": "operations", "approver": "PENDING", "status": "pending", "approvedAt": "PENDING", "evidenceRef": "PENDING" }
+  ],
+  "exercises": [
+    { "name": "load", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "name": "soak", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "name": "failover", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "name": "provider_outage", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "name": "queue_backlog", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "name": "backup_restore", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "name": "rollback", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "name": "incident_tabletop", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "name": "moderation", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "name": "revoke", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "name": "penetration", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "name": "key_rotation", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" },
+    { "name": "alert_delivery", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING" }
+  ],
+  "slos": [
+    { "journey": "message_acceptance", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING", "measurements": { "sampleCount": null, "p95Ms": null, "p99Ms": null } },
+    { "journey": "online_delivery", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING", "measurements": { "sampleCount": null, "p95Ms": null, "p99Ms": null } },
+    { "journey": "reconnect_catchup", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING", "measurements": { "sampleCount": null, "p95Ms": null } },
+    { "journey": "recent_history", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING", "measurements": { "sampleCount": null, "p95Ms": null } },
+    { "journey": "search", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING", "measurements": { "sampleCount": null, "p95Ms": null } },
+    { "journey": "push_handoff", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING", "measurements": { "sampleCount": null, "p95Ms": null } },
+    { "journey": "direct_call_setup", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING", "measurements": { "sampleCount": null, "p95Ms": null } },
+    { "journey": "group_call_join", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING", "measurements": { "sampleCount": null, "p95Ms": null } },
+    { "journey": "messaging_availability", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING", "measurements": { "eligibleCount": null, "successCount": null } },
+    { "journey": "history_availability", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING", "measurements": { "eligibleCount": null, "successCount": null } },
+    { "journey": "acknowledged_durability", "status": "pending", "completedAt": "PENDING", "evidenceRef": "PENDING", "measurements": { "acknowledgedCount": null, "lostCount": null } }
+  ],
+  "supportedLimits": [
+    {
+      "name": "PENDING",
+      "measuredValue": 0,
+      "unit": "PENDING",
+      "evidenceRef": "PENDING"
+    }
+  ],
+  "exceptions": []
+}

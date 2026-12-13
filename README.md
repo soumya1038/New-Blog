@@ -51,7 +51,7 @@ A full-stack blog application built with React, Node.js, Express, and MongoDB.
 ## 📦 Installation
 
 ### Prerequisites
-- Node.js v14+
+- Node.js 24 LTS (the version used by Docker and CI)
 - MongoDB (local or Atlas)
 - Cloudinary account
 - Brevo account (email service)

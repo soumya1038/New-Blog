@@ -54,6 +54,7 @@ import {
   removeSavedContentMeta,
   saveSavedContentMeta,
 } from '../utils/savedItemsStorage';
+import { isRegisteredUser, requestLoginRequired } from '../utils/authRequired';
 import {
   buildSensitiveActionHeaders,
   getTwoFactorRequirement,
@@ -902,6 +903,8 @@ const ArticleDetails = () => {
   const [isFollowingAuthor, setIsFollowingAuthor] = useState(false);
   const [followLoading, setFollowLoading] = useState(false);
   const contentId = article?._id || id;
+  const canUseAuthActions = isRegisteredUser(user);
+  const requireLogin = (message) => requestLoginRequired({ message });
 
   useEffect(() => {
     const update = () => {
@@ -958,12 +961,16 @@ const ArticleDetails = () => {
 
   useEffect(() => {
     if (!contentId) return;
+    if (!canUseAuthActions) {
+      setSavedArticle(false);
+      return;
+    }
     setSavedArticle(isSavedContentMeta({
       type: 'article',
       userKey: getSavedUserKey(user),
       id: contentId,
     }));
-  }, [contentId, user?._id]);
+  }, [canUseAuthActions, contentId, user]);
 
   useEffect(() => {
     if (!contentId) return;
@@ -1087,8 +1094,8 @@ const ArticleDetails = () => {
   };
 
   const handleLike = async () => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to like this article.');
       return;
     }
     try {
@@ -1128,6 +1135,10 @@ const ArticleDetails = () => {
 
   const handleSaveArticle = () => {
     if (!contentId) return;
+    if (!canUseAuthActions) {
+      requireLogin('Login to save this article.');
+      return;
+    }
     const savedUserKey = getSavedUserKey(user);
     const nextSaved = !savedArticle;
     setSavedArticle(nextSaved);
@@ -1149,8 +1160,8 @@ const ArticleDetails = () => {
   };
 
   const handleRepost = () => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to repost this article.');
       return;
     }
     if (!article) return;
@@ -1172,6 +1183,10 @@ const ArticleDetails = () => {
   };
 
   const scrollToComments = () => {
+    if (!canUseAuthActions) {
+      requireLogin('Login to comment on this article.');
+      return;
+    }
     const commentsSection = document.getElementById('article-comments-section');
     if (!commentsSection) return;
     commentsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1197,8 +1212,8 @@ const ArticleDetails = () => {
 
   const handleFollowAuthor = async () => {
     const authorId = article?.author?._id;
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to follow this author.');
       return;
     }
     if (!authorId || authorId === user._id) return;
@@ -1254,8 +1269,8 @@ const ArticleDetails = () => {
   })();
 
   const handleReply = async (parentCommentId, content, replyToUserId) => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to reply to comments.');
       return;
     }
     try {
@@ -1276,8 +1291,8 @@ const ArticleDetails = () => {
   };
 
   const handleLikeComment = async (commentId) => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to react to comments.');
       return;
     }
     try {
@@ -1302,8 +1317,8 @@ const ArticleDetails = () => {
   };
 
   const handleDislikeComment = async (commentId) => {
-    if (!user) {
-      navigate('/login');
+    if (!canUseAuthActions) {
+      requireLogin('Login to react to comments.');
       return;
     }
     try {
@@ -1822,7 +1837,7 @@ const ArticleDetails = () => {
                 <p className="article-editorial-author-bio">{article.author.bio}</p>
               )}
               <Link to={`/user/${article.author?._id || ''}`} className="article-editorial-profile-link">
-                {t('View full profile')} <span aria-hidden="true">-></span>
+                {t('View full profile')} <span aria-hidden="true">-&gt;</span>
               </Link>
               {user?._id === article.author?._id && (
                 <div className="article-editorial-owner-tools">

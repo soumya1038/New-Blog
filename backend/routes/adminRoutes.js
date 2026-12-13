@@ -21,6 +21,9 @@ const {
   sendAccountWarningEmailNotice,
   sendPreDeletionWarningEmailNotice
 } = require('../controllers/adminController');
+const {
+  getStatus: getGroupCallReconciliationStatus,
+} = require('../controllers/groupCallReconciliationController');
 
 const router = express.Router();
 const requireAdminStepUp = (action) => [
@@ -53,6 +56,11 @@ router.get('/metrics/alerts', adminOrCoAdminAuth, (req, res) => {
     generatedAt: new Date().toISOString()
   });
 });
+router.get(
+  '/chat/group-calls/reconciliation',
+  adminOrCoAdminAuth,
+  getGroupCallReconciliationStatus
+);
 
 // Read-only routes (admin or coAdmin)
 router.get('/stats', adminOrCoAdminAuth, getStats);

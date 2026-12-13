@@ -1,0 +1,18 @@
+import React from 'react';
+import { FiEdit3, FiX, FiZap } from 'react-icons/fi';
+import useChatDialogFocus from './useChatDialogFocus';
+
+const quickOptions = [['greeting', '👋', 'Greeting', 'Say hello'], ['question', '❓', 'Question', 'Ask how they are'], ['thanks', '🙏', 'Thanks', 'Say thank you'], ['apology', '😔', 'Apology', 'Say sorry'], ['meeting', '📅', 'Meeting', 'Schedule meeting'], ['followup', '📬', 'Follow-up', 'Check in'], ['congratulations', '🎉', 'Congrats', 'Celebrate'], ['support', '💪', 'Support', 'Show support']];
+const enhanceOptions = [['grammar', '✓', 'Fix Grammar', 'Correct spelling and grammar errors'], ['formal', '👔', 'Make Formal', 'More professional tone'], ['casual', '😊', 'Make Casual', 'More friendly tone'], ['shorter', '📉', 'Make Shorter', 'More concise'], ['longer', '📈', 'Make Longer', 'Add more detail'], ['polite', '🙏', 'Make Polite', 'More respectful tone']];
+
+const Frame = ({ title, icon, onClose, children, t }) => { const ref = useChatDialogFocus(true, onClose); return <div ref={ref} className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-label={title}><div className="theme-modal-card border border-[var(--border-default)] rounded-lg shadow-xl max-w-md w-full"><div className="p-5"><div className="flex items-center justify-between mb-4"><h3 className="text-lg font-semibold text-[var(--text-primary)] flex items-center gap-2">{icon}{title}</h3><button onClick={onClose} className="text-[var(--text-secondary)] hover:text-[var(--text-primary)]" title={t('Close')} aria-label={t('Close')}><FiX className="w-5 h-5" /></button></div>{children}</div></div></div>; };
+const Loading = ({ label, color, t }) => <div className={`mt-4 flex items-center justify-center gap-2 ${color}`} role="status"><span className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" aria-hidden="true" /><span className="text-sm">{t(label)}...</span></div>;
+
+const ChatAiAssistModals = ({ quickOpen, enhanceOpen, loading, onCloseQuick, onCloseEnhance, onQuickSelect, onEnhanceSelect, t }) => (
+  <>
+    {quickOpen && <Frame title={t('Quick Chat')} icon={<FiZap className="text-purple-600" />} onClose={onCloseQuick} t={t}><p className="text-sm text-[var(--text-secondary)] mb-4">{t('Select a message type to generate')}</p><div className="grid grid-cols-2 gap-2">{quickOptions.map(([key, icon, label, detail]) => <button key={key} onClick={() => onQuickSelect(key)} disabled={loading} className="p-3 text-left border-2 border-[var(--border-default)] rounded-lg hover:border-purple-500 hover:bg-purple-500/10 disabled:opacity-50"><span className="block font-medium text-[var(--text-primary)]">{icon} {t(label)}</span><span className="block text-xs text-[var(--text-secondary)]">{t(detail)}</span></button>)}</div>{loading && <Loading label="Generating" color="text-purple-600" t={t} />}</Frame>}
+    {enhanceOpen && <Frame title={t('Enhance Message')} icon={<FiEdit3 className="text-blue-600" />} onClose={onCloseEnhance} t={t}><p className="text-sm text-[var(--text-secondary)] mb-4">{t('Choose how to improve your message')}</p><div className="space-y-2">{enhanceOptions.map(([key, icon, label, detail]) => <button key={key} onClick={() => onEnhanceSelect(key)} disabled={loading} className="w-full p-3 text-left border-2 border-[var(--border-default)] rounded-lg hover:border-blue-500 hover:bg-blue-500/10 disabled:opacity-50"><span className="block font-medium text-[var(--text-primary)]">{icon} {t(label)}</span><span className="block text-xs text-[var(--text-secondary)]">{t(detail)}</span></button>)}</div>{loading && <Loading label="Enhancing" color="text-blue-600" t={t} />}</Frame>}
+  </>
+);
+
+export default ChatAiAssistModals;

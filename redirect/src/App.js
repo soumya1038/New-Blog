@@ -12,12 +12,14 @@ import GlobalGroupCallListener from './components/GlobalGroupCallListener';
 import PublicFooter from './components/PublicFooter';
 import MobileAppNav from './components/MobileAppNav';
 import ModernChatbotLauncher from './components/ModernChatbotLauncher';
+import UnauthorizedModal from './components/UnauthorizedModal';
 import { CinematicIntro } from './components/intro/CinematicIntro';
 import socketService from './services/socket';
 import webrtcService from './services/webrtc';
 import soundManager from './utils/soundManager';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useRouteTracker } from './hooks/useRouteTracker';
+import { FORUM_HISTORY_ENABLED } from './services/forumHistory';
 import useBackgroundRemovalWarmup from './hooks/useBackgroundRemovalWarmup';
 import guestTracker from './services/guestTracking';
 import { getCallState, clearCallState } from './utils/callStateManager';
@@ -25,6 +27,7 @@ import { useGroupCall } from './context/GroupCallContext';
 import { captureFrontendException } from './utils/sentry';
 import { isNativeApp } from './utils/nativeApp';
 import { hasAuthToken } from './utils/authSession';
+import { consumeLoginIntroRequest } from './utils/loginIntro';
 import { storeRedirectAfterLogin } from './utils/authRedirects';
 
 const Home = lazy(() => import('./pages/Home'));
@@ -44,6 +47,7 @@ const Drafts = lazy(() => import('./pages/Drafts'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
 const VerifyEmail = lazy(() => import('./pages/VerifyEmail'));
 const ChatNew = lazy(() => import('./pages/ChatNew'));
+const GroupTopicHistory = lazy(() => import('./pages/GroupTopicHistory'));
 const JoinGroup = lazy(() => import('./pages/JoinGroup'));
 const ShortBlogsViewer = lazy(() => import('./pages/ShortBlogsViewer'));
 const News = lazy(() => import('./pages/News'));
@@ -67,8 +71,10 @@ const AddProduct = lazy(() => import('./pages/AddProduct'));
 const EditProduct = lazy(() => import('./pages/EditProduct'));
 const CatalogPilot = process.env.NODE_ENV === 'development'
   ? lazy(() => import('./pages/CatalogPilot')) : null;
+const ApieListing = process.env.NODE_ENV === 'development' ? lazy(() => import('./pages/ApieListing')) : null;
 const CatalogBuyerPreview = process.env.NODE_ENV === 'development'
   ? lazy(() => import('./pages/CatalogBuyerPreview')) : null;
+const ApieBuyerCatalog = process.env.NODE_ENV === 'development' ? lazy(() => import('./pages/ApieBuyerCatalog')) : null;
 const CatalogOfferCheckout = process.env.NODE_ENV === 'development'
   ? lazy(() => import('./pages/CatalogOfferCheckout')) : null;
 const MyOrders = lazy(() => import('./pages/MyOrders'));
@@ -154,6 +160,7 @@ const RegisteredUserRoute = ({ children }) => {
 };
 
 const ROUTES_WITHOUT_GLOBAL_CHROME = new Set(['/', '/privacy', '/terms', '/auth/google/callback', '/auth/facebook/callback', '/auth/twitter/callback', '/auth/linkedin/callback']);
+const AUTH_FLOW_ROUTES = new Set(['/login', '/register']);
 const PUBLIC_FOOTER_ROUTES = new Set(['/about', '/privacy', '/terms']);
 const PUBLIC_FOOTER_PREFIXES = ['/help', '/policies', '/safety', '/contact', '/report', '/appeals'];
 const MOBILE_BOTTOM_NAV_FOCUS_ROUTES = new Set([]);
@@ -165,7 +172,7 @@ const routeMatchesAnyPrefix = (pathname, prefixes) =>
   prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 
 function AppContent() {
-  const { user, sessionExpired, guestExpired, setGuestExpired } = useContext(AuthContext);
+  const { user, loading: authLoading, sessionExpired, guestExpired, setGuestExpired } = useContext(AuthContext);
   const { currentCall, isMinimized, endCall, toggleMinimize } = useGroupCall();
   const location = useLocation();
   const navigate = useNavigate();
@@ -175,7 +182,8 @@ function AppContent() {
   }, [location.pathname]);
   const isSellerWorkspace = normalizedPath === '/seller/dashboard' || normalizedPath === '/seller/earnings';
   const isCatalogSellerListing = normalizedPath === '/seller/add-product' ||
-    (process.env.NODE_ENV === 'development' && normalizedPath === '/seller/catalog-pilot');
+    (process.env.NODE_ENV === 'development' && (normalizedPath === '/seller/catalog-pilot' ||
+      normalizedPath === '/seller/bookmark-listings' || normalizedPath.startsWith('/seller/bookmark-listings/')));
   const runningNativeApp = useMemo(() => isNativeApp(), []);
   const isContentActionRoute = routeMatchesAnyPrefix(normalizedPath, MOBILE_CONTENT_ACTION_PREFIXES);
   const isMobileImmersiveRoute = routeMatchesAnyPrefix(normalizedPath, MOBILE_IMMERSIVE_PREFIXES);
@@ -192,40 +200,70 @@ function AppContent() {
   const hideMobileBottomNav =
     isCatalogSellerListing ||
     isMobileImmersiveRoute ||
+    AUTH_FLOW_ROUTES.has(normalizedPath) ||
     MOBILE_BOTTOM_NAV_FOCUS_ROUTES.has(normalizedPath) ||
     MOBILE_BOTTOM_NAV_FOCUS_PREFIXES.some(
       (prefix) => normalizedPath === prefix || normalizedPath.startsWith(`${prefix}/`)
     );
   const showMobileBottomNav =
-    Boolean(user) &&
+    !authLoading &&
     !hideMobileBottomNav &&
     !ROUTES_WITHOUT_GLOBAL_CHROME.has(normalizedPath) &&
     !isMobileImmersiveRoute;
   const [globalIncomingCall, setGlobalIncomingCall] = useState(null);
+  const [authRequiredPrompt, setAuthRequiredPrompt] = useState({
+    open: false,
+    message: '',
+    redirectTo: '',
+  });
   const [showSessionExpiredModal, setShowSessionExpiredModal] = useState(false);
   const [globalCallState, setGlobalCallState] = useState(null);
   const [showIntro, setShowIntro] = useState(() => {
-    const showLoginIntro = sessionStorage.getItem('showLoginIntro');
     if (ROUTES_WITHOUT_GLOBAL_CHROME.has((location.pathname || '/').replace(/\/+$/, '') || '/')) {
       return false;
     }
-    return showLoginIntro === 'true';
+    return consumeLoginIntroRequest();
   });
   
   useRouteTracker();
   useBackgroundRemovalWarmup();
 
   useEffect(() => {
+    const showRequestedIntro = () => {
+      if (hideGlobalChrome) {
+        setShowIntro(false);
+        return;
+      }
+      if (consumeLoginIntroRequest()) {
+        setShowIntro(true);
+      }
+    };
+
+    showRequestedIntro();
+    window.addEventListener('lekhon:login-intro-requested', showRequestedIntro);
+    return () => window.removeEventListener('lekhon:login-intro-requested', showRequestedIntro);
+  }, [hideGlobalChrome, location.pathname, user?._id]);
+
+  useEffect(() => {
     if (hideGlobalChrome) {
       setShowIntro(false);
-      return;
     }
-    const loginIntro = sessionStorage.getItem('showLoginIntro');
-    if (loginIntro === 'true') {
-      sessionStorage.removeItem('showLoginIntro');
-      setShowIntro(true);
-    }
-  }, [hideGlobalChrome, location.pathname]);
+  }, [hideGlobalChrome]);
+
+  useEffect(() => {
+    const handleAuthRequired = (event) => {
+      const currentPath = `${window.location.pathname || '/'}${window.location.search || ''}${window.location.hash || ''}`;
+      const redirectTo = storeRedirectAfterLogin(event.detail?.redirectTo || currentPath);
+      setAuthRequiredPrompt({
+        open: true,
+        message: event.detail?.message || 'Login to continue.',
+        redirectTo,
+      });
+    };
+
+    window.addEventListener('lekhon:auth-required', handleAuthRequired);
+    return () => window.removeEventListener('lekhon:auth-required', handleAuthRequired);
+  }, []);
 
   useEffect(() => {
     if (!runningNativeApp) return undefined;
@@ -346,8 +384,8 @@ function AppContent() {
       const isInChat = location.pathname === '/chat';
       
       if (!isInChat) {
-        soundManager.play('notification');
-        window.dispatchEvent(new CustomEvent('newNotification'));
+        if (!message?.silent) soundManager.play('notification');
+        window.dispatchEvent(new CustomEvent('newNotification', { detail: { silent: Boolean(message?.silent) } }));
       }
     };
 
@@ -366,13 +404,13 @@ function AppContent() {
       window.dispatchEvent(new CustomEvent('newNotification'));
     };
 
-    const handleNotificationsUpdated = () => {
-      window.dispatchEvent(new CustomEvent('newNotification'));
+    const handleNotificationsUpdated = ({ silent = false } = {}) => {
+      window.dispatchEvent(new CustomEvent('newNotification', { detail: { silent } }));
     };
 
-    const handleNotificationMessage = () => {
-      soundManager.play('notification');
-      window.dispatchEvent(new CustomEvent('newNotification'));
+    const handleNotificationMessage = ({ silent = false } = {}) => {
+      if (!silent) soundManager.play('notification');
+      window.dispatchEvent(new CustomEvent('newNotification', { detail: { silent } }));
     };
 
     const handleIncomingCall = ({ callerId, caller, callType, callLogId }) => {
@@ -557,6 +595,12 @@ function AppContent() {
         {guestExpired && (
           <GuestExpiredModal onClose={() => setGuestExpired(false)} />
         )}
+        <UnauthorizedModal
+          isOpen={authRequiredPrompt.open}
+          message={authRequiredPrompt.message}
+          redirectTo={authRequiredPrompt.redirectTo}
+          onClose={() => setAuthRequiredPrompt({ open: false, message: '', redirectTo: '' })}
+        />
         {globalCallState && location.pathname !== '/chat' && (
           <FloatingCallBanner
             remoteUser={{
@@ -605,8 +649,14 @@ function AppContent() {
             <Route path="/drafts" element={<Drafts />} />
             <Route path="/admin" element={<AdminDashboard />} />
             {process.env.NODE_ENV === 'development' && <Route path="/admin/catalog-pilot" element={<CatalogPilot review />} />}
+            {process.env.NODE_ENV === 'development' && <>
+              <Route path="/admin/bookmark-reviews" element={<ApieListing review />} />
+              <Route path="/admin/bookmark-reviews/:id" element={<ApieListing review />} />
+              <Route path="/admin/bookmark-reviews/:id/preview" element={<ApieListing review preview />} />
+            </>}
             <Route path="/verify-email/:token" element={<VerifyEmail />} />
             <Route path="/chat" element={<ChatNew />} />
+            {FORUM_HISTORY_ENABLED && <Route path="/groups/:groupId/topics/:topicKey?" element={<RegisteredUserRoute><GroupTopicHistory /></RegisteredUserRoute>} />}
             <Route path="/join-group/:inviteCode" element={<JoinGroup />} />
             <Route path="/short-blogs" element={<ShortBlogsViewer />} />
             <Route path="/short-blogs/:id" element={<ShortBlogsViewer />} />
@@ -632,6 +682,11 @@ function AppContent() {
             <Route path="/marketplace" element={<Marketplace />} />
             {process.env.NODE_ENV === 'development' && <Route path="/marketplace/catalog-preview/:listingId"
               element={<RegisteredUserRoute><CatalogBuyerPreview /></RegisteredUserRoute>} />}
+            {process.env.NODE_ENV === 'development' && <>
+              <Route path="/marketplace/apie" element={<RegisteredUserRoute><ApieBuyerCatalog /></RegisteredUserRoute>} />
+              <Route path="/marketplace/apie/:listingId" element={<RegisteredUserRoute><CatalogBuyerPreview apie /></RegisteredUserRoute>} />
+              <Route path="/checkout/offer-apie/:listingId" element={<RegisteredUserRoute><CatalogOfferCheckout apie /></RegisteredUserRoute>} />
+            </>}
             <Route path="/marketplace/:slug" element={<ProductDetail />} />
             <Route path="/store/:username" element={<StorePage />} />
             <Route path="/become-seller" element={<BecomeASeller />} />
@@ -640,6 +695,11 @@ function AppContent() {
             <Route path="/seller/add-product" element={<AddProduct />} />
             <Route path="/seller/edit-product/:id" element={<EditProduct />} />
             {process.env.NODE_ENV === 'development' && <Route path="/seller/catalog-pilot" element={<CatalogPilot />} />}
+            {process.env.NODE_ENV === 'development' && <>
+              <Route path="/seller/bookmark-listings" element={<ApieListing />} />
+              <Route path="/seller/bookmark-listings/:id" element={<ApieListing />} />
+              <Route path="/seller/bookmark-listings/:id/preview" element={<ApieListing preview />} />
+            </>}
             <Route path="/checkout" element={<Checkout />} />
             {process.env.NODE_ENV === 'development' && <Route path="/checkout/offer-pilot/:listingId"
               element={<RegisteredUserRoute><CatalogOfferCheckout /></RegisteredUserRoute>} />}

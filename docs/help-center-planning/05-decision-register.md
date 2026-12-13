@@ -18,7 +18,7 @@ Status values:
 | D-005 | Data access/export workflow | Public About claim and privacy rights guidance | Product + privacy + engineering | Product work |
 | D-006 | Definition of "Friends Only" profile visibility | Privacy-setting guide and policy | Product | Open |
 | D-007 | Marketplace personalization opt-out/reset | Privacy and recommendations explanation | Product + privacy | Open |
-| D-008 | Return eligibility, windows, evidence, shipping cost, and outcomes | Returns/refunds policy; UI currently unconnected | Commerce + legal | Product work |
+| D-008 | Return eligibility, windows, evidence, shipping cost, and outcomes | [Physical returns and settlement](../returns-workflow.md). Carrier integration, manual exceptions, and policy approval remain open. | Commerce + legal | Product work |
 | D-009 | Refund-failure reconciliation and user communication | Paid cancellation can proceed without confirmed refund ID | Engineering + finance + support | Product work |
 | D-010 | Native Android digital-goods payment model | Play Store distribution and buyer terms | Product + legal + mobile | Legal review |
 | D-011 | Seller fulfillment service levels | Shipping/services policies and seller enforcement | Commerce | Open |

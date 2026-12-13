@@ -1,4 +1,16 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
+const {
+  ensureRequestOperationalContext,
+  getChatOperationalSnapshot,
+  recordHttpChatOperation,
+} = require('../utils/chatOperationalTelemetry');
+const {
+  getChatRolloutConfiguration,
+} = require('../utils/chatRolloutPolicy');
+const {
+  evaluateChatOperationalAlerts,
+} = require('../utils/chatOperationalAlertPolicy');
 
 const parsePositiveNumber = (value, fallback) => {
   const parsed = Number(value);
@@ -31,6 +43,12 @@ const metrics = {
   recentServerErrors: [],
   startTime: Date.now()
 };
+const activeUserHashKey = crypto.randomBytes(32);
+
+const activeUserKeyFor = value => crypto
+  .createHmac('sha256', activeUserHashKey)
+  .update(String(value || ''))
+  .digest('base64url');
 
 const pushLimited = (bucket, value, maxItems) => {
   bucket.push(value);
@@ -151,11 +169,12 @@ const evaluateAlerts = ({ database, memory, avgResponseTime, p95ResponseTime, er
 
 const systemMonitor = (req, res, next) => {
   const start = Date.now();
+  ensureRequestOperationalContext(req, res);
   metrics.requests++;
   
   if (req.user?.id || req.user?._id) {
-    const userId = String(req.user.id || req.user._id);
-    metrics.activeUsers.set(userId, Date.now());
+    const activeUserKey = activeUserKeyFor(req.user.id || req.user._id);
+    metrics.activeUsers.set(activeUserKey, Date.now());
   }
   
   res.on('finish', () => {
@@ -204,6 +223,12 @@ const systemMonitor = (req, res, next) => {
     if (metrics.statusBreakdown[statusBucket] !== undefined) {
       metrics.statusBreakdown[statusBucket] += 1;
     }
+
+    recordHttpChatOperation({
+      req,
+      statusCode,
+      durationMs: duration,
+    });
   });
   
   next();
@@ -211,9 +236,9 @@ const systemMonitor = (req, res, next) => {
 
 const getMetrics = () => {
   const now = Date.now();
-  for (const [userId, lastSeen] of metrics.activeUsers.entries()) {
+  for (const [activeUserKey, lastSeen] of metrics.activeUsers.entries()) {
     if (now - lastSeen > ALERT_THRESHOLDS.activeUserWindowMs) {
-      metrics.activeUsers.delete(userId);
+      metrics.activeUsers.delete(activeUserKey);
     }
   }
 
@@ -240,6 +265,8 @@ const getMetrics = () => {
     slowRequestCount
   });
   
+  const chatOperations = getChatOperationalSnapshot();
+
   return {
     uptime,
     requests: metrics.requests,
@@ -253,6 +280,9 @@ const getMetrics = () => {
     slowRequestCount,
     topSlowRoutes: buildTopSlowRoutes(),
     recentServerErrors: [...metrics.recentServerErrors],
+    chatOperations,
+    chatOperationalAlerts: evaluateChatOperationalAlerts(chatOperations),
+    chatRollout: getChatRolloutConfiguration(),
     alerts,
     thresholds: { ...ALERT_THRESHOLDS }
   };
