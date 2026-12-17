@@ -1,0 +1,6 @@
+{
+  "name": "Lekhon",
+  "description": "Lekhon — writing, publishing, social storytelling, and marketplace platform imported from the development branch of New-Blog.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

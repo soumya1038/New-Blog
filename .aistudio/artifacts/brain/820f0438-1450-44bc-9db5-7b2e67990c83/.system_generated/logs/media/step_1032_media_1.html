@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Living Dotfield — Orbit Glow</title>
+<style>
+  :root { color-scheme: dark; background: #0a0e13; }
+  html, body { margin: 0; min-height: 100%; }
+  body { isolation: isolate; }
+  #dotfield {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    display: block; pointer-events: none; z-index: -1;
+    background-color: #0a0e13;
+    background-image: radial-gradient(circle, #1e232b 1.2px, transparent 1.6px);
+    background-size: 22px 22px;
+  }
+  main { position: relative; min-height: 100vh; }
+</style>
+</head>
+<body>
+<canvas id="dotfield" aria-hidden="true"></canvas>
+<main><!-- Add your application content here. --></main>
+<script>
+/* Living Dotfield / Hybrid Orbit Glow — standalone Canvas 2D background.
+   Adjust CONFIG below. No libraries, assets or network requests. */
+(() => {
+  'use strict';
+  const CONFIG = Object.freeze({
+    spacing: 22,         // Grid spacing in CSS pixels
+    dotSize: 2.45,       // Resting square size
+    amplitude: 13,       // Physical wave displacement
+    speed: 1,         // Overall animation tempo
+    light: 1.05,
+    orbitPeriod: 14,     // Seconds for both light shapes to complete a revolution
+    orbitRadius: 0.45,  // Fraction of viewport width/height
+    shapePeriod: 6.5,   // Time scale for continuous shape morphing
+    pointerGlow: 0.34,  // Hover illumination strength
+    pointerAlignment: 0.82, // Turn/stretch squares toward the pointer        // Blue wave strength
+    background: '#0a0e13',
+    idle: [30, 35, 43],
+    peak: [91, 146, 218],
+    pointerRadius: 165,
+    pointerStrength: 13,
+    interactive: true,
+    seed: 3917,
+    maxFPS: 60,
+    maxPixels: 6500000
+  });
+  const canvas = document.getElementById('dotfield');
+  const ctx = canvas.getContext('2d', { alpha: false });
+  if (!ctx) return; // CSS static fallback remains available.
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  const TAU = Math.PI * 2;
+  const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+  const mix = (a, b, t) => a + (b-a)*t;
+  const smooth = t => t*t*(3-2*t);
+  let seed = CONFIG.seed >>> 0;
+  const rand = () => (seed = (Math.imul(seed, 1664525)+1013904223)>>>0)/4294967296;
+  function hash(x,y) {
+    let n = Math.imul(x+1009,374761393)^Math.imul(y+1013,668265263)^CONFIG.seed;
+    n = Math.imul(n^(n>>>13),1274126177);
+    return ((n^(n>>>16))>>>0)/4294967296;
+  }
+  // Coherent, differently oriented waves: no per-frame random jitter.
+  const waves = [.34,.24,.18,.12,.08,.04].map((weight,i) => {
+    const a = rand()*TAU, k = TAU/(190+rand()*410), b = a+Math.PI/2+(rand()-.5)*1.5;
+    return { kx: Math.cos(a)*k, ky: Math.sin(a)*k, ux: Math.cos(b), uy: Math.sin(b),
+      phase: rand()*TAU, rate:(.28+rand()*.48)*(i%2?-1:1), weight };
+  });
+  // Opposite light formations share a continuous orbit but spin in opposite
+  // directions. The shape parameters morph rather than switching or respawning.
+  // This is an original procedural interpretation of a generative loading shimmer.
+  const formations = [{phase:0,spin:1,weight:1},{phase:Math.PI,spin:-1,weight:.93}];
+  const colors = Array.from({length:128}, (_,i) => {
+    const e=i/127;
+    return `rgb(${CONFIG.idle.map((v,k)=>Math.round(mix(v,CONFIG.peak[k],e))).join(',')})`;
+  });
+  let w=0,h=0,points=[],time=0,frame=0,last=null;
+  const pointer={x:0,y:0,tx:0,ty:0,amount:0,target:0};
+  function rebuild() {
+    points=[];
+    const g=CONFIG.spacing, pad=Math.ceil((CONFIG.amplitude+CONFIG.pointerStrength+12)/g)+1;
+    for(let j=-pad;j<=Math.ceil(h/g)+pad;j++) for(let i=-pad;i<=Math.ceil(w/g)+pad;i++) {
+      const x=i*g+g*.27,y=j*g+g*.33,n=hash(i,j);
+      const ph=waves.map(a=>x*a.kx+y*a.ky+a.phase);
+      points.push({x,y,n,cos:ph.map(Math.cos),sin:ph.map(Math.sin),local:x*.006-y*.004});
+    }
+  }
+  function resize() {
+    const r=canvas.getBoundingClientRect();
+    w=r.width;h=r.height;if(!w||!h)return;
+    const d=Math.min(devicePixelRatio||1,2,Math.sqrt(CONFIG.maxPixels/(w*h)));
+    canvas.width=Math.max(1,Math.round(w*d));canvas.height=Math.max(1,Math.round(h*d));
+    ctx.setTransform(canvas.width/w,0,0,canvas.height/h,0,0);
+    rebuild(); draw(0);
+  }
+  function lightFields() {
+    const scale=Math.min(w,h*1.75);
+    return formations.map((p,i)=>{
+      const a=-Math.PI*.75+TAU*time/CONFIG.orbitPeriod+p.phase;
+      const ca=Math.cos(a),sa=Math.sin(a),r=CONFIG.orbitRadius;
+      // Rounded rectangular orbit: starts near opposing corners, then flows
+      // around the viewport with no teleportation or dead interval.
+      const x=w*(.5+r*ca*(1+.30*sa*sa));
+      const y=h*(.5+r*sa*(1+.30*ca*ca));
+      const m=TAU*time/CONFIG.shapePeriod+i*1.8;
+      const angle=p.spin*(a*.74+.28*Math.sin(m*.72))+i*.65;
+      const stretch=.5+.5*Math.sin(m);
+      const bend=.50*Math.sin(m*.73+i*.9);
+      const split=.5+.5*Math.sin(m*.84+1.3);
+      const breathe=.89+.11*Math.cos(m*1.16);
+      return {x,y,co:Math.cos(angle),si:Math.sin(angle),
+        rx:Math.max(40,scale*(.17+.085*stretch)*breathe),
+        ry:Math.max(30,scale*(.10+.05*(1-stretch))/breathe),
+        bend,split,phase:m,amp:p.weight*(.91+.09*Math.sin(m+1))};
+    });
+  }
+  function illumination(a,b,p) {
+    // Blend a curved band and two offset soft lobes. A moving shimmer inside
+    // the envelope makes the dots appear to assemble and dissolve organically.
+    const curve=p.bend*(a*a-.55)+.22*Math.sin(a*1.5+p.phase*.65);
+    const v=b-curve;
+    const core=Math.exp(-.5*(a*a+v*v));
+    const lobe1=Math.exp(-.5*((a-.72)**2*1.35+(v+.58)**2*1.5));
+    const lobe2=Math.exp(-.5*((a+.82)**2*1.25+(v-.56)**2*1.7));
+    const shape=mix(core,.60*lobe1+.68*lobe2,p.split*.80);
+    const shimmer=.82+.18*Math.cos(a*2.5-v*.90-p.phase*2.2);
+    return p.amp*shape*shimmer;
+  }
+  function draw(dt) {
+    if(!w||!h)return;
+    const ease=1-Math.exp(-dt*5);
+    pointer.x=mix(pointer.x,pointer.tx,ease);pointer.y=mix(pointer.y,pointer.ty,ease);
+    pointer.amount=mix(pointer.amount,pointer.target,ease);
+    const cursor=CONFIG.interactive&&!reduced.matches?pointer.amount:0;
+    const fields=lightFields(), phases=waves.map(a=>({s:Math.sin(a.rate*time),c:Math.cos(a.rate*time)}));
+    const localTime=time*.21;
+    ctx.fillStyle=CONFIG.background;ctx.fillRect(0,0,w,h);
+    for(const q of points) {
+      let dx=0,dy=0,z=0;
+      for(let i=0;i<waves.length;i++) {
+        const a=waves[i],b=phases[i],v=(q.sin[i]*b.c+q.cos[i]*b.s)*a.weight;
+        dx+=v*a.ux;dy+=v*a.uy;z+=v;
+      }
+      const local=.84+.16*Math.sin(q.local+localTime);
+      let x=q.x+CONFIG.amplitude*dx*local,y=q.y+CONFIG.amplitude*dy*local;
+      if(x<-14||x>w+14||y<-14||y>h+14)continue;
+      let energy=0,fx=0,fy=0;
+      for(const p of fields) {
+        const vx=x-p.x,vy=y-p.y,a=(vx*p.co+vy*p.si)/p.rx;
+        if(Math.abs(a)>4.6)continue;
+        const b=(-vx*p.si+vy*p.co)/p.ry;
+        if(Math.abs(b)>6)continue;
+        const e=illumination(a,b,p);
+        energy+=e;
+        const lift=2.2*e*Math.tanh(b);
+        fx-=p.si*lift;fy+=p.co*lift;
+      }
+      x+=fx;y+=fy;
+      // Evaluate light before cursor deformation: hover cannot generate a
+      // light spot unless pointerGlow is explicitly enabled in CONFIG.
+      let cursorLight=0,align=0,direction=0;
+      if(cursor>.001) {
+        const vx=x-pointer.x,vy=y-pointer.y,d2=vx*vx+vy*vy,r2=CONFIG.pointerRadius**2;
+        if(d2<r2) {
+          const f=(1-d2/r2)**2*cursor;
+          const d=Math.sqrt(d2+144),s=CONFIG.pointerStrength*f/d;
+          x+=(vx*.90-vy*.28)*s;y+=(vy*.90+vx*.28)*s;
+          align=f*CONFIG.pointerAlignment*Math.min(1,Math.sqrt(d2)/18);
+          direction=Math.atan2(vy,vx);
+          cursorLight=f*CONFIG.pointerGlow;
+        }
+      }
+      const e=clamp(Math.pow(energy,1.13)*CONFIG.light+cursorLight+(q.n-.5)*.055+z*.065,0,1);
+      const hoverBoost=cursorLight/Math.max(CONFIG.pointerGlow,.0001);
+      const size=CONFIG.dotSize*(.90+.20*q.n)*(1+e*.70+z*.085+hoverBoost*.22);
+      let angle=z*.36+(q.n-.5)*.075+e*.08;
+      // Align the long axis with the cursor, smoothly taking the shortest
+      // equivalent rotation for a square. Slight stretching makes this legible.
+      const delta=Math.atan2(Math.sin(4*(direction-angle)),Math.cos(4*(direction-angle)))/4;
+      angle+=align*delta;
+      // Resolve which square axis should extend toward the pointer.
+      const axial=Math.cos(2*(direction-angle));
+      const sx=size*(1+align*.42*Math.max(0,axial))/2;
+      const sy=size*(1+align*.42*Math.max(0,-axial))/2;
+      const co=Math.cos(angle),si=Math.sin(angle);
+      const ax=co*sx,ay=si*sx,bx=-si*sy,by=co*sy;
+      if(hoverBoost>.001){const rr=Math.round(mix(CONFIG.idle[0],CONFIG.peak[0],e)+16*hoverBoost),gg=Math.round(mix(CONFIG.idle[1],CONFIG.peak[1],e)+28*hoverBoost),bb=Math.round(mix(CONFIG.idle[2],CONFIG.peak[2],e)+44*hoverBoost);ctx.fillStyle=`rgb(${rr},${gg},${bb})`;}else{ctx.fillStyle=colors[Math.round(e*127)];}
+      ctx.beginPath();ctx.moveTo(x-ax-bx,y-ay-by);ctx.lineTo(x+ax-bx,y+ay-by);
+      ctx.lineTo(x+ax+bx,y+ay+by);ctx.lineTo(x-ax+bx,y-ay+by);ctx.closePath();ctx.fill();
+    }
+  }
+  function tick(now) {
+    frame=0;
+    if(reduced.matches||document.hidden){last=null;return;}
+    if(last===null){last=now;}
+    const elapsed=now-last;
+    if(elapsed>=1000/CONFIG.maxFPS-.75){
+      const dt=Math.min(.05,elapsed/1000);last=now;time+=dt*CONFIG.speed;draw(dt);
+    }
+    frame=requestAnimationFrame(tick);
+  }
+  function sync() {
+    if(frame)cancelAnimationFrame(frame);frame=0;last=null;
+    if(reduced.matches){pointer.amount=pointer.target=0;}
+    draw(0);
+    if(!reduced.matches&&!document.hidden)frame=requestAnimationFrame(tick);
+  }
+  function leave(){pointer.target=0;}
+  if(CONFIG.interactive){
+    window.addEventListener('pointermove',e=>{
+      if(e.pointerType==='touch'||reduced.matches)return;
+      const r=canvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+      if(x<0||y<0||x>w||y>h){leave();return;}
+      pointer.tx=x;pointer.ty=y;
+      if(pointer.amount<.01){pointer.x=x;pointer.y=y;}
+      pointer.target=1;
+    },{passive:true});
+    document.documentElement.addEventListener('pointerleave',leave);
+    window.addEventListener('blur',leave);
+  }
+  document.addEventListener('visibilitychange',()=>{if(document.hidden)leave();sync();});
+  reduced.addEventListener('change',sync);
+  new ResizeObserver(resize).observe(canvas);
+  resize();sync();
+})();
+</script>
+</body>
+</html>

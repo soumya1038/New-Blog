@@ -1,0 +1,703 @@
+# Lekhon Marketplace — Product Listing Architecture & Identification System
+
+**Status:** Design/explanation document (no implementation code — for architecture alignment and handoff to developers or AI coding agents)
+**Scope:** All transaction types, all categories, seller trust and plan model, product identity verification, category structure, Buy Box ranking, rich content, top/best seller badges, offers and ads hooks, and consolidated fraud/integrity mechanisms.
+
+**Revision Notes (v2 — 14 Sept 2026):**
+- **Seller model split into two independent axes** — Trust Badge (earned, free, computed from behavior) and Seller Plan (paid subscription, gates operational perks only). Neither gates category access or PDP richness on its own (Section 3).
+- **Product Identity & Verification Tiers added** — A/B/C tiers so barcode-less, local, and handmade products get a real identity path instead of being forced through GTIN-based dedup (Section 4).
+- **Category structure expanded** — primary category (LPIN-bound) plus up to 2 secondary categories (LSI, a lightweight placement record, not a full identifier) for cross-listing (Section 6).
+- **Buy Box / default-offer ranking added** — this was the single biggest hole in v1.1: multi-seller support existed as a data model with no rule for which seller's offer displays by default (Section 8).
+- **Variants are now universal, not Physical-only** — this was a real inconsistency in v1.1 (Section 2.4 implied universal, Section 7 only delivered it for Physical). Fixed (Section 10).
+- **Rich Content properly specified** — Basic / Premium / Brand Story, module counts corrected against the real reference implementation rather than assumed (Section 7).
+- **Top Seller and Best Seller badges added** — both scoped to primary category only, to prevent badge-gaming via secondary placement (Section 12).
+- **Offers and Ads given minimal listing-time hooks** — one new field (`floorPrice`) is the entire footprint; neither system is being built yet (Section 13).
+- **Fraud and integrity mechanisms consolidated** — identity dedup, latch-on verification, category-mismatch detection, price-history logging, draft schema versioning, concurrency, and seller-exit handling, all in one place (Section 14).
+- **Missing fields restored** — Warranty, Return Policy, and item-vs-package dimensions, all named in the original attribute research but dropped somewhere in earlier drafts (Section 9).
+
+**Revision Notes (v2.1 — 15 Sept 2026):**
+- **Single-database correction.** Postgres-as-source-of-truth is reversed. The catalog subsystem (LPIN/LVID/LOID/LLID) now lives in the same MongoDB database as orders, payouts, and stock reservation — not a second database. Uniqueness is enforced with MongoDB unique indexes; Product/Variant/Offer/Listing integrity uses MongoDB's multi-document ACID transactions (available since 4.0 on replica sets) — the same mechanism the existing stock-reservation logic already relies on in production. This removes the cross-database stock-consistency risk entirely rather than solving it with an event-sync layer, and avoids running two databases for a team this size. The one guarantee this trades away: MongoDB won't reject an orphaned reference the way a SQL foreign key would — that becomes an application-layer validation discipline instead of a database-enforced one (Section 15.2).
+- **Section 9/10 routing reconciled.** A routing matrix now states explicitly which transaction types pass through Step 8 (Inventory & Fulfillment) and which skip it entirely, rather than leaving it implied (Section 10.0).
+
+**Revision Notes (v2.2 — 15 Sept 2026):**
+- **Top Seller windowing resolved.** Extended the same four-window (Weekly/Monthly/6-Month/12-Month) structure from Best Seller to Top Seller — previously left as an open question (Section 12.2).
+- **External Dependencies map added (Section 1.1).** Both documents reference systems — Reviews, Returns, Admin Moderation — that don't exist yet. Those references were scattered as inline asides; they're now consolidated in one place so an implementing agent isn't left guessing what's in scope here versus what it's safe to stub out.
+
+**Revision Notes (v2.3 — 15 Sept 2026):**
+- **Reviews & Ratings closed out.** Trust Badge (3.1) and Buy Box (8.2) now list Service Rating as an actual scoring input, not a placeholder — see the new `lekhon-reviews-ratings-architecture.md` for the full design and Section 1.1's updated table.
+
+**Revision Notes (v2.4 — 15 Sept 2026):**
+- **Offers engine closed out.** See the new `lekhon-offers-engine-architecture.md` — Seller Coupons (free, `floorPrice`-bounded) vs. Platform Events (commission-on-discount, explicit opt-in), with a `discountBreakdown` mechanism so a stacked seller coupon and platform event don't get commissioned the same way. Section 1.1's table updated.
+- **Returns & Refunds: deliberately kept minimal, not fully designed.** Per your direction, the deep system (payout-reversal automation, tracking, dispute UI) is out of scope for now. The one thing worth stating even at this minimal level: a `Return` entity should exist, tied to the order/LOID, with a rule that a refund reverses the specific SellerEarning payout it came from — without at least that, the ledger has no defined behavior the first time a refund happens. Section 1.1 updated to reflect this as "minimally specified," not "undesigned."
+
+**Revision Notes (v2.5 — 15 Sept 2026):**
+- **Ads engine closed out.** See the new `lekhon-ads-engine-architecture.md` — CPC, second-price auction, `AdRank` built entirely from signals that already existed (Search relevance + Trust Badge, no new ones invented), both Automatic and Manual campaigns, minimum Verified-tier trust gate to advertise at all. Section 1.1 and Section 16 both updated — the old "don't build Offers/Ads" guidance no longer applies to either.
+
+**Revision Notes (v2.6 — 15 Sept 2026):**
+- **`currency` field added to the Offer schema (Step 7, Section 9.1).** India-first is confirmed as the near-term focus, with international expansion as a real later-stage goal — not a maybe, and not imminent either. Defaults to `"INR"` everywhere, zero behavior change today. Cheap insurance against a painful future migration, nothing more built out yet — tax model, locale, and logistics equivalents for a non-India market are explicitly deferred, not solved.
+
+**Revision Notes (v2.7 — 15 Sept 2026):**
+- **Notifications closed out** — full system, not the minimal version, by explicit request. See `lekhon-notifications-architecture.md`: templates, category-level preferences, multi-channel delivery via the existing BullMQ infrastructure, retry/fallback, and content snapshotting for audit history. Its Section 7 is a consolidated map of every notification touchpoint across all five other documents — worth reading even if you skim the rest, since it's the connective piece tying this whole document set together on the "tell someone something" side.
+
+**Revision Notes (v2.8 — 15 Sept 2026):**
+- **Admin & Moderation Console closed out — the last major system.** See `lekhon-admin-moderation-architecture.md`: tiered junior/senior review routed by severity at flag creation, SLA-driven auto-escalation, appeals as structurally separate records, and QA sampling of junior decisions. Every flag type across this entire document set — QC, Compliance, latch-on mismatch, category mismatch, price anomaly, counterfeit report, collusion signal, review reports — now has a defined reviewer, tier, and severity. Section 1.1's table is fully closed except Returns, which stays minimal by your explicit choice, not by omission.
+
+**Revision Notes (v2.9 — 17 Sept 2026):** Four fixes from cross-document review (Pass 2), all genuine bugs or gaps, not style changes:
+- **Rich Content ownership on a shared LPIN, previously undefined** (§7.1) — content now explicitly belongs to the authoring Offer, renders for the Buy Box winner with visible seller attribution, never overrides Step 4/5 catalog fields.
+- **GST inclusive/exclusive, never stated anywhere** — both `mrp` and `sellingPrice` are now explicitly inclusive, with the consequences for `floorPrice`, commission, and checkout stated so nothing downstream has to guess.
+- **Buy Box had no defined behavior when every offer is out of stock** (§8.1.1) — a page search's own availability rule (search doc §4.1) makes reachable. Falls back to the highest-scoring unavailable offer as a display-only reference.
+- **A section-numbering collision** — two unrelated "§7.1" headings existed in this document (Rich Content, and a Currency note). The Currency note is unnumbered now; the cross-reference pointing to it is fixed.
+
+**Revision Notes (v3.0 — 17 Sept 2026):** Six further fixes, closing out every remaining item from the original correctness review that Pass 2's list hadn't covered:
+- **External Link had no Offer at all**, which made it structurally invisible to search's "at least one active Offer" eligibility rule. Now gets a minimal Offer/LOID for eligibility purposes only (§10.4).
+- **Bundle stock referenced child LPINs, ambiguous when a child has multiple sellers.** Now references specific `childLoids` — named offers, not just products (§10.7).
+- **Missing unique index on `(sellerId, LPIN, LVID)`** — nothing stopped a seller from creating two competing offers on their own product/variant (§14.10.1).
+- **Buy Box had no tie-break** — near-identical scores would flip the winner on every recompute. Added a minimum-margin hysteresis rule (§8.5).
+- **Auction listings could be created and published with no way to bid** — the feature was blocked on the Redis-adapter gap, but the listing *type* was never gated at creation to match (§10.9).
+- **Badge computation implied re-scanning raw order history per recompute** — a daily sales rollup added so an 8-ranking-per-category system doesn't get slower exactly as it gets more valuable (§12.3).
+
+**Revision Notes (v3.1 — 20 Sept 2026):** Section 1.1's Returns & Refunds row closed — see `lekhon-buyer-profile-design.md`, Section 9. Returns went from "deliberately minimal" to fully designed on the buyer-facing side, including how a rejected return's dispute genuinely routes through the existing Appeals system (Admin doc's new `return_dispute` flag type makes that claim actually true rather than aspirational).
+
+**Revision Notes (v3.2 — 20 Nov 2026):** Added the catalog foundation checkpoint (§1.2) and specified seller-entered multilingual Search Tags under the existing `searchKeywords` field (Step 11).
+
+**Revision Notes (v3.3):** Defined the target Physical Add Product flow in §9 and expanded the first researched product templates in §11. The existing four-step pilot remains a backend and QC rehearsal. The new seller flow is a design requirement for the redesign.
+
+---
+
+## 1. Purpose & How to Read This
+
+This document explains **how a seller lists a product on Lekhon Marketplace, end to end**, **how the backend responds at every step**, and **how the platform decides what buyers actually see** — which offer wins the default placement, which badges apply, and where the data lives for merchandising features (Premium content, Top Seller, Best Seller, Offers, Ads) that aren't fully built yet but must not be designed around later as afterthoughts.
+
+### 1.1 External dependencies — what this document assumes exists elsewhere
+
+Both this document and the companion Search & Discovery Architecture reference several systems that are **not specified in either file** — named as future work, not designed. Listed here once, explicitly, instead of as scattered inline asides, so an implementing agent doesn't have to hunt for every forward reference or guess whether something is in scope:
+
+| System | Referenced at | What's already decided about it here | What's genuinely undesigned |
+|---|---|---|---|
+| **Reviews & Ratings** | Buy Box (8.2), Fraud (14.8), Search filters (search doc §5) | **Fully designed as of `lekhon-reviews-ratings-architecture.md`** — Product Review (LPIN) vs. Seller Feedback (LOID) split, aggregation, moderation timing, and its own connections back into Trust Badge/Buy Box/Search are all specified there | Nothing — this row can be considered closed |
+| **Returns & Refunds** | Trust Badge (3.1), category flag (14.5), Offer field `returnPolicy` (Step 7) | **Fully designed as of `lekhon-buyer-profile-design.md`, Section 9** — the buyer-facing return request flow, structured reason taxonomy, dispute-to-Appeal routing via the new `return_dispute` flag type, and reconciliation with the `Return` entity/payout-reversal rule this section already specified | Nothing — this row can be considered closed |
+| **Admin & Moderation Console** | QC (Step 13), Compliance (Section 7), every "flagged for review" outcome in Section 14 | **Fully designed as of `lekhon-admin-moderation-architecture.md`** — tiered junior/senior review routed by severity, SLA-driven auto-escalation, appeals as separate linked records, QA sampling, and a consolidated map of all seven flag types across this document set | Nothing — this row can be considered closed. **Every row in this table is now closed** except Returns, which is minimal by deliberate choice, not by gap |
+| **Offers engine** | Section 13.1 | **Fully designed as of `lekhon-offers-engine-architecture.md`** — Seller Coupons (free) vs. Platform Events (commission-on-discount), `discountBreakdown` for stacking, all bounded by `floorPrice` | Nothing — this row can be considered closed |
+| **Ads engine** | Section 13.2 | **Fully designed as of `lekhon-ads-engine-architecture.md`** — CPC second-price auction, `AdRank` reusing Search relevance + Trust Badge, Automatic and Manual campaigns, minimum Verified-tier trust gate | Nothing — this row can be considered closed |
+| **Notifications** | Implicit across every document — order status, review prompts, QC outcomes, budget alerts, event invites, return updates | **Fully designed as of `lekhon-notifications-architecture.md`** — templates, category-level preferences, multi-channel delivery with retry/fallback, content snapshotting. Wasn't in this table originally because the need wasn't caught until well after the other five documents existed — see that document's Section 7 for the full touchpoint map | Nothing — this row can be considered closed |
+
+None of this is a gap in *this* document's own scope — it's the map of what the *next* documents need to cover, kept in one place instead of implicit.
+
+Nothing here is code. It is a specification meant to be handed to a developer or an AI coding agent (Claude Code, Cursor, Windsurf) as the source of truth before implementation begins.
+
+### 1.2 First implementation checkpoint — catalog foundation
+
+**Critical.** The current MongoDB `Product` document combines product details, seller terms, variants and stock. Public product URLs use slugs, while cart, historical orders, payments, downloads, coupons and reviews rely on existing product IDs. The 11 September technical specification describes a PostgreSQL foundation. Use this document's later MongoDB decision (§15.2) for the identity and migration contract.
+
+1. **Agree on ownership and lifecycle.** `LPIN` identifies the shared Product, `LVID` a buyable Variant, `LOID` a seller's Offer and `LLID` a Listing issued at publication after QC. Define seller authorization, draft state and publish transitions, uniqueness and reference integrity before changing any writer. Use §10.0 to determine which types support variants.
+2. **Map legacy records and callers.** Inventory every reader and writer of legacy product IDs, slugs, price, stock, variants and draft state. Account for Add/Edit Product, seller views, marketplace search and PDP, cart, checkout, order/refund and download paths, reviews, coupons and linked content. Preserve existing URL and order references. Keep device-local Save and server Save Draft distinct.
+3. **Prove the first slice.** Propose one Physical product from draft through QC to a published listing, including its default or explicit variant, a seller Offer and the Step 11 Search Tags. Before a rollout, rehearse a repeatable backfill with representative legacy records and concurrent edits. Prove that retries preserve identifiers, drafts stay private, one seller cannot modify another seller's data, old links and order references still resolve, and price and stock agree before and after cutover. Document how to stop and roll back without losing edits made during the rollout.
+4. **Set the rollout gates.** Launch traffic is unknown. Start with additive changes and keep legacy IDs and reads working during incremental migration. Confirm existing catalog size, acceptable downtime and data loss before a cutover. Size and throttle the backfill against a staging baseline, then measure latency, error rate, database saturation and integrity at increasing load. Track unmapped and conflicting records, read parity, write failures and checkout errors. Test failure and recovery on a production-like dataset before switching production reads.
+
+The current delete endpoint hard-deletes the product. The identity migration must verify how deleted products and historical references will be represented before migrating orders and downloads that rely on the old product ID. Existing approved listings can retain empty Search Tags. Validate the required field when a seller submits under the redesigned flow.
+
+The [catalog foundation rehearsal](../../backend/scripts/catalog-foundation-rehearsal.md) covers the first Product, default Variant, Offer and Listing mapping on MongoDB. On migration, carry over approval for existing active listings when any new mandatory checks have been satisfied or are inapplicable. A new mandatory check without sufficient evidence needs QC review before the migrated listing receives an LLID. Drafts and newly created listings follow the standard QC workflow.
+
+---
+
+## 2. The Core Idea: Three Orthogonal Axes
+
+Category breadth, transaction-type variety, and platform-unique features combine as **three independent axes** rather than being hardcoded together:
+
+| Axis | Answers | Examples |
+|---|---|---|
+| **Transaction Type** | *How does this product behave commercially?* | Physical, Digital, Service, Subscription, Rental, Bundle, Pre-order, Auction, Event Ticket, Gift Card, External Link |
+| **Category** | *What attributes describe this product?* | Fashion, Electronics, Grocery, Books, Furniture, Beauty, Jewelry |
+| **Feature Module** | *What extra behavior or gate applies to this listing?* | Compliance docs, Rich Content, QC review, Custom attributes, Personalization |
+
+A product has exactly one Transaction Type, one primary Category, and zero or more Feature Modules attached by trigger.
+
+### 2.4 Entity & Identity Ownership (orthogonal to the three axes)
+
+A separate question — *who owns which piece of data, and what gets a permanent ID* — is answered by four core entities plus one lightweight placement record:
+
+| Entity | Identifier | Owns | Example |
+|---|---|---|---|
+| **Product** | LPIN | Canonical identity — title, brand, primary category, product-level attributes. Shared if multiple sellers list the same product. | "Samsung Galaxy A56 5G" as a catalog concept |
+| **Variant** | LVID | One buyable configuration of a product — now applies to *any* transaction type that needs it, not just Physical (Section 10) | Galaxy A56, Graphite, 8GB/256GB |
+| **Seller Offer** | LOID | One seller's price, SKU, condition, stock, and return policy for a Product/Variant | Seller X selling that variant at ₹36,999 |
+| **Listing** | LLID | The published, versioned commercial presentation tying content to an offer | The live product page itself |
+| **Secondary Placement** | LSI (not a full identifier — a join record) | A product's optional presence in a second browse category | The same phone case also browsable under "Gifts" |
+
+`sellerSku`, `sellingPrice`, `mrp`, `condition`, `returnPolicy`, and `floorPrice` are **Offer-scoped**, not Product-scoped — they belong to whichever seller is selling it. This is what lets two sellers list against the same LPIN without duplicating the catalog record.
+
+---
+
+## 3. Seller Model: Trust Badge & Seller Plan
+
+Two independent axes — conflating them was the mistake to avoid.
+
+### 3.1 Trust Badge (earned, free, computed)
+`Unverified → Verified → Top Rated`, computed automatically from data the platform already owns:
+- KYC completion
+- GST verification
+- Return/complaint rate (from existing order data)
+- Tenure
+- Fulfillment reliability (Section 14.1)
+- Seller-level average Service Rating (Reviews & Ratings doc, Section 3.2)
+
+Not purchasable, not seller-declared. Feeds Buy Box ranking (Section 8) and displays to buyers as a trust signal.
+
+### 3.2 Seller Plan (Basic / Premium, paid subscription)
+Gates **operational** perks only:
+- Listing quota
+- Commission percentage
+- Support priority
+
+**Explicitly does not gate:** category access, PDP richness, or Buy Box ranking. A Basic-plan seller with a Top Rated trust badge outranks a Premium-plan seller with an Unverified badge, every time. Buy Box being purchasable would be the single fastest way to lose buyer trust — see Section 8.3.
+
+---
+
+## 4. Product Identity & Verification Tiers
+
+Every Product gets an **Identity Confidence Tier**, set automatically from whatever signal actually exists — no manual triage queue, no paid lookup API.
+
+### 4.1 Tier A — Verified identity (has a barcode)
+GTIN passes its public checksum algorithm (free, instant, no API). New GTIN → check for an existing LPIN with that code → attach as a new Offer instead of minting a duplicate.
+
+*A checksum pass only proves the code is well-formed, never that it's real.* Tier A classification never auto-grants a "verified brand" trust signal — that's earned separately through the Section 3.1 trust system.
+
+### 4.2 Tier B — Declared brand, no barcode
+Seller names a brand they claim to own. Dedup uses a fuzzy signal instead of exact GTIN match: normalized title + brand + category + a perceptual hash of the primary image. A likely match flags for review — it never auto-blocks or auto-merges silently.
+
+### 4.3 Tier C — Unbranded / local / handmade
+No barcode, no claimed brand — matches Lekhon's definition of **"local"**: not sold on other online platforms, no identified brand name, locally manufactured or handmade. Presumed unique by default (no cross-seller dedup attempted), but still gets a full LPIN like everything else.
+
+**Local & Handmade badge:** Tier C products can carry a buyer-facing "Local & Handmade" badge — a genuine differentiator from commodity-first platforms like Amazon and Flipkart, costs nothing extra since the classification already exists.
+
+### 4.4 Cross-tier fraud defense: perceptual image hashing
+The one dedup signal that works identically regardless of tier — a bad actor can't fake a barcode that doesn't exist, but they can steal photos. Perceptual hashing on the primary image (free, local computation, no API) catches near-identical images across *different* seller accounts and flags for review. This is the actual backbone of fraud prevention here, not GTIN — see also Section 14.4 (collusion detection reuses this same signal).
+
+**Why no tier disadvantages merchandising:** LPIN assignment is identical across all three tiers, so Best Seller ranking, category browse, and Buy Box eligibility work the same regardless of tier.
+
+---
+
+## 5. Transaction Types Catalog
+
+| Type | What it is | Reference platform | Key behavioral difference |
+|---|---|---|---|
+| Physical | Ships a tangible item | Amazon, Flipkart | Needs weight/dimensions/shipping |
+| Digital | Downloadable/licensed file | Amazon Kindle, Udemy | No shipping; needs delivery link/license |
+| Service | Time-slot or scope-based work | Urban Company, Fiverr | Needs booking/duration, not stock |
+| External Link | Redirects to another site | Affiliate marketplaces | No checkout on Lekhon at all |
+| Subscription | Recurring delivery/access | Amazon Subscribe & Save | Needs billing cycle, not one-time price |
+| Rental | Temporary possession | Furniture/equipment rental sites | Needs rental period, deposit, return |
+| Bundle/Kit | Multiple products sold as one | Amazon "frequently bought together" bundles | References specific child Offers (LOIDs), not just products |
+| Pre-order/Backorder | Sold before stock exists | Electronics launches | Needs expected ship date, no immediate stock |
+| Auction | Price set by bidding | eBay | Needs start price, bid increment, end time |
+| Event Ticket | Access to a dated event | BookMyShow, Eventbrite | Needs venue, date/time, seat/quantity cap |
+| Gift Card | Stored monetary value | Amazon gift cards | Needs denomination, expiry, redemption logic |
+
+Each type has its own **Type Extension Document** — a small set of type-only fields alongside the universal Base Product Schema. See Section 10 for the corrected, variant-aware version of each.
+
+---
+
+## 6. Category Layer — Primary + Secondary (LSI)
+
+### 6.1 Primary category
+LPIN-bound. Every product has exactly one primary category. Use its most specific applicable product type to select the specification and variant templates in Steps 5 and 6. Secondary placements do not load additional templates.
+
+### 6.2 Secondary categories (LSI)
+Up to **2 secondary categories** per product, self-serve, no approval needed. An LSI record is a lightweight join — `{LPIN, secondaryCategoryId, addedAt}` — not a full identifier with a checksum registry like LPIN/LVID/LOID/LLID. Nobody looks one up directly; it just answers "does this product also show up when browsing category Y."
+
+Four rules that close the real edge cases:
+1. **Cap at 2** — prevents category-stuffing spam.
+2. **Compliance propagates from either.** If *either* the primary or any secondary category is flagged `isRegulated`, the Compliance module triggers. No exceptions based on which one is "primary" — otherwise a seller could pick an unregulated primary and a regulated secondary specifically to dodge Compliance.
+3. **Ranking and badges use primary category only.** Best Seller and Top Seller (Section 12) never count sales attributed through a secondary placement — otherwise a seller could cherry-pick a low-competition secondary category just to farm a badge there.
+4. **No duplicate attribute templates.** Category-specific attributes (Step 5) are filled once, against the primary category only. Secondary placement is a browse tag, not a second form.
+
+Category placement is completely orthogonal to Variant/Offer/Listing — a product has one set of variants and offers no matter how many categories it's browsable under.
+
+### 6.3 Category-level flags (admin-managed, not seller-facing)
+- `isRegulated` — triggers the Compliance module (Section 7).
+- `returnEvidenceRequired` — triggers photo-evidence requirement on returns (Section 14.5).
+- A curated keyword list per category, used for the category-mismatch heuristic (Section 14.3).
+
+---
+
+## 7. Feature Modules
+
+| Module | Trigger | What it does |
+|---|---|---|
+| **Compliance Module** | Primary or secondary category flagged `isRegulated` | Forces certification/document upload; blocks publish until admin approves |
+| **QC/Moderation Module** | Every new listing and any migrated active listing with unmet mandatory checks | Runs the applicable checks through a review state machine before publication |
+| **Lekhon Rich Content** | Seller opts in now or later | Basic for verified sellers and Premium where the Offer is entitled. See §7.1. |
+| **Custom Attributes Module** | Seller needs a specification missing from the template | Listing-scoped custom label and typed value, validated by the same form. |
+| **Personalization Module** | Category flagged `allowsPersonalization` | Captures buyer-supplied custom text at checkout |
+| **Fulfillment Sub-type Module** | Physical/Rental only | Self-ship vs. Shiprocket-assisted, drives SLA expectations |
+
+### 7.1 Lekhon Rich Content (v2 correction of the original spec)
+Checked against the real reference implementation rather than assumed — module counts in early drafts of this section were roughly triple the actual figures.
+
+- **Basic** — free, available to every verified seller. ~5 module slots: standard image+text blocks, comparison tables.
+- **Premium** — paid (`listingTier = Premium` on the Offer). ~7 module slots: adds video, hover hotspots, carousels, full-viewport-width imagery.
+- **Brand Story** — separate from both. **Seller-level, not listing-level** — created once in the seller's store profile, not part of the per-listing Step 10 flow, and appears automatically across every live listing from that seller.
+
+`listingTier` is set per Offer (Section 2.4), independent of Seller Plan (Section 3.2) — a Basic-plan seller can still buy Premium content on one listing. It affects PDP richness only, **never Buy Box ranking** (Section 8.3).
+
+**Ownership on a shared LPIN — found undefined by cross-document review, and it genuinely was.** Rich Content is Offer-scoped by the paragraph above; the product page it renders on is LPIN-scoped and shared across every seller offering that product. Two sellers on one LPIN, one Premium and one not, with no stated rule — an implementing agent has several equally plausible readings and nothing here to choose between them, made worse by a Buy Box winner that can change within a session.
+
+**Resolution:**
+- Content belongs to the **authoring Offer** — it's that seller's asset, not the product's.
+- The PDP renders the **Buy Box winner's** content. If the winner hasn't purchased Premium, the page shows Basic-tier content (or another seller's Premium content doesn't leak through) — rendering follows the winning offer, same as price and seller identity already do.
+- On a multi-seller LPIN, rendered content carries **visible seller attribution** — a buyer looking at Premium video/comparison modules should be able to tell whose content it is, since it's marketing for that seller's offer, not a neutral product description.
+- Rich Content **never overrides the base catalog fields** from Step 4/Step 5 (title, description, category attributes) — those stay LPIN-level and shared, unaffected by which seller currently holds the Buy Box.
+
+---
+
+## 8. Buy Box: Default Offer Ranking
+
+The hole that mattered most in v1.1 — multi-seller support existed structurally with no rule for which seller's offer a buyer actually sees first.
+
+### 8.1 Hard filters (before any scoring)
+In stock, offer not suspended.
+
+### 8.1.1 When every offer fails the filter — found undefined by cross-document review
+Search doc §4.1 correctly keeps out-of-stock products visible and findable in search results — which means a buyer can now reach a PDP where every single offer is out of stock, and nothing here said what Buy Box does when its own hard filter (8.1) eliminates every candidate.
+
+**Resolution:** fall back to the **highest-scoring out-of-stock offer** as a display-only reference — unpurchasable, buy actions replaced with a restock notification signup, but the page still shows price, seller, return terms, and specifications. The alternatives are both worse: a page with no price at all is useless for a buyer trying to compare or decide whether to wait for restock, and hiding the page outright directly contradicts search §4.1's "never hard-excluded" rule — the PDP can't un-exist what search just promised would stay findable.
+
+Distinct from the genuinely dead case (Section 14.11 — the last seller has exited entirely, not just run out of stock): that Product stays searchable and marked unavailable with no offer to fall back on at all, which is a different, rarer state than "temporarily out of stock everywhere."
+
+### 8.2 Score
+Built entirely from data Lekhon already owns or already pays for:
+1. Price (lower is better)
+2. Trust Badge weight (Section 3.1)
+3. Shiprocket-reported delivery SLA to the buyer's pincode — reusing data you're already paying for, not a new cost
+4. Fulfillment/defect-rate history (Section 14.1) from your own order records
+5. The winning offer's LOID-level Service Rating (Reviews & Ratings doc, Section 3.2)
+
+### 8.3 What never enters the score
+Seller Plan tier, `listingTier` payment status, or anything a seller can simply pay for. Buy Box being purchasable is the fastest way to lose buyer trust in a multi-seller marketplace — every input above is either buyer-observable (price) or computed from your own transaction records, never self-reported.
+
+### 8.4 Transparency
+The buyer can always see "other sellers" below the default pick — a wrong default is a UX annoyance, not a trust failure, which means the algorithm doesn't need to be perfect on day one.
+
+### 8.5 Tie-break and hysteresis — found missing by cross-document review
+Without a stated rule, two offers with near-identical scores would flip which one wins on every recompute — a real operational problem, not a theoretical one: order attribution becomes inconsistent, sellers see their "win" reported differently than what actually happened, and any caching of the winning offer churns constantly for no buyer-visible benefit. **Resolution:** a new offer must beat the current winner by a stated minimum score margin to take over the win — not just any higher score, a *meaningfully* higher one. Ties, and near-ties within that margin, keep the incumbent. This is hysteresis in the ordinary engineering sense: the system resists switching state for a change too small to matter, which is exactly what stops a coin-flip recompute from looking like real competition to the seller on the losing end of it.
+
+---
+
+## 9. Listing Flow — Step by Step
+
+### Physical seller wizard layout
+
+Use distinct seller steps for **Type and category**, **Product details**, **Specifications**, **Variants**, **Pricing**, **Inventory and delivery**, **Images**, **Rich Content**, **Search Tags**, and **Review and submit**. The seller and store pre-check runs in the background. QC and publication follow submission. The first redesign implements Physical. The type routing in §10.0 governs later types.
+
+Place listing progress and drafts on the left and start the centered form at the same height. On medium and wider screens, keep a right-hand field guidance panel in view beneath the compact seller navigation. Update it when the seller focuses an input and show what that field means, what to enter, and an example. Allow the form and draft list to scroll. Stack listing progress, drafts, and the form on smaller screens and hide the guidance panel. Place Back, Continue, Save, and Cancel at the bottom of the form area. Save opens the options Save on this device and Save as a draft. In-app navigation with unsaved edits offers to keep editing, save and leave, or discard and leave. Closing or reloading a browser tab uses the browser’s built-in leave warning. Use stacked variant editors on narrow screens. Each editor carries the same variant label through pricing, inventory, images, and review. Show an explicit **Skip for now** on Rich Content. Keep **Back** and **Continue** predictable and let sellers reopen completed steps. Review links each section back to its inputs and returns the seller to Review after correction. Show field errors beside the affected input and focus the first invalid field when Continue or Submit is blocked.
+
+**Save on this device** records a one-hour device-local working copy for recovery after an accidental exit. **Save Draft** persists an editable backend draft and allows incomplete entries. A successful server save or explicit Cancel clears the corresponding device copy. Leaving the wizard preserves an unexpired device save. **Submit for QC** validates the complete revision on the server. A failed save or submission preserves the seller's entries.
+
+### Step 1 — Seller & Store Pre-check
+**Frontend:** none (system check). **Backend:** validates `isVerified`, `isSeller`, `payoutAccountLinked`. Fails redirect to onboarding before any draft is created.
+
+### Step 2 — Choose Transaction Type
+Show a full-screen welcome and type chooser for a fresh listing. Offer the types with a working editor. Continue opens the editor for the selected type. A device-saved listing resumes at its saved step. Use a brief welcome animation that respects reduced-motion preferences.
+
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `transactionType` | Yes | enum | `"physical"` |
+
+**Backend:** on Save Draft, persists an owned draft with `sellerId`, `transactionType`, and `status: "draft"`. Selecting a type in the form can remain local until the seller saves.
+
+### Step 3 — Choose Primary Category
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `categoryId` | Yes | reference ID | `"cat_fashion_mens_tshirts"` |
+| `brandId` | Conditional (brand-gated categories) | reference ID | `"brand_puma"` |
+
+**Backend:** validates seller's brand and category eligibility and returns the applicable template and category flags. Pin its version when a server draft first saves that category and product type. If either changes, show the seller which answers, variants, and media assignments need review before replacing them. Keep matching values and surface affected values for reconciliation.
+
+### Step 4 — Product Details (Base Product Schema)
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `title` | Yes | string, 10–200 chars | `"Men's Cotton Round-Neck T-Shirt"` |
+| `description` | Yes | rich text, min 50 chars | — |
+| `bulletPoints` | No, max 5 | array | `["100% cotton"]` |
+| `warranty` | Conditional (category-dependent) | text | `"1 year manufacturer warranty"` |
+| `countryOfOrigin` | Yes | string | `"India"` |
+| `barcode` | Optional | string (UPC/EAN/ISBN) | — presence/absence sets the Identity Tier (Section 4) |
+| `manufacturerDetails` | Conditional (regulated categories) | object | `{name, address}` |
+
+`sellerSku` and return policy live on the Offer (Step 7), not here.
+
+**Backend:** validates lengths and formats, runs the applicable content and category checks, and allocates the LPIN when the identity fields are first saved and valid. A partial draft can precede identity allocation. See §4 for the Identity Tier.
+
+### Step 5 — Category-Specific Attributes
+Render the selected product type's specifications from its template (§11). Offer dropdowns for common values, number fields with units for measurements and counts, and text where values are too varied for a useful list. Explain which fields are required or conditional. Show a category selection prompt before a template is available.
+
+Each template defines a stable key, label, value type, allowed units or preset options, and its required or conditional rule. Store selected values under those keys. Allow **Add custom value** on an eligible preset field and **Add custom specification** with a label and value. Custom fields remain listing-scoped. Reject duplicate labels and attempts to redefine identity, price, inventory, or regulatory fields through a custom specification. A missing curated template allows supported base fields and custom specifications while the category's existing approval policy still applies.
+
+### Step 6 — Variants
+
+Ask whether the product has buyer-selectable options. For a single offer, keep one implicit default variant and skip the option editor. When the seller adds variants, choose axes and values through searchable category-specific dropdowns. Support **Add custom value** and **Add custom option**. For example, a wallet can vary by material, closure, or pocket count when buyers can choose those features. If every wallet has six card slots, record that fact once in Specifications. Price belongs to the offer captured in Step 7.
+
+Let the seller select the combinations they actually sell and show an **out of 8** counter. The redesigned Physical flow accepts a maximum of **eight distinct sellable combinations**. Allow a seller with many listed option values to pick a subset without generating all possible rows. Validate duplicates and the cap on the server before creating variants. Preserve matching LVIDs and row edits when selectors are reordered or a save is retried. Before removing a configured row, identify the prices, measurements and gallery assignments that will stop applying. A disabled offer keeps its identifiers and SKU reservation. Never truncate older drafts or approved listings during rollout. Show a clear path to choosing eight before resubmitting an older draft under the new rules. Use §10.0 for other transaction types.
+
+### Step 7 — Seller Offer: Pricing, SKU, Tax & Terms
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `sellerSku` | Yes | string, unique per seller | — |
+| `currency` | Yes, system-defaulted | ISO currency code | `"INR"` — see the note right after this table |
+| `mrp` | Yes | number | `999` |
+| `sellingPrice` | Yes | number, ≤ mrp | `749` |
+| `condition` | Yes | enum | `"New"` |
+| `hsnCode` / `gstRate` | Yes | string / enum | `"6109"` / `"12%"` — see the note right after this table: both `mrp` and `sellingPrice` are **inclusive** of this |
+| `returnPolicy` (`returnWindowDays`) | Yes | whole days after delivery, default and minimum 7 | `7` |
+| `floorPrice` | Optional | amount between zero and selling price, inclusive | `599` — see §13.1 |
+
+### GST — inclusive, not additive
+**Found by cross-document review: never stated anywhere, and everything downstream depends on the answer.** `hsnCode`/`gstRate` were captured at Step 7 with nothing saying what they apply *to* — and that single unanswered question determines every displayed price, the Buy Box price comparison, the discount clamp base (Offers doc §3.3), and the entire checkout breakdown. An implementing agent had even odds of guessing wrong with no way to check.
+
+**Resolution: both `mrp` and `sellingPrice` are GST-inclusive.** India's Legal Metrology rules require the consumer-facing price to be all-inclusive, and `mrp` is a statutory inclusive figure by definition — an exclusive `sellingPrice` sitting next to an inclusive `mrp` would silently be comparing two different kinds of number and calling the gap a "discount." Consequences that follow from this, stated so nothing downstream has to re-derive them:
+- `gstRate` is an **invoice split ratio**, not an amount added on top — checkout shows the GST component of a price that doesn't move, not a tax added to a subtotal.
+- `floorPrice` (Offers doc §5) is an inclusive amount, same basis as `sellingPrice`.
+- Commission computes on **taxable value**, not on the tax collected on the government's behalf — a seller's commission cost doesn't include money that was never theirs.
+- Shipping and COD charges are the only line items that legitimately *increase* a displayed total at checkout — which is exactly why tax must never be modeled as one of them.
+
+### Currency — insurance for a decision that's already been made, just not yet acted on
+India is the entire near-term focus; international is a real later-stage goal, not a maybe. `currency` defaults to `"INR"` everywhere and nothing about current behavior changes — no conversion logic, no multi-currency display, no new UI. The only point of adding it now is that retrofitting a currency field onto millions of live Offer/Order records later is a genuinely painful migration; adding an unused-for-now field today is not.
+
+**Correction (found by cross-document review): "everything downstream inherits currency live from the Offer" is false, and it directly contradicts a discipline this project already established twice — `renderedContent` snapshots at send time (notifications doc §6), `OfferPriceHistory` logs rather than resolves (§14.6).** An Offer can be edited, deactivated, or deleted; an order placed against it, a `discountBreakdown` entry, and a `SellerEarning` row cannot safely re-resolve currency from an Offer that might not say the same thing three months later, when a payout is reconciled. Currency is the same class of fact as a price at the moment of sale — it gets **copied onto the order line item at creation**, alongside the prices it qualifies, not looked up live. The "inherits from the Offer" framing survives only for configuration that isn't a transaction record: ad `bidAmount`, coupon `discountValue`, and the like, which are read fresh each time by design.
+
+**Deliberately not addressed here, correctly deferred until international is actually imminent, not before:** tax model (HSN/GST is India-specific; a different country needs an entirely different tax structure, not just a different currency symbol), locale/multi-language listing content, and whether Shiprocket's delivery-SLA signal (Buy Box, Section 8.2) has an equivalent outside India. Solving these now would be exactly the kind of premature build-out this project has consistently avoided elsewhere — worth naming so it's a conscious deferral, not a rediscovered gap when the time actually comes.
+
+Show one pricing row per enabled variant or one form for a single offer. Identify each row by its options. Allow copying eligible terms across rows. Sellers review every resulting value before submit. Each SKU stays unique to the seller. Preserve `sellingPrice ≤ mrp` and `floorPrice ≤ sellingPrice`. Keep the floor private to the seller and authorized staff. Saving it does not activate paid campaigns. **LOID** is allocated when an offer is first saved with valid values. Every price write appends to `OfferPriceHistory` as specified in §14.6.
+
+### Step 8 — Inventory & Fulfillment
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `stockQuantity` | Yes (Physical/Rental) | integer ≥ 0 | `100` |
+| `itemWeight` / `itemDimensions` | Yes | number / object | `0.3` kg / `{l,w,h}` |
+| `packageWeight` / `packageDimensions` | Yes | number / object | may differ from item (e.g. folded furniture) |
+| `fulfillmentType` | Yes | enum | `"Self-ship"` / `"Shiprocket-assisted"` |
+| `dispatchSLA` | Yes | integer (days) | `2` |
+
+Show inventory and measurements for every enabled variant. Stock belongs to its seller offer. An out-of-stock variant leaves the other variants available. Keep item dimensions and weight separate from packed dimensions and weight. Record item measurements per variant and packing measurements for its seller offer. Let the seller copy item or package measurements from another row as a starting point and override individual values. Store the resulting fields per row and display their units to the seller. A shipping configuration may be shared where it applies to every enabled offer. **Backend:** feeds `dispatchSLA` vs. actual dispatch time into fulfillment-rate tracking (§14.1).
+
+Let the seller select the listing's selling regions here. An empty selection defaults to all of India, subject to delivery coverage. Use one listing region setting throughout the year. Sellers choose the regions for an individual seller Offer when they create or edit that Offer. The checkout uses the buyer's delivery address to verify the applicable regions. [Delivery and promotion rules](../catalog-qc-live-evidence-proposal.md#confirmed-first-offer-decisions)
+
+### Step 9 — Media
+Give each enabled variant its own ordered gallery with an identifiable cover image. In each gallery, choose files, drag and drop, or use Take a photo to capture an image with the live camera. The gallery opens with its cover and can be reordered independently. A product without variants has a single gallery. Put a meaningful alt text field beside each thumbnail. Local file selection can stage an image, and the server requires alt text to upload or attach it. If a staged image has no alt text when saving, identify it and let the seller complete or remove it. A draft can be saved without images. Report any missing required images and alt text by variant on submit. Verify storage ownership, permitted media formats and category image constraints. Video is optional. [W3C guidance on informative images](https://www.w3.org/WAI/tutorials/images/informative/)
+
+The listing needs two to eight distinct images in total. Every enabled variant needs at least one assigned image. Existing shared photos retain their assignments when a draft first opens in the new editor. They count once toward the listing limit. New uploads belong to their selected gallery. Block progression from Images and server submission when the listing or an enabled variant has insufficient images or a required alt text field is empty. An incomplete draft can still be saved.
+
+### Step 10 — Feature Modules (conditional)
+Offer **Basic** and **Premium** Rich Content with **Skip for now**. A seller can add or revise Rich Content later through the seller dashboard. Keep Premium tied to the existing entitlement and Offer ownership rules in §7.1. Preserve mandatory compliance fields for regulated categories and show personalization only where allowed. Brand Story is configured in the store profile.
+
+### Step 11 — Discoverability
+`slug`, `metaDescription`, and one manual **Search Tags** field (`searchKeywords`). Require at least one valid tag on submission. Device saves and server drafts can leave it empty. Sellers enter alternate product names, local terms, transliterations, and known misspellings in any script. For a banana listing, example entries are `কলা`, `केला`, `कोला`, and `बनानियो`. Each entry is a separate alias.
+
+Save these aliases with the listing draft and make the approved version searchable on publish. An entry from one seller must never overwrite another seller's tags or shared Product data. Trim and deduplicate normalized aliases, preserve meaningful script marks, and retain the existing 250 UTF-8 byte total limit. Show a field error for over-limit input so sellers can correct it. Keep the aliases out of buyer-facing listings and suggestion text. See §14.3 for keyword stuffing and the Search & Discovery specification §6 for matching behavior.
+
+Existing listings without aliases remain valid. The legacy flow stores manual aliases on the seller-owned product record. The pilot stores them on the draft and approved Listings. Implement indexing, matching and typo handling with Search & Discovery. Automated suggestions and their moderation rules remain a separate future decision.
+
+### Step 12 — Review & Submit
+Show the field name and the seller’s entry in separate columns in the seller review. Display a dash where a field is blank. Include specifications, every enabled variant's prices and floor, quantity, item and package measurements, delivery and returns, ordered image thumbnails and alt text, Search Tags, and any Rich Content. Show disabled options with their disabled status. Link each section back to its editable step. The seller can save an incomplete draft from Review. **Submit for QC** validates the saved revision and changes `status` from `draft` to `submitted`. The seller workflow ends with this review. Reviewer evidence inspection in Step 13 is separate.
+
+### Step 13 — Backend QC/Moderation
+State machine: `submitted → under_review → approved (live) | rejected (reason code, back to seller)`.
+
+### Step 14 — Listing Publish & LLID Assignment
+LPIN/LVID/LOID already exist by this point. QC pass triggers Listing creation and **LLID assignment** — deliberately last, so a rejected draft never gets a public-facing identifier.
+
+### Physical wizard acceptance checks
+
+- Start a single-offer listing and verify that irrelevant variant controls are skipped. Save it with empty Search Tags, reopen it, then confirm QC submission is blocked until a tag is provided.
+- Create a category-specific option and a custom option. Select eight sellable combinations and confirm a ninth is rejected. Reorder option selectors and verify that saved prices, measurements, galleries and IDs follow their combinations.
+- Set distinct prices, floor prices and stock counts on multiple variants. Copy item and packed dimensions, then override one row. Confirm that the seller review displays the final per-variant values and that invalid floors or incomplete required measurements are identified on the right row.
+- Upload and reorder photos independently within each variant gallery. Verify that each enabled variant needs a photo and that attachment with missing alt text is rejected. Confirm that removing a shared asset assignment leaves the other assignments available.
+- Skip Rich Content and submit from the seller review. Test a second draft with Rich Content to verify it can be resumed later. Check desktop keyboard navigation and mobile review, including focus after field errors and returning from an edited section.
+- Reopen an older draft or approval with more than eight variants or incomplete data. Confirm that its stored history is preserved. Any resolution required for a new submission is shown before writing the new revision.
+
+---
+
+## 10. Type Extension Fields — All Transaction Types
+
+The routing matrix below defines which types use the variant step. Subscription tiers, Event Ticket seat types and Gift Card denominations each have a Variant and independent Offer when those types are implemented. The eight-combination cap in §9 applies to the redesigned Physical flow.
+
+### 10.0 Step routing by transaction type (v2.1 — resolves the Section 9/10 gap)
+
+Section 9 spells out Steps 6→7→8 for Physical as the reference case. This table states, for every type, which of those steps it actually goes through — this was previously left to be inferred from scattered mentions in each type's entry below.
+
+| Type | Step 6 (Variants) | Step 7 (Offer) | Step 8 (Inventory & Fulfillment) |
+|---|---|---|---|
+| Physical | Optional | Yes | **Yes** — full block, the reference case |
+| Rental | Optional | Yes | **Yes** — item is physically shipped/returned |
+| Pre-order | Optional | Yes | **Yes** — `stockQuantity: 0` explicitly allowed |
+| Auction | No (single lot) | Replaced by 10.9's auction fields | **Yes** — the winning bid still ships physically |
+| Digital | No | Yes | **No** — delivery is a signed URL, not a stock count |
+| Service | No | Yes | **No** — availability is computed from slots, not stored |
+| External Link | No | **Minimal only** — `status` field for search eligibility, no real checkout (§10.4) | No |
+| Subscription | **Yes** — tiers are LVIDs | Yes | **No** — nothing ships on a per-cycle basis to warehouse |
+| Bundle/Kit | No | Yes | **No** — stock is the minimum across the specific `childLoids` named at creation (§10.7), never Buy-Box-dependent |
+| Event Ticket | **Yes** — seat type is an LVID | Yes | **No** — `ticketQuantityCap` (10.10) is the capacity field, not `stockQuantity` |
+| Gift Card | **Yes** — each denomination is an LVID | Yes | **No** — no physical inventory |
+
+The rule underneath the table: **Step 8 only applies when something physically ships or gets picked up.** Everything else either has no capacity concept at all (External Link), or already has its own type-specific capacity field defined in Section 10 below (`ticketQuantityCap`, computed booking slots, bundle-derived stock) instead of reusing `stockQuantity`/`itemWeight`/`itemDimensions`.
+
+### 10.1 Physical
+Uses the full Step 6→7→8 block as written above — the reference case.
+
+### 10.2 Digital
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `fileType` | Yes | enum | `"PDF"` |
+| `fileSize` | Yes | number (MB) | `12.4` |
+| `licenseType` | Yes | enum | `"single-user"` |
+| `deliveryMethod` | Yes | enum | `"instant-download"` |
+
+No Step 8 (Inventory) — delivery is a signed URL generated on purchase, not a stock count.
+
+### 10.3 Service
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `serviceDuration` | Yes | number (minutes) | `60` |
+| `locationType` | Yes | enum | `"at-customer-location"` |
+| `serviceArea` | Conditional | array of pincodes | — |
+| `availableSlots` | Yes | array of datetime ranges | — |
+
+"Stock" is computed availability (slots minus existing bookings), not a stored count.
+
+### 10.4 External Link
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `redirectUrl` | Yes | URL | — |
+| `affiliateTag` | No | string | — |
+| `disclosureText` | Yes | string | `"You'll be redirected to an external seller"` |
+
+No checkout, no Buy Box in the normal sense — LPIN identifies the listing, not a purchasable catalog item.
+
+**Correction, found by cross-document review: "no Offer at all" was the wrong call, not just imprecise wording.** Search doc §3 requires at least one active Offer to be a search candidate — as originally written, an External Link listing had no Offer of any kind, meaning it could never appear in search results no matter how well it matched a query. It's still real inventory a seller wants found. **Resolution: External Link gets a minimal Offer/LOID record too** — `status` is the only field that carries real meaning (`price`, `stock`, `sellerSku` stay present for schema consistency but aren't transactionally meaningful, since nothing is purchased on Lekhon). This costs nothing structurally and means External Link reuses the exact same eligibility path as every other type, rather than needing a carve-out in the search doc that would have to be remembered and maintained separately.
+
+### 10.5 Subscription
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `billingCycle` | Yes | enum | `"monthly"` |
+| `cyclePrice` | Yes | number | — |
+| `cancellationPolicy` | Yes | string | — |
+
+**Now variant-capable:** tiers (Basic/Pro/Enterprise) are LVIDs, each with its own `cyclePrice` via its own LOID — not the flat single-price field originally drafted.
+
+### 10.6 Rental
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `rentalPeriodOptions` | Yes | array | `["1 day","1 week"]` |
+| `securityDeposit` | Yes | number | `2000` |
+| `returnConditionPolicy` | Yes | string | — |
+
+### 10.7 Bundle/Kit
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `childLoids` | Yes, min 2 | array of **LOID** references | — |
+| `bundlePrice` | Yes | number | `1499` |
+| `bundleType` | Yes | enum | `"fixed"` |
+
+**Correction, found ambiguous by cross-document review: this field referenced `childLpins` (products), but bundle stock was defined as "the minimum across child LPINs' own Offers" — and a child LPIN can have many Offers from many sellers.** Whose stock counts was never resolved, and it doesn't resolve itself: if the Buy Box winner for a child product changes, the bundle's own stock would shift underneath it with no seller action taken. **Resolution: bundles reference specific `childLoids`, not `childLpins`** — the bundle creator names exactly which seller's offer of each child product is included, almost always their own if they sell it standalone. Stock is the minimum across those *specific, named* offers — never Buy-Box-dependent, never ambiguous about whose number is being read.
+
+**Backend:** validates every referenced `childLoid` is live before allowing submission.
+
+### 10.8 Pre-order/Backorder
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `expectedShipDate` | Yes | date | — |
+| `preOrderPrice` | No | number | — |
+
+`stockQuantity = 0` is allowed to publish under `isPreOrder: true`.
+
+### 10.9 Auction
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `startingPrice` / `bidIncrement` | Yes | number | — |
+| `auctionStart` / `auctionEnd` | Yes | datetime | — |
+
+No fixed `sellingPrice` — derived live from the highest valid bid. Real-time bid feed is explicitly blocked on the Socket.IO Redis-adapter gap (prior audit) — do not build the live-bid UI before that's resolved.
+
+**Found by cross-document review: that block was never enforced at the point that actually matters.** Deferring the bid *feature* said nothing about the *listing type* — as originally written, a seller could create and publish a live Auction listing today with no way for anyone to actually bid on it. **Resolution: gate `transactionType = "auction"` at Step 2 (creation) until the Redis-adapter gap is resolved** — not a UI warning shown after the fact, an actual block on selecting the type at all. The feature and the listing type share one gate now, not two independently-tracked states that can drift apart, which is exactly how this gap opened in the first place.
+
+### 10.10 Event Ticket
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `eventDate` / `venue` | Yes | datetime / text | — |
+| `ticketQuantityCap` | Yes | integer | `500` |
+
+**Now variant-capable:** seat type (General/VIP) is an LVID with independent pricing, not a flat enum field.
+
+### 10.11 Gift Card
+| Key | Mandatory | Type | Example |
+|---|---|---|---|
+| `validityPeriod` | Yes | number (months) | `12` |
+| `redemptionScope` | Yes | enum | `"platform-wide"` |
+
+**Now variant-capable:** each denomination is its own LVID rather than a multi-select chip field.
+
+---
+
+## 11. Category and Product Type Templates
+
+Review templates by product type within each rollout category. Maintain versioned template data with specifications, eligible option axes, preset values, units and conditional rules. A specification describes the item or variant. An option axis identifies a choice the shopper can select and receive. If a seller promotes a field to an option axis, show the per-variant value in the specification summary so shared and variant details agree. A listing's custom labels and values do not automatically become presets for other sellers. Base template examples on actual products and record sources. [Google product variant model](https://developers.google.com/search/docs/appearance/structured-data/product-variants) · [Amazon product type definitions](https://developer-docs.amazon.com/sp-api/docs/retrieve-a-product-type-definition)
+
+### 11.1 Fashion
+`fabric`, `fit`, `sleeveType`, `occasion`
+
+### 11.2 Electronics
+`modelNumber`, `specifications` (RAM/storage/processor), `powerRating` (conditional)
+
+### 11.3 Grocery/FMCG
+`expiryDate`, `batchNumber`, `netQuantity`, `ingredients`, `nutritionalInfo`
+
+### 11.4 Books
+`isbn`, `author`, `publisher`, `edition`, `language`, `pageCount`
+
+### 11.5 Furniture
+`material`, `assemblyRequired`, `roomType`, `seatingCapacity` (conditional)
+
+### 11.6 Beauty/Cosmetics
+`ingredients`, `skinType`, `shelfLifeAfterOpening`, `usageInstructions`
+
+### 11.7 Jewelry
+`material`, `purity`, `weight`, `gemstone`, `certification` (conditional, high-value)
+
+### 11.8 First researched templates
+
+These are initial dropdown and specification proposals. Review the applicable category rules before marking a field mandatory. The starting rollout categories remain Handmade and local goods, Books and stationery, and Home decor. Use wallets to validate the custom option interaction. Including wallets in this table does not approve a new rollout category.
+
+| Product type | Useful specifications | Starter dropdowns and variant choices | Source |
+| --- | --- | --- | --- |
+| Handmade bookmark | Base material, craft technique, finish, length and width, care | Material presets such as paper or wood. Technique such as hand-painted or printed. Offer design, size, or pack quantity as variants when the seller has those choices. | [Handcrafted paper bookmark](https://www.hathekhori.com/product/148) · [Hand-painted wood bookmark](https://itokri.com/products/madhubani-handpainted-wooden-bookmark-37-2025-1144-1-37) |
+| Printed book | Author, publisher or imprint, edition, language, binding, page count, ISBN where assigned | Binding presets such as paperback and hardback. Each distinct ISBN-bearing edition or format keeps its own product identity. Offer pack quantity only for identical copies where applicable. | [Penguin Random House India book details](https://www.penguin.co.in/book/the-romantics/) · [International ISBN Agency assignment rules](https://www.isbn-international.org/content/isbn-assignment) |
+| Notebook | Page count, paper weight in g/m², page layout, cover type, width and height | Layout presets such as ruled, plain, dotted and grid. Cover type such as softcover and hardcover. Size, layout, cover colour, or identical pack quantity can be options when offered. | [Moleskine notebook specifications](https://www.moleskine.com/en-us/shop/notebooks/the-original-notebook/classic-notebook-expanded-black-8058647628004.html) |
+| Cushion cover | Fabric, shape, nominal fit size, closure, care, insert included | Fabric presets such as cotton, linen and polyester. Closure such as zip or envelope. Fit size, colour and pattern can be options. Use the inventory step for measured item and packed dimensions. | [IKEA India cushion cover catalogue](https://www.ikea.com/in/en/cat/cushion-covers-18903/) · [GURLI product details](https://www.ikea.com/in/en/p/gurli-cushion-cover-yellow-20598786/) |
+| Wallet | Outer and lining materials, closure, card slots, other pockets, ID window, RFID protection if declared | Use material, closure, colour, fit, or number of slots or pockets when those features vary across buyable versions. Offer common count presets and a custom whole-number entry. Describe quality with a named material or verifiable feature. | [Fossil wallet specifications](https://www.fossil.com/en-us/products/logan-leather-mini-multifunction-wallet/SL7923001.html) · [Bellroy wallet sizing](https://bellroy.com/products/hide-and-seek-wallet?color=java&material=leather_rfid&size=hi) |
+
+Before adding another batch, review multiple representative products per proposed product type. Capture what applies to all products in that template and which choices affect the sold item. Include a seller-custom example in the design review for each product type.
+
+---
+
+## 12. Top Seller & Best Seller
+
+Two separate, distinct badges — both scoped to **primary category only** (Section 6.2, rule 3) to prevent gaming via secondary placement.
+
+### 12.1 Best Seller (product-level, four time windows)
+Not a single badge — **four independent badges per product per category**: Weekly, Monthly, 6-Month, and 12-Month Best Seller. Each is its own `(Category × Window)` ranking by sales velocity within that window, computed only from sales attributed to the product's primary category, and each is recomputed on its own schedule (the Weekly badge recomputes weekly, the 12-Month badge recomputes... monthly is reasonable — no need to recompute a 12-month window daily). A product can hold more than one simultaneously — "#1 Best Seller in Kitchen (This Week)" and "#1 Best Seller in Kitchen (12-Month)" are independent facts, not a contradiction.
+
+Deliberate design choice, not just a technical detail: giving shorter windows their own badge means a seller who can't out-sell the category's 12-month incumbent can still legitimately win "Best Seller this week" — more sellers have a real badge to compete for, not just the same top few permanently.
+
+**Out-of-stock suppression:** if a product's current stock is zero, none of its four Best Seller badges are shown, regardless of what the last computed batch says — a badge implying "you can buy this best-selling item right now" would be actively misleading otherwise. This is a **display-time gate, not a deletion.** The underlying computed record (this product qualified for the Weekly badge, even though it sold out on day 3) stays intact — that's genuinely useful signal for admin restocking decisions, and deleting it would throw that away for no reason. Buyers just never see the badge while stock is zero; it reappears automatically the moment stock is replenished, without needing to be recomputed.
+
+**Which of the four displays — found unspecified by cross-document review.** A product can legitimately hold all four at once, but no surface has room for four badges on one card, and nothing said which one wins. Left unstated, the home page, search results, and PDP would each have picked differently, and the same product would show a different badge depending on where a buyer happened to see it. **Resolution: the longest window currently held is always the one shown, and it's always named explicitly** — "#1 Best Seller in Kitchen (12-Month)" beats "This Week" if both are held, since the longer window is the stronger, more durable claim. A surface with room for a second badge shows the next-longest held window, not an arbitrary second pick.
+
+### 12.2 Top Seller (seller-level, per category)
+Ranked by `(sales volume + Trust Badge weight + fulfillment reliability)`, attributed only to that seller's primary-category listings. A seller can hold "Top Seller in Electronics" without holding it in Fashion.
+
+**Deliberately not affected by a single product going out of stock.** This is an aggregate reputation metric across everything a seller sells in that category — one SKU running out is normal inventory turnover, not a reputation event, and penalizing it would be a different (and wrong) signal from Best Seller's per-product suppression above.
+
+**Resolved: yes, same four-window treatment.** You asked for windowing specifically to create competition — that reasoning applies at least as strongly to Top Seller as to Best Seller, since Top Seller is the more directly seller-vs-seller badge of the two. A seller can hold "Top Seller in Electronics (This Week)" without holding the 12-Month title, same structure as Best Seller above, same reasoning, recomputed on the same per-window batch cadence (Section 12.3).
+
+### 12.3 Computation
+Each window recomputed on its own scheduled batch (Weekly badge: weekly; Monthly: monthly; 6-Month and 12-Month: monthly is sufficient, no need for daily recompute of a slow-moving window) — not real-time, consistent with the deferred real-time infrastructure decision (Section 16, developer guidance).
+
+**Found by cross-document review: this is eight rankings per category (Best Seller × 4 windows, Top Seller × 4 windows), and "recompute from order history" doesn't say whether that means re-scanning raw orders every time.** Re-scanning a full 12 months of raw order documents every time that window recomputes gets slower as order volume grows — and the practical effect compounds: a 12-month window becomes progressively more expensive to recompute at the exact moment it's also becoming harder for any new product to displace an established leader, since more historical volume is baked into the incumbent's number. **Resolution: a daily sales rollup** — one row per `(LPIN or seller, category, day)` with that day's sales total, maintained incrementally as orders complete. Every window's recompute sums the relevant range of daily rollups rather than re-scanning individual orders — a 12-month Best Seller recompute reads roughly 365 rollup rows, not a year of raw order history.
+
+---
+
+## 13. Offers & Ads — Hooks for Future Systems
+
+Neither system is being built now. The rule for both: capture only what would otherwise be impossible to retrofit onto live data later.
+
+### 13.1 Offers
+How real platforms actually avoid per-campaign seller approval: the seller sets a **self-contained boundary once**, and the system operates freely inside it afterward (repricing bands, self-service coupons, sitewide-event opt-in with a pre-set floor — never a manual per-campaign approval loop).
+
+`floorPrice` is optional on each Offer and defaults to null. A supplied floor is a pricing boundary. Paid Platform Events still require separate explicit opt-in. The listing redesign captures and validates the boundary. Coupon and event pricing are handled by the [offers design](lekhon-offers-engine-architecture.md#32-eligibility-and-opt-in).
+
+The future `OfferCampaign` entity (not built) will reference LPINs, categories, brands, or seller-wide scope — all data that already exists. Zero additional listing-time fields required for campaign *scope*.
+
+### 13.2 Ads
+Even lighter: Ads targets existing LPIN/Offer records directly. **No listing-flow changes required at all.** The future `AdCampaign`/`AdImpression`/`AdClick` entities (not built) will be a bid-per-click/impression auction ranked by bid × relevance, referencing IDs that already exist and are already stable.
+
+---
+
+## 14. Fraud & Integrity Mechanisms
+
+Consolidated in one place because most of these were "free" — they fall out of the entity separation already built in Section 2.4, not new subsystems.
+
+### 14.1 Ghost inventory / fulfillment-rate
+No new field. `dispatchSLA` (Step 8) compared against actual dispatch timestamp, already flowing through the existing order system, aggregated into a rolling fulfillment-rate metric. Feeds Trust Badge (3.1) and Buy Box (8.2).
+
+### 14.2 Latch-on verification (listing hijacking)
+Attaching a new Offer to an existing LPIN requires brand + category + at least 2 required category attributes to match. Mismatches go to manual review instead of silently succeeding.
+
+### 14.3 Category-mismatch & keyword-stuffing
+A curated keyword list per category (Section 6.3) is checked against title/description at Step 4 submission. A below-threshold match is flagged for QC. Search Tags (Step 11) are subject to the existing listing QC and anti-spam rules. An alias written in a different script or absent from the curated list is insufficient evidence of category mismatch. Dedicated multilingual abuse screening for generated suggestions belongs to the later generation phase.
+
+### 14.4 Seller collusion (multi-account)
+No new listing-side field — this is fundamentally a seller-onboarding problem (shared bank account/GST/device fingerprint), out of this document's scope. The Section 4.4 perceptual-image-hash signal doubles as a tripwire when it fires across two different seller accounts — surface it to onboarding/trust review, don't try to solve identity-linking inside the listing flow.
+
+### 14.5 Return fraud
+`returnEvidenceRequired`, a category-level flag (Section 6.3), not a seller-facing field. Apparel requires return-photo evidence; grocery typically doesn't.
+
+### 14.6 Price bait-and-switch
+Every update to an Offer's `sellingPrice` or `floorPrice` appends to `OfferPriceHistory` with the Offer, actor, change time and previous and new values. Keep floor history private to the seller and authorized staff. Price anomaly detection reads selling-price changes. Store applied seller and platform discount amounts on the order line. Campaign prices derive from the approved Offer and its pricing rules.
+
+### 14.7 Counterfeit under a legitimate LPIN
+Rule, not a field: any future counterfeit report attaches to **LOID** (this seller's specific offer), never LPIN (the shared product identity). Already possible because that split exists — it just needs to be built this way from day one.
+
+### 14.8 Fake reviews
+Rule, not part of the listing flow itself: a review must reference a real order/LOID or it cannot be posted. Belongs to the (separate) review system, but the boundary condition needs stating now so it isn't built the easy, exploitable way later.
+
+### 14.9 Draft schema versioning
+Pin the category and product-type template version at the first server save with an applicable template (§9). Leave in-flight drafts on their pinned version when presets change. An intentional category, type or template change requires explicit reconciliation of affected specifications and variant rows.
+
+### 14.10 Concurrency
+A `version` integer on Product/Offer/Listing, checked-and-incremented on write — standard optimistic-locking pattern.
+
+### 14.10.1 A missing unique index — found by cross-document review
+Section 15.2 already gave up database-enforced foreign keys as the trade-off for a single MongoDB database — which makes the unique indexes that *do* exist do more work than they would in a system with FK constraints as a backstop. One was missing: **a unique index on `(sellerId, LPIN, LVID)` on the Offer collection.** Without it, nothing stops a seller from creating two separate Offers for the same product and variant — two of their own listings competing against each other in the same Buy Box, splitting their own reviews and sales history for no reason and no benefit to anyone. This is exactly the kind of guarantee Section 15.2 already said MongoDB needs application discipline for instead of a foreign key — this index is that discipline, made explicit rather than assumed.
+
+### 14.11 Seller exit
+Offer flips to `inactive`. Product/LPIN persists if any other seller has an active Offer. If it was the last one, Product stays searchable, marked unavailable, reviews intact, ready for a future seller to latch on (Section 14.2).
+
+### 14.12 GTIN checksum ≠ verified brand
+A checksum pass (Section 4.1) only proves a barcode is well-formed. It never auto-grants brand-verified trust status — that's a separate, slower process through Section 3.1.
+
+---
+
+## 15. The Lekhon Identifier Family (LPIS)
+
+| Code | Name | Identifies | Assigned at | Example |
+|---|---|---|---|---|
+| **LPIN** | Lekhon Product Identity Number | Canonical product identity | Step 4 (title valid + category/brand set) | `LKP-7M4K9Q2D-X8R56-61` |
+| **LVID** | Lekhon Variant Identity | One buyable configuration (any type, Section 10) | Step 6 | `LKV-3R8T5N2C-W7P944-44` |
+| **LOID** | Lekhon Offer Identity | One seller's terms on a Product/Variant | Step 7 | `LKO-8J2M4V9Q-K3D719-19` |
+| **LLID** | Lekhon Listing Identity | The published, versioned listing page | Step 14 | `LKL-2P7N8D4M-T6Q153-53` |
+| **LSI** | Lekhon Secondary Index | A product's placement in a secondary category (Section 6.2) — lightweight join, not a full identifier | Whenever a seller adds a secondary category | *(no checksum format — a plain reference row)* |
+
+### 15.1 Structure (LPIN/LVID/LOID/LLID)
+`<Prefix>-<RandomBase32Segment>-<CheckDigits>`. Prefix names the entity type; the random segment is the uniqueness source (no category/brand/seller/price/date encoded — identity shouldn't leak business data); check digits catch transcription errors. Each also carries an internal UUIDv7 primary key, separate from the public identifier.
+
+### 15.2 Relationships
+LVID relates to LPIN, and LOID to LPIN+LVID, via reference field — not string concatenation. **MongoDB is source of truth** for this subsystem, in the same database as orders, payouts, and stock reservation (v2.1 — reversed from the earlier Postgres decision). Uniqueness is enforced with unique indexes; cross-collection writes (e.g. Offer creation touching Product and Variant) use MongoDB's multi-document transactions — the same primitive the existing stock-reservation logic already uses. The trade-off: there's no database-enforced foreign key, so an Offer referencing a deleted Variant won't be rejected automatically — application code must validate the reference exists before writing, and a periodic integrity-check job is worth having as a backstop.
+
+### 15.3 Immutability
+None of the four are ever reused, even if a record is deleted or rejected. A surviving duplicate keeps its LPIN; the retired one becomes a redirect/alias.
+
+### 15.4 GTIN/real-world identifiers
+Never present a Lekhon-issued ID as a real GTIN/UPC/EAN/ISBN — those are GS1-licensed. Genuine seller-supplied GTINs store separately with their own verification status (Section 4.1).
+
+---
+
+## 16. How Developers / AI Coding Agents Should Use This Document
+
+1. Build the three axes (Section 2) as independent, composable layers — read Category Templates and Type Extensions as data, never hardcode a schema per category or type.
+2. Implement the listing flow (Section 9) as a state machine; `status` transitions are enforced server-side regardless of what the frontend sends.
+3. Generate LPIN/LVID/LOID/LLID at their own step (Section 15), each a MongoDB unique index with retry-on-collision — never all at publish.
+4. **Buy Box (Section 8) must never take Seller Plan or `listingTier` as a ranking input.** This is the one rule in this document most worth protecting from a "quick fix" later — treat any PR that adds a paid-ranking signal as a design regression, not a feature.
+5. Use variants where §10.0 routes the transaction type through that step. Apply the Physical limit and revision-preserving selector behavior defined in §9 to the redesign.
+6. Identity Tier (Section 4) is derived, never seller-selected — it falls out of whether `barcode`/`brandId` are present at Step 4, nothing more to build there.
+7. Fraud mechanisms in Section 14 are mostly "free" — verify each one is wired to the entity that already exists (LOID for counterfeit reports, category flags for return evidence) rather than building parallel new tables where a reference would do.
+8. Do not build OpenSearch/event-bus/worker-queue infrastructure as part of this version — still deferred. The Offers and Ads engines are now fully specified (`lekhon-offers-engine-architecture.md`, `lekhon-ads-engine-architecture.md`) and no longer belong on a "don't build" list — only real-time Auction bidding (Section 10.9) remains blocked, specifically on the Socket.IO Redis-adapter gap from the prior code audit.
