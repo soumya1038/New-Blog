@@ -120,8 +120,6 @@ export default function SellerDashboardLayout({
   const store = identity?.userId === userId ? identity : null;
   const storeName = (savedStoreName ?? store?.storeName) || user?.name || user?.username || 'My Store';
   const storePath = user?.username ? `/store/${encodeURIComponent(user.username)}` : null;
-  const activeSectionObj = sellerSections.find((s) => s.id === normalizedSection) || sellerSections[0];
-  const displaySectionLabel = sectionLabel || activeSectionObj.label;
   const isOverflowActive = MOBILE_OVERFLOW_SECTIONS.some((s) => s.id === normalizedSection);
 
   useEffect(() => {
@@ -278,9 +276,7 @@ export default function SellerDashboardLayout({
                     <Store size={14} strokeWidth={2} className="sd-topbar-store-icon" aria-hidden="true" />
                     <span className="truncate">{storeName}</span>
                   </span>
-                  {isDesktop && <span className="sd-topbar-meta">· {displaySectionLabel}</span>}
                 </div>
-                {!isDesktop && <p className="sd-topbar-meta leading-tight mt-0.5">{displaySectionLabel}</p>}
               </div>
             </div>
 

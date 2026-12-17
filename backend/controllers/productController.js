@@ -1625,7 +1625,7 @@ exports.getSellerProducts = async (req, res) => {
     if (status) query.status = status;
 
     const [products, total] = await Promise.all([
-      Product.find(query)
+      Product.find(query).select('+qcDraft')
         .sort({ createdAt: -1 })
         .skip((parsedPage - 1) * parsedLimit)
         .limit(parsedLimit),
@@ -1633,16 +1633,41 @@ exports.getSellerProducts = async (req, res) => {
     ]);
 
     const ids = products.filter(p=>p.qcManaged && !p.qcDraftRevision).map(p=>p._id);
-    const reviews = new Map();
+    const workByProduct = new Map();
+    const flagsById = new Map();
     if (ids.length) {
-      const work = await ModerationWork.find({_id:{$in:ids},sellerId:req.user._id}).select('current').lean();
-      const flags = await ModerationFlag.find({_id:{$in:work.map(w=>w.current).filter(Boolean)},sellerId:req.user._id})
-        .select('productId status outcome').lean();
-      for (const f of flags) reviews.set(String(f.productId),{reviewStatus:f.outcome||f.status,reviewOpen:f.status!=='resolved'});
+      const work = await ModerationWork.find({_id:{$in:ids},sellerId:req.user._id})
+        .select('current declarations.rows.id declarations.rows.floorPricePaise').lean();
+      for (const row of work) workByProduct.set(String(row._id), row);
+      const flagIds = [...work.map(row => row.current), ...products.map(p => p.qcApproval)].filter(Boolean);
+      const flags = await ModerationFlag.find({_id:{$in:flagIds},sellerId:req.user._id})
+        .select('productId status outcome snapshot.declarations.rows.id snapshot.declarations.rows.floorPricePaise').lean();
+      for (const flag of flags) flagsById.set(String(flag._id), flag);
     }
     res.json({
       success: true,
-      products:products.map(p=>p.qcManaged?{...p.toObject(),...reviews.get(p.id)}:p),
+      products: products.map(product => {
+        const { qcDraft, ...item } = product.toObject();
+        if (!item.qcManaged) return item;
+        const work = workByProduct.get(product.id);
+        const current = flagsById.get(String(work?.current));
+        if (current && String(current.productId) === product.id) {
+          item.reviewStatus = current.outcome || current.status;
+          item.reviewOpen = current.status !== 'resolved';
+        }
+        // Keep a pending proposal's private floor separate from the published offer.
+        const approved = flagsById.get(String(item.qcApproval));
+        const declarations = item.qcApproval
+          ? (String(approved?.productId) === product.id && approved.snapshot?.declarations)
+          : (qcDraft || work)?.declarations;
+        const floors = new Map((declarations?.rows || []).map(row => [row.id, row.floorPricePaise]));
+        if (item.variantListings?.length) {
+          for (const variant of item.variantListings) variant.floorPricePaise = floors.get(variant.id);
+        } else {
+          item.floorPricePaise = floors.get('default');
+        }
+        return item;
+      }),
       total,
       page: parsedPage,
       limit: parsedLimit,

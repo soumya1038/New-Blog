@@ -244,7 +244,7 @@ export default function SellerListingsSection({
                   <div className="sd-listing-identity">
                     <div className="sd-listing-image">
                       {img ? (
-                        <img src={img} alt="" loading="lazy" className="w-full h-full object-contain" />
+                        <img src={img} alt="" loading="lazy" className="w-full h-full object-cover" />
                       ) : (
                         <span className="text-[10px] font-semibold uppercase">{product.type?.slice(0, 3)}</span>
                       )}
@@ -298,6 +298,12 @@ export default function SellerListingsSection({
                     <div>
                       <dt>Price</dt>
                       <dd>{formatListingPrice(product)}</dd>
+                      {!product.isFree && (
+                        <dd className="sd-price-limits">
+                          <span>MRP {formatListingPrice(product, 'compareAtPrice')}</span>
+                          <span>Floor {formatListingPrice(product, 'floorPricePaise')}</span>
+                        </dd>
+                      )}
                     </div>
                     <div>
                       <dt>Stock</dt>

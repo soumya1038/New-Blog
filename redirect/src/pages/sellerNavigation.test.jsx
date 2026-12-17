@@ -97,6 +97,8 @@ async function editListing(title = 'Design service') {
 it('keeps Add listing on Listings and opens both upcoming sections', async () => {
   vi.stubEnv('NODE_ENV', 'development');
   await mount('/seller/dashboard');
+  expect(find('.sd-topbar-store')).toBeTruthy();
+  expect(find('.sd-topbar-left').textContent).not.toContain('Home');
   expect(find('a[href="/seller/add-product"]')).toBeNull();
   for (const label of ['Advertising', 'Performance', 'Listings']) {
     await click(find('.sd-rail-link[aria-label="' + label + '"]'));
@@ -373,4 +375,14 @@ it('keeps status filtering and search usable together', async () => {
   expect(find('.sd-listing-title').textContent).toBe('Item 2');
   await click(find('[aria-label="Clear search"]'));
   expect(document.querySelectorAll('.sd-notched-card')).toHaveLength(2);
+});
+
+it('shows current price above seller limits and fills the thumbnail frame', async () => {
+  const [card, empty] = await mountListings([
+    { price: 400, compareAtPrice: 600, floorPricePaise: 35050, thumbnail: '/image/product.png' }, {},
+  ]);
+  expect(card.querySelector('.sd-listing-metrics dd').textContent).toBe('₹400.00');
+  expect(card.querySelector('.sd-price-limits').textContent).toBe('MRP ₹600.00Floor ₹350.50');
+  expect(empty.querySelector('.sd-price-limits').textContent).toBe('MRP —Floor —');
+  expect(card.querySelector('.sd-listing-image img.object-cover')).toBeTruthy();
 });

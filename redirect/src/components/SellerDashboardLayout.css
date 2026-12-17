@@ -491,14 +491,6 @@ html.dark .sd-topbar-store-icon,
   color: #b9cc78;
 }
 
-.sd-topbar-meta {
-  font-size: 0.75rem;
-  color: var(--sd-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .sd-topbar-actions {
   display: flex;
   align-items: center;
@@ -1186,6 +1178,16 @@ html.dark .sd-connected-btn:has(:checked),
   border: 1px solid var(--sd-border);
   background: var(--sd-bg-surface-2);
   overflow-wrap: anywhere;
+}
+.sd-listing-metrics .sd-price-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin-top: 3px;
+  font-size: .75rem;
+  font-weight: 500;
+  color: var(--sd-text-secondary);
+  opacity: .92;
 }
 .sd-listing-metrics dt { font-size: 11px; color: var(--sd-text-secondary); }
 .sd-listing-metrics dd { font-size: .875rem; font-weight: 600; }

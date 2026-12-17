@@ -112,3 +112,12 @@ A subsystem is not complete merely because the code compiles, tests pass, the AP
 It is complete only when: functional requirements are satisfied; correctness and security are validated; failure behavior is understood; performance requirements are tested; scalability assumptions are documented; bottlenecks are identified; observability exists; deployment and recovery are understood; and evidence supports the production-readiness claim.
 
 A step is only "done" if it was actually performed in this environment, with evidence. A description of what a test would show is not a completed test. Never use the word "scalable" as a substitute for evidence.
+
+## Application colour palette
+
+For New Blog, use the seller dashboard palette for all new UI and screens being redesigned. Keep existing screens unchanged until they are being worked on. Change the theme only when the user explicitly requests it. Use the matching light and dark tokens defined in redirect/src/components/SellerDashboardLayout.css (.seller-workspace and .sd-theme), including borders, hover states and feedback colours.
+
+| Mode | Page | Surface | Secondary surface | Accent | Primary text | Secondary text |
+| --- | --- | --- | --- | --- | --- | --- |
+| Light | #faf7ef | #ffffff | #f3ecd9 | #c9a227 | #2b2416 | #695e42 |
+| Dark | #1a1c11 | #222417 | #282b1a | #6b7a3a | #f3efe0 | #b9b190 |

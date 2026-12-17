@@ -41,13 +41,15 @@ export function formatInrExact(amount) {
 
 const usdExactFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 
-export function formatListingPrice(product) {
+export function formatListingPrice(product, field = 'price') {
   if (product.isFree) return 'Free';
   const format = product.currency === 'USD' ? usdExactFormatter.format : formatInrExact;
-  const prices = (product.variantListings || [])
-    .filter(variant => variant.active !== false && Number.isFinite(variant.price))
-    .map(variant => variant.price);
-  if (!prices.length) return format(product.price ?? 0);
+  const variants = (product.variantListings || []).filter(variant => variant.active !== false);
+  const prices = (variants.length ? variants : [product])
+    .map(row => row[field])
+    .filter(Number.isFinite)
+    .map(amount => field === 'floorPricePaise' ? amount / 100 : amount);
+  if (!prices.length) return field === 'price' ? format(product.price ?? 0) : '—';
   const lowest = Math.min(...prices);
   const highest = Math.max(...prices);
   return lowest === highest ? format(lowest) : format(lowest) + ' – ' + format(highest);
