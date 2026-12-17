@@ -1,22 +1,20 @@
-import React, { useId } from 'react';
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import React, { useId, useMemo, useState } from 'react';
+import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { formatInrCompact, formatInrExact } from '../utils/sellerDashboardFormat';
 
 const dayInMs = 86_400_000;
-const currency = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 2 });
-const compactCurrency = new Intl.NumberFormat('en-IN', {
-  style: 'currency', currency: 'INR', notation: 'compact', maximumFractionDigits: 1,
-});
 const dayLabel = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const fullDateLabel = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'UTC' });
-const labelDay = date => dayLabel.format(new Date(date));
-const labelFullDate = date => fullDateLabel.format(new Date(date));
+const labelDay = (date) => dayLabel.format(new Date(date));
+const labelFullDate = (date) => fullDateLabel.format(new Date(date));
 
 export function sellerRevenueSeries(revenueByDay = {}, revenueWindow, now = Date.now()) {
   const knownEnd = Date.parse(revenueWindow?.end);
   const end = Number.isFinite(knownEnd) ? knownEnd : now;
   const defaultStart = end - 30 * dayInMs;
   const knownStart = Date.parse(revenueWindow?.start);
-  const start = Number.isFinite(knownStart) && knownStart <= end ? Math.max(knownStart, defaultStart) : defaultStart;
+  const start =
+    Number.isFinite(knownStart) && knownStart <= end ? Math.max(knownStart, defaultStart) : defaultStart;
   const firstDay = Math.floor(start / dayInMs);
   const lastDay = Math.floor(end / dayInMs);
   return Array.from({ length: lastDay - firstDay + 1 }, (_, offset) => {
@@ -26,52 +24,215 @@ export function sellerRevenueSeries(revenueByDay = {}, revenueWindow, now = Date
   });
 }
 
-export default function SellerRevenueTrend({ revenueByDay, revenueWindow }) {
+const RANGES = [
+  { days: 7, label: '7d' },
+  { days: 30, label: '30d' },
+];
+
+export default function SellerRevenueTrend({ revenueByDay = {}, revenueWindow, loading = false }) {
   const headingId = useId();
-  const rows = sellerRevenueSeries(revenueByDay, revenueWindow);
-  const ticks = rows.filter((_, index) => index % 7 === 0 || index === rows.length - 1).map(row => row.date);
-  const hasRevenue = rows.some(row => row.revenue !== 0);
+  const [rangeDays, setRangeDays] = useState(30);
+
+  const rows = useMemo(() => {
+    const series = sellerRevenueSeries(revenueByDay, revenueWindow);
+    return rangeDays === 7 ? series.slice(-7) : series;
+  }, [revenueByDay, revenueWindow, rangeDays]);
+  const totalRevenue = useMemo(() => rows.reduce((sum, r) => sum + r.revenue, 0), [rows]);
+  const peakDay = useMemo(
+    () => rows.reduce((best, r) => (r.revenue > (best?.revenue ?? -1) ? r : best), null),
+    [rows]
+  );
+
+  const tickStep = rangeDays === 7 ? 2 : 7;
+  const ticks = rows
+    .filter((_, index) => index === 0 || index === rows.length - 1 || index % tickStep === 0)
+    .map((r) => r.date);
+
+  const hasActivity = totalRevenue > 0;
+
+  if (loading) {
+    return (
+      <section className="sd-card p-5" aria-label="Sales trend loading">
+        <div className="sd-skeleton h-5 w-36 mb-4" />
+        <div className="sd-skeleton h-48 w-full" />
+      </section>
+    );
+  }
 
   return (
-    <section className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4" aria-labelledby={headingId}>
-      <div className="mb-4">
-        <h2 id={headingId} className="font-bold">Sales trend</h2>
-        <p className="mt-1 text-sm text-[var(--text-secondary)]">
-          {labelFullDate(rows[0].date)} to {labelFullDate(rows.at(-1).date)}. Daily revenue before fees, in UTC.
-        </p>
+    <section className="sd-card p-5" aria-labelledby={headingId}>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
+        <div>
+          <div className="flex items-baseline gap-3 flex-wrap">
+            <h2 id={headingId} className="sd-display text-lg font-semibold">
+              Sales trend
+            </h2>
+            <span
+              className="sd-display sd-tabular text-lg font-medium"
+              style={{ color: 'var(--sd-text-primary)' }}
+            >
+              {formatInrCompact(totalRevenue)}
+            </span>
+          </div>
+          <p className="text-xs mt-1" style={{ color: 'var(--sd-text-muted)' }}>
+            {labelFullDate(rows[0].date)} – {labelFullDate(rows.at(-1).date)} (UTC)
+            {peakDay && peakDay.revenue > 0 && (
+              <>
+                {' '}
+                · Peak {formatInrCompact(peakDay.revenue)} on {labelDay(peakDay.date)}
+              </>
+            )}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2 flex-wrap">
+          <div
+            role="group"
+            aria-label="Sales trend time range"
+            className="inline-flex rounded-lg p-0.5 border"
+            style={{
+              borderColor: 'var(--sd-border)',
+              background: 'var(--sd-bg-surface-2)',
+            }}
+          >
+            {RANGES.map(({ days, label }) => {
+              const active = rangeDays === days;
+              return (
+                <button
+                  key={days}
+                  type="button"
+                  onClick={() => setRangeDays(days)}
+                  aria-pressed={active}
+                  className="px-2.5 py-1 rounded-md text-xs font-medium transition-colors"
+                  style={{
+                    background: active ? 'var(--sd-bg-surface)' : 'transparent',
+                    color: active ? 'var(--sd-text-primary)' : 'var(--sd-text-secondary)',
+                    border: active ? '1px solid var(--sd-border-strong)' : '1px solid transparent',
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
-      {hasRevenue ? <>
-        <ResponsiveContainer width="100%" height={212} minWidth={0}>
-          <AreaChart data={rows} margin={{ top: 8, right: 14, bottom: 4, left: 0 }} accessibilityLayer
-            aria-label="Daily seller revenue in Indian rupees for the last 30 days">
-            <CartesianGrid vertical={false} stroke="var(--border-color)" />
-            <XAxis dataKey="date" ticks={ticks} tickFormatter={labelDay} interval="preserveStartEnd" minTickGap={12}
-              tick={{ fill: 'var(--text-secondary)', fontSize: 11 }} tickLine={false} axisLine={false} />
-            <YAxis width={59} tickCount={4} tickFormatter={value => compactCurrency.format(value)}
-              tick={{ fill: 'var(--text-secondary)', fontSize: 11 }} tickLine={false} axisLine={false} />
-            <Tooltip formatter={value => currency.format(value)} labelFormatter={labelFullDate}
-              contentStyle={{ background: 'var(--bg-card)', borderColor: 'var(--border-color)', color: 'var(--text-primary)', borderRadius: 8 }}
-              itemStyle={{ color: 'var(--text-primary)' }} />
-            <Area type="linear" dataKey="revenue" name="Revenue" stroke="var(--seller-accent)" strokeWidth={2}
-              strokeLinejoin="round" fill="var(--seller-accent)" fillOpacity={0.13} dot={false} isAnimationActive={false} />
-          </AreaChart>
-        </ResponsiveContainer>
-        <details className="mt-3 text-sm">
-          <summary className="cursor-pointer font-semibold text-[var(--text-primary)]">View daily revenue</summary>
-          <table className="mt-2 w-full text-left">
-            <thead><tr><th scope="col" className="py-1.5">Date (UTC)</th><th scope="col" className="py-1.5 text-right">Revenue</th></tr></thead>
-            <tbody>
-              {rows.map(({ date, revenue }) => (
-                <tr key={date} className="border-t border-[var(--border-color)]">
-                  <td className="py-1.5"><time dateTime={date}>{labelFullDate(date)}</time></td>
-                  <td className="py-1.5 text-right tabular-nums">{currency.format(revenue)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </details>
-        <p className="mt-3 text-xs text-[var(--text-secondary)]">The first and last day may be partial.</p>
-      </> : <p className="text-sm text-[var(--text-secondary)]">No recorded sales in this period.</p>}
+
+      {hasActivity ? (
+        <>
+          <div className="overflow-x-auto -mx-1 px-1">
+            <div style={{ minWidth: 280 }}>
+              <ResponsiveContainer width="100%" height={208} minWidth={0}>
+                <LineChart
+                  data={rows}
+                  margin={{ top: 10, right: 12, bottom: 2, left: 0 }}
+                  accessibilityLayer
+                  aria-label={`Daily seller revenue for the last ${rangeDays} days`}
+                >
+                  <XAxis
+                    dataKey="date"
+                    ticks={ticks}
+                    tickFormatter={labelDay}
+                    interval="preserveStartEnd"
+                    minTickGap={16}
+                    tick={{ fill: 'var(--sd-text-muted)', fontSize: 11 }}
+                    tickLine={false}
+                    axisLine={{ stroke: 'var(--sd-border)' }}
+                  />
+                  <YAxis
+                    yAxisId="revenue"
+                    width={56}
+                    tickCount={3}
+                    tickFormatter={(v) => formatInrCompact(v)}
+                    tick={{ fill: 'var(--sd-text-muted)', fontSize: 11 }}
+                    tickLine={false}
+                    axisLine={false}
+                  />
+                  <Tooltip
+                    formatter={formatInrExact}
+                    labelFormatter={labelFullDate}
+                    contentStyle={{
+                      background: 'var(--sd-bg-surface)',
+                      border: '1px solid var(--sd-border-strong)',
+                      borderRadius: 8,
+                      color: 'var(--sd-text-primary)',
+                      fontSize: '0.75rem',
+                    }}
+                    itemStyle={{ color: 'var(--sd-text-primary)' }}
+                  />
+                  <Line
+                    yAxisId="revenue"
+                    type="monotone"
+                    dataKey="revenue"
+                    name="Revenue"
+                    stroke="var(--sd-brand-primary)"
+                    strokeWidth={2}
+                    dot={false}
+                    activeDot={{ r: 4, fill: 'var(--sd-brand-primary)', strokeWidth: 0 }}
+                    isAnimationActive={false}
+                  />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <details className="mt-3 text-xs">
+            <summary
+              className="cursor-pointer font-medium select-none"
+              style={{ color: 'var(--sd-text-secondary)' }}
+            >
+              View daily breakdown ({rows.length} days)
+            </summary>
+            <div
+              className="mt-2 max-h-56 overflow-y-auto border rounded-lg"
+              style={{ borderColor: 'var(--sd-border)' }}
+            >
+              <table className="w-full text-left">
+                <thead>
+                  <tr style={{ background: 'var(--sd-bg-surface-2)' }}>
+                    <th
+                      scope="col"
+                      className="py-1.5 px-3 font-medium"
+                      style={{ color: 'var(--sd-text-secondary)' }}
+                    >
+                      Date (UTC)
+                    </th>
+                    <th
+                      scope="col"
+                      className="py-1.5 px-3 text-right font-medium"
+                      style={{ color: 'var(--sd-text-secondary)' }}
+                    >
+                      Revenue
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map(({ date, revenue }) => (
+                    <tr key={date} className="border-t" style={{ borderColor: 'var(--sd-border)' }}>
+                      <td className="py-1.5 px-3">
+                        <time dateTime={date}>{labelFullDate(date)}</time>
+                      </td>
+                      <td className="py-1.5 px-3 text-right sd-tabular">{formatInrExact(revenue)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        </>
+      ) : (
+        <div
+          className="py-10 px-4 text-center rounded-lg border border-dashed"
+          style={{ borderColor: 'var(--sd-border-strong)', background: 'var(--sd-bg-page)' }}
+        >
+          <p className="text-sm font-medium" style={{ color: 'var(--sd-text-primary)' }}>
+            No recorded sales in the last {rangeDays} days
+          </p>
+          <p className="text-xs mt-1" style={{ color: 'var(--sd-text-secondary)' }}>
+            Daily revenue trends appear automatically as paid orders arrive.
+          </p>
+        </div>
+      )}
     </section>
   );
 }

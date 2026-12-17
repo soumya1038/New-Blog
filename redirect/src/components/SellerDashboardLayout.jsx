@@ -1,53 +1,85 @@
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import {
-  FaArrowRight, FaBell, FaBoxOpen, FaChartLine, FaCog, FaMoon,
-  FaRupeeSign, FaShoppingBag, FaStore, FaSun, FaTag, FaWallet,
-} from 'react-icons/fa';
-import { PanelLeft } from 'lucide-react';
-import Avatar from './Avatar';
+  Bell,
+  ExternalLink,
+  HelpCircle,
+  Home,
+  Moon,
+  MoreHorizontal,
+  Package,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Settings,
+  ShoppingBag,
+  Store,
+  Sun,
+  Tag,
+  Wallet,
+  X,
+} from 'lucide-react';
+import { getSafeImageUrl } from '../utils/safeMediaUrls';
+import SellerDialog from './seller/SellerDialog';
 import { useTheme } from '../context/ThemeContext';
 import api from '../services/api';
+import LivingDotfield from './seller/LivingDotfield';
 import './SellerDashboardLayout.css';
 
 export const sellerSections = [
-  { id: 'overview', label: 'Overview', icon: FaChartLine, group: 'Overview' },
-  { id: 'products', label: 'Products', icon: FaBoxOpen, group: 'Catalog and pricing' },
-  { id: 'price-changes', label: 'Price Changes', icon: FaRupeeSign, group: 'Catalog and pricing' },
-  { id: 'orders', label: 'Orders', icon: FaStore, group: 'Operations' },
-  { id: 'earnings', label: 'Earnings', icon: FaWallet, group: 'Operations', link: '/seller/earnings' },
-  { id: 'coupons', label: 'Coupons', icon: FaTag, group: 'Catalog and pricing' },
-  { id: 'settings', label: 'Store', icon: FaCog, group: 'Store management' },
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'listings', label: 'Listings', icon: Package },
+  { id: 'orders', label: 'Orders', icon: ShoppingBag },
+  { id: 'pricing', label: 'Pricing & Offers', icon: Tag },
+  { id: 'payouts', label: 'Payouts', icon: Wallet, link: '/seller/earnings' },
+  { id: 'settings', label: 'Settings', icon: Settings },
 ];
-const sectionGroups = sellerSections.reduce((groups, section) => {
-  (groups[section.group] ||= []).push(section);
-  return groups;
-}, {});
 
-export const sellerSectionCommands = {
-  'price-changes': { id: 'choose-product', label: 'Choose product' },
-  orders: { id: 'refresh-orders', label: 'Refresh orders' },
-  coupons: { id: 'create-coupon', label: 'Create coupon' },
-  settings: { id: 'edit-store', label: 'Edit store details' },
+export const LEGACY_SECTION_MAP = {
+  overview: 'home',
+  products: 'listings',
+  'price-changes': 'pricing',
+  coupons: 'pricing',
+  earnings: 'payouts',
 };
 
-export function sellerDashboardPath(section) {
-  if (section === 'earnings') return '/seller/earnings';
-  return section === 'overview' ? '/seller/dashboard' : `/seller/dashboard?section=${section}`;
+export function normalizeSellerSection(raw) {
+  if (!raw) return 'home';
+  const mapped = LEGACY_SECTION_MAP[raw] || raw;
+  return sellerSections.some((s) => s.id === mapped) ? mapped : 'home';
 }
 
-const panelPreferenceKey = 'lekhon.seller.actions-open';
-function readPanelPreference() {
+export function sellerDashboardPath(sectionId) {
+  const normalized = normalizeSellerSection(sectionId);
+  if (normalized === 'payouts') return '/seller/earnings';
+  if (normalized === 'home') return '/seller/dashboard';
+  return `/seller/dashboard?section=${normalized}`;
+}
+
+const MOBILE_PRIMARY_TABS = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'orders', label: 'Orders', icon: ShoppingBag },
+  { id: 'listings', label: 'Listings', icon: Package },
+  { id: 'payouts', label: 'Payouts', icon: Wallet },
+];
+
+const MOBILE_OVERFLOW_SECTIONS = sellerSections.filter(
+  (s) => !MOBILE_PRIMARY_TABS.some((p) => p.id === s.id)
+);
+
+const railStorageKey = 'lekhon.seller.rail-collapsed';
+function readRailCollapsed() {
   try {
-    const value = sessionStorage.getItem(panelPreferenceKey);
-    return value === null ? null : value === 'true';
+    return sessionStorage.getItem(railStorageKey) === 'true';
   } catch {
-    return null;
+    return false;
   }
 }
 
 export function useViewport(query) {
-  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  const [matches, setMatches] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia(query).matches : false
+  );
   useEffect(() => {
     const media = window.matchMedia(query);
     const update = () => setMatches(media.matches);
@@ -58,219 +90,383 @@ export function useViewport(query) {
   return matches;
 }
 
-function SellerDashboardAction({ to, state, onClick, disabled, children }) {
-  const content = <>{children}<FaArrowRight size={11} aria-hidden="true" /></>;
-  return to
-    ? <Link className="seller-workspace-action" to={to} state={state} onClick={onClick}>{content}</Link>
-    : <button className="seller-workspace-action" type="button" onClick={onClick} disabled={disabled}>{content}</button>;
-}
-
-const isDirectClick = event => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
-
-export default function SellerDashboardLayout({ section, onCommand, busy, pilotAvailable, user, savedStoreName, children }) {
+export default function SellerDashboardLayout({
+  section = 'home',
+  sectionLabel = null,
+  wide = false,
+  hideAddListingCta = false,
+  user,
+  savedStoreName,
+  pendingOrdersCount = 0,
+  children,
+}) {
   const { isDark, toggleTheme } = useTheme();
-  const desktop = useViewport('(min-width: 768px)');
-  const wide = useViewport('(min-width: 1024px)');
-  const [preference, setPreference] = useState(readPanelPreference);
+  const location = useLocation();
+  const isDesktop = useViewport('(min-width: 768px)');
+  const isWide = useViewport('(min-width: 1024px)');
+  const returnTo = `${location.pathname}${location.search}`;
+  const [railCollapsed, setRailCollapsed] = useState(() => {
+    const saved = readRailCollapsed();
+    return saved;
+  });
+  const [moreOpen, setMoreOpen] = useState(false);
   const [identity, setIdentity] = useState(null);
-  const [previewSection, setPreviewSection] = useState(null);
-  const panelId = useId();
-  const headingId = useId();
-  const previewId = useId();
-  const previewHeadingId = useId();
-  const contentRef = useRef(null);
-  const railRef = useRef(null);
-  const toggleRef = useRef(null);
-  const previewRef = useRef(null);
-  const previewTrigger = useRef(null);
-  const dismissTimer = useRef(null);
+  const [unreadCount, setUnreadCount] = useState(0);
+
+  const normalizedSection = normalizeSellerSection(section);
   const userId = user?._id || user?.id;
-  const active = sellerSections.find(item => item.id === section);
-  const preview = desktop && sellerSections.find(item => item.id === previewSection);
-  const actionsOpen = preference ?? wide;
   const store = identity?.userId === userId ? identity : null;
-  const storeName = (savedStoreName ?? store?.storeName) || user?.name || user?.username || 'My store';
+  const storeName = (savedStoreName ?? store?.storeName) || user?.name || user?.username || 'My Store';
   const storePath = user?.username ? `/store/${encodeURIComponent(user.username)}` : null;
-  const themeLabel = isDark ? 'Switch to light mode' : 'Switch to dark mode';
-
-  const dismissPreview = useCallback(() => {
-    clearTimeout(dismissTimer.current);
-    setPreviewSection(null);
-  }, []);
-
-  useEffect(() => {
-    if (desktop && contentRef.current) contentRef.current.scrollTop = 0;
-    dismissPreview();
-  }, [desktop, section, dismissPreview]);
-
-  useEffect(() => () => clearTimeout(dismissTimer.current), []);
+  const activeSectionObj = sellerSections.find((s) => s.id === normalizedSection) || sellerSections[0];
+  const displaySectionLabel = sectionLabel || activeSectionObj.label;
+  const isOverflowActive = MOBILE_OVERFLOW_SECTIONS.some((s) => s.id === normalizedSection);
+  const showMobileFab =
+    !hideAddListingCta && (normalizedSection === 'home' || normalizedSection === 'listings');
 
   useEffect(() => {
-    if (!preview) return undefined;
-    const escapePreview = event => {
-      if (event.key !== 'Escape') return;
-      if (previewRef.current?.contains(document.activeElement)) previewTrigger.current?.focus();
-      dismissPreview();
-    };
-    document.addEventListener('keydown', escapePreview);
-    return () => document.removeEventListener('keydown', escapePreview);
-  }, [preview, dismissPreview]);
-
-  useEffect(() => {
-    if (!desktop || !userId || !user?.isSeller) return undefined;
+    if (!userId || !user?.isSeller || section !== 'payouts') return undefined;
     const controller = new AbortController();
-    api.get('/seller/store/settings', { params: { summary: '1' }, signal: controller.signal })
+    api
+      .get('/seller/store/settings', { params: { summary: '1' }, signal: controller.signal })
       .then(({ data }) => {
-        if (!controller.signal.aborted && data.settings) setIdentity({ ...data.settings, userId });
-      }).catch(() => {});
+        if (!controller.signal.aborted && data?.settings) {
+          setIdentity({ ...data.settings, userId });
+        }
+      })
+      .catch(() => {});
     return () => controller.abort();
-  }, [desktop, userId, user?.isSeller]);
+  }, [userId, user?.isSeller, section]);
 
-  const setActionsOpen = (open) => {
-    dismissPreview();
-    setPreference(open);
+  useEffect(() => {
+    if (!userId) return undefined;
+    const controller = new AbortController();
+    api
+      .get('/social/notifications/unread-count', { signal: controller.signal })
+      .then(({ data }) => {
+        if (!controller.signal.aborted) {
+          setUnreadCount(Number(data?.unreadCount) || 0);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [userId]);
+
+  useEffect(() => {
+    setMoreOpen(false);
+  }, [normalizedSection, isDesktop]);
+
+  const effectiveCollapsed = isDesktop && (!isWide || railCollapsed);
+
+  const toggleRail = () => {
+    const next = !railCollapsed;
+    setRailCollapsed(next);
     try {
-      sessionStorage.setItem(panelPreferenceKey, String(open));
+      sessionStorage.setItem(railStorageKey, String(next));
     } catch {}
   };
 
-  const showPreview = (id, trigger) => {
-    clearTimeout(dismissTimer.current);
-    previewTrigger.current = trigger;
-    setPreviewSection(actionsOpen && id === section ? null : id);
-  };
-  const leavePreview = () => {
-    clearTimeout(dismissTimer.current);
-    dismissTimer.current = setTimeout(() => {
-      if (!previewRef.current?.contains(document.activeElement)) dismissPreview();
-    }, 170);
-  };
-  const blurPreview = ({ relatedTarget }) => {
-    if (!railRef.current?.contains(relatedTarget) && !previewRef.current?.contains(relatedTarget)) dismissPreview();
-  };
-  const openDockOnClick = (event) => {
-    if (isDirectClick(event)) setActionsOpen(true);
-  };
-
-  const renderActions = (target) => {
-    const addProduct = <SellerDashboardAction to="/seller/add-product" onClick={dismissPreview}>Add product</SellerDashboardAction>;
-    const publicStore = storePath && (
-      <SellerDashboardAction to={storePath} state={{ fromSellerDashboard: true, sellerSection: target }} onClick={dismissPreview}>
-        View public store
-      </SellerDashboardAction>
-    );
-    const command = sellerSectionCommands[target];
-    if (command) {
-      const action = target === section
-        ? <SellerDashboardAction disabled={busy} onClick={() => { setActionsOpen(true); onCommand(command.id); }}>{command.label}</SellerDashboardAction>
-        : <SellerDashboardAction to={sellerDashboardPath(target)} onClick={openDockOnClick}
-            state={{ sellerWorkspaceAction: command.id }}>{command.label}</SellerDashboardAction>;
-      return <>{action}{target === 'settings' && publicStore}</>;
-    }
-    switch (target) {
-      case 'overview':
-        return <>{addProduct}<SellerDashboardAction to={sellerDashboardPath('orders')} onClick={openDockOnClick}>View orders</SellerDashboardAction>
-          {publicStore}<SellerDashboardAction to="/help/article/manage-your-seller-dashboard" onClick={dismissPreview}>Dashboard help</SellerDashboardAction></>;
-      case 'products':
-        return <>{addProduct}{pilotAvailable && <SellerDashboardAction to="/seller/catalog-pilot" onClick={dismissPreview}>Catalog listing pilot</SellerDashboardAction>}</>;
-      case 'earnings':
-        return <>
-          <SellerDashboardAction to="/seller/earnings" onClick={openDockOnClick}>Earnings history</SellerDashboardAction>
-          <SellerDashboardAction to="/seller/earnings?history=payouts" onClick={openDockOnClick}>Payout history</SellerDashboardAction>
-        </>;
-      default: return null;
-    }
-  };
-
   return (
-    <div className="seller-workspace" data-actions-open={actionsOpen}>
-      <nav className="seller-workspace-rail" aria-label="Seller sections" ref={railRef} onBlur={blurPreview}>
-        <button ref={toggleRef} type="button" className="seller-workspace-toggle" aria-expanded={actionsOpen}
-          aria-controls={panelId} aria-label={actionsOpen ? 'Hide actions' : 'Show actions'}
-          title={actionsOpen ? 'Hide actions' : 'Show actions'} onClick={() => setActionsOpen(!actionsOpen)}>
-          <img className="seller-workspace-mark" src="/image/lekhon_url.png" alt="" />
-          <PanelLeft className="seller-workspace-panel-icon" size={20} aria-hidden="true" />
-        </button>
-        {Object.entries(sectionGroups).map(([group, links]) => (
-          <div className="seller-workspace-group" role="group" aria-label={group} key={group}>
-            {links.map(({ id, label, icon: Icon }) => (
-              <Link key={id} to={sellerDashboardPath(id)} aria-label={label}
-                aria-current={section === id ? 'page' : undefined} className="seller-workspace-nav-link"
-                aria-controls={preview?.id === id ? previewId : undefined}
-                onPointerEnter={event => {
-                  if (event.pointerType !== 'touch') showPreview(id, event.currentTarget);
+    <div className="seller-workspace" data-rail-collapsed={effectiveCollapsed ? 'true' : 'false'}>
+      <LivingDotfield isDark={isDark} />
+      <div className="sd-shell">
+        <aside className="sd-rail" aria-label="Seller console navigation">
+          <div className="sd-rail-head">
+            <Link to="/home" className="sd-rail-brand" aria-label="Lekhon home">
+              <img src="/image/lekhon_url.png" alt="" />
+              <span className="sd-rail-brand-text">Lekhon Seller</span>
+            </Link>
+            {isWide && (
+              <button
+                type="button"
+                className="sd-icon-btn"
+                onClick={toggleRail}
+                aria-label={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                title={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              >
+                {railCollapsed ? (
+                  <PanelLeftOpen size={17} strokeWidth={1.75} />
+                ) : (
+                  <PanelLeftClose size={17} strokeWidth={1.75} />
+                )}
+              </button>
+            )}
+          </div>
+
+          <nav className="sd-rail-nav" aria-label="Seller sections">
+            {sellerSections.map(({ id, label, icon: Icon }) => {
+              const isCurrent = normalizedSection === id;
+              return (
+                <Link
+                  key={id}
+                  to={sellerDashboardPath(id)}
+                  className="sd-rail-link"
+                  aria-label={label}
+                  aria-current={isCurrent ? 'page' : undefined}
+                  title={effectiveCollapsed ? label : undefined}
+                >
+                  <Icon size={17} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0 }} />
+                  <span className="sd-rail-label" style={{ flex: 1 }}>
+                    {label}
+                  </span>
+                  {id === 'orders' && pendingOrdersCount > 0 && !effectiveCollapsed && (
+                    <span
+                      className="sd-tabular text-[11px] font-semibold px-1.5 py-0.5 rounded-md"
+                      style={{
+                        background: 'var(--sd-brand-soft)',
+                        color: 'var(--sd-text-primary)',
+                      }}
+                    >
+                      {pendingOrdersCount}
+                    </span>
+                  )}
+                </Link>
+              );
+            })}
+          </nav>
+
+          <div className="sd-rail-footer">
+            {storePath && (
+              <Link
+                to={storePath}
+                state={{
+                  fromSellerDashboard: true,
+                  sellerSection: normalizedSection === 'payouts' ? 'earnings' : normalizedSection,
+                  returnTo,
                 }}
-                onPointerLeave={leavePreview}
-                onFocus={event => {
-                  if (event.currentTarget.matches(':focus-visible')) showPreview(id, event.currentTarget);
-                }}
-                onKeyDown={event => {
-                  if (event.key === 'ArrowRight' && preview?.id === id) {
-                    event.preventDefault();
-                    previewRef.current?.querySelector('a[href], button:not(:disabled)')?.focus();
-                  }
-                }}
-                onClick={openDockOnClick}>
-                <Icon size={16} aria-hidden="true" />
+                className="sd-rail-link"
+                title={effectiveCollapsed ? 'View public store' : undefined}
+              >
+                <ExternalLink size={16} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0 }} />
+                <span className="sd-rail-footer-label">View storefront</span>
               </Link>
-            ))}
+            )}
+            <Link
+              to="/help/article/manage-your-seller-dashboard"
+              className="sd-rail-link"
+              title={effectiveCollapsed ? 'Seller help' : undefined}
+            >
+              <HelpCircle size={16} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0 }} />
+              <span className="sd-rail-footer-label">Seller guide</span>
+            </Link>
           </div>
-        ))}
-      </nav>
-      <aside className="seller-workspace-actions" id={panelId} aria-labelledby={headingId} hidden={!actionsOpen}>
-        <div className="seller-workspace-actions-heading">
-          <div><p>Actions</p><h2 id={headingId}>{active?.label}</h2></div>
-          <button type="button" className="seller-workspace-close" aria-label="Close actions" title="Close actions" onClick={() => {
-            setActionsOpen(false);
-            toggleRef.current?.focus();
-          }}>
-            <PanelLeft size={18} aria-hidden="true" />
-          </button>
-        </div>
-        {actionsOpen && <div className="seller-workspace-action-list">{renderActions(section)}</div>}
-      </aside>
-      {preview && (
-        <aside className="seller-workspace-actions-preview" id={previewId} ref={previewRef} aria-labelledby={previewHeadingId}
-          onPointerEnter={() => clearTimeout(dismissTimer.current)} onPointerLeave={leavePreview} onBlur={blurPreview}>
-          <div className="seller-workspace-actions-heading">
-            <div><p>Actions</p><h2 id={previewHeadingId}>{preview.label}</h2></div>
-          </div>
-          <div className="seller-workspace-action-list">{renderActions(preview.id)}</div>
         </aside>
-      )}
-      <div className="seller-workspace-frame">
-        {desktop && (
-          <header className="seller-workspace-header">
-            <Link to="/home" className="seller-workspace-brand" aria-label="Lekhon home">Lekhon</Link>
-            <div className="seller-workspace-identity">
-              <span title={storeName}>{storeName}</span>
-              {store?.region && <span className="seller-workspace-region" title={store.region}>{store.region}</span>}
-            </div>
-            <nav className="seller-workspace-header-controls" aria-label="Seller dashboard shortcuts">
-              <Link to="/marketplace" className="seller-workspace-header-control" aria-label="Marketplace" title="Marketplace">
-                <FaShoppingBag size={16} aria-hidden="true" />
-              </Link>
-              {storePath && (
-                <Link to={storePath} state={{ fromSellerDashboard: true, sellerSection: section }}
-                  className="seller-workspace-header-control" aria-label="My Store" title="My Store">
-                  <FaStore size={16} aria-hidden="true" />
+
+        {/* Main Column */}
+        <div className="sd-main-column">
+          {/* Calm Minimal Top Bar */}
+          <header className="sd-topbar">
+            <div className="sd-topbar-left">
+              {!isDesktop && (
+                <Link
+                  to="/home"
+                  className="sd-icon-btn"
+                  aria-label="Lekhon home"
+                  style={{ width: 32, height: 32 }}
+                >
+                  <img
+                    src="/image/lekhon_url.png"
+                    alt=""
+                    style={{ width: 22, height: 22, borderRadius: 5, objectFit: 'cover' }}
+                  />
                 </Link>
               )}
-              <button type="button" className="seller-workspace-header-control" aria-label={themeLabel}
-                title={themeLabel} onClick={toggleTheme}>
-                {isDark ? <FaSun size={17} aria-hidden="true" /> : <FaMoon size={16} aria-hidden="true" />}
+              <div className="min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="sd-topbar-store" title={storeName}>
+                    <Store size={14} strokeWidth={2} className="sd-topbar-store-icon" aria-hidden="true" />
+                    <span className="truncate">{storeName}</span>
+                  </span>
+                  {isDesktop && <span className="sd-topbar-meta">· {displaySectionLabel}</span>}
+                </div>
+                {!isDesktop && <p className="sd-topbar-meta leading-tight mt-0.5">{displaySectionLabel}</p>}
+              </div>
+            </div>
+
+            <div className="sd-topbar-actions">
+              <Link
+                to="/notifications"
+                className="sd-icon-btn relative"
+                aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+                title="Notifications"
+              >
+                <Bell size={17} strokeWidth={1.75} aria-hidden="true" />
+                {unreadCount > 0 && (
+                  <span
+                    aria-hidden="true"
+                    className="sd-tabular absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none text-white"
+                    style={{ background: 'var(--sd-danger)' }}
+                  >
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </Link>
+              <Link to="/marketplace" className="sd-icon-btn" aria-label="Marketplace" title="Marketplace">
+                <Store size={17} strokeWidth={1.75} aria-hidden="true" />
+              </Link>
+              <button
+                type="button"
+                className="sd-icon-btn"
+                onClick={toggleTheme}
+                aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+                title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              >
+                {isDark ? (
+                  <Sun size={17} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Moon size={17} strokeWidth={1.75} aria-hidden="true" />
+                )}
               </button>
-              <Link to="/notifications" className="seller-workspace-header-control" aria-label="Notifications" title="Notifications">
-                <FaBell size={16} aria-hidden="true" />
-              </Link>
-              <Link to="/profile" className="seller-workspace-header-control" aria-label="Seller profile" title="Seller profile">
-                <Avatar key={userId} user={user} size="xs" />
-              </Link>
-            </nav>
+              {isDesktop && (
+                <Link
+                  to="/profile"
+                  className="sd-icon-btn"
+                  aria-label="Seller profile"
+                  title="Seller profile"
+                >
+                  {getSafeImageUrl(user?.profileImage) ? (
+                    <img
+                      src={getSafeImageUrl(user.profileImage)}
+                      alt=""
+                      style={{
+                        width: 26,
+                        height: 26,
+                        borderRadius: '999px',
+                        objectFit: 'cover',
+                        border: '1px solid var(--sd-border-strong)',
+                      }}
+                    />
+                  ) : (
+                    <span
+                      className="sd-display text-xs font-semibold flex items-center justify-center"
+                      style={{
+                        width: 26,
+                        height: 26,
+                        borderRadius: '999px',
+                        background: 'var(--sd-bg-surface-2)',
+                        color: 'var(--sd-text-primary)',
+                        border: '1px solid var(--sd-border-strong)',
+                      }}
+                    >
+                      {(storeName || user?.username || 'S').charAt(0).toUpperCase()}
+                    </span>
+                  )}
+                </Link>
+              )}
+            </div>
           </header>
-        )}
-        <main className="seller-workspace-content" ref={contentRef}>{children}</main>
+
+          {/* Content Container */}
+          <main className={`sd-content${wide ? ' sd-content--wide' : ''}`}>{children}</main>
+        </div>
       </div>
+      {showMobileFab && (
+        <Link to="/seller/add-product" className="sd-mobile-fab" aria-label="Add listing">
+          <Plus size={17} strokeWidth={2.25} aria-hidden="true" />
+          <span>Add listing</span>
+        </Link>
+      )}
+      <nav className="sd-mobile-tabs" aria-label="Mobile seller navigation">
+        {MOBILE_PRIMARY_TABS.map(({ id, label, icon: Icon }) => {
+          const isCurrent = normalizedSection === id;
+          return (
+            <Link
+              key={id}
+              to={sellerDashboardPath(id)}
+              className="sd-mobile-tab"
+              aria-current={isCurrent ? 'page' : undefined}
+            >
+              <Icon size={19} strokeWidth={1.75} aria-hidden="true" />
+              <span>{label}</span>
+            </Link>
+          );
+        })}
+        <button
+          type="button"
+          className={`sd-mobile-tab${moreOpen || isOverflowActive ? ' sd-mobile-tab--active' : ''}`}
+          aria-expanded={moreOpen}
+          aria-label="More seller sections"
+          onClick={() => setMoreOpen((v) => !v)}
+        >
+          <MoreHorizontal size={19} strokeWidth={1.75} aria-hidden="true" />
+          <span>More</span>
+        </button>
+      </nav>
+
+      {/* Mobile More Overflow Sheet */}
+      {moreOpen && (
+        <SellerDialog
+          onDismiss={() => setMoreOpen(false)}
+          className="sd-sheet-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="More seller sections"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMoreOpen(false);
+          }}
+        >
+          <div className="sd-sheet">
+            <div className="flex items-center justify-between mb-3 px-2">
+              <h2 className="sd-display text-base font-semibold">More sections</h2>
+              <button
+                type="button"
+                className="sd-icon-btn"
+                onClick={() => setMoreOpen(false)}
+                aria-label="Close menu"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="space-y-1">
+              {MOBILE_OVERFLOW_SECTIONS.map(({ id, label, icon: Icon }) => (
+                <Link
+                  key={id}
+                  to={sellerDashboardPath(id)}
+                  className="sd-sheet-link"
+                  aria-current={normalizedSection === id ? 'page' : undefined}
+                  onClick={() => setMoreOpen(false)}
+                >
+                  <span className="flex items-center gap-3">
+                    <Icon size={18} strokeWidth={1.75} style={{ color: 'var(--sd-text-secondary)' }} />
+                    <span>{label}</span>
+                  </span>
+                </Link>
+              ))}
+              {storePath && (
+                <Link
+                  to={storePath}
+                  state={{
+                    fromSellerDashboard: true,
+                    sellerSection: normalizedSection === 'payouts' ? 'earnings' : normalizedSection,
+                    returnTo,
+                  }}
+                  className="sd-sheet-link"
+                  onClick={() => setMoreOpen(false)}
+                >
+                  <span className="flex items-center gap-3">
+                    <ExternalLink
+                      size={18}
+                      strokeWidth={1.75}
+                      style={{ color: 'var(--sd-text-secondary)' }}
+                    />
+                    <span>View storefront</span>
+                  </span>
+                </Link>
+              )}
+              <Link
+                to="/help/article/manage-your-seller-dashboard"
+                className="sd-sheet-link"
+                onClick={() => setMoreOpen(false)}
+              >
+                <span className="flex items-center gap-3">
+                  <HelpCircle size={18} strokeWidth={1.75} style={{ color: 'var(--sd-text-secondary)' }} />
+                  <span>Seller guide</span>
+                </span>
+              </Link>
+            </div>
+          </div>
+        </SellerDialog>
+      )}
     </div>
   );
 }

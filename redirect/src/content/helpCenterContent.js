@@ -1230,13 +1230,12 @@ export const helpArticles = [
       {
         heading: 'Choose the right section',
         bullets: [
-          'Overview summarizes revenue, order counts, active products, and recent orders.',
-          'Products lets you review, edit, pause, activate, archive, restock, or request a price increase for a listing.',
-          'Price Changes tracks requests to increase a published product price.',
-          'Orders contains physical and service fulfillment actions.',
-          'Earnings opens balances, earning history, and payout requests.',
-          'Coupons creates and manages seller offers.',
-          'Store updates the public store name, description, and social links.',
+          'Home summarizes revenue, order counts, active listings, and recent orders.',
+          'Listings shows your products, stock, and review status. Available actions depend on the listing and its review status.',
+          'Orders lets you ship physical items and deliver services.',
+          'Pricing & Offers lets you manage coupons and track price increase requests.',
+          'Payouts shows your balance, earnings history, and payout requests.',
+          'Settings lets you update your public store name, description, location, and social links.',
         ],
       },
       {
@@ -1251,8 +1250,8 @@ export const helpArticles = [
       {
         heading: 'Request a price increase',
         steps: [
-          'Open Price Changes.',
-          'Select Choose Product. Only your published products are available.',
+          'Open Pricing & Offers and select Price-change tokens.',
+          'Select Request price change. Only eligible published listings appear in the picker.',
           'Choose the product, enter the requested price, and explain the reason.',
           'Submit the request and keep its token for reference.',
           'Track whether the request is pending, approved, rejected, cancelled, or expired.',
@@ -1284,7 +1283,7 @@ export const helpArticles = [
       {
         heading: 'Use the dashboard on a phone',
         paragraphs: [
-          'Wide tables scroll horizontally without a visible scrollbar. Swipe left or right inside a table to see the remaining columns; vertical page scrolling continues normally.',
+          'Tap More to find Pricing & Offers, Settings, and your storefront. Swipe left or right inside a wide table to see the remaining columns.',
         ],
       },
     ],
