@@ -2,6 +2,12 @@ const mongoose = require('mongoose');
 const { MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 
 const productSchema = new mongoose.Schema({
+  qcManaged: { type: Boolean, immutable: true },
+  qcDraftRevision: Number,
+  qcDraft: {type:mongoose.Schema.Types.Mixed,select:false},
+  qcApproval: mongoose.Schema.Types.ObjectId,
+  qcValidUntil: Date,
+  qcBlocked: Boolean,
   sellerId:      { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   type:          { type: String, enum: ['digital', 'physical', 'service', 'external'], required: true },
   title:         { type: String, required: true, trim: true, maxlength: 200 },
@@ -158,4 +164,9 @@ productSchema.index({ sellerId: 1, status: 1, 'stats.sales': -1, createdAt: -1 }
 productSchema.index({ status: 1, type: 1 });
 productSchema.index({ title: 'text', description: 'text', tags: 'text' });
 
+productSchema.pre(['find','findOne','countDocuments'], function () {
+  if (this.getFilter().status === 'active') {
+    this.and([{$or:[{qcManaged:{$ne:true}},{qcBlocked:false,qcValidUntil:{$gt:new Date()},qcApproval:{$type:'objectId'}}]}]);
+  }
+});
 module.exports = mongoose.model('Product', productSchema);

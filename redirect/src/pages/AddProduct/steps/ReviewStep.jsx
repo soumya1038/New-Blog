@@ -18,7 +18,7 @@ const Block = ({ title, children }) => (
   </div>
 );
 
-const ReviewStep = ({ form, images, fieldErrors }) => {
+const ReviewStep = ({ form, images, fieldErrors, onEdit, moderated }) => {
   const specs = cleanSpecifications(form.specifications);
   const bullets = cleanBulletPoints(form.bulletPoints);
   const faqs = cleanFaqs(form.faqs);
@@ -27,8 +27,26 @@ const ReviewStep = ({ form, images, fieldErrors }) => {
 
   return (
     <div className={sectionCls}>
-      <h2 className="font-bold text-[var(--text-primary)]">Review & Publish</h2>
+      <h2 className="font-bold text-[var(--text-primary)]">{moderated ? 'Review and submit' : 'Review & Publish'}</h2>
       <FieldError message={fieldErrors.review} />
+      {onEdit && <>
+        <nav className="flex flex-wrap gap-x-4 gap-y-1 text-sm" aria-label="Edit listing sections">
+          {Object.entries({ category: 'Category', basic: 'Details', attributes: 'Specifications', variants: 'Variants',
+            pricing: 'Pricing', details: 'Delivery', images: 'Images', aplus: 'Rich content', marketing: 'Search tags' })
+            .map(([id, label]) => <button key={id} type="button" className="min-h-10 underline underline-offset-4"
+              onClick={() => onEdit(id)}>Edit {label.toLowerCase()}</button>)}
+        </nav>
+        <dl className="divide-y divide-[var(--border-color)] text-sm">
+          {[['Description', form.description], ...specs.map(row => [row.key, row.value]),
+            ...(!hasVariants ? [['Seller SKU', form.sku], ['Stock', form.stock]] : []),
+            ['Weight (grams)', form.weight], ['Dimensions (cm)', [form.dimensionL, form.dimensionW, form.dimensionH].join(' × ')],
+            ['Return window (days)', form.returnWindowDays]].map(([key, value], index) =>
+            <div key={index} className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-3 py-2">
+              <dt className="break-words text-[var(--text-secondary)]">{key || '—'}</dt>
+              <dd className="whitespace-pre-wrap break-words">{value || '—'}</dd>
+            </div>)}
+        </dl>
+      </>}
 
       <Block title="Overview">
         <div className="grid sm:grid-cols-2 gap-3 text-sm">
@@ -83,6 +101,7 @@ const ReviewStep = ({ form, images, fieldErrors }) => {
                       {combo.images?.[0]?.preview ? <img src={combo.images[0].preview} alt="" className="h-full w-full object-cover" /> : <FaImage size={11} className="text-[var(--text-muted)] opacity-40" />}
                     </div>
                     <span className="flex-1 font-medium text-[var(--text-primary)]">{Object.values(combo.values).join(' / ')}</span>
+                    {combo.sku && <span className="break-all">{combo.sku}</span>}
                     <span className="text-[var(--text-muted)]">{combo.stock || 0} in stock</span>
                     <span className="text-[var(--text-muted)]">{combo.price ? `Rs. ${combo.price}` : 'Base price'}</span>
                     {!combo.active && <span className="text-[10px] font-semibold text-red-500">Inactive</span>}
@@ -110,7 +129,7 @@ const ReviewStep = ({ form, images, fieldErrors }) => {
       </Block>
 
       <p className="text-xs text-[var(--text-muted)]">
-        Save as draft if you want to review the AI text or images later. Publish makes the product visible in the marketplace.
+        {moderated ? 'Save a draft or submit for review. Buyers can see the product after approval.' : 'Save a draft to continue later. Publish makes the product visible in the marketplace.'}
       </p>
     </div>
   );

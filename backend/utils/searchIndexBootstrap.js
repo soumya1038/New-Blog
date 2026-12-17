@@ -60,7 +60,15 @@ const ensureWeightedTextIndex = async (Model, keys, options) => {
 
   const existingNamed = indexes.find((idx) => idx.name === options.name && hasAnyTextKey(idx));
   if (existingNamed) {
-    const currentSignature = normalizeTextIndexSignature(existingNamed.key || {});
+    // listIndexes encodes a plain text index as {_fts: 'text', _ftsx: 1}.
+    // Its source fields are in weights. Do not drop and rebuild it on each startup.
+    const key = existingNamed.key || {};
+    const storedAsText = key._fts === 'text' && key._ftsx === 1 && Object.keys(key).length === 2;
+    const matchesOptions = existingNamed.default_language === options.default_language &&
+      normalizeTextIndexSignature(existingNamed.weights) === normalizeTextIndexSignature(options.weights);
+    const currentSignature = normalizeTextIndexSignature(storedAsText && matchesOptions
+      ? Object.fromEntries(Object.keys(existingNamed.weights).map(field => [field, 'text']))
+      : key);
     if (currentSignature === desiredSignature) {
       return { status: 'unchanged', index: options.name };
     }

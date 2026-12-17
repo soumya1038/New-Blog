@@ -11,11 +11,12 @@ import { listingDiagnostic } from './listingGuidance';
 import { RecoveryPanel } from './RecoveryPanel';
 import { hasRecoveryBase } from './listingRecovery';
 import { sellerDraftManagementEnabled } from './listingScope';
+import GuidedProduct from './GuidedProduct';
 
 const draftPath = id => `${APIE_ROOT}/seller/drafts/${id}`;
 const message = (error, fallback) => error.response?.data?.message || error.message || fallback;
 
-export function DraftEditor({ id, userId, limits, startEditing = false }) {
+export function DraftEditor({ id, userId, limits, startEditing = false, wizard = false }) {
   const path = draftPath(id);
   const storageKey = `apie-bookmark:${userId}:${id}`;
   const [draft, setDraft] = useState(null);
@@ -346,7 +347,7 @@ export function DraftEditor({ id, userId, limits, startEditing = false }) {
           {draft ? `Schema v${draft.schema.version} · Revision ${draft.revision} · ${draft.status}` : 'Seller draft'}
         </p>
       </div>
-      {editable && <fieldset className="flex gap-2" aria-label="Listing form mode">
+      {editable && !wizard && <fieldset className="flex gap-2" aria-label="Listing form mode">
         {[['guided', 'Guided'], ['all', 'All fields']].map(([value, label]) => (
           <label key={value} className={`inline-flex cursor-pointer items-center gap-2 focus-within:outline-2 focus-within:outline-offset-2 ${mode === value ? primary : secondary}`}>
             <input className="h-4 w-4 accent-[var(--brand-primary)]" type="radio" name="bookmark-listing-mode" value={value}
@@ -381,7 +382,13 @@ export function DraftEditor({ id, userId, limits, startEditing = false }) {
     {displayed?.diagnostics.some(item => item.code === 'SCHEMA_OUTDATED') && <p role="alert" className="py-2 text-sm">
       This draft uses an outdated schema. Start a new listing to submit under the active schema.
     </p>}
-    {editable && form && <>
+    {editable && form && wizard && <>
+      <p className="pb-4 text-sm text-[var(--text-secondary)]">Private catalog · Complete and submit this listing in this session.</p>
+      <GuidedProduct {...{ draft, path, form, baseline, change, media, upload, limits, errors, failure,
+        compiled, fresh, validate, submit, busy, diagnosticMessage }}
+        intelligence={{ analysis, choices: suggestionChoices, analyze, choose: chooseSuggestion }} />
+    </>}
+    {editable && form && !wizard && <>
       {!sellerDraftManagementEnabled && <p className="pb-2 text-sm text-[var(--text-secondary)]">Complete and submit this listing in this session.</p>}
       <div className="sticky top-12 z-10 flex flex-wrap gap-2 border-b border-[var(--border-color)] bg-[var(--bg-primary)] py-3"
         role="group" aria-label="Listing actions">

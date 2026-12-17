@@ -15,8 +15,25 @@ export const BASE_STEPS = [
   { id: 'review', label: 'Review & Publish', short: 'Review' },
 ];
 
-export const getWizardSteps = (type) =>
+export const physicalSteps = [
+  { id: 'category', label: 'Type and category' },
+  { id: 'basic', label: 'Product details' },
+  { id: 'attributes', label: 'Specifications' },
+  { id: 'variants', label: 'Variants' },
+  { id: 'pricing', label: 'Pricing' },
+  { id: 'details', label: 'Inventory and delivery' },
+  { id: 'images', label: 'Images' },
+  { id: 'aplus', label: 'Rich content' },
+  { id: 'marketing', label: 'Search tags and SEO' },
+  { id: 'review', label: 'Review and publish' },
+];
+
+export const getWizardSteps = (type) => type === 'physical' ? physicalSteps :
   BASE_STEPS.filter((step) => !step.types || step.types.includes(type));
+
+export const fieldStepsFor = type => type === 'physical'
+  ? { ...FIELD_STEPS, category: 'category', specifications: 'attributes', searchKeywords: 'marketing' }
+  : FIELD_STEPS;
 
 export const getStepIndex = (steps, stepId) => {
   const index = steps.findIndex((step) => step.id === stepId);

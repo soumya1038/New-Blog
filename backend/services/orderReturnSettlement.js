@@ -49,7 +49,14 @@ async function createReplacement(recordId, user, role, expectedRevision) {
     const { order, item } = await readPurchase(record, session);
     const { name, phone, addressLine1, addressLine2, city, state, pin, country } = order.shipping || {};
     if (!addressLine1 || !city || !pin) fail(409, 'The original delivery address is incomplete. Ask Customer Care to review it.');
-    const [filter, change] = inventoryMutation(item.productId, item.variantId, -record.quantity);
+    const [filter, change] = inventoryMutation(item.productId, item.variantId, -record.quantity, item.qcOfferId);
+    let binding;
+    if (item.qcOfferId) {
+      const current = await Product.findOne({_id:item.productId,status:'active'}).session(session);
+      if (!current?.qcManaged) fail(409,'Product unavailable for replacement.');
+      binding = await require('./moderationCheckout').check(current,item.variantId,order.shipping,session);
+      delete binding.floor;
+    }
     const held = await Product.updateOne({
       ...filter, sellerId: record.sellerId, type: 'physical', status: 'active',
       ...(!item.variantId && { 'variantListings.0': { $exists: false } }),
@@ -58,12 +65,14 @@ async function createReplacement(recordId, user, role, expectedRevision) {
       return writeCase(record, { status: customerCareStatus, action: 'replacement_stock_changed', actorId: user._id, actorRole: role,
         note: 'The purchased variant no longer has enough replacement stock.' }, {}, session);
     }
+    if (binding) await require('./moderationCheckout').move(binding.qcOfferId,-record.quantity,session);
     await Order.updateOne({ _id: order._id }, { $inc: { returnReplacementCount: 1 } }, { session }).maxTimeMS(timeout);
     const replacement = new Order({
       buyerId: order.buyerId,
       replacementForOrderId: order._id,
       items: [{
         productId: item.productId, variantId: item.variantId, sellerId: item.sellerId, type: 'physical',
+        ...binding,
         title: item.title, price: 0, qty: record.quantity, subtotal: 0, thumbnail: item.thumbnail,
         returnPolicy: item.returnPolicy,
       }],

@@ -2,6 +2,17 @@
   "generatedBy": "node backend/scripts/generateCatalogSchema.js",
   "policyVersion": "physical-qc-v1",
   "physicalPilotPolicyVersion": "physical-qc-v19",
+  "marketplacePolicyVersion": "marketplace-physical-v1",
+  "marketplaceProductExpiryIndex": {
+    "key": {
+      "qcManaged": 1,
+      "qcBlocked": 1,
+      "qcValidUntil": 1
+    },
+    "partialFilterExpression": {
+      "qcManaged": true
+    }
+  },
   "physicalRolloutCategories": [
     "Handmade and local goods",
     "Books and stationery",
@@ -1014,7 +1025,8 @@
                 "enum": [
                   "legacy_active",
                   "pilot_qc",
-                  "apie_private"
+                  "apie_private",
+                  "marketplace_qc"
                 ]
               },
               "policyVersion": {
@@ -1783,9 +1795,11 @@
             "bsonType": "string",
             "enum": [
               "draft",
-              "legacy"
+              "legacy",
+              "marketplace"
             ]
           },
+          "marketplaceReview": {},
           "subjectId": {
             "bsonType": "objectId"
           },
@@ -6797,6 +6811,755 @@
         [
           {
             "planHash": 1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "ModerationFlag": {
+      "collection": "moderationflags",
+      "bsonSchema": {
+        "required": [
+          "flagType",
+          "severity",
+          "tier",
+          "sellerId",
+          "productId",
+          "title",
+          "source",
+          "fingerprint",
+          "snapshot",
+          "policyReference",
+          "status",
+          "_id"
+        ],
+        "properties": {
+          "flagType": {
+            "bsonType": "string",
+            "enum": [
+              "qc_review",
+              "compliance_doc",
+              "latch_on_mismatch",
+              "category_mismatch",
+              "price_anomaly",
+              "counterfeit_report",
+              "collusion_signal",
+              "review_report",
+              "click_fraud_signal",
+              "return_dispute"
+            ]
+          },
+          "severity": {
+            "bsonType": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ]
+          },
+          "tier": {
+            "bsonType": "string",
+            "enum": [
+              "junior",
+              "senior"
+            ]
+          },
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "productId": {
+            "bsonType": "objectId"
+          },
+          "revision": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "title": {
+            "bsonType": "string"
+          },
+          "source": {
+            "bsonType": "string"
+          },
+          "fingerprint": {
+            "bsonType": "string"
+          },
+          "snapshot": {},
+          "policyReference": {
+            "bsonType": "string"
+          },
+          "assignedTo": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "slaDeadline": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "alerted": {
+            "bsonType": [
+              "bool",
+              "null"
+            ]
+          },
+          "status": {
+            "bsonType": "string",
+            "enum": [
+              "pending",
+              "in_review",
+              "awaiting_seller",
+              "hold",
+              "escalated",
+              "resolved"
+            ]
+          },
+          "appealOf": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "appealReason": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "resolutionType": {
+            "bsonType": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "manual",
+              null
+            ]
+          },
+          "outcome": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "message": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "resolvedBy": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "resolvedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "evidenceId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "answer": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "proofId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "reasonCode": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "productId": 1,
+            "revision": 1,
+            "appealOf": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ],
+        [
+          {
+            "tier": 1,
+            "status": 1,
+            "slaDeadline": 1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "status": 1,
+            "alerted": 1,
+            "slaDeadline": 1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "status": 1,
+            "tier": 1,
+            "slaDeadline": 1,
+            "sellerId": 1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "status": 1,
+            "_id": -1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "assignedTo": 1,
+            "updatedAt": -1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "sellerId": 1,
+            "createdAt": -1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "title": "text"
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "ModerationWork": {
+      "collection": "moderationworks",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "sellerId"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "revision": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "current": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "published": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "proposal": {},
+          "baseStock": {},
+          "declarations": {},
+          "identities": {},
+          "requestKey": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "requestHash": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "sellerId": 1,
+            "requestKey": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ]
+      ]
+    },
+    "ModerationEvent": {
+      "collection": "moderationevents",
+      "bsonSchema": {
+        "required": [
+          "eventKey",
+          "action",
+          "_id"
+        ],
+        "properties": {
+          "eventKey": {
+            "bsonType": "string"
+          },
+          "actor": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "flagId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "productId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "action": {
+            "bsonType": "string"
+          },
+          "revision": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "fingerprint": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "policyReference": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "detail": {},
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "eventKey": 1
+          },
+          {
+            "unique": true,
+            "background": true,
+            "_autoIndex": false
+          }
+        ],
+        [
+          {
+            "productId": 1,
+            "createdAt": -1
+          },
+          {
+            "background": true
+          }
+        ],
+        [
+          {
+            "flagId": 1,
+            "createdAt": -1
+          },
+          {
+            "background": true
+          }
+        ]
+      ]
+    },
+    "ModerationEvidence": {
+      "collection": "moderationevidences",
+      "bsonSchema": {
+        "required": [
+          "flagId",
+          "fingerprint",
+          "evidenceHash",
+          "reviewer",
+          "coverage",
+          "verifiedOffers",
+          "validUntil",
+          "_id"
+        ],
+        "properties": {
+          "flagId": {
+            "bsonType": "objectId"
+          },
+          "fingerprint": {
+            "bsonType": "string"
+          },
+          "evidenceHash": {
+            "bsonType": "string"
+          },
+          "reviewer": {
+            "bsonType": "objectId"
+          },
+          "eligibility": {},
+          "checks": {},
+          "coverage": {},
+          "verifiedOffers": {
+            "bsonType": "array",
+            "items": {}
+          },
+          "proofId": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "answer": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "validUntil": {
+            "bsonType": "date"
+          },
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "flagId": 1,
+            "evidenceHash": 1
+          },
+          {
+            "unique": true,
+            "background": true
+          }
+        ]
+      ]
+    },
+    "ModerationPhoto": {
+      "collection": "moderationphotos",
+      "bsonSchema": {
+        "required": [
+          "sellerId",
+          "flagId",
+          "content",
+          "digest",
+          "_id"
+        ],
+        "properties": {
+          "sellerId": {
+            "bsonType": "objectId"
+          },
+          "flagId": {
+            "bsonType": "objectId"
+          },
+          "content": {
+            "bsonType": "binData"
+          },
+          "digest": {
+            "bsonType": "string"
+          },
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": []
+    },
+    "ModerationGrant": {
+      "collection": "moderationgrants",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "grantedBy"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "enabled": {
+            "bsonType": [
+              "bool",
+              "null"
+            ]
+          },
+          "grantedBy": {
+            "bsonType": "objectId"
+          },
+          "fence": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": []
+    },
+    "ModerationSettings": {
+      "collection": "moderationsettings",
+      "bsonSchema": {
+        "required": [
+          "_id"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "hours": {},
+          "samplePercent": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": []
+    },
+    "ModerationSample": {
+      "collection": "moderationsamples",
+      "bsonSchema": {
+        "required": [
+          "_id",
+          "reviewer"
+        ],
+        "properties": {
+          "_id": {
+            "bsonType": "objectId"
+          },
+          "reviewer": {
+            "bsonType": "objectId"
+          },
+          "checkedBy": {
+            "bsonType": [
+              "objectId",
+              "null"
+            ]
+          },
+          "agrees": {
+            "bsonType": [
+              "bool",
+              "null"
+            ]
+          },
+          "reason": {
+            "bsonType": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "bsonType": [
+              "date",
+              "null"
+            ]
+          },
+          "__v": {
+            "bsonType": [
+              "number",
+              "null"
+            ]
+          }
+        }
+      },
+      "indexes": [
+        [
+          {
+            "reviewer": 1,
+            "agrees": 1
           },
           {
             "background": true

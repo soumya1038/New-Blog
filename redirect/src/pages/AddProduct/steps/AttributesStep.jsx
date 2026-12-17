@@ -2,18 +2,19 @@ import React from 'react';
 import { CONDITION_OPTIONS, COUNTRY_OPTIONS, IDENTIFIER_TYPES, MAX_BULLET_POINTS, WARRANTY_PRESETS, inputCls, sectionCls } from '../constants';
 import { AiButton, BulletListEditor, InputField, PresetSelect, SearchTagsField } from '../components/FormPrimitives';
 
-const AttributesStep = ({ form, set, fieldErrors, aiLoading, runProductAi }) => {
+const AttributesStep = ({ form, set, fieldErrors, aiLoading, runProductAi, children }) => {
   const identifierRequired = form.identifierType !== 'None';
 
   return (
     <div className={sectionCls}>
       <div>
-        <h2 className="font-bold text-[var(--text-primary)]">Item Attributes</h2>
+        <h2 className="font-bold text-[var(--text-primary)]">{form.type === 'physical' ? 'Specifications' : 'Item Attributes'}</h2>
         <p className="text-xs text-[var(--text-muted)] mt-0.5">
-          Structured details buyers and search filters rely on — the same fields a marketplace listing like Amazon asks for.
+          Add details that help buyers identify this item.
         </p>
       </div>
 
+      {children}
       <div className="grid sm:grid-cols-2 gap-4">
         <InputField label="Brand" hint="Leave blank for unbranded / generic items">
           <input value={form.brand} onChange={(event) => set('brand', event.target.value)} placeholder="Your brand or store name" className={inputCls} />
@@ -56,12 +57,12 @@ const AttributesStep = ({ form, set, fieldErrors, aiLoading, runProductAi }) => 
         </InputField>
       </div>
 
-      <SearchTagsField
+      {form.type !== 'physical' && <SearchTagsField
         id="add-product-search-tags"
         value={form.searchKeywords}
         onChange={(value) => set('searchKeywords', value)}
         error={fieldErrors.searchKeywords}
-      />
+      />}
 
       <div className="grid sm:grid-cols-2 gap-4">
         <InputField label="Country of Origin" required>

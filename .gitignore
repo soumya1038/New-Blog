@@ -79,6 +79,7 @@ frontend/node_modules/.cache/
 
 # Environment variables with secrets
 backend/.env
+backend/.env.lekhon-*.tmp
 frontend/.env
 .env
 *.env.local
@@ -86,6 +87,7 @@ frontend/.env
 # Keep existing history, but ignore new documentation/script changes going forward.
 # The Help Center planning pack is intentionally version-controlled.
 docs/*
+!docs/marketplace-moderation.md
 !docs/apie-integration/
 !docs/apie-integration/LOCAL_DEVELOPMENT.md
 !docs/telegram-like-chat-master-roadmap.md

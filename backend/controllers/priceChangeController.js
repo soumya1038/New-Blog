@@ -94,6 +94,7 @@ exports.createPriceChangeRequest = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Product not found.' });
     }
 
+    if (product.qcManaged) return res.status(409).json({success:false,message:'Submit price changes through product verification.'});
     const currentPrice = toMoney(product.price || 0);
     if (nextPrice <= currentPrice) {
       return res.status(400).json({
@@ -281,6 +282,7 @@ exports.approvePriceChangeRequest = async (req, res) => {
       {
         _id: request.productId,
         sellerId: request.sellerId,
+        qcManaged: { $ne: true },
         status: { $ne: 'archived' },
         price: request.oldPrice,
       },

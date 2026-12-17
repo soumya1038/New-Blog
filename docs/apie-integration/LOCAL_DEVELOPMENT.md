@@ -1,10 +1,53 @@
 # Start local APIE on Windows
 
+## Keep the two profiles separate
+
+Keep the regular application's `backend/.env` and `redirect/.env` in the main checkout. Leave `CATALOG_APIE_ENABLED=false` and `CATALOG_APIE_COMMERCE_ENABLED=false` there. Run `npm run dev` in `backend` and `npm start` in `redirect` for the regular application. Check the database and provider destinations before starting it.
+
+Use a separate worktree and browser profile for APIE rehearsals. The prepared integration checkout uses its own ignored environment files, local MongoDB on 27622, backend on 5603 and frontend on 3603. The checkout runs its own Git revision. Changes in the main directory do not automatically carry over.
+
+When all three test ports are free, start the prepared profile in PowerShell.
+
+```powershell
+Set-Location "$env:USERPROFILE\.codex\worktrees\apie-integration\New Blog"
+$data = Get-Content "$env:USERPROFILE\.codex\local-data\apie-integration\launcher-path.txt"
+powershell.exe -NoProfile -File .\scripts\start-apie-local.ps1 -MongoData $data -MongoPort 27622 -ApiPort 5603 -WebPort 3603
+```
+
+If the prepared MongoDB is already running, use two fresh PowerShell terminals instead. Start only the services that are stopped.
+
+```powershell
+Set-Location "$env:USERPROFILE\.codex\worktrees\apie-integration\New Blog\backend"
+$env:BACKEND_BIND_HOST = '127.0.0.1'
+npm run dev
+```
+
+```powershell
+Set-Location "$env:USERPROFILE\.codex\worktrees\apie-integration\New Blog\redirect"
+$env:APIE_LOCAL_PROXY_PORT = '5603'
+npm start -- --host 127.0.0.1 --port 3603 --strictPort
+```
+
+Check [APIE readiness](http://127.0.0.1:5603/ready) and open [the test login](http://localhost:3603/login). Use only synthetic accounts. The following examples use the default ports for a **separate test checkout**. Never replace the regular application's configuration with these examples.
+
+### Test the current Add Product UI against the isolated backend
+
+Leave the isolated backend running on 5603. If an older frontend occupies port 3603, stop only that frontend. In the **main checkout**, run the following instead of starting the test worktree's frontend.
+
+```powershell
+Set-Location .\redirect
+npm run start:apie
+```
+
+The rehearsal frontend ignores the main app's Vite environment files, uses a separate dependency cache and proxies to loopback port 5603. Sign in with the synthetic seller in a separate browser profile. Open [Add Product](http://localhost:3603/seller/add-product), select **Physical Product**, then choose a guided type and **Start guided listing**. The catalog supplies the currently active types. Validate and submit for QC in the same session. Suggestions require confirmation. These submissions stay private and never call the standard Publish endpoint.
+
+On the regular app, physical products use the category-first editor and optional specification templates. The existing Save, Save as a draft and Publish actions still use the regular product workflow. Template fields are stored as product specifications. They do not create approved catalog records. If a device copy is restored, finish or cancel that copy before starting a new guided listing.
+
 ## Separate development terminals
 
 Install Node.js 24 LTS with npm and run `npm ci --no-audit --no-fund` once from the repository root. The root lockfile covers both workspaces. The development scripts use Node 24 or the bundled Windows Node 24 at `%USERPROFILE%\.codex\tooling\node-24.24.0\node.exe` when available. The bundled fallback lets an existing system npm start development without changing the system Node installation. Use Node 24 with npm for workspace installs and builds.
 
-Prepare the authenticated loopback replica set and scoped account in [one-time setup](#one-time-setup-for-another-machine-or-checkout). Configure the APIE backend in the ignored `backend/.env` using the values below. Set `BACKEND_BIND_HOST=127.0.0.1` for separate terminal startup and `PORT=5000`. Match the MongoDB port to the selected profile. Set `FRONTEND_URL` and `PUBLIC_SITE_URL` to `http://localhost:3000` and `BACKEND_PUBLIC_URL` to `http://localhost:5000`. In the ignored `redirect/.env`, set `REACT_APP_API_URL=` so Vite proxies to port 5000. Keep provider credentials out of the isolated profile. Enable `CATALOG_APIE_COMMERCE_ENABLED=true` only if you need the offline checkout rehearsal.
+Prepare the authenticated loopback replica set and scoped account in [one-time setup](#one-time-setup-for-another-machine-or-checkout). Configure the APIE backend in the ignored `backend/.env` using the values below. Match the MongoDB port to the selected profile. Set `FRONTEND_URL` and `PUBLIC_SITE_URL` to `http://localhost:3000`. In development, `PORT=5000` and `BACKEND_PUBLIC_URL=http://localhost:5000` keep the server on loopback without a separate bind setting. In the ignored `redirect/.env`, set `REACT_APP_API_URL=` so Vite proxies to port 5000. Keep provider credentials out of the isolated profile. Enable `CATALOG_APIE_COMMERCE_ENABLED=true` only if you need the offline checkout rehearsal.
 
 On the machine with the prepared integration fixture, start MongoDB in a separate PowerShell terminal if port 27622 is free.
 

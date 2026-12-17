@@ -24,8 +24,14 @@ test('manual Search Tags round-trip through the listing handlers and stay privat
   const sellerId = new mongoose.Types.ObjectId();
   let stored;
   const writes = [];
+  const matches = filter => Object.entries(filter).every(([key,value]) => {
+    if (key === '$and') return value.every(matches);
+    if (key === '$or') return value.some(matches);
+    if (key === 'qcManaged' && value?.$ne === true) return stored.qcManaged !== true;
+    return String(stored[key]) === String(value);
+  });
   const matchingProduct = (filter, { projection } = {}) => {
-    if (!stored || Object.entries(filter).some(([key, value]) => String(stored[key]) !== String(value))) return null;
+    if (!stored || !matches(filter)) return null;
     const product = { ...stored, searchKeywords: stored.searchKeywords?.slice() };
     if (projection?.searchKeywords === 0) delete product.searchKeywords;
     return product;

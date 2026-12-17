@@ -40,6 +40,7 @@ const normalizeSavedAddress = (address = {}) => {
     addressLine1: cleanText(address.addressLine1, FIELD_LIMITS.addressLine1),
     addressLine2: cleanText(address.addressLine2, FIELD_LIMITS.addressLine2),
     city: cleanText(address.city, FIELD_LIMITS.city),
+    ...(address.district && {district: cleanText(address.district, 100)}),
     state: cleanText(address.state, FIELD_LIMITS.state),
     pin: cleanText(address.pin, FIELD_LIMITS.pin),
     country: cleanText(address.country || 'India', FIELD_LIMITS.country) || 'India',

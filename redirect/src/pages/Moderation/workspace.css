@@ -1,0 +1,210 @@
+.qc {
+  max-width: 1440px;
+  margin: auto;
+  padding: clamp(16px, 3vw, 42px);
+  color: var(--text-primary);
+  line-height: 1.55;
+  font-size: 0.92rem;
+}
+.qc h1 {
+  font-size: clamp(1.45rem, 2vw, 2rem);
+  margin: 8px 0 16px;
+  line-height: 1.2;
+}
+.qc :is(h1, h2, h3, summary) {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.qc h2 {
+  font-size: 1.125rem;
+  margin: 0 0 10px;
+}
+.qc h3 {
+  margin: 12px 0 4px;
+}
+.qc :is(p, li, td, dd) {
+  overflow-wrap: anywhere;
+}
+.qc :is(small, dt, th, .muted) {
+  color: var(--text-secondary);
+}
+.qc small {
+  display: block;
+  font-size: 0.82rem;
+}
+.qc a {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  font-weight: 600;
+}
+.qc :is(input:not([type='checkbox']), select, textarea, button) {
+  min-height: 44px;
+  padding: 9px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-card);
+  color: inherit;
+  font: inherit;
+  max-width: 100%;
+}
+.qc :is(input:not([type='checkbox']), textarea) {
+  display: block;
+  width: 100%;
+}
+.qc :is(button, summary) {
+  cursor: pointer;
+  font-weight: 600;
+}
+.qc :is(button, a, input, select, textarea, summary):focus-visible {
+  outline: 3px solid var(--brand-primary, currentColor);
+  outline-offset: 3px;
+}
+.qc button:hover {
+  background: var(--bg-secondary);
+}
+.qc button:disabled {
+  opacity: 0.52;
+  cursor: default;
+}
+.qc button.primary {
+  background: var(--text-primary);
+  color: var(--bg-card);
+}
+.qc label {
+  display: block;
+  margin: 10px 0;
+}
+.qc input[type='checkbox'] {
+  margin-right: 8px;
+  width: 18px;
+  height: 18px;
+  vertical-align: middle;
+}
+.qc label:has(input[type='checkbox']) {
+  padding: 10px 0;
+  margin: 0;
+}
+.qc section,
+.qc details {
+  border-top: 1px solid var(--border-color);
+  padding: 18px 0;
+}
+.qc .bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 10px 0 18px;
+}
+.qc .bar > input {
+  flex: 1 1 210px;
+}
+.qc nav {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  margin-bottom: 20px;
+  padding: 4px;
+}
+.qc nav a {
+  text-decoration: none;
+  padding: 12px;
+  white-space: nowrap;
+  font-weight: 500;
+  color: var(--text-secondary);
+  border-bottom: 2px solid transparent;
+}
+.qc nav a[aria-current] {
+  border-color: var(--brand-primary, currentColor);
+  color: var(--text-primary);
+  font-weight: 700;
+}
+.qc .scroll {
+  overflow: auto;
+  scrollbar-width: none;
+}
+.qc .scroll::-webkit-scrollbar {
+  display: none;
+}
+.qc fieldset {
+  min-width: 0;
+}
+.qc summary {
+  padding: 10px 0;
+}
+.qc .scroll a {
+  display: inline-block;
+  min-height: 44px;
+}
+.qc table {
+  width: 100%;
+  text-align: left;
+  min-width: 680px;
+}
+.qc td,
+.qc th {
+  padding: 13px 10px;
+  border-bottom: 1px solid var(--border-color);
+  vertical-align: top;
+}
+.qc th {
+  background: var(--bg-secondary);
+  font-size: 0.85rem;
+}
+.qc dl {
+  display: grid;
+  grid-template-columns: minmax(110px, 30%) 1fr;
+  gap: 6px 12px;
+  margin: 10px 0;
+}
+.qc dd {
+  min-width: 0;
+}
+.qc .notice {
+  padding: 12px;
+  background: var(--bg-secondary);
+  border-left: 3px solid var(--brand-primary, currentColor);
+  margin: 12px 0;
+}
+.qc .alert {
+  color: var(--danger, #b33726);
+}
+.qc .review {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(320px, 1fr);
+  gap: clamp(20px, 4vw, 60px);
+}
+.qc aside {
+  min-width: 0;
+}
+.qc figure {
+  display: inline-block;
+  vertical-align: top;
+  width: min(46%, 170px);
+  margin: 0 10px 10px 0;
+  overflow-wrap: anywhere;
+}
+.qc figure img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  background: var(--bg-secondary);
+  border-radius: 6px;
+}
+.qc .narrow {
+  max-width: 760px;
+}
+@media (max-width: 830px) {
+  .qc .review {
+    display: block;
+  }
+  .qc :is(input, select, textarea) {
+    font-size: 16px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .qc * {
+    scroll-behavior: auto;
+    transition: none !important;
+  }
+}

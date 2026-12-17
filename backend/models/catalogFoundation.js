@@ -172,7 +172,7 @@ const listing = new Schema({
   verifiedDelivery: { type: verifiedPhysicalDelivery, immutable: true },
   packageContents: { type: physicalPackage, immutable: true },
   approval: {
-    source: { type: String, enum: ['legacy_active', 'pilot_qc', 'apie_private'], required: true, immutable: true },
+    source: { type: String, enum: ['legacy_active', 'pilot_qc', 'apie_private', 'marketplace_qc'], required: true, immutable: true },
     policyVersion: { type: String, required: true, immutable: true },
     fingerprint: { type: String, required: true, immutable: true },
     decisionId: { type: objectId, ref: 'CatalogQcDecision', immutable: true },
@@ -326,7 +326,8 @@ const evidenceSource = {
 const qcDecision = new Schema({
   ...reviewedMeasurements,
   eventKey: { type: String, required: true, unique: true },
-  scope: { type: String, enum: ['draft', 'legacy'], required: true },
+  scope: { type: String, enum: ['draft', 'legacy', 'marketplace'], required: true },
+  marketplaceReview: { type: Schema.Types.Mixed, immutable: true },
   subjectId: { type: objectId, required: true },
   apieCompilationId: { type: objectId, ref: 'CatalogCompilation', immutable: true },
   apieSnapshotHash: { type: String, match: /^[a-f0-9]{64}$/, immutable: true },

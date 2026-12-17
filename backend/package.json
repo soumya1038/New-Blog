@@ -1,6 +1,6 @@
 {
   "name": "blog-backend",
-  "version": "1.7.31",
+  "version": "1.7.32",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
@@ -211,6 +211,7 @@
     "openai": "^6.3.0",
     "razorpay": "^2.9.6",
     "redis": "^6.1.0",
+    "sharp": "^0.35.6",
     "socket.io": "^4.8.3",
     "web-push": "^3.6.7"
   },

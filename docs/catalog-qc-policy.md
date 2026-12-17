@@ -1,5 +1,13 @@
 # Catalog QC policy
 
+## Development marketplace
+
+`marketplace-physical-v1` applies to new regular physical listings and guided product types on the development marketplace. Existing regular products retain their workflow. Separate authoring drafts, frozen reviews and the public product. Never replace the approved product with a proposal while a decision is pending. A publication pause and expiry block sales until a fresh review clears. Retain the original decision on correction, appeal, QA disagreement and revocation.
+
+Require an eligible seller and store, senior verification of payout and delivery, a current revision-bound registration for all seven checks in the [evidence checklist](catalog-qc-evidence-checklist.md), and one decision for every enabled offer. Restrict approval to single items made and dispatched in India, without imported stock, in Handmade and local goods, Books and stationery or Home decor. Require verified delivery PINs. A blank regional restriction permits all states within that coverage. A broad category label alone never establishes compliance. Keep uncertain items, multipacks, bundles and missing rules on hold. See the [API and release gates](marketplace-moderation.md).
+
+## Isolated pilot
+
 New draft decisions use `physical-qc-v22` for a listing restricted to selected states or union territories. Use `physical-qc-v21` for unrestricted seller-managed delivery across India or for rehearsing direct partner coverage, and `physical-qc-v20` for exact PIN-list reviews. Other new pilot decisions use `physical-qc-v19`. Earlier decisions retain the policy version recorded at review. The synthetic legacy carryover rehearsal uses `physical-qc-v1`. The approved first physical rollout covers Handmade and local goods, Books and stationery, and Home decor. Other categories can be submitted and stay pending without a QC decision. Broad category labels and evidence examples do not grant exemptions. Approval in this checkpoint is limited to the isolated synthetic pilot.
 
 Reviewers use the [approved evidence checklist](catalog-qc-evidence-checklist.md) for each subcategory. Keep a listing pending whenever another potentially regulated category could apply and its rules or accepted evidence are unresolved.

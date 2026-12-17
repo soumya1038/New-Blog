@@ -176,6 +176,7 @@ const userSchema = new mongoose.Schema({
   telegramOnboardingPasswordPending: { type: Boolean, default: false, select: false },
   authVersion: { type: Number, default: 0, min: 0 },
   isActive: { type: Boolean, default: true },
+  moderationWriteFence: {type:Number,select:false},
   suspendedUntil: { type: Date, default: null },
   isVerified: { type: Boolean, default: false },
   verifiedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },

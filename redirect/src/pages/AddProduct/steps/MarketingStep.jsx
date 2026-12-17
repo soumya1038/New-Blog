@@ -1,7 +1,7 @@
 import React from 'react';
 import { FaPlus, FaTimes } from 'react-icons/fa';
 import { BADGE_OPTIONS, MAX_FAQS, inputCls, sectionCls } from '../constants';
-import { AiButton, FieldError, InputField } from '../components/FormPrimitives';
+import { AiButton, FieldError, InputField, SearchTagsField } from '../components/FormPrimitives';
 
 const FaqListEditor = ({ faqs, onChange }) => {
   const items = faqs && faqs.length ? faqs : [{ question: '', answer: '' }];
@@ -40,6 +40,8 @@ const FaqListEditor = ({ faqs, onChange }) => {
 
 const MarketingStep = ({ form, set, fieldErrors, aiLoading, runProductAi }) => (
   <div className={sectionCls}>
+    {form.type === 'physical' && <SearchTagsField id="add-product-search-tags" value={form.searchKeywords}
+      onChange={value => set('searchKeywords', value)} error={fieldErrors.searchKeywords} />}
     <div className="flex items-center justify-between gap-3">
       <h2 className="font-bold text-[var(--text-primary)]">Marketing & SEO <span className="text-xs font-normal text-[var(--text-muted)]">(optional)</span></h2>
       <AiButton loading={aiLoading === 'marketing'} onClick={() => runProductAi('marketing')}>Enhance with AI</AiButton>

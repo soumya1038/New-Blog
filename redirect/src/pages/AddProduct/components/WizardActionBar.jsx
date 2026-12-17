@@ -7,7 +7,7 @@ const primary = 'inline-flex min-h-11 items-center justify-center rounded-lg bg-
 export default function WizardActionBar({
   isFirstStep, isLastStep, saving, uploadingFile,
   onCancel, onPrev, onNext, onLocalSave, onSaveDraft, onPublish,
-  isLocalSaving, showLocalSaveSuccess,
+  isLocalSaving, showLocalSaveSuccess, nextLabel = 'Continue', publishLabel = 'Publish',
 }) {
   const saveMenu = useRef(null);
   const busy = saving || isLocalSaving;
@@ -42,7 +42,7 @@ export default function WizardActionBar({
           </div>
         </details>
         <button className={primary} type="button" disabled={busy} onClick={isLastStep ? onPublish : onNext}>
-          {uploadingFile ? 'Uploading file…' : saving ? 'Saving…' : isLastStep ? 'Publish' : 'Continue'}
+          {uploadingFile ? 'Uploading file…' : saving ? 'Saving…' : isLastStep ? publishLabel : nextLabel}
         </button>
       </div>
     </div>

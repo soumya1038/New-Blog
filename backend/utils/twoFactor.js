@@ -17,6 +17,8 @@ const PASSWORD_ATTEMPT_WINDOW_MS = 24 * 60 * 60 * 1000;
 const TWO_FACTOR_CHALLENGE_METHODS = ['sms', 'authenticator'];
 
 const ACTION_LABELS = {
+  moderate_listing: 'verify a marketplace moderation action',
+  manage_reviewers: 'manage marketplace moderation settings',
   admin_issue_item_return_refund: 'issue this item return refund',
   change_password: 'change your password',
   forgot_password: 'reset your password',

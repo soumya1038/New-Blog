@@ -1,6 +1,6 @@
 {
   "name": "blog-frontend",
-  "version": "1.7.35",
+  "version": "1.7.36",
   "private": true,
   "dependencies": {
     "@capacitor/android": "^8.4.0",
@@ -50,6 +50,7 @@
     "prestart": "node ../scripts/run-local-node.js ../scripts/sync-app-version.js",
     "prebuild": "node ../scripts/sync-app-version.js",
     "start": "node ../scripts/run-local-node.js ./scripts/start.js",
+    "start:apie": "node ../scripts/run-local-node.js ./scripts/start.js --mode apie --host 127.0.0.1 --port 3603 --strictPort",
     "build": "node --max_old_space_size=4096 ./scripts/build.js",
     "android:sync": "npm run build && npx cap sync android",
     "android:open": "npx cap open android",

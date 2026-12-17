@@ -1,0 +1,68 @@
+// Convert the same permission policy used by the storage preflight to Atlas Admin API resources.
+const fs = require('node:fs');
+const path = require('node:path');
+const mongoose = require('mongoose');
+const storage = require('../services/moderationStorage');
+
+function hostCollections() {
+  const models = path.resolve(__dirname, '../models');
+  const protectedNames = new Set(
+    [
+      ...Object.values(require('../models/catalogFoundation')),
+      ...Object.values(require('../models/marketplaceModeration')),
+    ].map((model) => model.collection.name)
+  );
+  for (const name of fs.readdirSync(models)) {
+    if (name.endsWith('.js')) require(path.join(models, name));
+  }
+  return [...new Set(Object.values(mongoose.models).map((m) => m.collection.name))]
+    .filter((name) => !protectedNames.has(name))
+    .sort();
+}
+
+function hostGrants(db) {
+  const collections = hostCollections();
+  if (!['products', 'users', 'orders', 'notifications'].every((name) => collections.includes(name))) {
+    throw new Error('Incomplete application model list.');
+  }
+  return [
+    ...collections.map((collection) => ({
+      resource: { db, collection },
+      actions: ['find', 'insert', 'update', 'remove', 'createCollection', 'listIndexes', 'createIndex'],
+    })),
+    { resource: { db, collection: 'counters' }, actions: ['find', 'insert', 'update'] },
+    // Database size monitor. No database-wide document or schema writes.
+    { resource: { db, collection: '' }, actions: ['listCollections', 'dbStats', 'collStats'] },
+  ];
+}
+
+function atlasRoles(db, prefix) {
+  if (!/^[A-Za-z0-9_-]+$/.test(db) || !/^[A-Za-z0-9_-]{1,38}$/.test(prefix))
+    throw new Error('Invalid role namespace.');
+  return Object.fromEntries(
+    ['setup', 'runtime', 'registrar'].map((kind) => {
+      const grants = storage.privileges(db, kind);
+      if (kind === 'runtime') grants.push(...hostGrants(db));
+      const byAction = new Map();
+      for (const { resource, actions } of grants) {
+        for (const action of actions) {
+          if (!resource.collection && !['dbStats', 'listCollections', 'collStats'].includes(action))
+            throw new Error('Unsafe database-wide grant.');
+          const key = action.replace(/[A-Z]/g, (c) => '_' + c).toUpperCase();
+          if (!byAction.has(key)) byAction.set(key, []);
+          byAction.get(key).push({ ...resource, cluster: false });
+        }
+      }
+      return [
+        kind,
+        {
+          roleName: prefix + '_' + kind,
+          inheritedRoles: [],
+          actions: [...byAction].map(([action, resources]) => ({ action, resources })),
+        },
+      ];
+    })
+  );
+}
+
+module.exports = { hostCollections, hostGrants, atlasRoles };

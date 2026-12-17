@@ -586,6 +586,7 @@ app.use('/api/seller', apiLimiter, earningsRoutes);
 app.use('/api/marketplace', apiLimiter, productRoutes);
 app.use('/api/catalog-pilot', apiLimiter, catalogPilotRoutes);
 app.use('/api/catalog/v1', apiLimiter, catalogListingRoutes);
+app.use('/api/moderation', apiLimiter, require('./routes/moderationRoutes'));
 app.use('/api/orders', apiLimiter, orderRoutes);
 app.use('/api/order-returns', apiLimiter, orderReturnRoutes);
 app.use('/api/payments', paymentRoutes);
@@ -676,15 +677,26 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
     }
 
     startPendingPaymentExpiryJob();
+    if (require('./services/moderationListing').enabled()) {
+      const run = async () => {
+        try { await require('./services/moderationService').sweep(); }
+        catch (error) { console.warn('[moderation] sweep failed',error.name); }
+        finally { setTimeout(run, 60000).unref(); }
+      };
+      void run();
+    }
     startBackInStockAlerts(io);
     }
     startCheckoutExpiry();
 
-    const bindHost = process.env.NODE_ENV === 'development' && process.env.BACKEND_BIND_HOST === '127.0.0.1'
+    const localUrl = `http://localhost:${process.env.PORT}`;
+    const useLocalUrl = process.env.NODE_ENV === 'development' &&
+      normalizeCorsOrigin(process.env.BACKEND_PUBLIC_URL) === localUrl;
+    const bindHost = useLocalUrl || (process.env.NODE_ENV === 'development' && process.env.BACKEND_BIND_HOST === '127.0.0.1')
       ? '127.0.0.1' : '0.0.0.0';
     server.listen(process.env.PORT, bindHost, () => {
       console.log(`✅ Server running on port ${process.env.PORT}`);
-      console.log(`✅ Server accessible at http://${bindHost}:${process.env.PORT}`);
+      console.log('✅ Server accessible at', useLocalUrl ? localUrl : `http://${bindHost}:${process.env.PORT}`);
       console.log('✅ Socket.io initialized');
 
       if (isSyntheticSocketLoadWorker) {

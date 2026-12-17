@@ -142,8 +142,10 @@ const expireClaimedOrder = async (orderId, claimTime) => {
       for (const item of order.items.filter(entry => entry.type === 'physical')) {
         const qty = Number(item.qty);
         if (!Number.isInteger(qty) || qty <= 0) continue;
-        const [filter, update] = inventoryMutation(item.productId, item.variantId, qty);
-        await Product.updateOne(filter, update, { session }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+        const [filter, update] = inventoryMutation(item.productId, item.variantId, qty, item.qcOfferId);
+        await require('./moderationCheckout').move(item.qcOfferId,qty,session);
+        const restored = await Product.updateOne(filter, update, { session }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+        if (item.qcOfferId && !restored.modifiedCount) throw new Error('Inventory restoration failed.');
       }
     }
 

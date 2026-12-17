@@ -1,5 +1,21 @@
 # Catalog QC evidence checklist
 
+## Development marketplace review
+
+Use [the marketplace console](marketplace-moderation.md) for development submissions. Keep the synthetic sources described below in the isolated rehearsal. The senior verifier must consult the authorized sources and enter the record reference, date and finding separately for each check. Keep bank numbers, identity documents and raw provider responses out of these fields.
+
+1. Confirm the redacted registration, store eligibility and usable payout destination.
+2. Compare the submitted title, template, specifications, exact options, SKU, stock, price, floor, item and packed dimensions, returns, shipping and ordered gallery with the listing record.
+3. Record product identity or why a new product is appropriate. Verify the identifier, brand and edition when applicable.
+4. Check the rule and version for every assigned category on every enabled option. Select verified or document why the requirement is inapplicable. Hold uncertain or unsupported cases.
+5. Verify maker or batch provenance and import status independently.
+6. Check dispatch and destination PINs against the fulfillment configuration. For partner delivery, record the admin-confirmed destination list. Confirm the year-round selling regions and packed weight.
+7. Verify the single-item pack against its source record. Select the corresponding gallery photo for each enabled variant.
+
+Use the earliest expiry or recheck date. Request private clarification only to resolve a specific gap. The console records manual verification and checks the binding, photo membership, coverage, completeness and expiry. It cannot establish whether a free-text source reference is authentic. Independent issuer and regulatory source validation remains a release gate.
+
+## Isolated pilot
+
 Approved for the synthetic physical pilot. The [catalog QC policy](catalog-qc-policy.md) sets the four checks and rollout categories. Specific regulatory evidence types, issuers and exemptions still require approval before they can clear a live listing.
 
 ## Checks for every listing

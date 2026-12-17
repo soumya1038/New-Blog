@@ -7,6 +7,7 @@ export const createDefaultForm = () => ({
   description: '',
   specifications: [{ key: '', value: '' }],
   category: [],
+  templateKey: '',
 
   // attributes (Amazon-style item specifics)
   brand: '',
@@ -84,6 +85,13 @@ export const rehydrateImageList = (images) =>
 export const isBlobLike = (value) => typeof Blob !== 'undefined' && value instanceof Blob;
 
 export const hasText = (value) => String(value || '').trim().length > 0;
+
+export const templateNumberError = (field, value) => {
+  if (field.type !== 'number' || !String(value ?? '').trim()) return '';
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= field.min && number <= field.max
+    ? '' : `${field.label} must be a whole number from ${field.min} to ${field.max}.`;
+};
 
 export const cleanSpecifications = (items) =>
   (items || [])
@@ -196,21 +204,25 @@ export const revokeVariantImages = (combinations) => {
 };
 
 export const getStepSignatures = (form, images = [], digitalFile = null) => ({
+  category: JSON.stringify([form.category, form.templateKey]),
   basic: JSON.stringify({
     type: form.type,
     title: String(form.title || '').trim(),
     description: String(form.description || '').trim(),
-    specifications: cleanSpecifications(form.specifications),
-    category: form.category || [],
+    ...(form.type !== 'physical' && {
+      specifications: cleanSpecifications(form.specifications),
+      category: form.category || [],
+    }),
   }),
   attributes: JSON.stringify({
+    ...(form.type === 'physical' && { specifications: cleanSpecifications(form.specifications) }),
     brand: String(form.brand || '').trim(),
     manufacturer: String(form.manufacturer || '').trim(),
     modelNumber: String(form.modelNumber || '').trim(),
     bulletPoints: cleanBulletPoints(form.bulletPoints),
     identifierType: form.identifierType,
     identifierValue: String(form.identifierValue || '').trim(),
-    searchKeywords: String(form.searchKeywords || '').trim(),
+    ...(form.type !== 'physical' && { searchKeywords: String(form.searchKeywords || '').trim() }),
     condition: form.condition,
     warranty: String(form.warranty || '').trim(),
     countryOfOrigin: String(form.countryOfOrigin || '').trim(),
@@ -252,6 +264,7 @@ export const getStepSignatures = (form, images = [], digitalFile = null) => ({
     currency: form.currency,
   }),
   marketing: JSON.stringify({
+    ...(form.type === 'physical' && { searchKeywords: form.searchKeywords }),
     seoTitle: String(form.seoTitle || '').trim(),
     seoDescription: String(form.seoDescription || '').trim(),
     promoBanner: String(form.promoBanner || '').trim(),
@@ -267,10 +280,12 @@ export const getStepSignatures = (form, images = [], digitalFile = null) => ({
 
 export const getCompletedSteps = (form, images = [], digitalFile = null) => {
   const completed = [];
+  if (form.type === 'physical' && form.category.length) completed.push('category');
 
   if (hasText(form.type) && hasText(form.title)) completed.push('basic');
 
-  if (hasText(form.brand) || cleanBulletPoints(form.bulletPoints).length > 0) {
+  if (hasText(form.brand) || cleanBulletPoints(form.bulletPoints).length > 0 ||
+    (form.type === 'physical' && cleanSpecifications(form.specifications).length)) {
     completed.push('attributes');
   }
 
@@ -295,7 +310,7 @@ export const getCompletedSteps = (form, images = [], digitalFile = null) => {
 
   if (form.isFree || hasText(form.price)) completed.push('pricing');
 
-  if (hasText(form.promoBanner) || hasText(form.seoTitle) || hasText(form.seoDescription) || (form.badges || []).length > 0 || cleanFaqs(form.faqs).length > 0) {
+  if ((form.type === 'physical' && hasText(form.searchKeywords)) || hasText(form.promoBanner) || hasText(form.seoTitle) || hasText(form.seoDescription) || (form.badges || []).length > 0 || cleanFaqs(form.faqs).length > 0) {
     completed.push('marketing');
   }
 

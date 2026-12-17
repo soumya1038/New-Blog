@@ -1132,6 +1132,7 @@ const AdminDashboard = () => {
           </h1>
           {isAdmin && <CatalogPilotLink userId={user?._id || user?.id} review />}
           {isAdmin && <ApieLink userId={user?._id || user?.id} review />}
+          {process.env.NODE_ENV === 'development' && isAdmin && <Link className="font-semibold underline underline-offset-4" to="/admin/moderation">Moderation</Link>}
           {isCoAdmin && (
             <span className="bg-blue-100 dark:bg-blue-900/40 text-blue-700 dark:text-blue-300 px-4 py-2 rounded-lg font-semibold border border-blue-200 dark:border-blue-700/50">
               {t('Read-Only Access')}

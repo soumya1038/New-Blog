@@ -147,8 +147,10 @@ const releasePhysicalInventory = async (order) => {
     for (const item of order.items.filter(i => i.type === 'physical')) {
       const qty = safeItemQuantity(item.qty);
       if (!qty) continue;
-      const [filter, update] = inventoryMutation(item.productId, item.variantId, qty);
-      await Product.updateOne(filter, update, { session }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+      const [filter, update] = inventoryMutation(item.productId, item.variantId, qty, item.qcOfferId);
+      await require('../services/moderationCheckout').move(item.qcOfferId,qty,session);
+      const restored = await Product.updateOne(filter, update, { session }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+      if (item.qcOfferId && !restored.modifiedCount) throw new Error('Inventory restoration failed.');
     }
 
     await session.commitTransaction();
@@ -668,6 +670,7 @@ exports.restockProduct = async (req, res) => {
       .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
     if (product.type !== 'physical') return res.status(400).json({ success: false, message: 'Only physical products can be restocked.' });
+    if (product.qcManaged) return res.status(409).json({success:false,message:'Submit stock changes through the product review editor.'});
     if (variantId === null) return res.status(400).json({ success: false, message: 'Invalid variant.' });
     const variant = resolvePurchaseVariant(product, variantId);
     if (!variant) return res.status(409).json({ success: false, message: 'Choose a variant from this listing to restock.' });

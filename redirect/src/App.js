@@ -45,6 +45,8 @@ const UserProfile = lazy(() => import('./pages/UserProfile'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Drafts = lazy(() => import('./pages/Drafts'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
+const Moderation = lazy(() => import('./pages/Moderation'));
+const SellerVerification = lazy(() => import('./pages/Moderation/SellerVerification'));
 const VerifyEmail = lazy(() => import('./pages/VerifyEmail'));
 const ChatNew = lazy(() => import('./pages/ChatNew'));
 const GroupTopicHistory = lazy(() => import('./pages/GroupTopicHistory'));
@@ -648,6 +650,10 @@ function AppContent() {
             <Route path="/notifications" element={<Notifications />} />
             <Route path="/drafts" element={<Drafts />} />
             <Route path="/admin" element={<AdminDashboard />} />
+            {process.env.NODE_ENV === 'development' && <>
+              <Route path="/admin/moderation/:id?" element={<Moderation />} />
+              <Route path="/seller/verification" element={<SellerVerification />} />
+            </>}
             {process.env.NODE_ENV === 'development' && <Route path="/admin/catalog-pilot" element={<CatalogPilot review />} />}
             {process.env.NODE_ENV === 'development' && <>
               <Route path="/admin/bookmark-reviews" element={<ApieListing review />} />

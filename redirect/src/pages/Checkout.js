@@ -56,7 +56,7 @@ const Checkout = () => {
   const [savedAddresses, setSavedAddresses] = useState([]);
   const [address,  setAddress]  = useState({
     name: user?.name || '', phone: user?.phone || '',
-    addressLine1: '', addressLine2: '', city: '', state: '', pin: '', country: 'India',
+    addressLine1: '', addressLine2: '', city: '', district: '', state: '', pin: '', country: 'India',
   });
   const [deliveryOpen, setDeliveryOpen] = useState(true);
   const [selectedAddressId, setSelectedAddressId] = useState('');
@@ -132,6 +132,7 @@ const Checkout = () => {
       addressLine1: '',
       addressLine2: '',
       city: '',
+      district: '',
       state: '',
       pin: '',
       country: 'India',
@@ -145,6 +146,7 @@ const Checkout = () => {
       addressLine1: saved?.addressLine1 || '',
       addressLine2: saved?.addressLine2 || '',
       city: saved?.city || '',
+      district: saved?.district || '',
       state: saved?.state || '',
       pin: saved?.pin || '',
       country: saved?.country || 'India',
@@ -389,13 +391,15 @@ const Checkout = () => {
                             { k: 'addressLine1', label: 'Address Line 1',  span: 2 },
                             { k: 'addressLine2', label: 'Address Line 2 (optional)', span: 2 },
                             { k: 'city',         label: 'City',            span: 1 },
+                            { k: 'district',     label: 'District (for PINs shared by states)', span: 1 },
                             { k: 'state',        label: 'State',           span: 1 },
                             { k: 'pin',          label: 'PIN Code',        span: 1 },
                             { k: 'country',      label: 'Country',         span: 1 },
                           ].map(f => (
                             <div key={f.k} className={f.span === 2 ? 'col-span-2' : ''}>
-                              <label className="block text-xs text-[var(--text-muted)] mb-1">{f.label}</label>
+                              <label htmlFor={'delivery-'+f.k} className="block text-xs text-[var(--text-muted)] mb-1">{f.label}</label>
                               <input
+                                id={'delivery-'+f.k}
                                 value={address[f.k]}
                                 onChange={e => setAddr(f.k, e.target.value)}
                                 className="w-full px-3 py-2 text-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-violet-500"

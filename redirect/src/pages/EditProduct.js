@@ -1,4 +1,5 @@
 import React, { useState, useContext, useRef, useEffect } from 'react';
+import VerificationFields, {declarationsFor,verificationError} from './AddProduct/VerificationFields';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { useTranslation }   from 'react-i18next';
 import { AuthContext }      from '../context/AuthContext';
@@ -40,6 +41,10 @@ const EditProduct = () => {
   const digitalRef= useRef();
 
   const [loadingProduct, setLoadingProduct] = useState(true);
+  const [review,setReview] = useState(null);
+  const submissionKey = useRef(null);
+  const variantPreviews = useRef(new Set());
+  useEffect(()=>{ const urls=variantPreviews.current; return ()=>urls.forEach(url=>URL.revokeObjectURL(url)); },[]);
   const [saving,         setSaving]         = useState(false);
   const [error,          setError]          = useState('');
   const [searchTagsError, setSearchTagsError] = useState('');
@@ -67,16 +72,22 @@ const EditProduct = () => {
   useEffect(() => {
     if (!id) return;
     api.get(`/marketplace/seller/products/${id}`)
-      .then(({ data }) => populateForm(data.product))
+      .then(({ data }) => { setReview(data.review); populateForm(data.product,data.review); })
       .catch(() => navigate('/seller/dashboard'))
       .finally(() => setLoadingProduct(false));
   }, [id, navigate]);
 
-  const populateForm = (p) => {
+  const populateForm = (p,reviewData) => {
     setSearchTagsEdited(false);
     setSearchTagsError('');
     setForm({
       type:          p.type || '',
+      verification:reviewData?.declarations,
+      templateKey:reviewData?.declarations?.templateKey,
+      brand:reviewData?.declarations?.brand,manufacturer:reviewData?.declarations?.manufacturer,
+      condition:reviewData?.declarations?.condition,identifierValue:reviewData?.declarations?.identifier,
+      countryOfOrigin:p.countryOfOrigin,variantsEnabled:!!p.variantListings?.length,
+      variantCombinations:(p.variantListings || []).map(row=>({...row,images:row.images.map(url=>({url,preview:url}))})), specifications:p.specifications || [],
       title:         p.title || '',
       description:   p.description || '',
       category:      p.category || [],
@@ -155,7 +166,7 @@ const EditProduct = () => {
   };
 
   const handleSave = async (publishStatus) => {
-    const err = validate();
+    const err = validate() || (review && publishStatus==='active' && verificationError(form,images));
     if (err) { setError(err); return; }
     setSaving(true); setError('');
 
@@ -171,7 +182,16 @@ const EditProduct = () => {
       fd.append('isFree',        form.isFree);
       fd.append('compareAtPrice',form.compareAtPrice || '');
       fd.append('currency',      form.currency);
-      fd.append('status',        publishStatus);
+      fd.append('status',review && publishStatus==='active'?'submitted':publishStatus);
+      if (review) {
+        submissionKey.current ||= crypto.randomUUID();
+        fd.append('revision',review.revision);
+        fd.append('baseStock',JSON.stringify(review.baseStock));
+        fd.append('requestKey',submissionKey.current);
+        fd.append('countryOfOrigin',form.countryOfOrigin);
+        fd.append('specifications',JSON.stringify(form.specifications));
+        fd.append('declarations',JSON.stringify(declarationsFor(form,images)));
+      }
       fd.append('seoTitle',      form.seoTitle || form.title);
       fd.append('seoDescription',form.seoDescription);
       fd.append('decoration',    JSON.stringify({ promoBanner: form.promoBanner, badges: form.badges, faqs: form.faqs }));
@@ -198,7 +218,15 @@ const EditProduct = () => {
       const newImages = images.filter(img => img.file);
       newImages.forEach(img => fd.append('images', img.file));
 
-      fd.append('existingImages', JSON.stringify(images.filter(i => !i.file && i.url).map(i => i.url)));
+      if (review && form.variantsEnabled) {
+        const uploads=[];
+        const order=form.variantCombinations.map(row=>({id:row.id,images:row.images.map(image=>
+          image.file?uploads.push(image.file)-1:image.url)}));
+        fd.append('variantListings',JSON.stringify(form.variantCombinations.map(({id,price,sku,stock,compareAtPrice})=>
+          ({id,price,sku,stock,compareAtPrice}))));
+        fd.append('galleryOrder',JSON.stringify(order));
+        uploads.forEach(file=>fd.append('variantImages',file));
+      } else fd.append('existingImages', JSON.stringify(images.filter(i => !i.file && i.url).map(i => i.url)));
 
       await api.put(`/marketplace/seller/products/${id}`, fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -213,8 +241,8 @@ const EditProduct = () => {
         });
       }
 
-      navigate('/seller/dashboard', {
-        state: { toast: publishStatus === 'active' ? 'Product updated & published!' : 'Changes saved.' },
+      navigate(review && publishStatus==='active'?'/seller/verification':'/seller/dashboard', {
+        state: { toast: publishStatus === 'active' ? (review?'Submitted for QC':'Product updated & published!') : 'Changes saved.' },
       });
     } catch (e) {
       const { field, message } = e.response?.data || {};
@@ -277,8 +305,34 @@ const EditProduct = () => {
           />
         </div>
 
-        {/* ── Images ───────────────────────────────────────────────────────── */}
-        <div className={sectionCls}>
+        {review?.stockChanged && <p role="alert">Stock changed after this proposal was saved. Current quantities are shown. Check them before resubmitting.</p>}
+        {review && form.variantsEnabled ? <div className={sectionCls}>
+          <h2 className="font-bold">Variant terms and photos</h2>
+          {form.variantCombinations.map(v=>{
+            const change=updates=>set('variantCombinations',form.variantCombinations.map(other=>other.id===v.id?{...v,...updates}:other));
+            return <fieldset key={v.id} className="space-y-3" disabled={v.active===false}>
+              <legend className="font-semibold">{Object.values(v.values).join(' / ')}{v.active===false?' · Disabled':''}</legend>
+              <div className="grid gap-3 sm:grid-cols-2">{Object.entries({price:'Price',compareAtPrice:'MRP',sku:'SKU',stock:'Stock'}).map(([field,label])=>
+                <label key={field}>{label}<input className={inputCls} type={field==='sku'?'text':'number'} min="0" value={v[field]??''} onChange={e=>change({[field]:e.target.value})}/></label>)}</div>
+              <div className="flex flex-wrap gap-3">{v.images.map((img,i)=><div key={img.preview}>
+                <img src={getSafeProductImageUrl(img)} className="h-24 w-24 object-contain" alt={'Photo '+(i+1)}/>
+                <button type="button" className="min-h-11 underline" onClick={()=>change({images:v.images.filter((_,j)=>i!==j)})}>Remove</button>
+              </div>)}</div>
+              <label>Add photos<input type="file" accept="image/jpeg,image/png,image/webp" multiple className={inputCls}
+                onChange={e=>{
+                  const files=Array.from(e.target.files);
+                  e.target.value='';
+                  if(files.length+v.images.length>8 || files.some(file=>file.size>MAX_PRODUCT_IMAGE_SIZE_BYTES)){
+                    setError('Use up to eight photos of 4 MB each.');return;
+                  }
+                  change({images:[...v.images,...files.map(file=>{
+                    const preview=URL.createObjectURL(file);variantPreviews.current.add(preview);return {file,preview};
+                  })]});
+                }}/>
+              </label>
+            </fieldset>;
+          })}
+        </div> : <div className={sectionCls}>
           <h2 className="font-bold text-[var(--text-primary)]">Images</h2>
           <p className="text-xs text-[var(--text-muted)]">Existing images shown. Add new ones up to 4MB each or remove to update.</p>
           <div className="grid grid-cols-4 gap-3">
@@ -308,7 +362,7 @@ const EditProduct = () => {
             )}
           </div>
           <input ref={fileRef} type="file" accept="image/*" multiple onChange={handleImageSelect} className="hidden" />
-        </div>
+        </div>}
 
         {/* ── Type-specific ─────────────────────────────────────────────────── */}
         {form.type === 'digital' && (
@@ -479,6 +533,10 @@ const EditProduct = () => {
           </InputField>
         </div>
 
+        {review && <>
+          {form.specifications.map((spec,i)=><InputField key={i} label={spec.key}><input className={inputCls} value={spec.value || ''} onChange={e=>set('specifications',form.specifications.map((s,j)=>i===j?{...s,value:e.target.value}:s))}/></InputField>)}
+          <VerificationFields form={form} set={set} images={images}/>
+        </>}
         {error && (
           <div className="p-4 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 text-sm">{error}</div>
         )}
@@ -491,7 +549,7 @@ const EditProduct = () => {
           <button onClick={() => handleSave('active')} disabled={saving}
             className="flex-1 py-3 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-semibold text-sm transition-colors disabled:opacity-50">
             <FaSave className="inline mr-1.5" size={12} />
-            {saving ? 'Updating…' : 'Update & Publish'}
+            {saving ? 'Updating…' : review ? 'Submit for QC' : 'Update & Publish'}
           </button>
         </div>
       </div>

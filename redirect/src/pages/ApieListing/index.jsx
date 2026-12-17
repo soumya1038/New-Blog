@@ -1,8 +1,9 @@
 import React, { useContext, useEffect, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import api from '../../services/api';
 import { APIE_ROOT, APIE_SCHEMAS, useApieAccess } from '../../components/ApieLink';
+import { useStartListing } from './useStartListing';
 import { DraftEditor } from './DraftEditor';
 import { Field, primary, secondary } from './ListingFields';
 import { hasFrozenReviewDetails, ListingPreview } from './ListingPreview';
@@ -22,7 +23,7 @@ const evidenceFields = [
 ];
 
 function DraftList({ review, userId }) {
-  const navigate = useNavigate();
+  const start = useStartListing(userId);
   const path = endpoint(review);
   const [page, setPage] = useState(null);
   const [status, setStatus] = useState('submitted');
@@ -31,10 +32,7 @@ function DraftList({ review, userId }) {
   const [categories, setCategories] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState('');
   const categoryKey = selectedCategory || categories[0]?.categoryKey;
-  const [creating, setCreating] = useState(false);
-  const [activeListing, setActiveListing] = useState(null);
-  const createInFlight = useRef(false);
-  const request = useRef(null);
+  const { creating, activeListing } = start;
   useEffect(() => {
     const controller = new AbortController();
     setError(null);
@@ -54,31 +52,6 @@ function DraftList({ review, userId }) {
     return () => controller.abort();
   }, [review]);
 
-  const create = async () => {
-    if (createInFlight.current || !categoryKey) return;
-    createInFlight.current = true;
-    setCreating(true);
-    setError(null);
-    const key = `apie-create:${userId}`;
-    if (sellerDraftManagementEnabled) try {
-      request.current ||= sessionStorage.getItem(key) || globalThis.crypto.randomUUID();
-      sessionStorage.setItem(key, request.current);
-    } catch { /* The current request can still use an in-memory key. */ }
-    request.current ||= globalThis.crypto.randomUUID();
-    try {
-      const { data } = await api.post(path, { categoryKey, clientRequestId: request.current });
-      if (sellerDraftManagementEnabled) try { sessionStorage.removeItem(key); } catch { /* Storage is optional. */ }
-      request.current = null;
-      if (sellerDraftManagementEnabled) navigate(`${sellerPath}/${data.draft.id}`);
-      else setActiveListing(data.draft.id);
-    } catch (error) {
-      setError(getError(error));
-    } finally {
-      createInFlight.current = false;
-      setCreating(false);
-    }
-  };
-
   if (activeListing) return <SellerEditor key={activeListing} id={activeListing} userId={userId} startEditing />;
 
   return <>
@@ -95,18 +68,18 @@ function DraftList({ review, userId }) {
       </select></label> : <div className="flex flex-wrap items-end gap-2">
         <label className="grid gap-1 text-sm">Product type
           <select className="min-h-11 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] px-2"
-            value={categoryKey || ''} disabled={creating || Boolean(request.current) || !categories.length}
+            value={categoryKey || ''} disabled={creating || start.retrying || !categories.length}
             onChange={event => setSelectedCategory(event.target.value)}>
             {!categories.length && <option value="">Loading types…</option>}
             {categories.map(item => <option key={item.categoryKey} value={item.categoryKey}>{item.label}</option>)}
           </select>
         </label>
-        <button type="button" className={primary} onClick={create} disabled={creating || !categoryKey}>
+        <button type="button" className={primary} onClick={() => start.create(categoryKey)} disabled={creating || !categoryKey}>
           {creating ? 'Starting listing…' : 'New listing'}
         </button>
       </div>}
     </header>
-    {error && <p role="alert" className="py-3 text-sm text-red-600 dark:text-red-400">{error}</p>}
+    {(error || start.error) && <p role="alert" className="py-3 text-sm text-red-600 dark:text-red-400">{error || start.error}</p>}
     {!page && !error && <p role="status" className="py-4">Loading listings…</p>}
     {page && (page.items.length ? <ul className="divide-y divide-[var(--border-color)]">
       {page.items.map(row => <li key={row.id}>

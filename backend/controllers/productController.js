@@ -1,4 +1,9 @@
 const Product  = require('../models/Product');
+const moderation = require('../services/moderationListing');
+const {available:moderationReady} = require('../services/moderationStorage');
+const moderationUnavailable = res => res.status(503).json({success:false,
+  message:'Review storage needs setup. Keep your work with Save on this device and retry later.'});
+const { ModerationWork, ModerationFlag } = require('../models/marketplaceModeration');
 const Review   = require('../models/Review');
 const Order    = require('../models/Order');
 const User     = require('../models/User');
@@ -234,6 +239,7 @@ const normalizeVariantListings = (value) => {
     return {
       id,
       values,
+      active: variant.active !== false,
       title: normalizeBoundedOptionalText(variant?.title, 200, 'Variant title'),
       description: normalizeBoundedOptionalText(variant?.description, 10000, 'Variant description'),
       specifications,
@@ -352,16 +358,17 @@ const ensureUserCart = async (userId) => {
 
 const getPopulatedCartForUser = async (userId) => {
   const cart = await Cart.findOne({ userId })
-    .populate('items.productId', CART_PRODUCT_POPULATE_FIELDS)
+    .populate('items.productId', CART_PRODUCT_POPULATE_FIELDS+' qcManaged qcApproval qcBlocked qcValidUntil')
     .lean();
   if (!cart) return { items: [], couponCode: '' };
   for (const item of cart.items) {
     const product = item.productId;
     if (!product) continue;
     const variant = resolvePurchaseVariant(product, item.variantId);
-    const { variantListings, ...publicProduct } = product;
+    const { variantListings, qcManaged, qcApproval, qcBlocked, qcValidUntil, ...publicProduct } = product;
     item.productId = publicProduct;
-    item.unavailable = !variant || product.status !== 'active' || Boolean(variant.id && variant.stock < item.qty);
+    item.unavailable = !variant || product.status !== 'active' || Boolean(variant.id && variant.stock < item.qty) ||
+      Boolean(qcManaged && (!qcApproval || qcBlocked || !(qcValidUntil>new Date())));
     if (variant?.id) {
       publicProduct.title = variant.title;
       publicProduct.price = variant.price;
@@ -587,6 +594,12 @@ const sanitizePublicProduct = (product, { includeDigitalPreview = false } = {}) 
   const obj = typeof product.toObject === 'function' ? product.toObject() : { ...product };
 
   delete obj.imagePublicIds;
+  delete obj.qcApproval;
+  delete obj.qcManaged;
+  delete obj.qcDraft;
+  delete obj.qcDraftRevision;
+  delete obj.qcBlocked;
+  delete obj.qcValidUntil;
   delete obj.transparentThumbnailPublicId;
   delete obj.backgroundRemovalStatus;
   delete obj.backgroundRemovalError;
@@ -1278,6 +1291,7 @@ exports.createProduct = async (req, res) => {
     if (!MARKETPLACE_PRODUCT_TYPES.has(type)) {
       return res.status(400).json({ success: false, message: 'Invalid product type.' });
     }
+    if (type==='physical' && moderation.enabled() && status!=='draft' && !await moderationReady()) return moderationUnavailable(res);
 
     if (status === 'active' && !searchKeywords?.length) {
       return res.status(400).json({ success: false, field: 'searchKeywords', message: 'Enter at least one Search Tag before publishing.' });
@@ -1378,6 +1392,14 @@ exports.createProduct = async (req, res) => {
     }
 
     product.backgroundRemovalStatus = product.thumbnail ? 'pending' : 'skipped';
+    if (type === 'physical' && moderation.enabled()) {
+      product.qcManaged = true;
+      product.status = 'draft';
+      const result = await moderation.stage(product, body, true, moderation.requestHash(req));
+      if (result.replay) await destroyCloudinaryAssets({ imagePublicIds: uploadedImagePublicIds });
+      uploadedImagePublicIds = [];
+      return res.status(201).json({ success:true, ...result });
+    }
     await product.save();
     uploadedImagePublicIds = [];
     let responseProduct = await Product.findById(product._id).select('+searchKeywords');
@@ -1401,10 +1423,49 @@ exports.updateProduct = async (req, res) => {
   let uploadedImagePublicIds = [];
   try {
     const product = await Product.findOne({ _id: req.params.id, sellerId: req.user._id })
-      .select('+digital.fileUrl +digital.filePublicId +searchKeywords');
+      .select('+digital.fileUrl +digital.filePublicId +searchKeywords +qcDraft');
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
     const body = normalizeProductBody(req.body);
     const requestedPrice = body.price !== undefined ? Number(body.price) : null;
+    if (product.qcManaged) {
+      if (!(product.qcDraft && body.status==='draft') && !await moderationReady()) return moderationUnavailable(res);
+      const work = product.qcDraft || await ModerationWork.findById(product._id);
+      if (!work || !moderation.enabled()) throw buildValidationError('Marketplace review is unavailable.',409);
+      if (work.proposal) product.set(work.proposal);
+      if (req.body.existingImages && parseImageListField(req.body.existingImages).some(url=>!product.images.includes(url)))
+        throw buildValidationError('Keep only images belonging to this submission.');
+      if (product.variantListings.length) {
+        if (getUploadedFiles(req,'images').length || req.body.existingImages !== undefined)
+          throw buildValidationError('Edit the variant gallery separately.');
+        if (body.variantListings) {
+          const saved = product.variantListings;
+          if (body.variantListings.length !== saved.length) throw buildValidationError('Retain each existing variant.');
+          const files = getUploadedFiles(req,'variantImages');
+          const positions = parseArrayField(req.body.galleryOrder);
+          const used = new Set();
+          for(const row of body.variantListings){
+            const current = saved.find(v=>v.id===row.id);
+            const order = positions?.find(v=>v.id===row.id)?.images;
+            if(!current || !Array.isArray(order) || order.length>8) throw buildValidationError('Invalid variant gallery.');
+            const urls=[], ids=[];
+            for (const value of order) {
+              if (Number.isInteger(value) && files[value] && !used.has(value)) {
+                used.add(value);
+                const asset=await uploadBufferToCloudinary(files[value],'lekhon/products');
+                uploadedImagePublicIds.push(asset.public_id);urls.push(asset.secure_url);ids.push(asset.public_id);
+              } else if(typeof value==='string' && current.images.includes(value) && !urls.includes(value)) {
+                urls.push(value);ids.push(current.imagePublicIds[current.images.indexOf(value)]);
+              } else throw buildValidationError('Use only photos from this variant.');
+            }
+            current.set({sku:row.sku,price:row.price,stock:row.stock,compareAtPrice:row.compareAtPrice,images:urls,imagePublicIds:ids});
+          }
+          if(used.size!==files.length) throw buildValidationError('Unassigned variant photo.');
+        }
+        const cover=product.variantListings.find(v=>v.active!==false);
+        if(cover) { product.images=cover.images;product.imagePublicIds=cover.imagePublicIds;product.thumbnail=cover.images[0]||''; }
+      }
+      if (body.decoration) body.decoration = {...product.decoration.toObject(), ...body.decoration};
+    }
     if (body.status === 'active' && product.status !== 'active' && !(body.searchKeywords ?? product.searchKeywords)?.length) {
       return res.status(400).json({ success: false, field: 'searchKeywords', message: 'Enter at least one Search Tag before publishing.' });
     }
@@ -1413,7 +1474,7 @@ exports.updateProduct = async (req, res) => {
       return res.status(400).json({ success: false, message: 'External products require a valid http or https URL.' });
     }
 
-    if (Number.isFinite(requestedPrice) && requestedPrice > Number(product.price || 0)) {
+    if (!product.qcManaged && Number.isFinite(requestedPrice) && requestedPrice > Number(product.price || 0)) {
       return res.status(403).json({
         success: false,
         message: 'Price increases need admin approval. Create a price-change token from your seller dashboard.',
@@ -1474,6 +1535,12 @@ exports.updateProduct = async (req, res) => {
       product.thumbnail = kept[0] || '';
     }
 
+    if (product.qcManaged) {
+      const result = await moderation.stage(product,body,false,moderation.requestHash(req));
+      if (result.replay) await destroyCloudinaryAssets({ imagePublicIds: uploadedImagePublicIds });
+      uploadedImagePublicIds = [];
+      return res.json({success:true,...result});
+    }
     const removedImageUrls = previousImages.filter(url => !(product.images || []).includes(url));
     const thumbnailChanged = product.thumbnail !== previousThumbnail;
 
@@ -1519,6 +1586,10 @@ exports.archiveProduct = async (req, res) => {
       .select('+digital.filePublicId');
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
 
+    if (product.qcManaged) {
+      await moderation.archive(product);
+      return res.json({success:true,message:'Archived.'});
+    }
     const imageCleanup = await destroyCloudinaryAssets({
       imagePublicIds: getProductImagePublicIds(product),
       rawPublicIds: [product.digital?.filePublicId],
@@ -1561,9 +1632,17 @@ exports.getSellerProducts = async (req, res) => {
       Product.countDocuments(query),
     ]);
 
+    const ids = products.filter(p=>p.qcManaged && !p.qcDraftRevision).map(p=>p._id);
+    const reviews = new Map();
+    if (ids.length) {
+      const work = await ModerationWork.find({_id:{$in:ids},sellerId:req.user._id}).select('current').lean();
+      const flags = await ModerationFlag.find({_id:{$in:work.map(w=>w.current).filter(Boolean)},sellerId:req.user._id})
+        .select('productId status outcome').lean();
+      for (const f of flags) reviews.set(String(f.productId),{reviewStatus:f.outcome||f.status,reviewOpen:f.status!=='resolved'});
+    }
     res.json({
       success: true,
-      products,
+      products:products.map(p=>p.qcManaged?{...p.toObject(),...reviews.get(p.id)}:p),
       total,
       page: parsedPage,
       limit: parsedLimit,
@@ -1580,8 +1659,25 @@ exports.getSellerProductById = async (req, res) => {
     const product = await Product.findOne({
       _id: req.params.id,
       sellerId: req.user._id,
-    }).select('+searchKeywords');
+    }).select('+searchKeywords +qcDraft');
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
+    if (product.qcManaged) {
+      const work = product.qcDraft || await ModerationWork.findById(product._id).lean();
+      if (!work) throw buildValidationError('Review data unavailable.',409);
+      const baseStock = moderation.stock(product);
+      const proposal = {...product.toObject(),...work.proposal};
+      const stockChanged = Boolean(work.published && work.proposal &&
+        JSON.stringify(work.baseStock) !== JSON.stringify(baseStock));
+      if (stockChanged) {
+        const quantities = new Map(baseStock);
+        for (const row of proposal.variantListings) {
+          if (quantities.has(row.id)) row.stock = quantities.get(row.id);
+        }
+        proposal.physical.stock = product.physical.stock;
+      }
+      return res.json({success:true,product:proposal,review:{
+        declarations:work.declarations,revision:work.revision,baseStock,stockChanged}});
+    }
     res.json({ success: true, product });
   } catch (error) {
     return sendProductError(res, error);

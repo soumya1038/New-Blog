@@ -3,7 +3,7 @@ import { FaMagic, FaPlus, FaTimes } from 'react-icons/fa';
 import { inputCls } from '../constants';
 
 export const FieldError = ({ id, message }) => (
-  message ? <p id={id} className="mt-1.5 text-xs font-medium text-red-600 dark:text-red-400">{message}</p> : null
+  message ? <p id={id} data-field-error tabIndex={-1} role="alert" className="mt-1.5 text-xs font-medium text-red-600 dark:text-red-400">{message}</p> : null
 );
 
 export const InputField = ({ id, label, required, children, hint, action, error }) => (

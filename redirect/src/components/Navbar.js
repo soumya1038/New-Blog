@@ -10,10 +10,21 @@ import CatalogSellerNavbar from './CatalogSellerNavbar';
 import { useTheme } from '../context/ThemeContext';
 import { getAuthToken } from '../utils/authSession';
 import { buildApiUrl } from '../utils/apiBaseUrl';
+import api from '../services/api';
 
 const Navbar = ({ compactSellerListing = false }) => {
   const { t } = useTranslation();
   const { user, logout } = useContext(AuthContext);
+  const [reviewer,setReviewer] = useState(false);
+  useEffect(()=>{
+    setReviewer(false);
+    if (process.env.NODE_ENV !== 'development' || !user || user.role==='admin') return;
+    const controller=new AbortController();
+    api.get('/moderation/access',{signal:controller.signal}).then(({data})=>{
+      if(!controller.signal.aborted)setReviewer(data.reviewer);
+    }).catch(()=>{});
+    return ()=>controller.abort();
+  },[user]);
   const navigate = useNavigate();
   const { isDark, toggleTheme } = useTheme();
   const [showDropdown, setShowDropdown] = useState(false);
@@ -220,6 +231,7 @@ const Navbar = ({ compactSellerListing = false }) => {
 
                   {showDropdown && (
                     <div className={`absolute right-0 mt-3 w-56 rounded-2xl z-[9999] ${dropdownPanelBase}`}>
+                      {reviewer && <Link to="/admin/moderation" onClick={()=>setShowDropdown(false)} className={dropdownAdminItem}>Moderation</Link>}
                       {(user.role === 'admin' || user.role === 'coAdmin') && (
                         <Link
                           to="/admin"
@@ -333,6 +345,7 @@ const Navbar = ({ compactSellerListing = false }) => {
                   </button>
                   {showDropdown && (
                     <div className={`absolute right-0 mt-2 w-48 rounded-xl z-[99999] ${dropdownPanelBase}`}>
+                      {reviewer && <Link to="/admin/moderation" onClick={()=>setShowDropdown(false)} className={dropdownAdminItem}>Moderation</Link>}
                       {(user.role === 'admin' || user.role === 'coAdmin') && (
                         <Link
                           to="/admin"
@@ -425,6 +438,7 @@ const Navbar = ({ compactSellerListing = false }) => {
                   </button>
                   {showDropdown && (
                     <div className={`absolute right-0 mt-2 w-48 rounded-xl z-[99999] ${dropdownPanelBase}`}>
+                      {reviewer && <Link to="/admin/moderation" onClick={()=>setShowDropdown(false)} className={dropdownAdminItem}>Moderation</Link>}
                       {(user.role === 'admin' || user.role === 'coAdmin') && (
                         <Link
                           to="/admin"
@@ -511,6 +525,7 @@ const Navbar = ({ compactSellerListing = false }) => {
                   </div>
                   <span className="font-bold text-lg">{user.username}</span>
                 </div>
+                {reviewer && <Link to="/admin/moderation" onClick={()=>setShowMobileMenu(false)} className="block p-3">Moderation</Link>}
                 {(user.role === 'admin' || user.role === 'coAdmin') && (
                   <Link
                     to="/admin"

@@ -1,11 +1,14 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import VerificationFields, { declarationsFor, verificationError } from './VerificationFields';
 import { useNavigate, Link } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import api from '../../services/api';
 import { useCatalogPilotAvailability } from '../../components/CatalogPilotLink';
+import { useApieCatalog } from '../../components/ApieLink';
+import { useStartListing } from '../ApieListing/useStartListing';
 
 import { BADGE_OPTIONS, MIN_PHYSICAL_RETURN_WINDOW_DAYS, TYPE_INFO } from './constants';
-import { FIELD_STEPS, getStepIndex, getWizardSteps } from './wizardSteps';
+import { fieldStepsFor, getStepIndex, getWizardSteps } from './wizardSteps';
 import {
   cleanBulletPoints,
   cleanFaqs,
@@ -16,6 +19,7 @@ import {
   hasProductWorkingInput,
   revokeVariantImages,
   serializeVariantsForUpload,
+  templateNumberError,
 } from './productFormUtils';
 import { useProductWorkingCopy } from './useProductWorkingCopy';
 import { serializeAplusModulesForUpload, revokeAplusObjectUrls } from './aplus/aplusSerialization';
@@ -26,7 +30,8 @@ import CameraCaptureModal from './components/CameraCaptureModal';
 import CancelConfirmModal from './components/CancelConfirmModal';
 import ProductTypeChooser from './components/ProductTypeChooser';
 
-import BasicInfoStep from './steps/BasicInfoStep';
+import { CategoryStep } from './steps/CategoryStep';
+import BasicInfoStep, { Specifications } from './steps/BasicInfoStep';
 import AttributesStep from './steps/AttributesStep';
 import ImagesStep from './steps/ImagesStep';
 import VariantsStep from './steps/VariantsStep';
@@ -37,8 +42,12 @@ import APlusContentStep from './steps/aplus/APlusContentStep';
 import ReviewStep from './steps/ReviewStep';
 
 const MAX_PRODUCT_IMAGE_SIZE_BYTES = 4 * 1024 * 1024;
+const CatalogEditor = process.env.NODE_ENV === 'development'
+  ? React.lazy(() => import('../ApieListing/DraftEditor').then(module => ({ default: module.DraftEditor }))) : null;
+const useGuidedStart = process.env.NODE_ENV === 'development' ? useStartListing : () => ({});
 
 const stepGuidance = {
+  category: 'Choose the closest category first. You can add more categories if buyers use different names for this item.',
   basic: 'Use a clear title and describe what the buyer receives.',
   attributes: 'Add facts that help shoppers recognize and find this product.',
   images: 'Show the actual item clearly. The first image is the cover.',
@@ -51,6 +60,9 @@ const stepGuidance = {
 };
 
 const fieldExamples = {
+  'Primary category': 'Books and stationery',
+  'Product type': 'Notebook',
+  'Product Title': 'A5 hardbound ruled notebook',
   'Product title': 'A5 hardbound ruled notebook',
   'Search Tags': 'banana, কলা, केला',
   'Selling Price': '₹499',
@@ -91,11 +103,37 @@ const SellerAddProduct = ({ user }) => {
   const steps = useMemo(() => getWizardSteps(form.type), [form.type]);
   const currentIndex = getStepIndex(steps, activeStepId);
   const currentStep = steps[currentIndex];
+  const fieldSteps = fieldStepsFor(form.type);
+  const [templates, setTemplates] = useState([]);
+  const [drafts, setDrafts] = useState(null);
+  const [guidedKey, setGuidedKey] = useState('');
+  const [returnToReview, setReturnToReview] = useState(false);
+  const userId = user._id || user.id;
+  const submissionKey = useRef(null);
+  const physical = form.type === 'physical';
+  const template = templates.find(item => item.key === form.templateKey && item.category === form.category[0]?.toLowerCase());
+  const start = useGuidedStart(userId);
+  const { catalog, status: catalogStatus } = useApieCatalog(physical ? userId : null);
+  const moderated = physical && process.env.NODE_ENV === 'development' && !catalog;
+  useEffect(() => {
+    if (!physical) return undefined;
+    const controller = new AbortController();
+    const { signal } = controller;
+    api.get('/marketplace/seller/product-templates', { signal }).then(({ data }) => {
+      if (!signal.aborted && Array.isArray(data.templates)) setTemplates(data.templates);
+    }).catch(() => { /* Custom specifications remain available on older servers. */ });
+    api.get('/marketplace/seller/products', { signal, params: { status: 'draft', limit: 5 } }).then(({ data }) => {
+      if (!signal.aborted) setDrafts((data.products || []).filter(row=>!row.reviewOpen));
+    }).catch(() => { if (!signal.aborted) setDrafts(null); });
+    return () => controller.abort();
+  }, [physical]);
 
   useEffect(() => { imagesRef.current = images; }, [images]);
   useEffect(() => { aplusModulesRef.current = form.aplusModules; }, [form.aplusModules]);
   useEffect(() => { variantCombinationsRef.current = form.variantCombinations; }, [form.variantCombinations]);
-  useEffect(() => { setHighestStepIndex((prev) => Math.min(prev, steps.length - 1)); }, [steps.length]);
+  useEffect(() => {
+    setHighestStepIndex(prev => Math.max(currentIndex, Math.min(prev, steps.length - 1)));
+  }, [currentIndex, steps.length]);
 
   const stopCamera = useCallback(() => {
     if (cameraStreamRef.current) {
@@ -126,16 +164,19 @@ const SellerAddProduct = ({ user }) => {
     !hasProductWorkingInput({ ...form, type: '' }, images, digitalFile);
   const pilotStatus = useCatalogPilotAvailability(canUsePilot ? (user._id || user.id) : null);
   const hasListingInput = restoreComplete && hasProductWorkingInput({ ...form, type: '' }, images, digitalFile);
+  const canStartGuided = process.env.NODE_ENV === 'development' && physical && catalogStatus === 'available' &&
+    !hasSavedProgress && highestStepIndex === 0 && !hasProductWorkingInput({ ...form, type: '', category: [], templateKey: '' }, images, digitalFile);
+  const guided = canStartGuided && catalog.categories.find(item => item.categoryKey === guidedKey);
 
   useEffect(() => {
-    if (!hasListingInput) return undefined;
+    if (!hasListingInput || start.activeListing) return undefined;
     const warn = event => {
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
-  }, [hasListingInput]);
+  }, [hasListingInput, start.activeListing]);
 
   const describeField = event => {
     const field = event.target.closest('[data-listing-field]');
@@ -145,7 +186,7 @@ const SellerAddProduct = ({ user }) => {
 
   useEffect(() => {
     if (restoreComplete && !showTypeChooser) editorHeading.current?.focus();
-  }, [restoreComplete, showTypeChooser]);
+  }, [restoreComplete, showTypeChooser, currentIndex]);
 
   useEffect(() => () => {
     stopCamera();
@@ -169,14 +210,14 @@ const SellerAddProduct = ({ user }) => {
     setFieldErrors((prev) => {
       const next = { ...prev };
       let changed = false;
-      Object.entries(FIELD_STEPS).forEach(([field, fieldStep]) => {
+      Object.entries(fieldSteps).forEach(([field, fieldStep]) => {
         if (fieldStep === stepId && next[field]) { delete next[field]; changed = true; }
       });
       return changed ? next : prev;
     });
   };
 
-  const hasStepError = (stepId) => Object.entries(fieldErrors).some(([field]) => FIELD_STEPS[field] === stepId);
+  const hasStepError = (stepId) => Object.entries(fieldErrors).some(([field]) => fieldSteps[field] === stepId);
 
   const set = (key, value) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -247,13 +288,23 @@ const SellerAddProduct = ({ user }) => {
   };
 
   const validateStep = (stepId = currentStep.id) => {
+    if (stepId === 'category' && !form.category[0]) return { field: 'category', message: 'Choose a primary category.' };
     if (stepId === 'basic') {
       if (!form.type) return { field: 'type', message: 'Please select a product type.' };
       if (!form.title.trim()) return { field: 'title', message: 'Product title is required.' };
     }
-    if (stepId === 'attributes') {
+    if (stepId === fieldSteps.searchKeywords) {
       if (!form.searchKeywords.split(',').some(term => term.trim())) {
         return { field: 'searchKeywords', message: 'Enter at least one Search Tag.' };
+      }
+    }
+    if (stepId === 'attributes') {
+      if (physical && template) {
+        for (const field of template.fields) {
+          const row = form.specifications.find(item => item.templateField === field.key);
+          const message = templateNumberError(field, row?.value);
+          if (message) return { field: 'specifications', message };
+        }
       }
       if (!form.countryOfOrigin || !form.countryOfOrigin.trim()) {
         return { field: 'countryOfOrigin', message: 'Country of origin is required.' };
@@ -265,8 +316,14 @@ const SellerAddProduct = ({ user }) => {
     if (stepId === 'images' && !usesVariantGalleries && images.length === 0) {
       return { field: 'images', message: 'At least one product image is required.' };
     }
+    if (moderated && stepId==='images' && !usesVariantGalleries && images.length<2)
+      return {field:'images',message:'Add a second photo to help verify the product.'};
     if (stepId === 'variants' && form.variantsEnabled) {
       const active = form.variantCombinations.filter(combo => combo.active);
+      if (moderated && active.length>8) return {field:'variants',message:'Enable up to eight combinations.'};
+      if (moderated && form.variantAttributes.length>2) return {field:'variants',message:'Choose up to two option types for verification.'};
+      const photoCount=active.reduce((sum,v)=>sum+v.images.length,0);
+      if (moderated && (photoCount<2||photoCount>8)) return {field:'variants',message:'Use two to eight photos across enabled variants.'};
       if (!active.length) return { field: 'variants', message: 'Enable at least one variant or turn off variants.' };
       const missingPhoto = active.find(combo => !combo.images.length);
       if (missingPhoto) {
@@ -290,6 +347,9 @@ const SellerAddProduct = ({ user }) => {
       if (form.type === 'external' && !form.externalUrl.trim()) return { field: 'externalUrl', message: 'External URL is required.' };
     }
     if (stepId === 'pricing' && !form.isFree) {
+      if (moderated && usesVariantGalleries && Number(form.price)!==Math.min(...form.variantCombinations
+        .filter(v=>v.active).map(v=>Number(v.price===''?form.price:v.price))))
+        return {field:'price',message:'Set the base price to the lowest enabled variant price.'};
       if (!form.price) return { field: 'price', message: 'Enter a selling price or mark the product as free.' };
       const highestPrice = usesVariantGalleries
         ? Math.max(Number(form.price), ...form.variantCombinations.map(combo => Number(combo.price || form.price)))
@@ -306,19 +366,39 @@ const SellerAddProduct = ({ user }) => {
       const message = validateStep(steps[index].id);
       if (message) return { ...message, index };
     }
+    const message=moderated && verificationError(form,images);
+    if(message)return {message,field:'review',index:steps.length-1};
     return null;
   };
 
   const goNext = () => {
+    if (currentStep.id === 'category' && guided) {
+      void start.create(guided.categoryKey);
+      return;
+    }
     const message = validateStep();
-    if (message) { setFieldMessage(message.field, message.message); return; }
+    if (message) { showError(message); return; }
     clearStepErrors(currentStep.id);
+    if (returnToReview) { setReturnToReview(false); setActiveStepId('review'); return; }
     const nextIndex = Math.min(currentIndex + 1, steps.length - 1);
     setActiveStepId(steps[nextIndex].id);
     setHighestStepIndex((prev) => Math.max(prev, nextIndex));
   };
 
-  const goPrev = () => setActiveStepId(steps[Math.max(currentIndex - 1, 0)].id);
+  const showError = ({ field, message }) => {
+    setFieldMessage(field, message);
+    window.requestAnimationFrame(() => {
+      const target = document.querySelector('.lekhon-product-wizard [aria-invalid="true"], .lekhon-product-wizard [data-field-error]');
+      const input = target?.closest('[data-listing-field]')?.querySelector('input,select,textarea') || target;
+      input?.focus();
+      input?.scrollIntoView({ block: 'center' });
+    });
+  };
+  const goPrev = () => {
+    setReturnToReview(false);
+    if (currentIndex === 0) setChoosingType(true);
+    else setActiveStepId(steps[currentIndex - 1].id);
+  };
 
   const buildAiProduct = () => ({
     type: form.type,
@@ -351,7 +431,17 @@ const SellerAddProduct = ({ user }) => {
         else setFieldMessage('description', 'AI finished, but it did not return a description. Try again with a more specific title.');
       }
       if (target === 'specifications') {
-        if (data.specifications?.length) set('specifications', data.specifications);
+        if (Array.isArray(data.specifications) && data.specifications.length) setForm(current => {
+          const existing = current.specifications.filter(row => row.key || row.value);
+          const names = new Set(existing.map(row => String(row.key || '').trim().toLowerCase()));
+          const suggested = cleanSpecifications(data.specifications.filter(Boolean)).filter(row => {
+            const key = row.key.toLowerCase();
+            if (!key || !row.value || names.has(key)) return false;
+            names.add(key);
+            return true;
+          });
+          return { ...current, specifications: [...existing, ...suggested] };
+        });
         else setFieldMessage('specifications', 'AI finished, but it did not return specification rows. Add a little more product detail and try again.');
       }
       if (target === 'warranty') {
@@ -384,7 +474,7 @@ const SellerAddProduct = ({ user }) => {
     if (validation) {
       const failedIndex = validation.index ?? getStepIndex(steps, 'basic');
       setActiveStepId(steps[failedIndex].id);
-      setFieldMessage(validation.field, validation.message);
+      showError(validation);
       return;
     }
 
@@ -412,7 +502,12 @@ const SellerAddProduct = ({ user }) => {
       fd.append('price', form.isFree ? '0' : form.price);
       fd.append('isFree', form.isFree);
       fd.append('currency', form.currency);
-      fd.append('status', publishStatus);
+      fd.append('status', moderated && publishStatus === 'active' ? 'submitted' : publishStatus);
+      if (moderated) {
+        submissionKey.current ||= crypto.randomUUID();
+        fd.append('requestKey',submissionKey.current);
+        fd.append('declarations',JSON.stringify(declarationsFor(form,images)));
+      }
       fd.append('seoTitle', form.seoTitle || form.title);
       fd.append('seoDescription', form.seoDescription);
 
@@ -491,14 +586,14 @@ const SellerAddProduct = ({ user }) => {
       revokeAplusObjectUrls(form.aplusModules);
       revokeVariantImages(form.variantCombinations);
       await clearWorkingCopy();
-      navigate('/seller/dashboard', { state: { toast: publishStatus === 'active' ? 'Product published!' : 'Draft saved.' } });
+      navigate(moderated && publishStatus === 'active' ? '/seller/verification' : '/seller/dashboard', { state: { toast: publishStatus === 'active' ? (moderated ? 'Submitted for QC' : 'Product published!') : 'Draft saved.' } });
     } catch (err) {
       const { field, message } = err.response?.data || {};
       if (field === 'searchKeywords') {
-        setActiveStepId('attributes');
-        setFieldMessage('searchKeywords', message);
+        setActiveStepId(fieldSteps.searchKeywords);
+        showError({ field: 'searchKeywords', message });
       } else {
-        setFieldMessage('review', message || 'Failed to save product. Please try again.');
+        showError({field:'review',message:message || 'Failed to save product. Please try again.'});
       }
     } finally {
       setSaving(false);
@@ -540,7 +635,13 @@ const SellerAddProduct = ({ user }) => {
   const renderStep = () => {
     switch (currentStep.id) {
       case 'basic': return <BasicInfoStep {...stepProps} />;
-      case 'attributes': return <AttributesStep {...stepProps} />;
+      case 'category': return <CategoryStep form={form} set={set} templates={templates}
+        catalog={canStartGuided ? catalog : null} checking={catalogStatus === 'checking'}
+        selected={guided?.categoryKey} select={key => { setGuidedKey(key); clearFieldError('category'); }}
+        locked={start.creating || start.retrying} error={fieldErrors.category} />;
+      case 'attributes': return <AttributesStep {...stepProps}>
+        {physical && <Specifications {...stepProps} template={template} />}
+      </AttributesStep>;
       case 'images':
         return usesVariantGalleries
           ? <p className="rounded-xl border border-[var(--border-color)] p-4 text-sm">You added each gallery in Variants. The first active variant supplies the product cover.</p>
@@ -550,7 +651,9 @@ const SellerAddProduct = ({ user }) => {
       case 'pricing': return <PricingStep {...stepProps} />;
       case 'marketing': return <MarketingStep {...stepProps} />;
       case 'aplus': return <APlusContentStep {...stepProps} />;
-      case 'review': return <ReviewStep {...stepProps} />;
+      case 'review': return <><ReviewStep {...stepProps} moderated={moderated} onEdit={physical ? id => {
+        setReturnToReview(true); setActiveStepId(id);
+      } : undefined} />{moderated && <VerificationFields {...stepProps}/>}</>;
       default: return null;
     }
   };
@@ -565,7 +668,9 @@ const SellerAddProduct = ({ user }) => {
     }
     if (type !== selectedType) {
       set('type', type);
-      setActiveStepId('basic');
+      setGuidedKey('');
+      setReturnToReview(false);
+      setActiveStepId(getWizardSteps(type)[0].id);
       setHighestStepIndex(0);
       setFieldErrors({});
     }
@@ -573,6 +678,11 @@ const SellerAddProduct = ({ user }) => {
   };
 
   if (!restoreComplete) return <p role="status" className="p-6 text-sm">Checking for a saved listing…</p>;
+  if (CatalogEditor && start.activeListing) return <main className="lekhon-product-wizard mx-auto max-w-7xl px-4 py-6 text-[var(--text-primary)]">
+    <React.Suspense fallback={<p role="status">Opening listing…</p>}>
+      <CatalogEditor id={start.activeListing} userId={userId} limits={catalog.limits} startEditing wizard />
+    </React.Suspense>
+  </main>;
   if (showTypeChooser) {
     return <ProductTypeChooser currentType={selectedType} onChoose={chooseType}
       onBack={selectedType ? () => setChoosingType(false) : undefined}
@@ -590,10 +700,12 @@ const SellerAddProduct = ({ user }) => {
         <div className="flex items-center justify-between gap-3">
           <div>
             <button type="button" onClick={handleCancel} className="text-xs text-[var(--text-muted)] hover:underline">Back to seller dashboard</button>
-            <h1 ref={editorHeading} tabIndex={-1} className="mt-0.5 text-2xl font-bold text-[var(--text-primary)] focus:outline-none">Add New Product</h1>
+            <h1 ref={editorHeading} tabIndex={-1} className="mt-0.5 scroll-mt-20 text-2xl font-bold text-[var(--text-primary)] focus:outline-none">
+              {physical ? 'Add a physical product' : 'Add New Product'}
+            </h1>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
               <span className="text-[var(--text-secondary)]">{TYPE_INFO[selectedType].label}</span>
-              <button type="button" className="font-semibold underline underline-offset-2" onClick={() => setChoosingType(true)}>Change product type</button>
+              <button type="button" disabled={start.creating || start.retrying} className="font-semibold underline underline-offset-2" onClick={() => setChoosingType(true)}>Change product type</button>
             </div>
           </div>
           <div className="flex items-center gap-3 shrink-0">
@@ -608,20 +720,33 @@ const SellerAddProduct = ({ user }) => {
         )}
 
         <div className="grid items-start gap-4 md:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[11rem_minmax(0,1fr)_13rem] xl:grid-cols-[13rem_minmax(0,1fr)_15rem]">
+          <div className="min-w-0 space-y-4">
           <StepperNav
             steps={steps}
             activeIndex={currentIndex}
             highestIndex={highestStepIndex}
-            onSelect={(index) => setActiveStepId(steps[index].id)}
+            onSelect={(index) => { setReturnToReview(false); setActiveStepId(steps[index].id); }}
             hasStepError={hasStepError}
             isStepSaved={(stepId) => isStepSaved(stepId, currentStepSignatures)}
           />
+          {physical && drafts && <section aria-label="Saved drafts" className="text-sm">
+            <h2 className="font-semibold">Saved drafts</h2>
+            {!drafts.length && <p className="mt-1 text-xs text-[var(--text-secondary)]">No saved drafts</p>}
+            {drafts.map(row => <Link key={row._id} to={'/seller/edit-product/' + row._id} target="_blank" rel="noopener"
+              className="block truncate py-2 underline underline-offset-2">{row.title}</Link>)}
+          </section>}
+          </div>
           <div className="min-w-0 space-y-4" onFocusCapture={describeField}>
             {renderStep()}
-
-            <WizardActionBar
-              isFirstStep={currentIndex === 0}
+            {start.error && <p role="alert" className="text-sm text-red-600">{start.error}</p>}
+            {process.env.NODE_ENV === 'development' && guided ? <div className="flex items-center justify-between gap-2">
+              <button type="button" className="min-h-11 text-sm underline" onClick={goPrev} disabled={start.creating || start.retrying}>Back</button>
+              <button type="button" className="min-h-11 rounded-lg bg-violet-700 px-5 text-sm font-semibold text-white disabled:opacity-50"
+                disabled={start.creating} onClick={goNext}>{start.creating ? 'Starting…' : start.retrying ? 'Retry listing' : 'Start guided listing'}</button>
+            </div> : <WizardActionBar
+              isFirstStep={!physical && currentIndex === 0}
               isLastStep={currentIndex === steps.length - 1}
+              nextLabel={returnToReview ? 'Return to review' : physical && currentStep.id === 'aplus' && !form.aplusModules.length ? 'Skip for now' : 'Continue'}
               saving={saving}
               uploadingFile={uploadingFile}
               onCancel={handleCancel}
@@ -630,9 +755,10 @@ const SellerAddProduct = ({ user }) => {
               onLocalSave={handleLocalSave}
               onSaveDraft={() => handleSave('draft')}
               onPublish={() => handleSave('active')}
+              publishLabel={moderated ? 'Submit for QC' : 'Publish'}
               isLocalSaving={isLocalSaving}
               showLocalSaveSuccess={showLocalSaveSuccess}
-            />
+            />}
           </div>
           <aside className="sticky top-16 hidden min-w-0 space-y-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 text-sm lg:block" aria-label="Field guidance">
             <h2 className="font-semibold">Field guidance</h2>

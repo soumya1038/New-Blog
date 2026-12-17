@@ -21,6 +21,7 @@ const { runOnce } = require('../services/idempotencyService');
 const { refundExpiredCapturedPayment } = require('../services/paymentReservationService');
 const { getRazorpayProviderTimeoutMs, withProviderTimeout } = require('../utils/providerTimeouts');
 const { parseVariantId, resolvePurchaseVariant, inventoryMutation, orderProductQuantities } = require('../utils/purchaseVariant');
+const moderationCheckout = require('../services/moderationCheckout');
 
 const razorpay = () => new Razorpay({
   key_id:     process.env.RAZORPAY_KEY_ID,
@@ -82,6 +83,7 @@ const sanitizeShippingAddress = (shippingAddress = {}) => ({
   addressLine1: boundedString(shippingAddress.addressLine1, 220),
   addressLine2: boundedString(shippingAddress.addressLine2, 220),
   city: boundedString(shippingAddress.city, 100),
+  ...(shippingAddress.district && {district:boundedString(shippingAddress.district,100)}),
   state: boundedString(shippingAddress.state, 100),
   pin: boundedString(shippingAddress.pin, 20),
   country: boundedString(shippingAddress.country || 'India', 80),
@@ -162,7 +164,7 @@ const getStoredOrderBreakdown = order => ({
   total: Number(order.total || 0),
 });
 
-const sendExistingCheckoutResponse = (res, order, requestHash) => {
+const sendExistingCheckoutResponse = async (res, order, requestHash) => {
   if (!order || order.checkoutRequestHash !== requestHash) {
     return res.status(409).json({
       success: false,
@@ -195,6 +197,10 @@ const sendExistingCheckoutResponse = (res, order, requestHash) => {
     });
   }
 
+  if (order.items.some(item=>item.qcApproval)) {
+    if (!(order.payment.reservationExpiresAt > new Date())) return res.status(409).json({success:false,message:'Reservation expired.'});
+    await moderationCheckout.recheck(order);
+  }
   return res.json({
     success: true,
     reused: true,
@@ -246,8 +252,10 @@ const restorePhysicalStock = async (items = [], session = null) => {
   for (const item of items.filter(i => i.type === 'physical')) {
     const qty = parseOrderQuantity(item.qty);
     if (!qty) continue;
-    const [filter, update] = inventoryMutation(item.productId, item.variantId, qty);
-    await Product.updateOne(filter, update, session ? { session } : undefined).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+    const [filter, update] = inventoryMutation(item.productId, item.variantId, qty, item.qcOfferId);
+    await moderationCheckout.move(item.qcOfferId,qty,session);
+    const restored = await Product.updateOne(filter, update, session ? { session } : undefined).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+    if (item.qcOfferId && !restored.modifiedCount) throw new Error('Inventory restoration failed.');
   }
 };
 
@@ -382,7 +390,7 @@ exports.createPaymentOrder = async (req, res) => {
       .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     if (existingOrder) {
       await session.abortTransaction();
-      return sendExistingCheckoutResponse(res, existingOrder, checkoutRequestHash);
+      return await sendExistingCheckoutResponse(res, existingOrder, checkoutRequestHash);
     }
 
     const pendingOrderCount = await Order.countDocuments({
@@ -420,6 +428,7 @@ exports.createPaymentOrder = async (req, res) => {
     // Uses findOneAndUpdate with $inc so two concurrent requests cannot both succeed
     const productsById = new Map(dbProducts.map(product => [String(product._id), product]));
     const orderItems = [];
+    const floors = new Map();
     for (const item of items) {
       const p = productsById.get(String(item.productId).toLowerCase());
       const variant = resolvePurchaseVariant(p, item.variantId);
@@ -435,8 +444,14 @@ exports.createPaymentOrder = async (req, res) => {
         await session.abortTransaction();
         return res.status(400).json({ success: false, message: `Invalid quantity for "${p.title}".` });
       }
+      const binding = await moderationCheckout.check(p,variant.id,sanitizedShippingAddress,session);
+      if (binding) {
+        floors.set(orderItems.length,binding.floor);
+        delete binding.floor;
+        await moderationCheckout.move(binding.qcOfferId,-qty,session);
+      }
       if (p.type === 'physical') {
-        const [filter, update] = inventoryMutation(p._id, variant.id, -qty);
+        const [filter, update] = inventoryMutation(p._id, variant.id, -qty, binding?.qcOfferId);
         const result = await Product.updateOne(filter, update, { session }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
         if (result.modifiedCount !== 1) {
           await session.abortTransaction();
@@ -445,6 +460,7 @@ exports.createPaymentOrder = async (req, res) => {
       }
       const price = variant.price ?? p.price;
       orderItems.push({
+        ...binding,
         productId:  p._id,
         ...(variant.id && { variantId: variant.id }),
         sellerId:   p.sellerId,
@@ -493,6 +509,13 @@ exports.createPaymentOrder = async (req, res) => {
         .forEach((discountMinor, index) => { orderItems[index].couponDiscountMinor = discountMinor; });
     }
 
+    for (const [index,floor] of floors) {
+      const line = orderItems[index];
+      if (Math.round(line.price*100)*line.qty - (line.couponDiscountMinor || 0) < floor*line.qty) {
+        await session.abortTransaction();
+        return res.status(409).json({success:false,message:'This discount is unavailable for the selected product.'});
+      }
+    }
     if (isFreeShipping || subtotal >= FREE_SHIPPING_THRESHOLD()) shippingFee = 0;
 
     // ── Platform fee (FIX: single calculation from env, synced with frontend) ─
@@ -564,6 +587,7 @@ exports.createPaymentOrder = async (req, res) => {
     // Keep slow provider I/O outside the MongoDB transaction so checkout load does not hold DB locks.
     let rzpOrder;
     try {
+      await moderationCheckout.recheck(order);
       rzpOrder = await callRazorpay(razorpay().orders.create({
         amount:   amountInPaise,
         currency: orderCurrency,
@@ -601,6 +625,7 @@ exports.createPaymentOrder = async (req, res) => {
     if (session.inTransaction()) {
       await session.abortTransaction();
     }
+    if (error?.qcConflict) return res.status(409).json({success:false,message:error.message});
     if (error?.code === 11000 && error?.keyPattern?.checkoutKeyHash) {
       const idempotencyKey = normalizeIdempotencyKey(req.get('Idempotency-Key'));
       const requestItems = Array.isArray(req.body?.items) ? req.body.items : [];
@@ -616,7 +641,8 @@ exports.createPaymentOrder = async (req, res) => {
           .select('+checkoutKeyHash +checkoutRequestHash')
           .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
         if (existingOrder) {
-          return sendExistingCheckoutResponse(res, existingOrder, checkoutRequestHash);
+          return sendExistingCheckoutResponse(res, existingOrder, checkoutRequestHash).catch(()=>
+            res.status(409).json({success:false,message:'Unable to revalidate this reservation.'}));
         }
       }
     }

@@ -6,6 +6,7 @@ const path = require('path');
 const { protect, optionalAuth, sellerAuth } = require('../middleware/auth');
 const { digitalFileUploadLimiter, mediaUploadLimiter } = require('../middleware/uploadLimiters');
 const { getPublicPriceHistory } = require('../controllers/priceChangeController');
+const { physicalTemplates } = require('../utils/catalogCategoryAttributes');
 const { handleStockAlert } = require('../services/backInStockAlerts');
 const {
   createRedisBackedRateLimiter,
@@ -143,6 +144,11 @@ router.get('/wishlist',      protect, getWishlist);
 router.post('/wishlist/:id', protect, toggleWishlist);
 
 // ── Seller product management (static — MUST be before /:slug) ───────────────
+// Suggested physical specifications only. Active catalog schemas and QC use the guarded catalog API.
+router.get('/seller/product-templates', sellerAuth, (_req, res) => {
+  res.json({ templates: Object.entries(physicalTemplates).map(([key, { category, label, fields }]) =>
+    ({ key, category, label, fields })) });
+});
 router.get('/seller/products',       sellerAuth, getSellerProducts);
 router.post('/seller/products',      sellerAuth, mediaUploadLimiter, upload.fields([
   { name: 'images', maxCount: 8 },

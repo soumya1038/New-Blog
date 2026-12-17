@@ -21,7 +21,7 @@ const resolvePurchaseVariant = (product, variantId) => {
 };
 
 // The positional update is bound to the same row as the stock predicate.
-const inventoryMutation = (productId, variantId, delta) => {
+const inventoryMutation = (productId, variantId, delta, qcOfferId) => {
   const filter = { _id: productId };
   let path = 'physical.stock';
   if (variantId) {
@@ -35,7 +35,9 @@ const inventoryMutation = (productId, variantId, delta) => {
   } else if (delta < 0) {
     filter[path] = { $gte: -delta };
   }
-  return [filter, { $inc: { [path]: delta } }];
+  const changes = { [path]: delta };
+  if (variantId && qcOfferId) changes['physical.stock'] = delta;
+  return [filter, { $inc: changes }];
 };
 
 const orderProductQuantities = (items) => {

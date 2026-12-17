@@ -195,7 +195,7 @@ const Notifications = () => {
                   />
                   <div className="flex-1 min-w-0 pr-4">
                     <p className="text-sm text-[var(--text-primary)]">
-                      {notification.type?.startsWith('seller_') || notification.type === 'back_in_stock' ? (
+                      {notification.type === 'moderation' ? <Link className="underline underline-offset-4" to={notification.moderationPath || '/seller/verification'} onClick={()=>void markAsRead(notification._id)}>{notification.message}</Link> : notification.type?.startsWith('seller_') || notification.type === 'back_in_stock' ? (
                         notification.message
                       ) : (
                         <>

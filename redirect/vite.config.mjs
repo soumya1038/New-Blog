@@ -33,8 +33,8 @@ const jsxInJsPlugin = () => ({
 
 const buildClientEnvDefinitions = (mode) => {
   scrubClientEnv();
-  const loadedEnv = loadEnv(mode, process.cwd(), '');
-  const env = { ...loadedEnv, ...process.env };
+  // The rehearsal uses this checkout's React code without the regular app's API override.
+  const env = mode === 'apie' ? {} : { ...loadEnv(mode, process.cwd(), ''), ...process.env };
   const nodeEnv = mode === 'production' ? 'production' : 'development';
   const definitions = {
     'process.env.NODE_ENV': JSON.stringify(nodeEnv),
@@ -51,9 +51,13 @@ const buildClientEnvDefinitions = (mode) => {
 };
 
 const proxyPort = Number(process.env.APIE_LOCAL_PROXY_PORT);
-const localProxy = `http://127.0.0.1:${Number.isInteger(proxyPort) && proxyPort >= 1024 && proxyPort <= 65535 ? proxyPort : 5000}`;
+const defaultProxy = `http://127.0.0.1:${Number.isInteger(proxyPort) && proxyPort >= 1024 && proxyPort <= 65535 ? proxyPort : 5000}`;
 
-export default defineConfig(({ mode }) => ({
+export default defineConfig(({ mode, command }) => {
+  if (mode === 'apie' && command !== 'serve') throw new Error('APIE rehearsal is development only.');
+  const localProxy = mode === 'apie' ? 'http://127.0.0.1:5603' : defaultProxy;
+  return {
+  ...(mode === 'apie' && { envDir: false, cacheDir: 'node_modules/.vite-apie' }),
   plugins: [
     jsxInJsPlugin(),
     react({
@@ -111,4 +115,5 @@ export default defineConfig(({ mode }) => ({
     environment: 'node',
     globals: true,
   },
-}));
+  };
+});

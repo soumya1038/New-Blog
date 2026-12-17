@@ -525,6 +525,7 @@ const SellerDashboard = () => {
               <h2 className="font-bold text-[var(--text-primary)]">My Products ({products.length})</h2>
               <div className="flex flex-wrap items-center gap-2">
                 <ApieLink userId={isSeller ? user?._id || user?.id : null} />
+                {process.env.NODE_ENV === 'development' && <Link className="text-sm font-semibold underline underline-offset-4" to="/seller/verification">Product verification</Link>}
                 <Link to="/seller/add-product" className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-violet-600 text-white text-xs font-semibold hover:bg-violet-700 transition-colors">
                   <FaPlus size={10} /> Add Product
                 </Link>
@@ -567,11 +568,16 @@ const SellerDashboard = () => {
                         <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${STATUS_COLOR[p.status] || 'bg-gray-100 text-gray-600'}`}>
                           {p.status}
                         </span>
+                        {p.reviewStatus && <Link className="block text-xs underline mt-1" to="/seller/verification">
+                          {({approve:'Approved',reject:'Rejected',changes:'Changes requested',awaiting_seller:'Proof requested',
+                            hold:'Compliance hold',escalated:'Senior review'})[p.reviewStatus] || 'Under review'}
+                        </Link>}
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
-                          <Link to={`/marketplace/${p.slug}`} title="View" className="text-[var(--text-muted)] hover:text-violet-500"><FaEye size={13} /></Link>
-                          <Link to={`/seller/edit-product/${p._id}`} title="Edit" className="text-[var(--text-muted)] hover:text-blue-500"><FaEdit size={13} /></Link>
+                          {(!p.qcManaged || p.status==='active') && <Link to={`/marketplace/${p.slug}`} title="View" className="text-[var(--text-muted)] hover:text-violet-500"><FaEye size={13} /></Link>}
+                          {!p.reviewOpen && <Link to={`/seller/edit-product/${p._id}`} title="Edit" className="text-[var(--text-muted)] hover:text-blue-500"><FaEdit size={13} /></Link>}
+                          {!p.qcManaged && <>
                           <button onClick={() => openPriceRequest(p)} title="Request price increase" className="text-[var(--text-muted)] hover:text-amber-500"><FaRupeeSign size={12} /></button>
                           {p.status === 'active'
                             ? <button onClick={() => changeProductStatus(p._id, 'paused')}  title="Pause"  className="text-[var(--text-muted)] hover:text-yellow-500"><FaToggleOn  size={14} /></button>
@@ -579,8 +585,9 @@ const SellerDashboard = () => {
                             ? <button onClick={() => changeProductStatus(p._id, 'active')}  title="Activate" className="text-[var(--text-muted)] hover:text-green-500"><FaToggleOff size={14} /></button>
                             : null
                           }
-                          <button onClick={() => archiveProduct(p._id)} title="Delete" className="text-[var(--text-muted)] hover:text-red-500"><FaTrash size={12} /></button>
-                          {p.type === 'physical' && (
+                          </>}
+                          {!p.reviewOpen && <button onClick={() => archiveProduct(p._id)} title="Delete" className="text-[var(--text-muted)] hover:text-red-500"><FaTrash size={12} /></button>}
+                          {p.type === 'physical' && !p.qcManaged && (
                             <button
                               onClick={async () => {
                                 setRestockModal({ open: true, product: p, qty: '10' });
