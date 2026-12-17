@@ -1,21 +1,35 @@
+import SellerDialog from '../../../components/seller/SellerDialog';
 import React, { useState } from 'react';
-import { FaDesktop, FaImage, FaMobileAlt, FaStar, FaTimes } from 'react-icons/fa';
+import { Image as ImageIcon, Monitor, Smartphone, X } from 'lucide-react';
 import { TYPE_INFO } from '../constants';
 import { cleanBulletPoints, cleanFaqs, cleanSpecifications } from '../productFormUtils';
 import APlusCanvasPreview from '../aplus/APlusCanvasPreview';
 
-const currencySymbol = (currency) => (currency === 'USD' ? '$' : currency === 'EUR' ? '\u20ac' : currency === 'GBP' ? '\u00a3' : 'Rs.');
+const currencySymbol = (currency) => (currency === 'USD' ? '$' : currency === 'EUR' ? '\u20ac' : currency === 'GBP' ? '\u00a3' : '₹');
 
 const InfoTable = ({ title, rows }) => {
   if (!rows.length) return null;
   return (
     <div>
-      <h3 className="mb-2 text-sm font-bold text-[var(--text-primary)]">{title}</h3>
-      <div className="overflow-hidden rounded-xl border border-[var(--border-color)]">
+      <h3 className="sd-display mb-2 text-sm font-semibold" style={{ color: 'var(--sd-text-primary)' }}>
+        {title}
+      </h3>
+      <div className="overflow-hidden rounded-xl border" style={{ borderColor: 'var(--sd-border)' }}>
         {rows.map((row, index) => (
-          <div key={`${row.label}-${index}`} className="grid grid-cols-[45%_55%] border-b border-[var(--border-color)] text-sm last:border-b-0">
-            <div className="bg-[var(--bg-secondary)] px-3 py-2 font-medium text-[var(--text-secondary)]">{row.label}</div>
-            <div className="px-3 py-2 text-[var(--text-primary)]">{row.value}</div>
+          <div
+            key={`${row.label}-${index}`}
+            className="grid grid-cols-[44%_56%] border-b text-sm last:border-b-0"
+            style={{ borderColor: 'var(--sd-border)' }}
+          >
+            <div
+              className="px-3 py-2 font-medium"
+              style={{ background: 'var(--sd-bg-surface-2)', color: 'var(--sd-text-secondary)' }}
+            >
+              {row.label}
+            </div>
+            <div className="px-3 py-2" style={{ color: 'var(--sd-text-primary)' }}>
+              {row.value}
+            </div>
           </div>
         ))}
       </div>
@@ -23,10 +37,6 @@ const InfoTable = ({ title, rows }) => {
   );
 };
 
-// A full "how will this look to a buyer" preview, mirroring the real product
-// detail page's information architecture (gallery -> title/price -> bullets
-// -> description -> specifications -> A+ content -> Q&A) rather than a
-// small always-visible sidebar card.
 const ProductPagePreview = ({ form, images, onClose }) => {
   const [device, setDevice] = useState('desktop');
   const [activeImage, setActiveImage] = useState(0);
@@ -56,31 +66,86 @@ const ProductPagePreview = ({ form, images, onClose }) => {
   if (form.type === 'service') additionalRows.push({ label: 'Revisions included', value: String(form.revisions ?? 1) });
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto bg-black/60 p-3 sm:p-8">
-      <div className={`my-auto w-full rounded-[28px] bg-[var(--bg-primary)] shadow-2xl transition-all ${device === 'mobile' ? 'max-w-[420px]' : 'max-w-5xl'}`}>
-        <div className="flex items-center justify-between gap-3 border-b border-[var(--border-color)] px-5 py-3.5 sticky top-0 bg-[var(--bg-primary)] rounded-t-[28px]">
-          <h2 className="font-bold text-[var(--text-primary)]">Product Page Preview</h2>
+    <SellerDialog onDismiss={onClose}
+      className="sd-glass-backdrop fixed inset-0 z-[70] flex items-start justify-center overflow-y-auto p-3 sm:p-8"
+      aria-label="Product page preview"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div
+        className={`sd-glass-panel my-auto w-full overflow-y-auto break-words transition-all ${
+          device === 'mobile' ? 'max-w-[420px]' : 'max-w-5xl'
+        }`}
+      >
+        <div
+          className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b px-5 py-3.5"
+          style={{ borderColor: 'var(--sd-border)', background: 'var(--sd-bg-surface)' }}
+        >
+          <h2 className="sd-display text-base font-semibold">Product Page Preview</h2>
           <div className="flex items-center gap-2">
-            <div className="hidden sm:flex rounded-xl border border-[var(--border-color)] p-0.5">
-              <button type="button" onClick={() => setDevice('desktop')} className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold ${device === 'desktop' ? 'bg-violet-600 text-white' : 'text-[var(--text-secondary)]'}`}><FaDesktop size={11} /></button>
-              <button type="button" onClick={() => setDevice('mobile')} className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold ${device === 'mobile' ? 'bg-violet-600 text-white' : 'text-[var(--text-secondary)]'}`}><FaMobileAlt size={11} /></button>
+            <div
+              className="hidden rounded-lg border p-0.5 sm:flex"
+              style={{ borderColor: 'var(--sd-border)', background: 'var(--sd-bg-surface-2)' }}
+            >
+              <button
+                type="button"
+                onClick={() => setDevice('desktop')}
+                aria-label="Desktop preview" aria-pressed={device === 'desktop'}
+                className="rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors"
+                style={{
+                  background: device === 'desktop' ? 'var(--sd-brand-primary)' : 'transparent',
+                  color: device === 'desktop' ? 'var(--sd-on-brand)' : 'var(--sd-text-secondary)',
+                }}
+              >
+                <Monitor size={13} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setDevice('mobile')}
+                aria-label="Mobile preview" aria-pressed={device === 'mobile'}
+                className="rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors"
+                style={{
+                  background: device === 'mobile' ? 'var(--sd-brand-primary)' : 'transparent',
+                  color: device === 'mobile' ? 'var(--sd-on-brand)' : 'var(--sd-text-secondary)',
+                }}
+              >
+                <Smartphone size={13} />
+              </button>
             </div>
-            <button type="button" onClick={onClose} className="grid h-9 w-9 place-items-center rounded-full hover:bg-[var(--bg-secondary)] text-[var(--text-secondary)]" aria-label="Close preview">
-              <FaTimes />
+            <button type="button" onClick={onClose} className="sd-icon-btn" aria-label="Close preview">
+              <X size={18} />
             </button>
           </div>
         </div>
 
-        <div className="p-5 sm:p-8 space-y-8">
+        <div className="space-y-8 p-5 sm:p-8" style={{ background: 'var(--sd-bg-page)' }}>
           <div className={`grid gap-6 ${device === 'mobile' ? 'grid-cols-1' : 'sm:grid-cols-2'}`}>
             <div>
-              <div className="aspect-square w-full overflow-hidden rounded-2xl bg-[var(--bg-secondary)] grid place-items-center">
-                {images[activeImage]?.preview ? <img src={images[activeImage].preview} alt="" className="h-full w-full object-cover" /> : <FaImage size={36} className="text-[var(--text-muted)] opacity-30" />}
+              <div
+                className="grid aspect-square w-full place-items-center overflow-hidden rounded-xl border"
+                style={{ borderColor: 'var(--sd-border)', background: 'var(--sd-bg-surface-2)' }}
+              >
+                {images[activeImage]?.preview ? (
+                  <img src={images[activeImage].preview} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  <ImageIcon size={36} style={{ color: 'var(--sd-text-muted)', opacity: 0.35 }} />
+                )}
               </div>
               {images.length > 1 && (
                 <div className="mt-3 flex gap-2 overflow-x-auto">
                   {images.map((image, index) => (
-                    <button key={index} type="button" onClick={() => setActiveImage(index)} className={`h-14 w-14 shrink-0 rounded-xl overflow-hidden border-2 ${index === activeImage ? 'border-violet-500' : 'border-transparent'}`}>
+                    <button
+                      key={index}
+                      type="button"
+                      aria-label={'Preview image ' + (index + 1)}
+                      aria-pressed={index === activeImage}
+                      onClick={() => setActiveImage(index)}
+                      className="h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2"
+                      style={{
+                        borderColor: index === activeImage ? 'var(--sd-brand-primary)' : 'transparent',
+                      }}
+                    >
                       <img src={image.preview} alt="" className="h-full w-full object-cover" />
                     </button>
                   ))}
@@ -89,32 +154,58 @@ const ProductPagePreview = ({ form, images, onClose }) => {
             </div>
 
             <div className="space-y-3">
-              {typeInfo && <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-[var(--border-color)] text-[var(--text-muted)]">{typeInfo.label}</span>}
-              {form.brand && <p className="text-sm font-semibold text-violet-600 dark:text-violet-300">{form.brand}</p>}
-              <h1 className="text-xl font-bold text-[var(--text-primary)] leading-snug">{form.title || 'Your product title will appear here'}</h1>
+              {typeInfo && <span className="sd-pill sd-pill--draft">{typeInfo.label}</span>}
+              {form.brand && (
+                <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--sd-text-secondary)' }}>
+                  {form.brand}
+                </p>
+              )}
+              <h1 className="sd-display text-2xl font-semibold leading-snug" style={{ color: 'var(--sd-text-primary)' }}>
+                {form.title || 'Your product title will appear here'}
+              </h1>
 
-              <div className="flex items-center gap-1 text-amber-500 text-sm">
-                <FaStar /><FaStar /><FaStar /><FaStar /><FaStar className="opacity-30" />
-                <span className="text-[var(--text-muted)] text-xs ml-1">No reviews yet</span>
+              <div className="flex items-center gap-1 text-sm" style={{ color: 'var(--sd-brand-primary)' }}>
+                <span className="text-xs" style={{ color: 'var(--sd-text-muted)' }}>
+                  No reviews yet
+                </span>
               </div>
 
-              <div className="flex items-baseline gap-2">
-                <span className="text-2xl font-bold text-[var(--text-primary)]">{form.isFree ? 'Free' : `${symbol} ${form.price || '0'}`}</span>
-                {!form.isFree && form.compareAtPrice && <span className="text-sm text-[var(--text-muted)] line-through">{symbol} {form.compareAtPrice}</span>}
+              <div className="flex items-baseline gap-2.5">
+                <span className="sd-tabular text-2xl font-semibold" style={{ color: 'var(--sd-text-primary)' }}>
+                  {form.isFree ? 'Free' : `${symbol}${form.price || '0'}`}
+                </span>
+                {!form.isFree && form.compareAtPrice && (
+                  <span className="sd-tabular text-sm line-through" style={{ color: 'var(--sd-text-muted)' }}>
+                    {symbol}{form.compareAtPrice}
+                  </span>
+                )}
               </div>
 
               {form.promoBanner && (
-                <div className="rounded-xl bg-amber-500/90 px-3 py-2 text-xs font-semibold text-white">{form.promoBanner}</div>
+                <div
+                  className="rounded-lg border px-3 py-2 text-xs font-semibold"
+                  style={{
+                    borderColor: 'var(--sd-brand-primary)',
+                    background: 'var(--sd-brand-soft)',
+                    color: 'var(--sd-text-primary)',
+                  }}
+                >
+                  {form.promoBanner}
+                </div>
               )}
 
               {variantAttributes.length > 0 && (
                 <div className="space-y-2">
                   {variantAttributes.map((attr) => (
                     <div key={attr.name}>
-                      <p className="text-xs font-semibold text-[var(--text-secondary)] mb-1">{attr.name}</p>
+                      <p className="mb-1 text-xs font-semibold" style={{ color: 'var(--sd-text-secondary)' }}>
+                        {attr.name}
+                      </p>
                       <div className="flex flex-wrap gap-1.5">
                         {attr.options.map((option) => (
-                          <span key={option} className="px-2.5 py-1 rounded-lg border border-[var(--border-color)] text-xs text-[var(--text-secondary)]">{option}</span>
+                          <span key={option} className="sd-pill sd-pill--draft">
+                            {option}
+                          </span>
                         ))}
                       </div>
                     </div>
@@ -124,8 +215,10 @@ const ProductPagePreview = ({ form, images, onClose }) => {
 
               {bullets.length > 0 && (
                 <div>
-                  <p className="text-sm font-bold text-[var(--text-primary)] mb-1.5">About this item</p>
-                  <ul className="space-y-1 text-sm text-[var(--text-secondary)] list-disc pl-4">
+                  <p className="mb-1.5 text-sm font-semibold" style={{ color: 'var(--sd-text-primary)' }}>
+                    About this item
+                  </p>
+                  <ul className="list-disc space-y-1 pl-4 text-sm" style={{ color: 'var(--sd-text-secondary)' }}>
                     {bullets.map((bullet, index) => <li key={index}>{bullet}</li>)}
                   </ul>
                 </div>
@@ -134,50 +227,61 @@ const ProductPagePreview = ({ form, images, onClose }) => {
           </div>
 
           {form.description && (
-            <section className="border-t border-[var(--border-color)] pt-6">
-              <h2 className="mb-2 text-base font-bold text-[var(--text-primary)]">Product description</h2>
-              <p className="text-sm leading-6 text-[var(--text-secondary)] whitespace-pre-line">{form.description}</p>
+            <section className="border-t pt-6" style={{ borderColor: 'var(--sd-border)' }}>
+              <h2 className="sd-display mb-2 text-base font-semibold">Product description</h2>
+              <p className="whitespace-pre-line text-sm leading-6" style={{ color: 'var(--sd-text-secondary)' }}>
+                {form.description}
+              </p>
             </section>
           )}
 
           {(form.aplusModules || []).length > 0 && (
-            <section className="border-t border-[var(--border-color)] pt-6">
-              <h2 className="mb-3 text-base font-bold text-[var(--text-primary)]">From the seller</h2>
-              <div className="rounded-2xl border border-[var(--border-color)] overflow-hidden">
+            <section className="border-t pt-6" style={{ borderColor: 'var(--sd-border)' }}>
+              <h2 className="sd-display mb-3 text-base font-semibold">From the seller</h2>
+              <div className="overflow-hidden rounded-xl border" style={{ borderColor: 'var(--sd-border)' }}>
                 <APlusCanvasPreview modules={form.aplusModules} tier={form.aplusTier} />
               </div>
             </section>
           )}
 
           {(technicalRows.length > 0 || additionalRows.length > 0) && (
-            <section className="border-t border-[var(--border-color)] pt-6 grid sm:grid-cols-2 gap-6">
+            <section className="grid gap-6 border-t pt-6 sm:grid-cols-2" style={{ borderColor: 'var(--sd-border)' }}>
               <InfoTable title="Technical details" rows={technicalRows} />
               <InfoTable title="Additional information" rows={additionalRows} />
             </section>
           )}
 
           {form.safetyWarning && (
-            <section className="border-t border-[var(--border-color)] pt-6">
-              <h2 className="mb-2 text-base font-bold text-[var(--text-primary)]">Safety warning</h2>
-              <p className="text-sm leading-6 text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 rounded-xl px-3 py-2.5">{form.safetyWarning}</p>
+            <section className="border-t pt-6" style={{ borderColor: 'var(--sd-border)' }}>
+              <h2 className="sd-display mb-2 text-base font-semibold">Safety warning</h2>
+              <p
+                className="rounded-xl border px-3.5 py-2.5 text-sm leading-6"
+                style={{
+                  borderColor: 'var(--sd-warn)',
+                  background: 'var(--sd-bg-surface-2)',
+                  color: 'var(--sd-warn)',
+                }}
+              >
+                {form.safetyWarning}
+              </p>
             </section>
           )}
 
           {form.warranty && (
-            <section className="border-t border-[var(--border-color)] pt-6">
-              <h2 className="mb-2 text-base font-bold text-[var(--text-primary)]">Warranty & support</h2>
-              <p className="text-sm leading-6 text-[var(--text-secondary)]">{form.warranty}</p>
+            <section className="border-t pt-6" style={{ borderColor: 'var(--sd-border)' }}>
+              <h2 className="sd-display mb-2 text-base font-semibold">Warranty &amp; support</h2>
+              <p className="text-sm leading-6" style={{ color: 'var(--sd-text-secondary)' }}>{form.warranty}</p>
             </section>
           )}
 
           {faqs.length > 0 && (
-            <section className="border-t border-[var(--border-color)] pt-6">
-              <h2 className="mb-3 text-base font-bold text-[var(--text-primary)]">Customer questions & answers</h2>
+            <section className="border-t pt-6" style={{ borderColor: 'var(--sd-border)' }}>
+              <h2 className="sd-display mb-3 text-base font-semibold">Customer questions &amp; answers</h2>
               <div className="space-y-2">
                 {faqs.map((faq, index) => (
-                  <div key={index} className="rounded-xl border border-[var(--border-color)] p-3">
-                    <p className="text-sm font-medium text-[var(--text-primary)]">{faq.question}</p>
-                    <p className="text-sm text-[var(--text-secondary)] mt-1">{faq.answer}</p>
+                  <div key={index} className="sd-card p-3.5">
+                    <p className="text-sm font-semibold">{faq.question}</p>
+                    <p className="mt-1 text-sm" style={{ color: 'var(--sd-text-secondary)' }}>{faq.answer}</p>
                   </div>
                 ))}
               </div>
@@ -185,7 +289,7 @@ const ProductPagePreview = ({ form, images, onClose }) => {
           )}
         </div>
       </div>
-    </div>
+    </SellerDialog>
   );
 };
 

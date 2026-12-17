@@ -564,9 +564,6 @@ const SellerDashboard = () => {
                     </p>
                   </div>
                   <div className="flex gap-2 items-center">
-                    <Link className="sd-btn-primary sd-desktop-only" to="/seller/add-product">
-                      Add listing
-                    </Link>
                     <button
                       type="button"
                       onClick={() => loadAll({ silent: true })}
@@ -645,6 +642,15 @@ const SellerDashboard = () => {
               />
             )}
 
+            {(section === 'advertising' || section === 'performance') && (
+              <section className="sd-card p-6 space-y-3">
+                <span className="sd-soon">Coming soon</span>
+                <h1 className="sd-display text-2xl font-semibold">{section === 'advertising' ? 'Advertising' : 'Performance'}</h1>
+                <p className="text-sm text-[var(--sd-text-secondary)]">
+                  {section === 'advertising' ? 'You’ll be able to manage sponsored listings here.' : 'Seller ratings and performance reports will appear here.'}
+                </p>
+              </section>
+            )}
             {section === 'settings' && (
               <SellerSettingsSection
                 settings={settings}

@@ -212,13 +212,24 @@ export function useProductWorkingCopy({ user, form, setForm, images, setImages, 
     }
   }, [saveState, currentStepIndex, persist]);
 
-  const clearWorkingCopy = useCallback(async () => {
+  const clearWorkingCopy = useCallback(async ({ requireDeletion = false } = {}) => {
+    try {
+      await withWorkingCopyStore('readwrite', store => {
+        store.delete(workingCopyId);
+        store.delete(LOCAL_WORKING_COPY_ID);
+      });
+    } catch {
+      // Never repeat an acknowledged server save because local cleanup failed.
+      if (requireDeletion && Object.keys(savedStepSignatures).length) {
+        setMessage('Could not remove the saved copy on this device. Please try again.');
+        return false;
+      }
+    }
     setSavedStepIds(new Set());
     setSavedStepSignatures({});
     setMessage('');
-    await deleteProductWorkingCopy(workingCopyId);
-    await deleteProductWorkingCopy(LOCAL_WORKING_COPY_ID);
-  }, [workingCopyId]);
+    return true;
+  }, [workingCopyId, savedStepSignatures]);
 
   const isStepSaved = useCallback((stepId, currentSignatures) =>
     stepId !== 'review' && savedStepIds.has(stepId) && savedStepSignatures[stepId] && savedStepSignatures[stepId] === currentSignatures[stepId],

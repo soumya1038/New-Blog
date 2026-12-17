@@ -1,3 +1,4 @@
+import '../components/SellerDashboardLayout.css';
 import React, { useState, useContext, useRef, useEffect } from 'react';
 import VerificationFields, {declarationsFor,verificationError} from './AddProduct/VerificationFields';
 import { useNavigate, useParams, Link } from 'react-router-dom';
@@ -259,7 +260,7 @@ const EditProduct = () => {
   );
 
   return (
-    <div className="lekhon-seller-page lekhon-product-wizard min-h-screen bg-[var(--bg-primary)] py-8 px-4">
+    <div className="sd-theme lekhon-seller-page lekhon-product-wizard min-h-screen bg-[var(--bg-primary)] py-8 px-4">
       <div className="lekhon-seller-content max-w-3xl mx-auto space-y-6">
 
         <div>

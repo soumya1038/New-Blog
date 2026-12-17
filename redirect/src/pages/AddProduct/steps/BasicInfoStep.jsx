@@ -73,7 +73,7 @@ export function Specifications({ form, set, fieldErrors, clearFieldError, aiLoad
             </div>
           ))}
         </div>
-        <button type="button" onClick={addSpecification} className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-violet-600 hover:underline">
+        <button type="button" onClick={addSpecification} className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--sd-text-primary)] hover:underline">
           <FaPlus size={10} /> Add row
         </button>
       </InputField>
@@ -91,11 +91,13 @@ const BasicInfoStep = ({ form, set, fieldErrors, clearFieldError, aiLoading, run
 
   return (
     <div className={sectionCls}>
-      <h2 className="font-bold text-[var(--text-primary)]">{form.type === 'physical' ? 'Product details' : 'Basic Information'}</h2>
+      <h2 className="sd-display text-lg font-semibold">{form.type === 'physical' ? 'Product details' : 'Basic Information'}</h2>
 
       <InputField id="product-title" label="Product Title" required error={fieldErrors.title}>
         <input
           id="product-title" value={form.title}
+          aria-invalid={Boolean(fieldErrors.title)}
+          aria-describedby={fieldErrors.title ? 'product-title-error' : undefined}
           onChange={(event) => set('title', event.target.value)}
           placeholder="Give your product a clear, descriptive name"
           maxLength={200}
@@ -127,9 +129,10 @@ const BasicInfoStep = ({ form, set, fieldErrors, clearFieldError, aiLoading, run
             <button
               key={category}
               type="button"
+              aria-pressed={form.category.includes(category)}
               onClick={() => toggleCategory(category)}
               className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors ${
-                form.category.includes(category) ? 'bg-violet-600 text-white border-violet-600' : 'border-[var(--border-color)] text-[var(--text-muted)] hover:border-violet-400'
+                form.category.includes(category) ? 'sd-chip sd-chip--active' : 'border-[var(--border-color)] text-[var(--text-muted)] hover:border-[var(--sd-brand-primary)]'
               }`}
             >
               {category}

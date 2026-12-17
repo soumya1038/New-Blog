@@ -1,54 +1,128 @@
 import React from 'react';
-import { FaCheck, FaTimes } from 'react-icons/fa';
+import { Check, X } from 'lucide-react';
+import { computeWizardProgress } from '../../../utils/listingStudio3DMath';
 
-// A single, horizontal line of steps: only the CURRENT step shows its full
-// title; every other step collapses to a small circle (numbered, or a
-// checkmark once it's behind you) connected by a thin line. As you move
-// forward, the step behind you shrinks down and the new current step
-// expands — keeping the whole row compact and readable regardless of how
-// many steps the product type has.
-const StepperNav = ({ steps, activeIndex, highestIndex, onSelect, hasStepError, isStepSaved }) => (
-  <nav aria-label="Listing steps" className="overflow-x-auto rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-3 md:sticky md:top-16">
-    <div className="flex min-w-max items-center md:min-w-0 md:flex-col md:items-stretch md:gap-1">
-      {steps.map((step, index) => {
-        const isActive = index === activeIndex;
-        const isPast = index < activeIndex;
-        const isDisabled = index > highestIndex;
-        const error = hasStepError(step.id);
-        const complete = isStepSaved(step.id) || isPast;
-        const isLast = index === steps.length - 1;
+const StepperNav = ({ steps, activeIndex, highestIndex, onSelect, hasStepError, isStepSaved }) => {
+  const { stepNumber, total, percent } = computeWizardProgress(activeIndex, highestIndex, steps.length);
 
-        const circleClasses = error
-          ? 'bg-red-500 text-white'
-          : isActive
-            ? 'bg-violet-600 text-white'
-            : complete
-              ? 'bg-violet-100 text-violet-600 dark:bg-violet-900/40 dark:text-violet-300'
-              : 'bg-[var(--bg-secondary)] text-[var(--text-muted)]';
+  return (
+    <nav
+      aria-label="Listing steps"
+      className="sd-card sd-table-scroll p-3 md:overflow-visible md:p-4"
+    >
+      {/* Desktop Progress Header */}
+      <div className="mb-3 hidden border-b pb-3 md:block" style={{ borderColor: 'var(--sd-border)' }}>
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-semibold" style={{ color: 'var(--sd-text-primary)' }}>
+            Listing progress
+          </span>
+          <span className="sd-tabular font-medium" style={{ color: 'var(--sd-text-secondary)' }}>
+            {stepNumber} / {total}
+          </span>
+        </div>
+        <div
+          className="mt-2 h-1.5 w-full overflow-hidden rounded-full"
+          style={{ background: 'var(--sd-bg-surface-2)' }}
+          aria-hidden="true"
+        >
+          <div
+            className="h-full rounded-full transition-all duration-200"
+            style={{
+              width: `${Math.max(8, percent)}%`,
+              background: 'var(--sd-brand-primary)',
+            }}
+          />
+        </div>
+      </div>
 
-        return (
-          <React.Fragment key={step.id}>
-            <button
-              type="button"
-              onClick={() => !isDisabled && onSelect(index)}
-              disabled={isDisabled}
-              className={`flex min-h-10 shrink-0 items-center gap-2 rounded-lg text-left transition-colors md:w-full md:px-2 ${isActive ? 'bg-violet-50 px-1.5 dark:bg-violet-900/20' : ''} ${isDisabled ? 'cursor-not-allowed opacity-50' : ''}`}
-              aria-current={isActive ? 'step' : undefined}
-              aria-label={step.label}
-            >
-              <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-[11px] font-bold transition-colors ${circleClasses}`}>
-                {error ? <FaTimes size={9} /> : complete ? <FaCheck size={10} /> : index + 1}
-              </span>
-              <span className={`text-sm font-medium ${isActive ? 'text-violet-700 dark:text-violet-300' : 'hidden md:inline'}`}>{step.label}</span>
-            </button>
-            {!isLast && (
-              <span className={`mx-1.5 h-px w-4 shrink-0 md:hidden ${isPast ? 'bg-violet-400' : 'bg-[var(--border-color)]'}`} />
-            )}
-          </React.Fragment>
-        );
-      })}
-    </div>
-  </nav>
-);
+      {/* Step List */}
+      <div className="flex min-w-max items-center md:min-w-0 md:flex-col md:items-stretch md:gap-1">
+        {steps.map((step, index) => {
+          const isActive = index === activeIndex;
+          const isPast = index < activeIndex;
+          const isDisabled = index > highestIndex;
+          const error = hasStepError(step.id);
+          const complete = isStepSaved(step.id) || isPast;
+          const isLast = index === steps.length - 1;
+
+          const circleStyle = error
+            ? { background: 'var(--sd-danger)', color: '#ffffff', borderColor: 'var(--sd-danger)' }
+            : isActive
+              ? { background: 'var(--sd-brand-primary)', color: 'var(--sd-on-brand)', borderColor: 'var(--sd-brand-primary)' }
+              : complete
+                ? { background: 'var(--sd-brand-soft)', color: 'var(--sd-text-primary)', borderColor: 'transparent' }
+                : { background: 'var(--sd-bg-surface-2)', color: 'var(--sd-text-muted)', borderColor: 'var(--sd-border)' };
+
+          return (
+            <React.Fragment key={step.id}>
+              <button
+                type="button"
+                onClick={() => !isDisabled && onSelect(index)}
+                disabled={isDisabled}
+                className={`relative flex min-h-11 shrink-0 items-center gap-2.5 rounded-lg text-left transition-colors md:w-full md:px-2.5 ${
+                  isDisabled ? 'cursor-not-allowed opacity-45' : 'cursor-pointer'
+                }`}
+                style={{
+                  background: isActive ? 'var(--sd-bg-surface-2)' : 'transparent',
+                  paddingLeft: isActive ? 10 : undefined,
+                  paddingRight: isActive ? 10 : undefined,
+                }}
+                aria-current={isActive ? 'step' : undefined}
+                aria-label={step.label}
+              >
+                {isActive && (
+                  <span
+                    aria-hidden="true"
+                    className="hidden md:block"
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      top: 7,
+                      bottom: 7,
+                      width: 2.5,
+                      borderRadius: 2,
+                      background: 'var(--sd-brand-primary)',
+                    }}
+                  />
+                )}
+                <span
+                  className="sd-tabular grid h-6 w-6 shrink-0 place-items-center rounded-full border text-[11px] font-semibold transition-colors"
+                  style={circleStyle}
+                >
+                  {error ? (
+                    <X size={11} strokeWidth={2.5} aria-hidden="true" />
+                  ) : complete && !isActive ? (
+                    <Check size={11} strokeWidth={2.5} aria-hidden="true" />
+                  ) : (
+                    index + 1
+                  )}
+                </span>
+                <span
+                  className={`text-[13px] leading-snug ${isActive ? 'font-semibold' : 'hidden font-medium md:inline'}`}
+                  style={{
+                    color: error
+                      ? 'var(--sd-danger)'
+                      : isActive
+                        ? 'var(--sd-text-primary)'
+                        : 'var(--sd-text-secondary)',
+                  }}
+                >
+                  {step.label}
+                </span>
+              </button>
+              {!isLast && (
+                <span
+                  aria-hidden="true"
+                  className="mx-1.5 h-px w-4 shrink-0 md:hidden"
+                  style={{ background: isPast ? 'var(--sd-brand-primary)' : 'var(--sd-border)' }}
+                />
+              )}
+            </React.Fragment>
+          );
+        })}
+      </div>
+    </nav>
+  );
+};
 
 export default StepperNav;

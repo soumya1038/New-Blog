@@ -13,11 +13,11 @@ export function CategoryStep({ form, set, templates, catalog, selected, select, 
   };
   const button = 'flex min-h-12 items-center gap-3 rounded-xl border px-4 py-3 text-left text-sm font-semibold focus-visible:outline-offset-2';
   const tone = active => active
-    ? 'border-violet-600 bg-violet-50 text-violet-800 dark:bg-violet-950 dark:text-violet-100'
-    : 'border-[var(--border-color)] hover:border-violet-500';
+    ? 'border-[var(--sd-brand-primary)] bg-[var(--sd-brand-soft)] text-[var(--sd-text-primary)]'
+    : 'border-[var(--border-color)] hover:border-[var(--sd-brand-primary)]';
   return <section className={sectionCls} aria-labelledby="category-heading">
     <div>
-      <h2 id="category-heading" className="text-xl font-semibold tracking-tight">Type and category</h2>
+      <h2 id="category-heading" className="sd-display text-xl font-semibold tracking-tight">Type and category</h2>
       <p className="mt-1 text-sm text-[var(--text-secondary)]">Choose what you sell to see the right fields for your product.</p>
     </div>
     {checking && <p role="status" className="text-sm">Checking available product types…</p>}
@@ -30,7 +30,7 @@ export function CategoryStep({ form, set, templates, catalog, selected, select, 
           const active = form.templateKey === item.key;
           return <button type="button" key={item.key} className={button + ' ' + tone(active)}
             onClick={() => chooseTemplate(item)} aria-pressed={active}>
-            <Icon aria-hidden="true" className="shrink-0 text-violet-600 dark:text-violet-300" />
+            <Icon aria-hidden="true" className="shrink-0 text-[var(--sd-brand-primary)]" />
             <span className="min-w-0">{item.label}
               <span className="mt-1 block text-xs font-normal text-[var(--text-secondary)]">
                 {item.fields.slice(0, 2).map(field => field.label).join(' · ')}

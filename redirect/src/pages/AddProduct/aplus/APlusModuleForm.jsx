@@ -1,5 +1,5 @@
 import React from 'react';
-import { FaImage, FaPlus, FaTimes } from 'react-icons/fa';
+import { Image as ImageIcon, Plus, X } from 'lucide-react';
 import { inputCls, uploadCls } from '../constants';
 import { InputField } from '../components/FormPrimitives';
 import { getModuleDefinition } from './aplusModuleLibrary';
@@ -15,15 +15,24 @@ const ImageFieldInput = ({ value, onChange, label }) => {
   return (
     <div>
       {value?.preview ? (
-        <div className="relative w-full max-w-xs aspect-video rounded-2xl overflow-hidden border border-[var(--border-color)]">
-          <img src={value.preview} alt="" className="w-full h-full object-cover" />
-          <button type="button" onClick={() => onChange(null)} className="absolute top-1 right-1 p-1 rounded-full bg-red-500 text-white" aria-label="Remove image">
-            <FaTimes size={9} />
+        <div
+          className="relative aspect-video w-full max-w-xs overflow-hidden rounded-xl border"
+          style={{ borderColor: 'var(--sd-border)' }}
+        >
+          <img src={value.preview} alt="" className="h-full w-full object-cover" />
+          <button
+            type="button"
+            onClick={() => onChange(null)}
+            className="absolute right-1.5 top-1.5 rounded-full p-1 text-white"
+            style={{ background: 'var(--sd-danger)' }}
+            aria-label="Remove image"
+          >
+            <X size={10} />
           </button>
         </div>
       ) : (
-        <label htmlFor={inputId} className={`flex flex-col items-center justify-center gap-1 w-full max-w-xs aspect-video ${uploadCls} cursor-pointer`}>
-          <FaImage size={18} />
+        <label htmlFor={inputId} className={`flex aspect-video w-full max-w-xs cursor-pointer flex-col items-center justify-center gap-1 ${uploadCls}`}>
+          <ImageIcon size={18} />
           <span className="text-[11px] font-semibold">Upload image</span>
         </label>
       )}
@@ -32,7 +41,6 @@ const ImageFieldInput = ({ value, onChange, label }) => {
   );
 };
 
-// Grid of images that each carry an optional caption (A+ "Image Gallery" module).
 const CaptionedImageListFieldInput = ({ values, onChange, max }) => {
   const inputId = `aplus-imagelist-${Math.random().toString(36).slice(2, 7)}`;
   const items = values || [];
@@ -52,18 +60,33 @@ const CaptionedImageListFieldInput = ({ values, onChange, max }) => {
       <div className="flex flex-wrap gap-3">
         {items.map((item, index) => (
           <div key={index} className="w-28 space-y-1">
-            <div className="relative h-28 w-28 rounded-xl overflow-hidden border border-[var(--border-color)]">
+            <div
+              className="relative h-28 w-28 overflow-hidden rounded-xl border"
+              style={{ borderColor: 'var(--sd-border)' }}
+            >
               <img src={item.preview} alt="" className="h-full w-full object-cover" />
-              <button type="button" onClick={() => removeAt(index)} className="absolute top-0.5 right-0.5 p-1 rounded-full bg-red-500 text-white" aria-label="Remove image">
-                <FaTimes size={8} />
+              <button
+                type="button"
+                onClick={() => removeAt(index)}
+                className="absolute right-1 top-1 rounded-full p-1 text-white"
+                style={{ background: 'var(--sd-danger)' }}
+                aria-label="Remove image"
+              >
+                <X size={9} />
               </button>
             </div>
-            <input value={item.caption || ''} onChange={(event) => updateCaption(index, event.target.value)} placeholder="Caption" className="w-full px-1.5 py-1 text-[11px] rounded-lg border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none" />
+            <input
+              value={item.caption || ''}
+              onChange={(event) => updateCaption(index, event.target.value)}
+              placeholder="Caption"
+              className="sd-listing-input"
+              style={{ padding: '0.25rem 0.45rem', fontSize: '11px' }}
+            />
           </div>
         ))}
         {items.length < max && (
-          <label htmlFor={inputId} className={`grid h-28 w-28 place-items-center ${uploadCls} cursor-pointer`}>
-            <FaPlus size={14} />
+          <label htmlFor={inputId} className={`grid h-28 w-28 cursor-pointer place-items-center ${uploadCls}`}>
+            <Plus size={15} />
           </label>
         )}
       </div>
@@ -91,9 +114,20 @@ const RepeatFieldInput = ({ field, items, onChange }) => {
   return (
     <div className="space-y-2">
       {rows.map((row, index) => (
-        <div key={index} className="rounded-xl border border-[var(--border-color)] p-2.5 space-y-1.5">
+        <div
+          key={index}
+          className="space-y-1.5 rounded-xl border p-3"
+          style={{ borderColor: 'var(--sd-border)', background: 'var(--sd-bg-surface-2)' }}
+        >
           <div className="flex justify-end">
-            <button type="button" onClick={() => removeItem(index)} className="text-[var(--text-muted)] hover:text-red-500" aria-label="Remove item"><FaTimes size={11} /></button>
+            <button
+              type="button"
+              onClick={() => removeItem(index)}
+              style={{ color: 'var(--sd-text-muted)' }}
+              aria-label="Remove item"
+            >
+              <X size={13} />
+            </button>
           </div>
           {field.itemFields.map((itemField) => (
             <input
@@ -108,8 +142,13 @@ const RepeatFieldInput = ({ field, items, onChange }) => {
         </div>
       ))}
       {rows.length < (field.max || 99) && (
-        <button type="button" onClick={addItem} className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-600 hover:underline">
-          <FaPlus size={10} /> Add {field.label.toLowerCase().replace(/s$/, '')}
+        <button
+          type="button"
+          onClick={addItem}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
+          style={{ color: 'var(--sd-text-primary)' }}
+        >
+          <Plus size={12} /> Add {field.label.toLowerCase().replace(/s$/, '')}
         </button>
       )}
     </div>
@@ -125,8 +164,8 @@ const APlusModuleForm = ({ moduleInstance, onChangeContent }) => {
   return (
     <div className="space-y-4">
       <div>
-        <h3 className="font-bold text-[var(--text-primary)]">{definition.label}</h3>
-        <p className="text-xs text-[var(--text-muted)]">{definition.description}</p>
+        <h3 className="sd-display text-base font-semibold">{definition.label}</h3>
+        <p className="text-xs" style={{ color: 'var(--sd-text-muted)' }}>{definition.description}</p>
       </div>
 
       {definition.fields.map((field) => {

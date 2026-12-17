@@ -583,24 +583,7 @@ html.dark .sd-topbar-store-icon,
   background: var(--sd-brand-primary);
 }
 
-.sd-mobile-fab {
-  position: fixed;
-  right: 16px;
-  bottom: calc(70px + env(safe-area-inset-bottom, 0px));
-  z-index: 35;
-  height: 46px;
-  padding: 0 16px;
-  border-radius: 999px;
-  background: var(--sd-brand-primary);
-  color: var(--sd-on-brand);
-  border: 1px solid var(--sd-border-strong);
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 0.8125rem;
-  font-weight: 600;
-  text-decoration: none;
-}
+
 
 .sd-sheet-backdrop {
   position: fixed;
@@ -820,8 +803,7 @@ html.dark .sd-glass-panel,
     max-width: 1380px;
   }
 
-  .sd-mobile-tabs,
-  .sd-mobile-fab {
+  .sd-mobile-tabs {
     display: none;
   }
 }
@@ -1275,10 +1257,280 @@ dialog.sd-glass-backdrop::backdrop, dialog.sd-sheet-backdrop::backdrop { backgro
 }
 
 @media (max-width: 767px) {
-  .seller-workspace .sd-desktop-only { display: none; }
+
   .sd-card-action-btn, .sd-connected-btn { min-height: 40px; }
   .sd-card-action-btn { padding: 0 3px; gap: 3px; }
   .sd-card-action-btn--icon { flex-basis: 34px; }
   .sd-stat-tile { padding: 14px 12px; overflow-wrap: anywhere; }
   .sd-topbar { padding-top: calc(6px + env(safe-area-inset-top, 0px)); }
+}
+
+.sd-glass-dialog {
+  background: rgba(255, 253, 248, 0.9);
+  -webkit-backdrop-filter: blur(8px) saturate(115%);
+  backdrop-filter: blur(8px) saturate(115%);
+  border: 1px solid var(--sd-border-strong);
+  border-radius: 14px;
+  color: var(--sd-text-primary);
+}
+
+html.dark .sd-glass-dialog,
+[data-theme='dark'] .sd-glass-dialog {
+  background: rgba(34, 36, 23, 0.9);
+}
+
+.sd-glass-dialog::backdrop {
+  background: rgba(43, 36, 22, 0.28);
+  -webkit-backdrop-filter: blur(5px);
+  backdrop-filter: blur(5px);
+}
+
+html.dark .sd-glass-dialog::backdrop,
+[data-theme='dark'] .sd-glass-dialog::backdrop {
+  background: rgba(12, 14, 8, 0.48);
+}
+
+/* ── Listing Wizard Surface Helpers ──────────────────────────────────────── */
+.sd-listing-input {
+  width: 100%;
+  min-height: 42px;
+  padding: 9px 13px;
+  border-radius: 9px;
+  border: 1px solid var(--sd-border-strong);
+  background: var(--sd-bg-surface);
+  color: var(--sd-text-primary);
+  font-size: 0.875rem;
+  font-family: var(--sd-font-sans);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.sd-listing-input::placeholder {
+  color: var(--sd-text-muted);
+}
+
+.sd-listing-input:focus {
+  outline: none;
+  border-color: var(--sd-brand-primary);
+}
+
+.sd-listing-section {
+  padding: 24px;
+  border-radius: 14px;
+  border: 1px solid var(--sd-border);
+  background: var(--sd-bg-surface);
+}
+
+.sd-listing-upload {
+  border: 1.5px dashed var(--sd-border-strong);
+  border-radius: 12px;
+  background: var(--sd-bg-surface-2);
+  color: var(--sd-text-secondary);
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.sd-listing-upload:hover {
+  border-color: var(--sd-brand-primary);
+  color: var(--sd-text-primary);
+}
+
+.sd-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--sd-border-strong);
+  background: var(--sd-bg-surface);
+  color: var(--sd-text-secondary);
+  font-size: 0.75rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.sd-chip:hover {
+  border-color: var(--sd-brand-primary);
+  color: var(--sd-text-primary);
+}
+
+.sd-chip--active {
+  background: var(--sd-brand-primary);
+  border-color: var(--sd-brand-primary);
+  color: var(--sd-on-brand);
+  font-weight: 600;
+}
+
+.sd-chip--active:hover {
+  background: var(--sd-brand-primary-hover);
+  border-color: var(--sd-brand-primary-hover);
+  color: var(--sd-on-brand);
+}
+
+/* ── Storefront Navbar & Public Store Theme Bridge ───────────────────────── */
+.sd-store-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 8px;
+  color: var(--sd-text-secondary);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.sd-store-nav-link:hover {
+  background: var(--sd-bg-surface-2);
+  color: var(--sd-text-primary);
+}
+
+.sd-store-nav-link--accent {
+  background: color-mix(in srgb, var(--sd-brand-primary) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sd-brand-primary) 38%, var(--sd-border));
+  color: var(--sd-text-primary);
+  font-weight: 600;
+}
+
+.sd-store-nav-link--accent:hover {
+  background: color-mix(in srgb, var(--sd-brand-primary) 24%, transparent);
+}
+
+.sd-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--sd-text-primary);
+  text-decoration: none;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.sd-dropdown-item:hover {
+  background: var(--sd-bg-surface-2);
+}
+
+.sd-dropdown-item--danger {
+  color: var(--sd-danger);
+  font-weight: 600;
+}
+
+.lekhon-store-page {
+  --bg-primary: var(--sd-bg-page);
+  --bg-card: var(--sd-bg-surface);
+  --bg-secondary: var(--sd-bg-surface-2);
+  --surface-card: var(--sd-bg-surface);
+  --surface-elevated: var(--sd-bg-surface-2);
+  --border-color: var(--sd-border);
+  --border-default: var(--sd-border-strong);
+  --text-primary: var(--sd-text-primary);
+  --text-secondary: var(--sd-text-secondary);
+  --text-muted: var(--sd-text-muted);
+  --brand-primary: var(--sd-brand-primary);
+  --brand-primary-hover: var(--sd-brand-primary-hover);
+}
+
+.lekhon-store-hero-default {
+  background: linear-gradient(135deg, #4b5729 0%, #7c8539 52%, #c9a227 100%);
+}
+
+html.dark .lekhon-store-hero-default,
+[data-theme='dark'] .lekhon-store-hero-default {
+  background: linear-gradient(135deg, #273018 0%, #4d5c28 54%, #9e8226 100%);
+}
+
+.sd-soon {
+  display: inline-block;
+  background: var(--sd-bg-surface-2);
+  border-radius: 1rem;
+  padding: 3px 8px;
+  font-size: 0.7rem;
+  color: var(--sd-text-secondary);
+}
+.sd-listing-actions .sd-connected-btn {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  padding: 0 12px;
+  text-decoration: none;
+}
+.sd-listing-actions .sd-connected-btn.sd-connected-primary {
+  color: var(--sd-on-brand);
+  background: var(--sd-brand-primary);
+  border-color: var(--sd-brand-primary);
+}
+.sd-listing-actions .sd-connected-btn.sd-connected-primary:hover { background: var(--sd-brand-primary-hover); }
+.seller-workspace .lekhon-product-wizard {
+  --text-primary: var(--sd-text-primary);
+  --text-muted: var(--sd-text-muted);
+  --text-secondary: var(--sd-text-secondary);
+  --bg-primary: var(--sd-bg-page);
+  --bg-secondary: var(--sd-bg-surface-2);
+  --bg-card: var(--sd-bg-surface);
+  --border-color: var(--sd-border);
+  --brand-primary: var(--sd-brand-primary);
+  accent-color: var(--sd-brand-primary);
+}
+.sd-glass-dialog { max-height: calc(100dvh - 2rem); overflow-y: auto; }
+.sd-glass-dialog button { white-space: normal; min-height: 48px; height: auto; }
+@media (max-width: 480px) {
+  .sd-mobile-tab { font-size: clamp(9px, 2.62vw, 11px); padding-inline: 1px; }
+  .sd-listing-section { padding: 16px; }
+  .sd-listing-input { min-height: 44px; font-size: 16px; }
+  .sd-listing-actions { width: 100%; }
+  .sd-listing-actions .sd-connected-btn { min-height: 44px; font-size: .78rem; padding: 0 8px; }
+}
+
+.seller-workspace.lekhon-store-page { background: var(--sd-bg-page); }
+.sd-store-menu {
+  margin: 4rem max(1rem, calc((100vw - 96rem) / 2)) auto auto;
+  width: min(20rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 5rem);
+  padding: 0;
+  overscroll-behavior: contain;
+}
+.sd-store-menu .sd-dropdown-item { min-height: 44px; }
+@media (max-width: 767px) {
+  .sd-store-bar { padding-inline: 12px; }
+  .sd-store-bar .sd-topbar-actions { gap: 0; }
+  .sd-store-bar .sd-icon-btn, .sd-store-menu .sd-icon-btn { width: 44px; height: 44px; }
+  .sd-store-menu {
+    margin: auto auto 0;
+    width: 100%;
+    max-width: none;
+    max-height: 88dvh;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-radius: 18px 18px 0 0;
+  }
+  .mobile-app-bottom-nav.sd-store-tabs {
+    background: var(--sd-bg-surface);
+    border-color: var(--sd-border);
+  }
+  .sd-store-tabs .mobile-app-bottom-nav__item { color: var(--sd-text-secondary); }
+  .sd-store-tabs .mobile-app-bottom-nav__item.is-active {
+    color: var(--sd-text-primary);
+    background: var(--sd-brand-soft);
+  }
+  .mobile-app-bottom-nav.sd-store-tabs .is-primary .mobile-app-bottom-nav__icon {
+    background: var(--sd-brand-primary);
+    color: var(--sd-on-brand);
+    box-shadow: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sd-theme *, .sd-theme *::before, .sd-theme *::after { animation: none !important; transition: none !important; }
 }

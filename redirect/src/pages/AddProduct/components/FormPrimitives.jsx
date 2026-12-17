@@ -1,22 +1,39 @@
 import React, { useState } from 'react';
-import { FaMagic, FaPlus, FaTimes } from 'react-icons/fa';
+import { Plus, Sparkles, X } from 'lucide-react';
 import { inputCls } from '../constants';
 
 export const FieldError = ({ id, message }) => (
-  message ? <p id={id} data-field-error tabIndex={-1} role="alert" className="mt-1.5 text-xs font-medium text-red-600 dark:text-red-400">{message}</p> : null
+  message ? (
+    <p id={id} data-field-error tabIndex={-1} role="alert" className="mt-1.5 text-xs font-medium" style={{ color: 'var(--sd-danger)' }}>
+      {message}
+    </p>
+  ) : null
 );
 
 export const InputField = ({ id, label, required, children, hint, action, error }) => (
   <div data-listing-field={label}>
-    <div className="mb-1 flex items-center justify-between gap-3">
-      <label htmlFor={id} className="block text-sm font-medium text-[var(--text-secondary)]">
-        {label} {required && <span className="text-red-500">*</span>}
+    <div className="mb-1.5 flex items-center justify-between gap-3">
+      <label
+        htmlFor={id}
+        className="block text-[13px] font-medium"
+        style={{ color: 'var(--sd-text-secondary)' }}
+      >
+        {label} {required && <span style={{ color: 'var(--sd-danger)' }}>*</span>}
       </label>
       {action}
     </div>
     {children}
     <FieldError id={id && `${id}-error`} message={error} />
-    {hint && <p data-listing-hint id={id && `${id}-hint`} className="text-xs text-[var(--text-muted)] mt-1">{hint}</p>}
+    {hint && (
+      <p
+        data-listing-hint
+        id={id && `${id}-hint`}
+        className="mt-1.5 text-xs leading-relaxed"
+        style={{ color: 'var(--sd-text-muted)' }}
+      >
+        {hint}
+      </p>
+    )}
   </div>
 );
 
@@ -46,15 +63,19 @@ export const AiButton = ({ onClick, loading, children }) => (
     type="button"
     onClick={onClick}
     disabled={loading}
-    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-violet-300/60 text-[11px] font-semibold text-violet-600 dark:text-violet-300 hover:bg-violet-50 dark:hover:bg-violet-900/20 disabled:opacity-60"
+    className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors hover:bg-[var(--sd-bg-surface-2)] disabled:opacity-55"
+    style={{
+      borderColor: 'var(--sd-border-strong)',
+      background: 'var(--sd-bg-surface-2)',
+      color: 'var(--sd-text-primary)',
+    }}
   >
-    <FaMagic size={10} />
+    <Sparkles size={11} strokeWidth={2} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
     {loading ? 'Working...' : children}
   </button>
 );
 
-// Numbered, add/remove list of short text lines. Used for Amazon-style
-// "About this item" bullet points.
+// Numbered, add/remove list of short text lines. Used for "About this item" bullet points.
 export const BulletListEditor = ({ values, onChange, max, placeholder }) => {
   const items = values && values.length ? values : [''];
 
@@ -75,7 +96,9 @@ export const BulletListEditor = ({ values, onChange, max, placeholder }) => {
     <div className="space-y-2">
       {items.map((value, index) => (
         <div key={index} className="flex items-center gap-2">
-          <span className="w-5 text-xs font-semibold text-[var(--text-muted)]">{index + 1}.</span>
+          <span className="sd-tabular w-5 text-xs font-semibold" style={{ color: 'var(--sd-text-muted)' }}>
+            {index + 1}.
+          </span>
           <input
             value={value}
             onChange={(event) => updateAt(index, event.target.value)}
@@ -83,14 +106,25 @@ export const BulletListEditor = ({ values, onChange, max, placeholder }) => {
             maxLength={160}
             className={inputCls}
           />
-          <button type="button" onClick={() => removeAt(index)} className="shrink-0 text-[var(--text-muted)] hover:text-red-500" aria-label="Remove bullet point">
-            <FaTimes size={12} />
+          <button
+            type="button"
+            onClick={() => removeAt(index)}
+            className="sd-icon-btn shrink-0"
+            style={{ width: 34, height: 34 }}
+            aria-label="Remove bullet point"
+          >
+            <X size={13} />
           </button>
         </div>
       ))}
       {items.length < max && (
-        <button type="button" onClick={addRow} className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-600 hover:underline">
-          <FaPlus size={10} /> Add bullet point
+        <button
+          type="button"
+          onClick={addRow}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
+          style={{ color: 'var(--sd-text-primary)' }}
+        >
+          <Plus size={12} /> Add bullet point
         </button>
       )}
     </div>
@@ -122,10 +156,18 @@ export const ChipListEditor = ({ values, onChange, placeholder, max }) => {
   return (
     <div className={`${inputCls} flex flex-wrap items-center gap-1.5 py-2`}>
       {values.map((chip) => (
-        <span key={chip} className="inline-flex items-center gap-1 rounded-full bg-violet-100 dark:bg-violet-900/40 text-violet-700 dark:text-violet-300 text-xs font-medium pl-2.5 pr-1.5 py-1">
+        <span
+          key={chip}
+          className="inline-flex items-center gap-1.5 rounded-full border py-0.5 pl-2.5 pr-1.5 text-xs font-medium"
+          style={{
+            background: 'var(--sd-brand-soft)',
+            borderColor: 'var(--sd-border)',
+            color: 'var(--sd-text-primary)',
+          }}
+        >
           {chip}
-          <button type="button" onClick={() => removeChip(chip)} aria-label={`Remove ${chip}`}>
-            <FaTimes size={9} />
+          <button type="button" onClick={() => removeChip(chip)} aria-label={`Remove ${chip}`} className="opacity-70 hover:opacity-100">
+            <X size={11} />
           </button>
         </span>
       ))}
@@ -135,16 +177,14 @@ export const ChipListEditor = ({ values, onChange, placeholder, max }) => {
         onKeyDown={handleKeyDown}
         onBlur={commitDraft}
         placeholder={values.length ? '' : placeholder}
-        className="flex-1 min-w-[80px] bg-transparent text-sm focus:outline-none"
+        className="min-w-[80px] flex-1 bg-transparent text-sm focus:outline-none"
+        style={{ color: 'var(--sd-text-primary)' }}
       />
     </div>
   );
 };
 
-// A <select> that falls back to a free-text field when the current value
-// isn't one of the presets, or when the seller picks "Custom...". Used for
-// fields with a common set of options that shouldn't feel locked in
-// (Country of Origin, Warranty, variant attribute names).
+// A <select> that falls back to a free-text field when the current value isn't a preset.
 export const PresetSelect = ({ value, onChange, options, customPlaceholder = 'Type a custom value' }) => {
   const isCustom = Boolean(value) && !options.includes(value);
   const [showCustom, setShowCustom] = useState(isCustom);
@@ -164,7 +204,12 @@ export const PresetSelect = ({ value, onChange, options, customPlaceholder = 'Ty
         <option value="__custom__">Custom...</option>
       </select>
       {showCustom && (
-        <input value={value} onChange={(event) => onChange(event.target.value)} placeholder={customPlaceholder} className={inputCls} />
+        <input
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder={customPlaceholder}
+          className={inputCls}
+        />
       )}
     </div>
   );

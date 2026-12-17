@@ -143,19 +143,13 @@ export default function SellerListingsSection({
         </div>
         <div className="flex items-center gap-2 flex-wrap">
           <ApieLink userId={userId} />
-          {process.env.NODE_ENV === 'development' && (
-            <Link to="/seller/verification" className="sd-btn-secondary">
-              Product verification
-            </Link>
-          )}
-          {pilotAvailable && (
-            <Link to="/seller/catalog-pilot" className="sd-btn-secondary">
-              Catalog pilot
-            </Link>
-          )}
-          <div className="hidden md:block">
-            <Link to="/seller/add-product" className="sd-btn-primary sd-btn-pill-compact">
-              <Plus size={14} /> Add listing
+          {pilotAvailable && <Link to="/seller/catalog-pilot" className="sd-btn-secondary">Catalog pilot</Link>}
+          <div className="sd-connected-group sd-listing-actions" role="group" aria-label="Listing actions">
+            {process.env.NODE_ENV === 'development' && (
+              <Link to="/seller/verification" className="sd-connected-btn">Product verification</Link>
+            )}
+            <Link to="/seller/add-product" className="sd-connected-btn sd-connected-primary">
+              <Plus size={14} aria-hidden="true" /> Add listing
             </Link>
           </div>
         </div>
@@ -220,13 +214,7 @@ export default function SellerListingsSection({
               ? 'Create your first listing to start selling on Lekhon Marketplace.'
               : 'Try clearing your search or choosing another status filter.'}
           </p>
-          {products.length === 0 && (
-            <div className="pt-2">
-              <Link to="/seller/add-product" className="sd-btn-primary">
-                <Plus size={15} /> Add your first listing
-              </Link>
-            </div>
-          )}
+
         </div>
       ) : (
         <div className="sd-listings-grid">

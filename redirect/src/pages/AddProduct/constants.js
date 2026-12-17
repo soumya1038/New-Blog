@@ -91,9 +91,8 @@ export const LOCAL_WORKING_COPY_ID = 'add-product';
 export const LOCAL_WORKING_COPY_TTL_MS = 60 * 60 * 1000;
 export const LOCAL_WORKING_COPY_CLEANUP_LIMIT = 100;
 
-// --- Shared style fragments (Apple-inspired: soft borders, generous
-// rounding, quiet shadows, no heavy chrome) ---------------------------------
-export const inputCls = 'w-full px-3.5 py-2.5 text-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]/60 focus:outline-none focus:ring-2 focus:ring-violet-500/60 focus:border-violet-400 transition-all';
-export const sectionCls = 'p-6 rounded-[28px] border border-[var(--border-color)]/70 bg-[var(--bg-card)] space-y-5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]';
-export const cardCls = 'rounded-2xl border border-[var(--border-color)]/70 bg-[var(--bg-secondary)]';
-export const uploadCls = 'border-2 border-dashed border-[var(--border-color)] rounded-2xl text-[var(--text-muted)] transition-colors hover:border-violet-400 hover:text-violet-500 bg-[var(--bg-secondary)]/50';
+// --- Shared style fragments (aligned with Seller Dashboard cream-gold / olive-gold tokens) ---
+export const inputCls = 'sd-listing-input';
+export const sectionCls = 'sd-listing-section space-y-5';
+export const cardCls = 'sd-card-subtle';
+export const uploadCls = 'sd-listing-upload';

@@ -8,7 +8,7 @@ const AttributesStep = ({ form, set, fieldErrors, aiLoading, runProductAi, child
   return (
     <div className={sectionCls}>
       <div>
-        <h2 className="font-bold text-[var(--text-primary)]">{form.type === 'physical' ? 'Specifications' : 'Item Attributes'}</h2>
+        <h2 className="sd-display text-lg font-semibold">{form.type === 'physical' ? 'Specifications' : 'Item Attributes'}</h2>
         <p className="text-xs text-[var(--text-muted)] mt-0.5">
           Add details that help buyers identify this item.
         </p>

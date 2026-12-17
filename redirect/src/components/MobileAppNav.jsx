@@ -17,7 +17,7 @@ import {
   FaWallet,
 } from 'react-icons/fa';
 import { AuthContext } from '../context/AuthContext';
-import { isRegisteredUser, requestLoginRequired } from '../utils/authRequired';
+import { isRegisteredUser, isSellerUser, requestLoginRequired } from '../utils/authRequired';
 
 const tabs = [
   {
@@ -75,15 +75,6 @@ const compactCount = (value) => {
     maximumFractionDigits: 1,
   }).format(count);
 };
-
-const isSellerUser = (user = {}) =>
-  Boolean(
-    user?.isSeller ||
-    user?.role === 'seller' ||
-    user?.seller?.approved ||
-    user?.seller?.status === 'approved' ||
-    user?.sellerStatus === 'approved'
-  );
 
 const dispatchContentAction = (action) => {
   if (typeof window === 'undefined') return;
@@ -152,7 +143,7 @@ const buildMarketplaceTabs = (user) => {
         ariaLabel: 'Open seller store',
         to: username ? `/store/${username}` : '/seller/dashboard',
         icon: FaStore,
-        matches: ['/store'],
+        matches: username ? ['/store/' + username] : [],
       },
       {
         label: 'Add',
@@ -263,7 +254,7 @@ const MobileAppNav = () => {
 
   return (
     <nav
-      className={`mobile-app-bottom-nav${isMarketplaceContext && !isContentMode ? ' mobile-app-bottom-nav--marketplace-mode' : ''}${isContentMode ? ' mobile-app-bottom-nav--content-mode' : ''}`}
+      className={`mobile-app-bottom-nav${pathname.startsWith('/store/') ? ' sd-theme sd-store-tabs' : ''}${isMarketplaceContext && !isContentMode ? ' mobile-app-bottom-nav--marketplace-mode' : ''}${isContentMode ? ' mobile-app-bottom-nav--content-mode' : ''}`}
       aria-label={isContentMode ? 'Content mobile actions' : isMarketplaceContext ? 'Marketplace mobile navigation' : 'Primary mobile app navigation'}
     >
       <div className="mobile-app-bottom-nav__main">

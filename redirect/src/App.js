@@ -182,7 +182,8 @@ function AppContent() {
     const path = (location.pathname || '/').replace(/\/+$/, '');
     return path || '/';
   }, [location.pathname]);
-  const isSellerWorkspace = normalizedPath === '/seller/dashboard' || normalizedPath === '/seller/earnings';
+  const isStorefront = /^\/store\/[^/]+$/.test(normalizedPath);
+  const isSellerWorkspace = normalizedPath === '/seller/add-product' || normalizedPath === '/seller/dashboard' || normalizedPath === '/seller/earnings';
   const isCatalogSellerListing = normalizedPath === '/seller/add-product' ||
     (process.env.NODE_ENV === 'development' && (normalizedPath === '/seller/catalog-pilot' ||
       normalizedPath === '/seller/bookmark-listings' || normalizedPath.startsWith('/seller/bookmark-listings/')));
@@ -560,7 +561,7 @@ function AppContent() {
       <div
         className={`min-h-screen lekhon-app-shell${showMobileBottomNav ? ' lekhon-app-shell--with-mobile-tabs' : ''}${isContentActionRoute ? ' lekhon-app-shell--content-actions' : ''}${isMobileImmersiveRoute ? ' lekhon-app-shell--immersive-view' : ''}`}
       >
-        {!hideGlobalChrome && <Navbar compactSellerListing={isCatalogSellerListing} />}
+        {!hideGlobalChrome && <Navbar storefront={isStorefront} compactSellerListing={isCatalogSellerListing} />}
         {user && <GlobalGroupCallListener />}
         {!hideGlobalChrome && !isCatalogSellerListing && location.pathname !== '/chat' && (
           <ModernChatbotLauncher />

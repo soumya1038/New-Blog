@@ -836,7 +836,7 @@ export const helpArticles = [
       {
         heading: 'Seller add-product working copy',
         paragraphs: [
-          'The add-product form saves one section at a time only when you select Save. Saved sections are stored on the current device for up to one hour.',
+          'Save on this device keeps a copy of the entire listing for up to one hour in this browser.',
         ],
         flow: [
           'Complete one section',
@@ -1231,7 +1231,7 @@ export const helpArticles = [
         heading: 'Choose the right section',
         bullets: [
           'Home summarizes revenue, order counts, active listings, and recent orders.',
-          'Listings shows your products, stock, and review status. Available actions depend on the listing and its review status.',
+          'Open Listings to add a listing or check your products, stock, and review status. Available actions depend on the listing and its review status.',
           'Orders lets you ship physical items and deliver services.',
           'Pricing & Offers lets you manage coupons and track price increase requests.',
           'Payouts shows your balance, earnings history, and payout requests.',
@@ -1283,7 +1283,7 @@ export const helpArticles = [
       {
         heading: 'Use the dashboard on a phone',
         paragraphs: [
-          'Tap More to find Pricing & Offers, Settings, and your storefront. Swipe left or right inside a wide table to see the remaining columns.',
+          'Tap More to find Pricing & Offers, Advertising, Payouts, Settings, and your storefront. Swipe left or right inside a wide table to see the remaining columns.',
         ],
       },
     ],
@@ -1311,14 +1311,11 @@ export const helpArticles = [
       {
         heading: 'Save deliberately',
         steps: [
-          'Complete the current section.',
-          'Select Save.',
-          'Wait for the loading state and successful check mark.',
-          'Move to the next section.',
-          'Repeat for every section you want restored later.',
+          'Open Listings and select Add listing. Select the product type and choose Continue.',
+          'Use Save on this device for a one-hour copy of all sections in this browser. Check for the saved indicator.',
+          'To keep an account draft, enter a title and choose Save as a draft. A successful save clears the device copy.',
         ],
-        warning:
-          "Moving away without selecting Save does not preserve the current section's new changes.",
+        warning: 'When leaving a listing, choose Keep editing, save on this device, save a draft, or discard. Discard also removes the device copy. Save before closing the tab.',
       },
       {
         heading: 'Images and camera',
@@ -1331,7 +1328,7 @@ export const helpArticles = [
         bullets: [
           'Save as draft stores the product as a backend draft.',
           'Publish makes an active product visible when the required listing information is valid.',
-          'Cancel clears the temporary local working copy after confirmation.',
+          'If the final button says Submit for QC, your product needs approval before buyers can see it.',
         ],
       },
     ],

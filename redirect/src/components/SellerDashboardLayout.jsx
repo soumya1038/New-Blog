@@ -10,7 +10,8 @@ import {
   Package,
   PanelLeftClose,
   PanelLeftOpen,
-  Plus,
+  Award,
+  Megaphone,
   Settings,
   ShoppingBag,
   Store,
@@ -31,6 +32,8 @@ export const sellerSections = [
   { id: 'listings', label: 'Listings', icon: Package },
   { id: 'orders', label: 'Orders', icon: ShoppingBag },
   { id: 'pricing', label: 'Pricing & Offers', icon: Tag },
+  { id: 'advertising', label: 'Advertising', icon: Megaphone, upcoming: true },
+  { id: 'performance', label: 'Performance', icon: Award, upcoming: true },
   { id: 'payouts', label: 'Payouts', icon: Wallet, link: '/seller/earnings' },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -60,7 +63,7 @@ const MOBILE_PRIMARY_TABS = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'orders', label: 'Orders', icon: ShoppingBag },
   { id: 'listings', label: 'Listings', icon: Package },
-  { id: 'payouts', label: 'Payouts', icon: Wallet },
+  { id: 'performance', label: 'Performance', icon: Award, upcoming: true },
 ];
 
 const MOBILE_OVERFLOW_SECTIONS = sellerSections.filter(
@@ -94,7 +97,6 @@ export default function SellerDashboardLayout({
   section = 'home',
   sectionLabel = null,
   wide = false,
-  hideAddListingCta = false,
   user,
   savedStoreName,
   pendingOrdersCount = 0,
@@ -121,11 +123,9 @@ export default function SellerDashboardLayout({
   const activeSectionObj = sellerSections.find((s) => s.id === normalizedSection) || sellerSections[0];
   const displaySectionLabel = sectionLabel || activeSectionObj.label;
   const isOverflowActive = MOBILE_OVERFLOW_SECTIONS.some((s) => s.id === normalizedSection);
-  const showMobileFab =
-    !hideAddListingCta && (normalizedSection === 'home' || normalizedSection === 'listings');
 
   useEffect(() => {
-    if (!userId || !user?.isSeller || section !== 'payouts') return undefined;
+    if (!userId || !user?.isSeller || (section !== 'payouts' && !sectionLabel)) return undefined;
     const controller = new AbortController();
     api
       .get('/seller/store/settings', { params: { summary: '1' }, signal: controller.signal })
@@ -136,7 +136,7 @@ export default function SellerDashboardLayout({
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [userId, user?.isSeller, section]);
+  }, [userId, user?.isSeller, section, sectionLabel]);
 
   useEffect(() => {
     if (!userId) return undefined;
@@ -194,7 +194,7 @@ export default function SellerDashboardLayout({
           </div>
 
           <nav className="sd-rail-nav" aria-label="Seller sections">
-            {sellerSections.map(({ id, label, icon: Icon }) => {
+            {sellerSections.map(({ id, label, icon: Icon, upcoming }) => {
               const isCurrent = normalizedSection === id;
               return (
                 <Link
@@ -202,13 +202,14 @@ export default function SellerDashboardLayout({
                   to={sellerDashboardPath(id)}
                   className="sd-rail-link"
                   aria-label={label}
+                  title={upcoming ? label + ' · Coming soon' : label}
                   aria-current={isCurrent ? 'page' : undefined}
-                  title={effectiveCollapsed ? label : undefined}
                 >
                   <Icon size={17} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0 }} />
                   <span className="sd-rail-label" style={{ flex: 1 }}>
                     {label}
                   </span>
+                  {upcoming && !effectiveCollapsed && <small className="sd-soon">Soon</small>}
                   {id === 'orders' && pendingOrdersCount > 0 && !effectiveCollapsed && (
                     <span
                       className="sd-tabular text-[11px] font-semibold px-1.5 py-0.5 rounded-md"
@@ -230,7 +231,7 @@ export default function SellerDashboardLayout({
               <Link
                 to={storePath}
                 state={{
-                  fromSellerDashboard: true,
+                  fromSellerDashboard: !location.pathname.startsWith('/seller/add-product'),
                   sellerSection: normalizedSection === 'payouts' ? 'earnings' : normalizedSection,
                   returnTo,
                 }}
@@ -238,7 +239,7 @@ export default function SellerDashboardLayout({
                 title={effectiveCollapsed ? 'View public store' : undefined}
               >
                 <ExternalLink size={16} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0 }} />
-                <span className="sd-rail-footer-label">View storefront</span>
+                <span className="sd-rail-footer-label">View public store</span>
               </Link>
             )}
             <Link
@@ -360,20 +361,15 @@ export default function SellerDashboardLayout({
           <main className={`sd-content${wide ? ' sd-content--wide' : ''}`}>{children}</main>
         </div>
       </div>
-      {showMobileFab && (
-        <Link to="/seller/add-product" className="sd-mobile-fab" aria-label="Add listing">
-          <Plus size={17} strokeWidth={2.25} aria-hidden="true" />
-          <span>Add listing</span>
-        </Link>
-      )}
       <nav className="sd-mobile-tabs" aria-label="Mobile seller navigation">
-        {MOBILE_PRIMARY_TABS.map(({ id, label, icon: Icon }) => {
+        {MOBILE_PRIMARY_TABS.map(({ id, label, icon: Icon, upcoming }) => {
           const isCurrent = normalizedSection === id;
           return (
             <Link
               key={id}
               to={sellerDashboardPath(id)}
               className="sd-mobile-tab"
+              title={upcoming ? label + ' · Coming soon' : label}
               aria-current={isCurrent ? 'page' : undefined}
             >
               <Icon size={19} strokeWidth={1.75} aria-hidden="true" />
@@ -418,7 +414,7 @@ export default function SellerDashboardLayout({
               </button>
             </div>
             <div className="space-y-1">
-              {MOBILE_OVERFLOW_SECTIONS.map(({ id, label, icon: Icon }) => (
+              {MOBILE_OVERFLOW_SECTIONS.map(({ id, label, icon: Icon, upcoming }) => (
                 <Link
                   key={id}
                   to={sellerDashboardPath(id)}
@@ -428,7 +424,7 @@ export default function SellerDashboardLayout({
                 >
                   <span className="flex items-center gap-3">
                     <Icon size={18} strokeWidth={1.75} style={{ color: 'var(--sd-text-secondary)' }} />
-                    <span>{label}</span>
+                    <span>{label}</span>{upcoming && <small className="sd-soon">Soon</small>}
                   </span>
                 </Link>
               ))}
@@ -436,7 +432,7 @@ export default function SellerDashboardLayout({
                 <Link
                   to={storePath}
                   state={{
-                    fromSellerDashboard: true,
+                    fromSellerDashboard: !location.pathname.startsWith('/seller/add-product'),
                     sellerSection: normalizedSection === 'payouts' ? 'earnings' : normalizedSection,
                     returnTo,
                   }}
@@ -449,7 +445,7 @@ export default function SellerDashboardLayout({
                       strokeWidth={1.75}
                       style={{ color: 'var(--sd-text-secondary)' }}
                     />
-                    <span>View storefront</span>
+                    <span>View public store</span>
                   </span>
                 </Link>
               )}

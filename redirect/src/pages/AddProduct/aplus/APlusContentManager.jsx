@@ -1,5 +1,6 @@
+import SellerDialog from '../../../components/seller/SellerDialog';
 import React, { useState } from 'react';
-import { FaCrown, FaTimes } from 'react-icons/fa';
+import { Crown, X } from 'lucide-react';
 import { createModuleInstance, getModuleDefinition } from './aplusModuleLibrary';
 import APlusModuleList from './APlusModuleList';
 import APlusModuleForm from './APlusModuleForm';
@@ -52,65 +53,115 @@ const APlusContentManager = ({ open, tier, modules, onChangeModules, onChangeTie
   };
 
   return (
-    <div className="fixed inset-0 z-[60] bg-[var(--bg-primary)] flex flex-col">
-      <div className="flex items-center justify-between gap-3 border-b border-[var(--border-color)] px-4 py-3 sm:px-6">
-        <div>
-          <h2 className="font-bold text-[var(--text-primary)]">A+ Content Editor</h2>
-          <p className="text-xs text-[var(--text-muted)]">{tier === 'premium' ? 'Premium — full viewport width' : 'Basic — fixed 970px canvas'}</p>
-        </div>
-        <button type="button" onClick={onClose} className="grid h-9 w-9 place-items-center rounded-full hover:bg-[var(--bg-secondary)] text-[var(--text-secondary)]" aria-label="Close A+ Content editor">
-          <FaTimes />
-        </button>
-      </div>
-
-      <div className="flex items-center gap-2 border-b border-[var(--border-color)] px-4 py-2.5 sm:px-6">
-        <span className="text-xs font-semibold text-[var(--text-muted)]">Canvas:</span>
-        <div className="flex rounded-2xl border border-[var(--border-color)] p-0.5">
-          <button type="button" onClick={() => onChangeTier('basic')} className={`px-3 py-1.5 rounded-xl text-xs font-semibold ${tier === 'basic' ? 'bg-violet-600 text-white' : 'text-[var(--text-secondary)]'}`}>Basic</button>
-          <button type="button" onClick={() => onChangeTier('premium')} className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-semibold ${tier === 'premium' ? 'bg-amber-500 text-white' : 'text-[var(--text-secondary)]'}`}>
-            <FaCrown size={9} /> Premium
+    <SellerDialog onDismiss={onClose}
+      className="sd-glass-backdrop fixed inset-0 z-[60] flex items-center justify-center p-0 sm:p-4"
+      aria-label="A+ Content Editor"
+    >
+      <div
+        className="sd-glass-panel flex h-full w-full flex-col overflow-hidden sm:h-[92vh] sm:max-w-[1380px]"
+      >
+        <div
+          className="flex items-center justify-between gap-3 border-b px-4 py-3 sm:px-6"
+          style={{ borderColor: 'var(--sd-border)' }}
+        >
+          <div>
+            <h2 className="sd-display text-base font-semibold">A+ Content Editor</h2>
+            <p className="text-xs" style={{ color: 'var(--sd-text-muted)' }}>
+              {tier === 'premium' ? 'Premium — full viewport width' : 'Basic — fixed 970px canvas'}
+            </p>
+          </div>
+          <button type="button" onClick={onClose} className="sd-icon-btn" aria-label="Close A+ Content editor">
+            <X size={18} />
           </button>
         </div>
-      </div>
 
-      <div className="flex lg:hidden border-b border-[var(--border-color)]">
-        {TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            onClick={() => setMobileTab(tab.id)}
-            className={`flex-1 py-2.5 text-xs font-semibold border-b-2 ${mobileTab === tab.id ? 'border-violet-600 text-violet-600' : 'border-transparent text-[var(--text-muted)]'}`}
+        <div
+          className="flex items-center gap-2 border-b px-4 py-2.5 sm:px-6"
+          style={{ borderColor: 'var(--sd-border)' }}
+        >
+          <span className="text-xs font-semibold" style={{ color: 'var(--sd-text-muted)' }}>Canvas:</span>
+          <div
+            className="flex rounded-lg border p-0.5"
+            style={{ borderColor: 'var(--sd-border)', background: 'var(--sd-bg-surface-2)' }}
           >
-            {tab.label}
-          </button>
-        ))}
+            <button
+              type="button"
+              onClick={() => onChangeTier('basic')}
+              className="rounded-md px-3 py-1.5 text-xs font-semibold transition-colors"
+              style={{
+                background: tier === 'basic' ? 'var(--sd-brand-primary)' : 'transparent',
+                color: tier === 'basic' ? 'var(--sd-on-brand)' : 'var(--sd-text-secondary)',
+              }}
+            >
+              Basic
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeTier('premium')}
+              className="inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors"
+              style={{
+                background: tier === 'premium' ? 'var(--sd-brand-primary)' : 'transparent',
+                color: tier === 'premium' ? 'var(--sd-on-brand)' : 'var(--sd-text-secondary)',
+              }}
+            >
+              <Crown size={11} aria-hidden="true" /> Premium
+            </button>
+          </div>
+        </div>
+
+        <div className="flex border-b lg:hidden" style={{ borderColor: 'var(--sd-border)' }}>
+          {TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setMobileTab(tab.id)}
+              className="flex-1 border-b-2 py-2.5 text-xs font-semibold transition-colors"
+              style={{
+                borderColor: mobileTab === tab.id ? 'var(--sd-brand-primary)' : 'transparent',
+                color: mobileTab === tab.id ? 'var(--sd-text-primary)' : 'var(--sd-text-muted)',
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div
+          className="grid flex-1 grid-cols-1 gap-4 overflow-hidden p-4 sm:p-6 lg:grid-cols-[260px_1fr_380px]"
+          style={{ background: 'var(--sd-bg-page)' }}
+        >
+          <div className={`${mobileTab === 'list' ? 'block' : 'hidden'} overflow-y-auto lg:block`}>
+            <APlusModuleList
+              modules={modules}
+              selectedId={selectedId}
+              onSelect={(id) => { setSelectedId(id); setMobileTab('edit'); }}
+              onAdd={handleAdd}
+              onRemove={handleRemove}
+              onMove={handleMove}
+            />
+          </div>
+
+          <div
+            className={`${mobileTab === 'edit' ? 'block' : 'hidden'} sd-card overflow-y-auto p-4 lg:block`}
+          >
+            {selectedModule ? (
+              <APlusModuleForm moduleInstance={selectedModule} onChangeContent={handleChangeContent} />
+            ) : (
+              <p className="py-8 text-center text-sm" style={{ color: 'var(--sd-text-muted)' }}>
+                Select or add a module to start editing.
+              </p>
+            )}
+          </div>
+
+          <div
+            className={`${mobileTab === 'preview' ? 'block' : 'hidden'} overflow-auto rounded-xl border lg:block`}
+            style={{ borderColor: 'var(--sd-border)', background: 'var(--sd-bg-surface-2)' }}
+          >
+            <APlusCanvasPreview modules={modules} tier={tier} />
+          </div>
+        </div>
       </div>
-
-      <div className="flex-1 overflow-hidden grid grid-cols-1 lg:grid-cols-[260px_1fr_380px] gap-4 p-4 sm:p-6">
-        <div className={`${mobileTab === 'list' ? 'block' : 'hidden'} lg:block overflow-y-auto`}>
-          <APlusModuleList
-            modules={modules}
-            selectedId={selectedId}
-            onSelect={(id) => { setSelectedId(id); setMobileTab('edit'); }}
-            onAdd={handleAdd}
-            onRemove={handleRemove}
-            onMove={handleMove}
-          />
-        </div>
-
-        <div className={`${mobileTab === 'edit' ? 'block' : 'hidden'} lg:block overflow-y-auto rounded-[28px] border border-[var(--border-color)] bg-[var(--bg-card)] p-4`}>
-          {selectedModule ? (
-            <APlusModuleForm moduleInstance={selectedModule} onChangeContent={handleChangeContent} />
-          ) : (
-            <p className="text-sm text-[var(--text-muted)] text-center py-8">Select or add a module to start editing.</p>
-          )}
-        </div>
-
-        <div className={`${mobileTab === 'preview' ? 'block' : 'hidden'} lg:block overflow-auto rounded-[28px] border border-[var(--border-color)] bg-[var(--bg-secondary)]`}>
-          <APlusCanvasPreview modules={modules} tier={tier} />
-        </div>
-      </div>
-    </div>
+    </SellerDialog>
   );
 };
 

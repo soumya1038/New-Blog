@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FaChevronDown, FaChevronUp, FaImage, FaPlus, FaTimes } from 'react-icons/fa';
+import { ChevronDown, ChevronUp, Image as ImageIcon, Plus, X } from 'lucide-react';
 import {
   MAX_PRODUCT_IMAGE_SIZE_BYTES,
   MAX_VARIANT_ATTRIBUTES,
@@ -79,14 +79,27 @@ const VariantsStep = ({ form, set, fieldErrors }) => {
   return (
     <div className={sectionCls}>
       <div>
-        <h2 className="font-bold text-[var(--text-primary)]">Variants</h2>
+        <h2 className="sd-display text-lg font-semibold">Variants</h2>
         <FieldError message={fieldErrors.variants} />
-        <p className="text-xs text-[var(--text-muted)] mt-0.5">Sell this product in multiple options — like Size and Color — each with its own price, stock and photos.</p>
+        <p className="mt-0.5 text-xs" style={{ color: 'var(--sd-text-muted)' }}>
+          Sell this product in multiple options — like Size and Color — each with its own price, stock and photos.
+        </p>
       </div>
 
-      <label className="flex items-center gap-2.5 cursor-pointer">
-        <input type="checkbox" checked={form.variantsEnabled} onChange={(event) => toggleEnabled(event.target.checked)} className="w-4 h-4 rounded" />
-        <span className="text-sm font-medium text-[var(--text-secondary)]">This product has variants</span>
+      <label
+        className="flex cursor-pointer items-center gap-2.5 rounded-xl border px-3.5 py-2.5"
+        style={{ borderColor: 'var(--sd-border)', background: 'var(--sd-bg-surface-2)' }}
+      >
+        <input
+          type="checkbox"
+          checked={form.variantsEnabled}
+          onChange={(event) => toggleEnabled(event.target.checked)}
+          className="h-4 w-4 rounded"
+          style={{ accentColor: 'var(--sd-brand-primary)' }}
+        />
+        <span className="text-sm font-medium" style={{ color: 'var(--sd-text-primary)' }}>
+          This product has variants
+        </span>
       </label>
 
       {form.variantsEnabled && (
@@ -96,13 +109,27 @@ const VariantsStep = ({ form, set, fieldErrors }) => {
               const presetOptions = VARIANT_ATTRIBUTE_PRESETS[attr.name] || [];
               const quickAdd = presetOptions.filter((opt) => !attr.options.includes(opt));
               return (
-                <div key={index} className="rounded-2xl border border-[var(--border-color)]/70 p-3 space-y-2.5">
+                <div
+                  key={index}
+                  className="space-y-2.5 rounded-xl border p-3.5"
+                  style={{ borderColor: 'var(--sd-border)', background: 'var(--sd-bg-surface-2)' }}
+                >
                   <div className="flex items-center gap-2">
                     <div className="flex-1">
-                      <PresetSelect value={attr.name} onChange={(value) => updateAttributeName(index, value)} options={VARIANT_ATTRIBUTE_NAME_OPTIONS} customPlaceholder="e.g. Length" />
+                      <PresetSelect
+                        value={attr.name}
+                        onChange={(value) => updateAttributeName(index, value)}
+                        options={VARIANT_ATTRIBUTE_NAME_OPTIONS}
+                        customPlaceholder="e.g. Length"
+                      />
                     </div>
-                    <button type="button" onClick={() => removeAttribute(index)} className="shrink-0 text-[var(--text-muted)] hover:text-red-500" aria-label="Remove attribute">
-                      <FaTimes size={14} />
+                    <button
+                      type="button"
+                      onClick={() => removeAttribute(index)}
+                      className="sd-icon-btn shrink-0"
+                      aria-label="Remove attribute"
+                    >
+                      <X size={15} />
                     </button>
                   </div>
                   <InputField label="Options" hint="Type a value and press Enter or comma to add it.">
@@ -114,10 +141,16 @@ const VariantsStep = ({ form, set, fieldErrors }) => {
                     />
                   </InputField>
                   {quickAdd.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5">
-                      <span className="text-[11px] text-[var(--text-muted)] mr-1 self-center">Quick add:</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="mr-1 text-[11px]" style={{ color: 'var(--sd-text-muted)' }}>Quick add:</span>
                       {quickAdd.map((option) => (
-                        <button key={option} type="button" onClick={() => addPresetOption(index, option)} className="text-[11px] font-medium px-2 py-1 rounded-full border border-[var(--border-color)] text-[var(--text-secondary)] hover:border-violet-400 hover:text-violet-600">
+                        <button
+                          key={option}
+                          type="button"
+                          onClick={() => addPresetOption(index, option)}
+                          className="sd-chip"
+                          style={{ padding: '0.2rem 0.55rem', fontSize: '11px' }}
+                        >
                           + {option}
                         </button>
                       ))}
@@ -128,8 +161,13 @@ const VariantsStep = ({ form, set, fieldErrors }) => {
             })}
 
             {attributes.length < MAX_VARIANT_ATTRIBUTES && (
-              <button type="button" onClick={addAttribute} className="inline-flex items-center gap-1.5 text-xs font-semibold text-violet-600 hover:underline">
-                <FaPlus size={10} /> Add another variant type {attributes.length > 0 && '(e.g. combine Size with Color)'}
+              <button
+                type="button"
+                onClick={addAttribute}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
+                style={{ color: 'var(--sd-text-primary)' }}
+              >
+                <Plus size={12} /> Add another variant type {attributes.length > 0 && '(e.g. combine Size with Color)'}
               </button>
             )}
           </div>
@@ -140,33 +178,63 @@ const VariantsStep = ({ form, set, fieldErrors }) => {
                 const isOpen = expandedId === combo.id;
                 const cover = combo.images?.[0]?.preview;
                 return (
-                  <div key={combo.id} className="rounded-2xl border border-[var(--border-color)]/70 overflow-hidden">
-                    <button type="button" onClick={() => setExpandedId(isOpen ? null : combo.id)} className="w-full flex items-center gap-3 p-3 text-left hover:bg-[var(--bg-secondary)] transition-colors">
-                      <div className="h-11 w-11 shrink-0 rounded-xl overflow-hidden bg-[var(--bg-secondary)] grid place-items-center">
-                        {cover ? <img src={cover} alt="" className="h-full w-full object-cover" /> : <FaImage size={14} className="text-[var(--text-muted)] opacity-40" />}
+                  <div
+                    key={combo.id}
+                    className="overflow-hidden rounded-xl border"
+                    style={{ borderColor: 'var(--sd-border)', background: 'var(--sd-bg-surface)' }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setExpandedId(isOpen ? null : combo.id)}
+                      className="flex w-full items-center gap-3 p-3 text-left transition-colors"
+                      style={{ background: isOpen ? 'var(--sd-bg-surface-2)' : 'transparent' }}
+                    >
+                      <div
+                        className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-lg border"
+                        style={{ borderColor: 'var(--sd-border)', background: 'var(--sd-bg-surface-2)' }}
+                      >
+                        {cover ? (
+                          <img src={cover} alt="" className="h-full w-full object-cover" />
+                        ) : (
+                          <ImageIcon size={15} style={{ color: 'var(--sd-text-muted)', opacity: 0.45 }} />
+                        )}
                       </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold text-[var(--text-primary)] truncate">{Object.values(combo.values).join(' / ')}</p>
-                        <p className="text-xs text-[var(--text-muted)]">{combo.stock || 0} in stock · {combo.price ? `Rs. ${combo.price}` : 'uses base price'}</p>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold" style={{ color: 'var(--sd-text-primary)' }}>
+                          {Object.values(combo.values).join(' / ')}
+                        </p>
+                        <p className="sd-tabular text-xs" style={{ color: 'var(--sd-text-muted)' }}>
+                          {combo.stock || 0} in stock · {combo.price ? `₹${combo.price}` : 'uses base price'}
+                        </p>
                       </div>
-                      <label className="flex items-center gap-1.5 text-xs text-[var(--text-muted)] shrink-0" onClick={(event) => event.stopPropagation()}>
-                        <input type="checkbox" checked={combo.active} onChange={(event) => updateCombination(combo.id, 'active', event.target.checked)} className="rounded" />
+                      <label
+                        className="flex shrink-0 items-center gap-1.5 text-xs"
+                        style={{ color: 'var(--sd-text-secondary)' }}
+                        onClick={(event) => event.stopPropagation()}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={combo.active}
+                          onChange={(event) => updateCombination(combo.id, 'active', event.target.checked)}
+                          className="rounded"
+                          style={{ accentColor: 'var(--sd-brand-primary)' }}
+                        />
                         Active
                       </label>
-                      {isOpen ? <FaChevronUp size={12} /> : <FaChevronDown size={12} />}
+                      {isOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                     </button>
 
                     {isOpen && (
-                      <div className="p-4 border-t border-[var(--border-color)]/70 space-y-4">
-                        <div className="grid sm:grid-cols-3 gap-3">
+                      <div className="space-y-4 border-t p-4" style={{ borderColor: 'var(--sd-border)' }}>
+                        <div className="grid gap-3 sm:grid-cols-3">
                           <InputField label="SKU">
                             <input value={combo.sku} onChange={(event) => updateCombination(combo.id, 'sku', event.target.value)} placeholder="Auto" className={inputCls} />
                           </InputField>
                           <InputField label="Price" hint="Blank = base price">
-                            <input type="number" min="0" value={combo.price} onChange={(event) => updateCombination(combo.id, 'price', event.target.value)} placeholder={form.price || '0'} className={inputCls} />
+                            <input type="number" min="0" value={combo.price} onChange={(event) => updateCombination(combo.id, 'price', event.target.value)} placeholder={form.price || '0'} className={`${inputCls} sd-tabular`} />
                           </InputField>
                           <InputField label="Stock">
-                            <input type="number" min="0" value={combo.stock} onChange={(event) => updateCombination(combo.id, 'stock', event.target.value)} placeholder="0" className={inputCls} />
+                            <input type="number" min="0" value={combo.stock} onChange={(event) => updateCombination(combo.id, 'stock', event.target.value)} placeholder="0" className={`${inputCls} sd-tabular`} />
                           </InputField>
                         </div>
 
@@ -176,23 +244,64 @@ const VariantsStep = ({ form, set, fieldErrors }) => {
                         >
                           <div className="grid grid-cols-4 gap-2">
                             {(combo.images || []).map((image, index) => (
-                              <div key={index} className="relative aspect-square rounded-xl overflow-hidden border border-[var(--border-color)]/70 group">
+                              <div
+                                key={index}
+                                className="group relative aspect-square overflow-hidden rounded-xl border"
+                                style={{ borderColor: 'var(--sd-border)' }}
+                              >
                                 <img src={image.preview} alt="" className="h-full w-full object-cover" />
-                                {index === 0 && <span className="absolute top-1 left-1 text-[8px] bg-violet-600 text-white px-1 py-0.5 rounded font-semibold">Cover</span>}
-                                {index > 0 && <button type="button" className="absolute bottom-1 left-1 rounded bg-[var(--bg-card)] px-1 py-0.5 text-xs"
-                                  onClick={() => moveComboImage(combo, index, index - 1)} aria-label={`Move photo ${index + 1} earlier`}>←</button>}
-                                {index < combo.images.length - 1 && <button type="button" className="absolute bottom-1 right-1 rounded bg-[var(--bg-card)] px-1 py-0.5 text-xs"
-                                  onClick={() => moveComboImage(combo, index, index + 1)} aria-label={`Move photo ${index + 1} later`}>→</button>}
-                                <button type="button" onClick={() => removeComboImage(combo, index)} className="absolute top-1 right-1 p-1 rounded-full bg-red-500 text-white opacity-0 group-hover:opacity-100 transition-opacity" aria-label="Remove image">
-                                  <FaTimes size={7} />
+                                {index === 0 && (
+                                  <span
+                                    className="absolute left-1 top-1 rounded px-1.5 py-0.5 text-[9px] font-semibold"
+                                    style={{ background: 'var(--sd-brand-primary)', color: 'var(--sd-on-brand)' }}
+                                  >
+                                    Cover
+                                  </span>
+                                )}
+                                {index > 0 && (
+                                  <button
+                                    type="button"
+                                    className="absolute bottom-1 left-1 rounded border px-1.5 py-0.5 text-xs"
+                                    style={{ background: 'var(--sd-bg-surface)', borderColor: 'var(--sd-border)', color: 'var(--sd-text-primary)' }}
+                                    onClick={() => moveComboImage(combo, index, index - 1)}
+                                    aria-label={`Move photo ${index + 1} earlier`}
+                                  >
+                                    ←
+                                  </button>
+                                )}
+                                {index < combo.images.length - 1 && (
+                                  <button
+                                    type="button"
+                                    className="absolute bottom-1 right-1 rounded border px-1.5 py-0.5 text-xs"
+                                    style={{ background: 'var(--sd-bg-surface)', borderColor: 'var(--sd-border)', color: 'var(--sd-text-primary)' }}
+                                    onClick={() => moveComboImage(combo, index, index + 1)}
+                                    aria-label={`Move photo ${index + 1} later`}
+                                  >
+                                    →
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => removeComboImage(combo, index)}
+                                  className="absolute right-1 top-1 grid h-9 w-9 place-items-center rounded-full text-white"
+                                  style={{ background: 'var(--sd-danger)' }}
+                                  aria-label="Remove image"
+                                >
+                                  <X size={10} />
                                 </button>
                               </div>
                             ))}
                             {(combo.images || []).length < MAX_VARIANT_IMAGES && (
-                              <label className={`aspect-square ${uploadCls} flex flex-col items-center justify-center gap-1 cursor-pointer`}>
-                                <FaImage size={14} />
-                                <span className="text-[9px] font-semibold">Upload</span>
-                                <input type="file" accept="image/*" multiple onChange={(event) => { addComboImages(combo, event.target.files); event.target.value = ''; }} className="hidden" />
+                              <label className={`aspect-square ${uploadCls} flex cursor-pointer flex-col items-center justify-center gap-1`}>
+                                <ImageIcon size={15} />
+                                <span className="text-[10px] font-semibold">Upload</span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  multiple
+                                  onChange={(event) => { addComboImages(combo, event.target.files); event.target.value = ''; }}
+                                  className="hidden"
+                                />
                               </label>
                             )}
                           </div>
@@ -204,7 +313,9 @@ const VariantsStep = ({ form, set, fieldErrors }) => {
               })}
             </div>
           ) : (
-            <p className="text-xs text-[var(--text-muted)]">Add at least one option to an attribute to generate the variant list.</p>
+            <p className="text-xs" style={{ color: 'var(--sd-text-muted)' }}>
+              Add at least one option to an attribute to generate the variant list.
+            </p>
           )}
         </>
       )}

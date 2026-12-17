@@ -16,7 +16,7 @@ import GuidedProduct from './GuidedProduct';
 const draftPath = id => `${APIE_ROOT}/seller/drafts/${id}`;
 const message = (error, fallback) => error.response?.data?.message || error.message || fallback;
 
-export function DraftEditor({ id, userId, limits, startEditing = false, wizard = false }) {
+export function DraftEditor({ id, userId, limits, startEditing = false, wizard = false, onBack }) {
   const path = draftPath(id);
   const storageKey = `apie-bookmark:${userId}:${id}`;
   const [draft, setDraft] = useState(null);
@@ -340,8 +340,9 @@ export function DraftEditor({ id, userId, limits, startEditing = false, wizard =
   return <>
     <header className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-color)] pb-4">
       <div>
+        {onBack ? <button type="button" className="sd-btn-ghost" onClick={onBack}>Back</button> :
         <Link to={startEditing ? '/seller/dashboard?section=products' : '/seller/bookmark-listings'}
-          className="text-sm underline underline-offset-4">{startEditing ? 'Seller products' : 'Catalog listings'}</Link>
+          className="text-sm underline underline-offset-4">{startEditing ? 'Seller products' : 'Catalog listings'}</Link>}
         <h1 className="mt-2 text-2xl font-semibold">{draft?.schema.label || 'Catalog listing'}</h1>
         <p className="mt-1 text-sm text-[var(--text-secondary)]">
           {draft ? `Schema v${draft.schema.version} · Revision ${draft.revision} · ${draft.status}` : 'Seller draft'}

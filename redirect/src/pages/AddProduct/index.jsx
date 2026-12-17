@@ -1,4 +1,9 @@
 import React, { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Eye, HelpCircle, Info } from 'lucide-react';
+import { useTheme } from '../../context/ThemeContext';
+import SellerDashboardLayout, { useViewport } from '../../components/SellerDashboardLayout';
+import ProductPagePreviewModal from './components/ProductPagePreviewModal';
+import ListingPreviewStage from './components/ListingPreviewStage';
 import VerificationFields, { declarationsFor, verificationError } from './VerificationFields';
 import { useNavigate, Link } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
@@ -27,7 +32,7 @@ import { serializeAplusModulesForUpload, revokeAplusObjectUrls } from './aplus/a
 import StepperNav from './components/StepperNav';
 import WizardActionBar from './components/WizardActionBar';
 import CameraCaptureModal from './components/CameraCaptureModal';
-import CancelConfirmModal from './components/CancelConfirmModal';
+import ListingLeaveGuard from './components/ListingLeaveGuard';
 import ProductTypeChooser from './components/ProductTypeChooser';
 
 import { CategoryStep } from './steps/CategoryStep';
@@ -80,6 +85,7 @@ const SellerAddProduct = ({ user }) => {
   const videoRef = useRef();
   const canvasRef = useRef();
   const cameraStreamRef = useRef(null);
+  const cameraRequest = useRef(0);
   const imagesRef = useRef([]);
   const aplusModulesRef = useRef([]);
   const variantCombinationsRef = useRef([]);
@@ -95,7 +101,14 @@ const SellerAddProduct = ({ user }) => {
   const [digitalFile, setDigitalFile] = useState(null);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [aiLoading, setAiLoading] = useState('');
-  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const bypassLeave = useRef(false);
+  const { isDark } = useTheme();
+  const wide = useViewport('(min-width: 1280px)');
+  const goBack = () => {
+    if ((window.history.state?.idx ?? window.history.length - 1) > 0) navigate(-1);
+    else navigate('/seller/dashboard?section=listings', { replace: true });
+  };
   const [cameraOpen, setCameraOpen] = useState(false);
   const [cameraLoading, setCameraLoading] = useState(false);
   const [cameraError, setCameraError] = useState('');
@@ -136,6 +149,7 @@ const SellerAddProduct = ({ user }) => {
   }, [currentIndex, steps.length]);
 
   const stopCamera = useCallback(() => {
+    cameraRequest.current += 1;
     if (cameraStreamRef.current) {
       cameraStreamRef.current.getTracks().forEach((track) => track.stop());
       cameraStreamRef.current = null;
@@ -171,6 +185,7 @@ const SellerAddProduct = ({ user }) => {
   useEffect(() => {
     if (!hasListingInput || start.activeListing) return undefined;
     const warn = event => {
+      if (bypassLeave.current) return;
       event.preventDefault();
       event.returnValue = '';
     };
@@ -259,15 +274,20 @@ const SellerAddProduct = ({ user }) => {
     setCameraLoading(true);
     setCameraError('');
     stopCamera();
+    const request = cameraRequest.current;
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('Camera is not supported in this browser.');
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      if (request !== cameraRequest.current) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
       cameraStreamRef.current = stream;
       if (videoRef.current) videoRef.current.srcObject = stream;
     } catch (error) {
-      setCameraError(getCameraErrorMessage(error));
+      if (request === cameraRequest.current) setCameraError(getCameraErrorMessage(error));
     } finally {
-      setCameraLoading(false);
+      if (request === cameraRequest.current) setCameraLoading(false);
     }
   };
 
@@ -469,13 +489,14 @@ const SellerAddProduct = ({ user }) => {
     }
   };
 
-  const handleSave = async (publishStatus) => {
+  const handleSave = async (publishStatus, leaving = false) => {
+    setChoosingType(false);
     const validation = publishStatus === 'draft' ? validateStep('basic') : validateAll();
     if (validation) {
       const failedIndex = validation.index ?? getStepIndex(steps, 'basic');
       setActiveStepId(steps[failedIndex].id);
       showError(validation);
-      return;
+      return false;
     }
 
     setSaving(true);
@@ -583,10 +604,12 @@ const SellerAddProduct = ({ user }) => {
         setUploadingFile(false);
       }
 
-      revokeAplusObjectUrls(form.aplusModules);
-      revokeVariantImages(form.variantCombinations);
       await clearWorkingCopy();
-      navigate(moderated && publishStatus === 'active' ? '/seller/verification' : '/seller/dashboard', { state: { toast: publishStatus === 'active' ? (moderated ? 'Submitted for QC' : 'Product published!') : 'Draft saved.' } });
+      if (!leaving) {
+        bypassLeave.current = true;
+        navigate(moderated && publishStatus === 'active' ? '/seller/verification' : '/seller/dashboard', { state: { toast: publishStatus === 'active' ? (moderated ? 'Submitted for QC' : 'Product published!') : 'Draft saved.' } });
+      }
+      return true;
     } catch (err) {
       const { field, message } = err.response?.data || {};
       if (field === 'searchKeywords') {
@@ -595,35 +618,11 @@ const SellerAddProduct = ({ user }) => {
       } else {
         showError({field:'review',message:message || 'Failed to save product. Please try again.'});
       }
+      return false;
     } finally {
       setSaving(false);
       setUploadingFile(false);
     }
-  };
-
-  const handleCancel = async () => {
-    const hasInputs = hasProductWorkingInput(form, images, digitalFile) || hasSavedProgress;
-    if (hasInputs) { setCancelModalOpen(true); return; }
-    await confirmCancel();
-  };
-
-  const confirmCancel = async () => {
-    images.forEach((image) => { if (image?.preview) URL.revokeObjectURL(image.preview); });
-    revokeAplusObjectUrls(form.aplusModules);
-    revokeVariantImages(form.variantCombinations);
-    setImages([]);
-    setDigitalFile(null);
-    setForm(createDefaultForm());
-    setActiveStepId('basic');
-    setHighestStepIndex(0);
-    setCancelModalOpen(false);
-    await clearWorkingCopy();
-    navigate('/seller/dashboard');
-  };
-
-  const saveDeviceAndLeave = async () => {
-    if (await handleLocalSave()) navigate('/seller/dashboard');
-    else setCancelModalOpen(false);
   };
 
   const stepProps = {
@@ -651,7 +650,7 @@ const SellerAddProduct = ({ user }) => {
       case 'pricing': return <PricingStep {...stepProps} />;
       case 'marketing': return <MarketingStep {...stepProps} />;
       case 'aplus': return <APlusContentStep {...stepProps} />;
-      case 'review': return <><ReviewStep {...stepProps} moderated={moderated} onEdit={physical ? id => {
+      case 'review': return <><ReviewStep {...stepProps} onPreview={() => setPreviewOpen(true)} moderated={moderated} onEdit={physical ? id => {
         setReturnToReview(true); setActiveStepId(id);
       } : undefined} />{moderated && <VerificationFields {...stepProps}/>}</>;
       default: return null;
@@ -662,6 +661,7 @@ const SellerAddProduct = ({ user }) => {
     if (type === 'physical' && canUsePilot) {
       if (pilotStatus === 'checking') return;
       if (pilotStatus === 'available') {
+        bypassLeave.current = true;
         navigate('/seller/catalog-pilot');
         return;
       }
@@ -678,15 +678,23 @@ const SellerAddProduct = ({ user }) => {
   };
 
   if (!restoreComplete) return <p role="status" className="p-6 text-sm">Checking for a saved listing…</p>;
-  if (CatalogEditor && start.activeListing) return <main className="lekhon-product-wizard mx-auto max-w-7xl px-4 py-6 text-[var(--text-primary)]">
+  if (CatalogEditor && start.activeListing) return <div className="lekhon-product-wizard mx-auto max-w-7xl px-4 py-6 text-[var(--text-primary)]">
     <React.Suspense fallback={<p role="status">Opening listing…</p>}>
-      <CatalogEditor id={start.activeListing} userId={userId} limits={catalog.limits} startEditing wizard />
+      <CatalogEditor id={start.activeListing} userId={userId} limits={catalog.limits} startEditing wizard onBack={goBack} />
     </React.Suspense>
-  </main>;
+  </div>;
+  const leaveGuard = <ListingLeaveGuard
+    enabled={Boolean(selectedType || hasListingInput || hasSavedProgress)}
+    bypass={bypassLeave}
+    busy={saving || localSaveState === 'saving' || start.creating || start.retrying}
+    onLocalSave={handleLocalSave}
+    onDraft={() => handleSave('draft', true)}
+    onDiscard={() => clearWorkingCopy({ requireDeletion: true })}
+  />;
   if (showTypeChooser) {
-    return <ProductTypeChooser currentType={selectedType} onChoose={chooseType}
-      onBack={selectedType ? () => setChoosingType(false) : undefined}
-      checkingPhysical={canUsePilot && pilotStatus === 'checking'} restoreMessage={localSaveMessage} />;
+    return <>{leaveGuard}<ProductTypeChooser currentType={selectedType} onChoose={chooseType}
+      onBack={selectedType ? () => setChoosingType(false) : goBack}
+      checkingPhysical={canUsePilot && pilotStatus === 'checking'} restoreMessage={localSaveMessage} /></>;
   }
 
   const currentStepSignatures = getStepSignatures(form, images, digitalFile);
@@ -694,54 +702,102 @@ const SellerAddProduct = ({ user }) => {
   const showLocalSaveSuccess = localSaveState === 'saved' && localSaveFeedbackStep === currentIndex;
   const isLocalSaving = localSaveState === 'saving' && localSaveFeedbackStep === currentIndex;
 
+  const showParcelVisualizer = wide && physical && currentStep.id === 'details';
   return (
-    <div className="lekhon-seller-page lekhon-product-wizard min-h-screen bg-[var(--bg-primary)] py-8 px-4">
-      <div className="lekhon-seller-content mx-auto max-w-7xl space-y-5">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <button type="button" onClick={handleCancel} className="text-xs text-[var(--text-muted)] hover:underline">Back to seller dashboard</button>
-            <h1 ref={editorHeading} tabIndex={-1} className="mt-0.5 scroll-mt-20 text-2xl font-bold text-[var(--text-primary)] focus:outline-none">
+    <>
+      {leaveGuard}
+      <div className="lekhon-product-wizard space-y-5">
+        {/* Page Header */}
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b pb-4" style={{ borderColor: 'var(--sd-border)' }}>
+          <div className="space-y-1">
+            <button
+              type="button"
+              onClick={goBack}
+              className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium hover:underline"
+              style={{ color: 'var(--sd-text-muted)' }}
+            >
+              <ArrowLeft size={13} />
+              Back
+            </button>
+            <h1
+              ref={editorHeading}
+              tabIndex={-1}
+              className="sd-display text-2xl sm:text-[1.75rem] font-semibold tracking-tight focus:outline-none"
+            >
               {physical ? 'Add a physical product' : 'Add New Product'}
             </h1>
-            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-[var(--text-secondary)]">{TYPE_INFO[selectedType].label}</span>
-              <button type="button" disabled={start.creating || start.retrying} className="font-semibold underline underline-offset-2" onClick={() => setChoosingType(true)}>Change product type</button>
+            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+              <span className="sd-pill sd-pill--draft">{TYPE_INFO[selectedType].label}</span>
+              <button
+                type="button"
+                className="font-medium underline underline-offset-2"
+                style={{ color: 'var(--sd-text-secondary)' }}
+                disabled={start.creating || start.retrying}
+                onClick={() => setChoosingType(true)}
+              >
+                Change product type
+              </button>
             </div>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
-            <Link to="/help/article/add-and-save-product" className="text-xs font-bold text-[var(--brand-primary)] no-underline whitespace-nowrap">How saving works</Link>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPreviewOpen(true)}
+              className="sd-btn-secondary"
+              style={{ minHeight: 36, padding: '0 13px', fontSize: '0.8125rem' }}
+            >
+              <Eye size={14} aria-hidden="true" />
+              Preview listing
+            </button>
+            <Link
+              to="/help/article/add-and-save-product"
+              className="inline-flex items-center gap-1.5 text-xs font-medium no-underline hover:underline px-2 py-1.5"
+              style={{ color: 'var(--sd-text-secondary)' }}
+            >
+              <HelpCircle size={14} aria-hidden="true" />
+              How saving works
+            </Link>
           </div>
         </div>
 
         {localSaveMessage && (
-          <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 text-xs font-medium text-violet-700 dark:border-violet-800 dark:bg-violet-900/20 dark:text-violet-300">
+          <div role="status"
+            className="rounded-xl border px-4 py-2.5 text-xs font-medium"
+            style={{
+              borderColor: 'var(--sd-brand-primary)',
+              background: 'var(--sd-brand-soft)',
+              color: 'var(--sd-text-primary)',
+            }}
+          >
             {localSaveMessage}
           </div>
         )}
 
-        <div className="grid items-start gap-4 md:grid-cols-[10rem_minmax(0,1fr)] lg:grid-cols-[11rem_minmax(0,1fr)_13rem] xl:grid-cols-[13rem_minmax(0,1fr)_15rem]">
-          <div className="min-w-0 space-y-4">
-          <StepperNav
-            steps={steps}
-            activeIndex={currentIndex}
-            highestIndex={highestStepIndex}
-            onSelect={(index) => { setReturnToReview(false); setActiveStepId(steps[index].id); }}
-            hasStepError={hasStepError}
-            isStepSaved={(stepId) => isStepSaved(stepId, currentStepSignatures)}
-          />
-          {physical && drafts && <section aria-label="Saved drafts" className="text-sm">
-            <h2 className="font-semibold">Saved drafts</h2>
-            {!drafts.length && <p className="mt-1 text-xs text-[var(--text-secondary)]">No saved drafts</p>}
-            {drafts.map(row => <Link key={row._id} to={'/seller/edit-product/' + row._id} target="_blank" rel="noopener"
-              className="block truncate py-2 underline underline-offset-2">{row.title}</Link>)}
-          </section>}
+        <div className="grid items-start gap-4 md:grid-cols-[11rem_minmax(0,1fr)] xl:grid-cols-[12rem_minmax(0,1fr)_15rem]">
+          <div className="min-w-0 space-y-4 md:sticky md:top-[72px] md:max-h-[calc(100dvh-5rem)] md:overflow-y-auto">
+            <StepperNav
+              steps={steps}
+              activeIndex={currentIndex}
+              highestIndex={highestStepIndex}
+              onSelect={(index) => { setReturnToReview(false); setActiveStepId(steps[index].id); }}
+              hasStepError={hasStepError}
+              isStepSaved={(stepId) => isStepSaved(stepId, currentStepSignatures)}
+            />
+            {physical && drafts && <section aria-label="Saved drafts" className="text-sm">
+              <h2 className="font-semibold">Saved drafts</h2>
+              {!drafts.length && <p className="mt-1 text-xs text-[var(--text-secondary)]">No saved drafts</p>}
+              {drafts.map(row => <Link key={row._id} to={'/seller/edit-product/' + row._id} target="_blank" rel="noopener"
+                className="block truncate py-2 underline underline-offset-2">{row.title}</Link>)}
+            </section>}
           </div>
           <div className="min-w-0 space-y-4" onFocusCapture={describeField}>
+            {currentStep.id !== 'review' && fieldErrors.review && <p role="alert" data-field-error tabIndex={-1} className="text-sm text-[var(--sd-danger)]">{fieldErrors.review}</p>}
             {renderStep()}
             {start.error && <p role="alert" className="text-sm text-red-600">{start.error}</p>}
             {process.env.NODE_ENV === 'development' && guided ? <div className="flex items-center justify-between gap-2">
               <button type="button" className="min-h-11 text-sm underline" onClick={goPrev} disabled={start.creating || start.retrying}>Back</button>
-              <button type="button" className="min-h-11 rounded-lg bg-violet-700 px-5 text-sm font-semibold text-white disabled:opacity-50"
+              <button type="button" className="sd-btn-primary min-h-11"
                 disabled={start.creating} onClick={goNext}>{start.creating ? 'Starting…' : start.retrying ? 'Retry listing' : 'Start guided listing'}</button>
             </div> : <WizardActionBar
               isFirstStep={!physical && currentIndex === 0}
@@ -749,7 +805,7 @@ const SellerAddProduct = ({ user }) => {
               nextLabel={returnToReview ? 'Return to review' : physical && currentStep.id === 'aplus' && !form.aplusModules.length ? 'Skip for now' : 'Continue'}
               saving={saving}
               uploadingFile={uploadingFile}
-              onCancel={handleCancel}
+              onCancel={goBack}
               onPrev={goPrev}
               onNext={goNext}
               onLocalSave={handleLocalSave}
@@ -760,17 +816,53 @@ const SellerAddProduct = ({ user }) => {
               showLocalSaveSuccess={showLocalSaveSuccess}
             />}
           </div>
-          <aside className="sticky top-16 hidden min-w-0 space-y-2 rounded-xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 text-sm lg:block" aria-label="Field guidance">
-            <h2 className="font-semibold">Field guidance</h2>
-            <div aria-live="polite" className="space-y-2">
-              <p className="font-medium">{fieldHelp?.label || currentStep.label}</p>
-              <p className="text-[var(--text-secondary)]">{fieldHelp?.hint || stepGuidance[currentStep.id]}</p>
-              {fieldExamples[fieldHelp?.label] && <p className="text-[var(--text-secondary)]">Example <strong className="text-[var(--text-primary)]">{fieldExamples[fieldHelp.label]}</strong></p>}
+          <aside className="sticky top-[4.75rem] hidden min-w-0 space-y-4 xl:block" aria-label="Field guidance">
+            {showParcelVisualizer && (
+              <ListingPreviewStage
+                mode="parcel"
+                isDark={isDark}
+                dimensions={{
+                  lengthCm: form.dimensionL,
+                  widthCm: form.dimensionW,
+                  heightCm: form.dimensionH,
+                  weightGrams: form.weight,
+                }}
+                height={215}
+              />
+            )}
+
+            <div className="sd-card p-4 space-y-2.5 text-sm">
+              <div className="flex items-center gap-2">
+                <Info size={14} style={{ color: 'var(--sd-brand-primary)', flexShrink: 0 }} aria-hidden="true" />
+                <h2 className="sd-display text-sm font-semibold">Field guidance</h2>
+              </div>
+              <div aria-live="polite" className="space-y-2">
+                <p className="text-xs font-semibold uppercase tracking-wider" style={{ color: 'var(--sd-text-muted)' }}>
+                  {fieldHelp?.label || currentStep.label}
+                </p>
+                <p className="text-[13px] leading-relaxed" style={{ color: 'var(--sd-text-secondary)' }}>
+                  {fieldHelp?.hint || stepGuidance[currentStep.id]}
+                </p>
+                {fieldExamples[fieldHelp?.label] && (
+                  <div
+                    className="rounded-lg border px-2.5 py-2 text-xs"
+                    style={{
+                      borderColor: 'var(--sd-border)',
+                      background: 'var(--sd-bg-surface-2)',
+                      color: 'var(--sd-text-secondary)',
+                    }}
+                  >
+                    Example:{' '}
+                    <strong style={{ color: 'var(--sd-text-primary)' }}>
+                      {fieldExamples[fieldHelp.label]}
+                    </strong>
+                  </div>
+                )}
+              </div>
             </div>
           </aside>
         </div>
       </div>
-
 
       <CameraCaptureModal
         open={cameraOpen}
@@ -783,10 +875,10 @@ const SellerAddProduct = ({ user }) => {
         onUseDevicePicker={() => { closeCamera(); cameraFileInputRef.current?.click(); }}
       />
 
-      <CancelConfirmModal open={cancelModalOpen} onKeepEditing={() => setCancelModalOpen(false)}
-        onSaveOnDevice={saveDeviceAndLeave} onSaveDraft={() => { setCancelModalOpen(false); handleSave('draft'); }}
-        onConfirmCancel={confirmCancel} busy={saving || isLocalSaving} />
-    </div>
+      {previewOpen && <ProductPagePreviewModal form={form}
+        images={usesVariantGalleries ? form.variantCombinations.find(row => row.active)?.images || [] : images}
+        onClose={() => setPreviewOpen(false)} />}
+    </>
   );
 };
 
@@ -803,5 +895,9 @@ export default function AddProduct() {
       </div>
     );
   }
-  return <SellerAddProduct key={user._id || user.id} user={user} />;
+  return (
+    <SellerDashboardLayout section="listings" sectionLabel="Add listing" wide user={user}>
+      <SellerAddProduct key={user._id || user.id} user={user} />
+    </SellerDashboardLayout>
+  );
 }
