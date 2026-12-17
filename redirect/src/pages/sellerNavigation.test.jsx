@@ -291,3 +291,86 @@ it('keeps category selection and the physical listing stepper inside the seller 
   await click(find('.sd-rail-link[aria-label="Advertising"]'));
   expect(document.activeElement.textContent.trim()).toBe('Keep editing');
 });
+
+async function mountListings(rows) {
+  const products = rows.map((row, i) => ({
+    _id: String(i), slug: 'item-' + i, title: 'Item ' + i, type: 'physical',
+    status: 'active', physical: { stock: 20 }, price: 500, ...row,
+  }));
+  api.get.mockImplementation(async url => ({
+    data: url.startsWith('/marketplace/seller/products') ? { products } : {},
+  }));
+  await mount('/seller/dashboard?section=listings');
+  return [...document.querySelectorAll('.sd-notched-card')];
+}
+
+it('shows a single star and the rating count beside the type, including unrated products', async () => {
+  const cards = await mountListings([
+    {}, { type: 'digital', averageRating: 4.6, reviewCount: 128 },
+    { status: 'draft', averageRating: 4, reviewCount: 0 },
+  ]);
+  const ratings = cards.map(card => card.querySelector('.sd-listing-meta .sd-listing-rating'));
+  expect(ratings.map(row => row.textContent.trim())).toEqual(['0 (0)', '4.6 (128)', '0 (0)']);
+  for (const row of ratings) expect(row.querySelectorAll('svg')).toHaveLength(1);
+  expect(ratings[1].getAttribute('aria-label')).toBe('4.6 out of 5 stars, 128 reviews');
+});
+
+it('groups the available actions in order without placeholders for disabled actions', async () => {
+  const cards = await mountListings([
+    {}, { type: 'digital' }, { status: 'draft' }, { status: 'paused', type: 'service' },
+    { status: 'draft', qcManaged: true }, { reviewOpen: true }, { reviewOpen: true, status: 'draft' },
+  ]);
+  const groups = cards.map(card => card.querySelector('.sd-card-action-group'));
+  expect(groups.map(group => group.children.length)).toEqual([6, 5, 4, 3, 2, 1, 0]);
+  expect([...groups[0].children].map(action => action.title)).toEqual([
+    'View listing in Marketplace', 'Edit listing', 'Request price increase', 'Restock', 'Pause listing', 'Delete listing',
+  ]);
+  for (const group of groups) {
+    for (const action of group.children) expect(action.getAttribute('aria-label')).toBeTruthy();
+  }
+  expect(groups[1].textContent).not.toContain('Restock');
+  expect(groups[4].textContent).not.toContain('Restock');
+  expect(groups[5].firstElementChild.title).toBe('View listing in Marketplace');
+});
+
+it('uses enabled variants for stock and price and opens the existing restock dialog', async () => {
+  const cards = await mountListings([
+    { variantListings: [
+      { id: 's', price: 550, stock: 2 }, { id: 'm', price: 400, stock: 3 },
+      { id: 'l', price: 700, stock: 12, active: false },
+    ] },
+    { physical: { stock: 0 } }, { physical: { stock: 6 } },
+  ]);
+  const stats = cards[0].querySelector('.sd-listing-metrics');
+  expect(stats.querySelector('dd').textContent).toBe('₹400.00 – ₹550.00');
+  expect(stats.querySelector('[data-stock="low"]').textContent).toBe('5');
+  expect(cards[1].querySelector('[data-stock="empty"]').textContent).toBe('0');
+  expect(cards[2].querySelector('[data-stock]')).toBeNull();
+  expect(stats.querySelector('button')).toBeNull();
+  const restock = cards[0].querySelector('.sd-card-action-group [title="Restock"]');
+  await click(restock);
+  expect(restock.dataset.active).toBe('true');
+  const dialog = find('dialog[aria-label="Restock listing"]');
+  expect(dialog.textContent).toContain('Item 0');
+  expect([...dialog.querySelectorAll('option')].map(option => option.value)).toEqual(['', 's', 'm']);
+  expect(button('Add stock').disabled).toBe(true);
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('keeps status filtering and search usable together', async () => {
+  await mountListings([{}, { status: 'paused' }, { status: 'paused' }]);
+  const paused = find('[name="seller-listing-filter"][value="paused"]');
+  await act(async () => paused.focus());
+  expect(document.activeElement).toBe(paused);
+  await click(paused);
+  expect(document.querySelectorAll('.sd-notched-card')).toHaveLength(2);
+  const search = find('[aria-label="Search listings"]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, 'Item 2');
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(document.querySelectorAll('.sd-notched-card')).toHaveLength(1);
+  expect(find('.sd-listing-title').textContent).toBe('Item 2');
+  await click(find('[aria-label="Clear search"]'));
+  expect(document.querySelectorAll('.sd-notched-card')).toHaveLength(2);
+});

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   formatInrCompact,
+  formatListingPrice,
   getListingDisplayStatus,
   canViewListingInMarketplace,
   getMarketplaceListingPath,
@@ -54,5 +55,19 @@ describe('getMarketplaceListingPath', () => {
       getMarketplaceListingPath({ status: 'active', qcStatus: 'under_review', slug: 'my-item' })
     ).toBeNull();
     expect(getMarketplaceListingPath({ status: 'active' })).toBeNull();
+  });
+});
+
+describe('formatListingPrice', () => {
+  it('uses one price when enabled variants agree, and the base price without any enabled variants', () => {
+    const variantListings = [{ price: 70 }, { price: 70 }, { price: 40, active: false }];
+    expect(formatListingPrice({ price: 90, variantListings })).toBe('₹70.00');
+    expect(formatListingPrice({ price: 90, variantListings: [variantListings[2]] })).toBe('₹90.00');
+  });
+
+  it('preserves free listings and formats USD ranges in their original currency', () => {
+    const product = { currency: 'USD', variantListings: [{ price: 1.25 }, { price: 4 }] };
+    expect(formatListingPrice(product)).toBe('$1.25 – $4.00');
+    expect(formatListingPrice({ ...product, isFree: true })).toBe('Free');
   });
 });

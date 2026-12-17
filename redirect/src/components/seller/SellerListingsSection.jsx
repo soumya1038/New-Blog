@@ -6,11 +6,13 @@ import {
   Clock,
   Edit2,
   Eye,
+  PackagePlus,
   Pause,
   Pencil,
   Play,
   Plus,
   Search,
+  Star,
   Trash2,
   X,
 } from 'lucide-react';
@@ -19,11 +21,13 @@ import SellerStatusPill from './SellerStatusPill';
 import NotchedListingCard from './NotchedListingCard';
 import { getSafeImageUrl } from '../../utils/safeMediaUrls';
 import {
-  formatInrExact,
+  formatListingPrice,
   getListingDisplayStatus,
   getListingStock,
   getMarketplaceListingPath,
 } from '../../utils/sellerDashboardFormat';
+
+const LOW_STOCK_LIMIT = 5;
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -133,15 +137,15 @@ export default function SellerListingsSection({
   }, [products, filter, query]);
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+    <div className="sd-listings space-y-5">
+      <div className="sd-listings-heading">
         <div>
           <h1 className="sd-display text-2xl font-semibold">Listings</h1>
           <p className="text-sm mt-1" style={{ color: 'var(--sd-text-secondary)' }}>
             Manage inventory and review the status of your latest 50 listings.
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="sd-listings-tools">
           <ApieLink userId={userId} />
           {pilotAvailable && <Link to="/seller/catalog-pilot" className="sd-btn-secondary">Catalog pilot</Link>}
           <div className="sd-connected-group sd-listing-actions" role="group" aria-label="Listing actions">
@@ -157,7 +161,7 @@ export default function SellerListingsSection({
 
       {/* Sticky filter & search bar */}
       <div className="sd-sticky-subbar space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="sd-listings-filters">
           <div className="sd-connected-group" role="radiogroup" aria-label="Filter listings by status">
             {FILTERS.map((f) => {
               const active = filter === f.id;
@@ -175,7 +179,7 @@ export default function SellerListingsSection({
               );
             })}
           </div>
-          <div className="sd-search-pill w-full lg:w-64 xl:w-72 shrink-0">
+          <div className="sd-search-pill">
             <Search
               size={14}
               aria-hidden="true"
@@ -194,7 +198,7 @@ export default function SellerListingsSection({
                 type="button"
                 onClick={() => handleQueryUpdate('')}
                 aria-label="Clear search"
-                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full transition-colors"
+                className="inline-flex h-full w-7 shrink-0 items-center justify-center rounded-full transition-colors"
                 style={{ color: 'var(--sd-text-secondary)' }}
               >
                 <X size={13} strokeWidth={2} aria-hidden="true" />
@@ -223,6 +227,9 @@ export default function SellerListingsSection({
             const marketplacePath = getMarketplaceListingPath(product);
             const img = getSafeImageUrl(product.thumbnail || product.images?.[0]);
             const stock = product.type === 'physical' ? getListingStock(product) : null;
+            const reviewCount = product.reviewCount || 0;
+            const rating = reviewCount ? product.averageRating || 0 : 0;
+            const canManageStock = stock !== null && !product.qcManaged && !product.reviewOpen;
             const isTierC = product.identityTier === 'C';
 
             return (
@@ -234,68 +241,43 @@ export default function SellerListingsSection({
               >
                 {/* Top product identity & compact status tag */}
                 <div className="sd-notched-card-content space-y-3">
-                  <div className="flex items-start gap-3 pl-9 min-w-0">
-                    <div
-                      className="w-12 h-12 rounded-xl overflow-hidden shrink-0 border flex items-center justify-center"
-                      style={{ background: 'var(--sd-bg-surface-2)', borderColor: 'var(--sd-border)' }}
-                    >
+                  <div className="sd-listing-identity">
+                    <div className="sd-listing-image">
                       {img ? (
-                        <img src={img} alt="" className="w-full h-full object-cover" />
+                        <img src={img} alt="" loading="lazy" className="w-full h-full object-contain" />
                       ) : (
-                        <span
-                          className="text-[10px] font-semibold uppercase"
-                          style={{ color: 'var(--sd-text-muted)' }}
-                        >
-                          {product.type?.slice(0, 3)}
-                        </span>
+                        <span className="text-[10px] font-semibold uppercase">{product.type?.slice(0, 3)}</span>
                       )}
                     </div>
-
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-start justify-between gap-2">
-                        <h2
-                          className="text-sm font-semibold leading-snug line-clamp-2"
-                          style={{ color: 'var(--sd-text-primary)' }}
-                        >
-                          {product.title}
-                        </h2>
-                        <div className="shrink-0">
-                          <SellerStatusPill
-                            status={display.key}
-                            label={display.label}
-                            policyReference={display.policyReference}
-                          />
-                        </div>
-                      </div>
-
-                      <div
-                        className="flex items-center gap-1.5 flex-wrap text-xs"
-                        style={{ color: 'var(--sd-text-muted)' }}
-                      >
-                        <span className="capitalize">{product.type}</span>
-                        {product.variantListings?.length > 0 && (
-                          <span>· {product.variantListings.length} variants</span>
-                        )}
-                        {product.reviewStatus && process.env.NODE_ENV === 'development' && (
-                          <Link className="underline" to="/seller/verification">
-                            {{
-                              approve: 'Approved',
-                              reject: 'Rejected',
-                              changes: 'Changes requested',
-                              awaiting_seller: 'Proof requested',
-                              hold: 'Compliance hold',
-                              escalated: 'Senior review',
-                            }[product.reviewStatus] || 'Under review'}
-                          </Link>
-                        )}
-                        {product.reviewCount > 0 && (
-                          <span>
-                            · ★ {product.averageRating} ({product.reviewCount})
-                          </span>
-                        )}
-                        {product.complianceDocPending && <span>· Compliance doc pending</span>}
-                        {isTierC && <span className="sd-pill sd-pill--tier_c">Local &amp; Handmade</span>}
-                      </div>
+                    <h2 className="sd-listing-title text-sm font-semibold leading-snug line-clamp-2" title={product.title}>
+                      {product.title}
+                    </h2>
+                    <SellerStatusPill status={display.key} label={display.label} policyReference={display.policyReference} />
+                    <div className="sd-listing-meta text-xs">
+                      <span className="capitalize">{product.type}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="sd-listing-rating sd-tabular" role="img"
+                        aria-label={`${rating} out of 5 stars, ${reviewCount} ${reviewCount === 1 ? 'review' : 'reviews'}`}>
+                        <Star size={13} fill="currentColor" aria-hidden="true" />
+                        {rating} ({reviewCount})
+                      </span>
+                      {product.variantListings?.length > 0 && (
+                        <span>· {product.variantListings.length} variants</span>
+                      )}
+                      {product.reviewStatus && process.env.NODE_ENV === 'development' && (
+                        <Link className="underline" to="/seller/verification">
+                          {{
+                            approve: 'Approved',
+                            reject: 'Rejected',
+                            changes: 'Changes requested',
+                            awaiting_seller: 'Proof requested',
+                            hold: 'Compliance hold',
+                            escalated: 'Senior review',
+                          }[product.reviewStatus] || 'Under review'}
+                        </Link>
+                      )}
+                      {product.complianceDocPending && <span>· Compliance doc pending</span>}
+                      {isTierC && <span className="sd-pill sd-pill--tier_c">Local &amp; Handmade</span>}
                     </div>
                   </div>
 
@@ -312,65 +294,28 @@ export default function SellerListingsSection({
                     </p>
                   )}
 
-                  {/* Metrics strip: Price, Stock + Restock, Sales */}
-                  <div
-                    className="grid grid-cols-3 gap-2 rounded-xl border px-3 py-2.5 sd-tabular"
-                    style={{
-                      borderColor: 'var(--sd-border)',
-                      background: 'var(--sd-bg-surface-2)',
-                    }}
-                  >
-                    <div className="min-w-0">
-                      <p className="text-[11px]" style={{ color: 'var(--sd-text-muted)' }}>
-                        Price
-                      </p>
-                      <p
-                        className="text-sm font-semibold truncate"
-                        style={{ color: 'var(--sd-text-primary)' }}
-                      >
-                        {product.isFree ? 'Free' : formatInrExact(product.price)}
-                      </p>
+                  <dl className="sd-listing-metrics sd-tabular">
+                    <div>
+                      <dt>Price</dt>
+                      <dd>{formatListingPrice(product)}</dd>
                     </div>
-
-                    <div className="min-w-0">
-                      <p className="text-[11px]" style={{ color: 'var(--sd-text-muted)' }}>
-                        Stock
-                      </p>
-                      {stock === null ? (
-                        <p className="text-sm font-semibold" style={{ color: 'var(--sd-text-muted)' }}>
-                          ∞
-                        </p>
-                      ) : (
-                        <div className="flex items-baseline gap-1.5 flex-wrap">
-                          <span
-                            className="text-sm font-semibold"
-                            style={{ color: stock <= 0 ? 'var(--sd-danger)' : 'var(--sd-text-primary)' }}
-                          >
+                    <div>
+                      <dt>Stock</dt>
+                      <dd>
+                        {stock === null ? (
+                          <span aria-label="Unlimited">∞</span>
+                        ) : (
+                          <span data-stock={stock <= 0 ? 'empty' : stock <= LOW_STOCK_LIMIT ? 'low' : undefined}>
                             {stock}
                           </span>
-                          {!product.qcManaged && !product.reviewOpen && (
-                            <button
-                              type="button"
-                              onClick={() => onOpenRestock(product)}
-                              className="text-[11px] font-medium underline underline-offset-2"
-                              style={{ color: 'var(--sd-text-secondary)' }}
-                            >
-                              Restock
-                            </button>
-                          )}
-                        </div>
-                      )}
+                        )}
+                      </dd>
                     </div>
-
-                    <div className="min-w-0 text-right">
-                      <p className="text-[11px]" style={{ color: 'var(--sd-text-muted)' }}>
-                        Sales
-                      </p>
-                      <p className="text-sm font-semibold" style={{ color: 'var(--sd-text-primary)' }}>
-                        {product.stats?.sales || 0}
-                      </p>
+                    <div className="text-right">
+                      <dt>Sales</dt>
+                      <dd>{product.stats?.sales || 0}</dd>
                     </div>
-                  </div>
+                  </dl>
                 </div>
 
                 {/* Connected expressive action buttons */}
@@ -421,6 +366,22 @@ export default function SellerListingsSection({
                         ₹+
                       </span>
                       <span>Price</span>
+                    </button>
+                  )}
+                  {canManageStock && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        triggerActionFeedback(product._id, 'restock');
+                        onOpenRestock(product);
+                      }}
+                      data-active={activeButtonKey === `${product._id}:restock` ? 'true' : undefined}
+                      className="sd-card-action-btn"
+                      aria-label={`Restock ${product.title}`}
+                      title="Restock"
+                    >
+                      <PackagePlus size={14} aria-hidden="true" />
+                      <span>Restock</span>
                     </button>
                   )}
                   {!product.qcManaged &&

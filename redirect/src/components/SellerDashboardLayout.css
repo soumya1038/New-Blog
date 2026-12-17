@@ -847,6 +847,40 @@ html.dark .sd-glass-panel,
 }
 
 /* ── Connected Filter Radio Group & Matching Search Pill ─────────────────── */
+.sd-listings {
+  --listing-control-height: 34px;
+  container: listings / inline-size;
+}
+
+.sd-listings-heading, .sd-listings-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.sd-listings-heading > :first-child { flex: 1 1 22rem; }
+.sd-listings-tools {
+  margin-inline-start: auto;
+  max-width: 100%;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.sd-listings-tools > a {
+  min-height: var(--listing-control-height);
+  height: var(--listing-control-height);
+}
+.sd-listings-filters {
+  display: grid;
+  gap: 12px;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+}
+@container listings (min-width: 58rem) {
+  .sd-listings-filters { grid-template-columns: minmax(0, 1fr) min(28%, 18rem); }
+}
+
 .sd-connected-group {
   display: inline-flex;
   flex-direction: row;
@@ -855,18 +889,46 @@ html.dark .sd-glass-panel,
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
-  padding: 2px;
+  padding-block: 5px;
+  margin-block: -5px;
 }
 
 .sd-connected-group::-webkit-scrollbar {
   display: none;
 }
 
+.sd-connected-btn, .sd-card-action-btn, .sd-search-pill {
+  box-sizing: border-box;
+  height: var(--listing-control-height);
+}
+
+.sd-connected-btn, .sd-card-action-btn {
+  --inner-radius: 8px;
+  --end-radius: calc(var(--listing-control-height) / 2);
+  border-radius:
+    var(--segment-left, var(--inner-radius)) var(--segment-right, var(--inner-radius))
+    var(--segment-right, var(--inner-radius)) var(--segment-left, var(--inner-radius));
+  transition:
+    border-radius 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease;
+}
+
+/* Only the outside edges of the rendered actions are round. */
+.sd-connected-btn:first-child, .sd-card-action-btn:first-child { --segment-left: var(--end-radius); }
+.sd-connected-btn:last-child, .sd-card-action-btn:last-child { --segment-right: var(--end-radius); }
+
+/* Extend the hit area without making the visible segments taller. */
+.sd-connected-btn::after, .sd-card-action-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px -1px;
+}
+
 .sd-connected-btn {
-  --in: 8px;
   position: relative;
   flex: 1 0 auto;
-  height: 34px;
   padding: 0 13px;
   display: grid;
   place-items: center;
@@ -879,14 +941,6 @@ html.dark .sd-glass-panel,
   border: 1px solid var(--sd-border-strong);
   background: transparent;
   color: var(--sd-text-secondary);
-  border-radius:
-    var(--l, var(--in)) var(--r, var(--in))
-    var(--r, var(--in)) var(--l, var(--in));
-  transition:
-    border-radius 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
-    background-color 0.2s ease,
-    border-color 0.2s ease,
-    color 0.2s ease;
 }
 
 html.dark .sd-connected-btn,
@@ -906,16 +960,8 @@ html.dark .sd-connected-btn:hover,
   color: var(--sd-text-primary);
 }
 
-.sd-connected-btn:first-child {
-  --l: 17px;
-}
-
-.sd-connected-btn:last-child {
-  --r: 17px;
-}
-
 .sd-connected-btn:has(:checked) {
-  --in: 17px;
+  --inner-radius: var(--end-radius);
   background: var(--sd-brand-primary);
   border-color: var(--sd-brand-primary);
   color: var(--sd-on-brand);
@@ -935,7 +981,7 @@ html.dark .sd-connected-btn:has(:checked),
 }
 
 .sd-connected-btn:active {
-  --in: 4px;
+  --inner-radius: 4px;
 }
 
 .sd-connected-btn:has(:focus-visible) {
@@ -957,7 +1003,6 @@ html.dark .sd-connected-btn:has(:checked),
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
   padding: 0 12px 0 14px;
   border-radius: 17px;
   border: 1px solid var(--sd-border-strong);
@@ -1083,12 +1128,88 @@ html.dark .sd-connected-btn:has(:checked),
   }
 }
 
+.sd-listing-identity {
+  display: grid;
+  grid-template-areas: "image title status" "image meta meta";
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  align-content: center;
+  gap: 5px 12px;
+  padding-inline-start: 36px;
+}
+
+.sd-listing-image {
+  grid-area: image;
+  width: clamp(72px, 18cqi, 96px);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--sd-border);
+  border-radius: 12px;
+  background: var(--sd-bg-surface-2);
+  color: var(--sd-text-secondary);
+}
+
+.sd-listing-title { grid-area: title; overflow-wrap: anywhere; }
+.sd-listing-identity > .sd-pill {
+  grid-area: status;
+  justify-self: end;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.sd-listing-meta {
+  grid-area: meta;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  color: var(--sd-text-secondary);
+}
+.sd-listing-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.sd-listing-rating svg { color: #b8870c; }
+:where(html.dark, [data-theme='dark']) .sd-listing-rating svg { color: #ebc560; }
+
+.sd-listing-metrics {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--sd-border);
+  background: var(--sd-bg-surface-2);
+  overflow-wrap: anywhere;
+}
+.sd-listing-metrics dt { font-size: 11px; color: var(--sd-text-secondary); }
+.sd-listing-metrics dd { font-size: .875rem; font-weight: 600; }
+.sd-listing-metrics [data-stock="empty"] { color: var(--sd-danger); }
+.sd-listing-metrics [data-stock="low"] { color: var(--sd-warn); }
+
 .sd-notched-card-content {
+  container: product-details / inline-size;
   position: relative;
   z-index: 1;
 }
 
+@container product-details (max-width: 340px) {
+  .sd-listing-identity {
+    grid-template-areas: "image status" "image title" "image meta";
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 10px;
+  }
+  .sd-listing-image { align-self: center; }
+}
+
+.sd-card-action-group:empty { display: none; }
 .sd-card-action-group {
+  container: listing-actions / inline-size;
   position: relative;
   z-index: 1;
   display: flex;
@@ -1100,40 +1221,24 @@ html.dark .sd-connected-btn:has(:checked),
 }
 
 .sd-card-action-btn {
-  --in: 8px;
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  flex: 1 1 0%;
+  gap: 4px;
+  flex: 1 1 auto;
   min-width: 0;
-  height: 34px;
-  padding: 0 8px;
+  padding: 0 5px;
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
-  overflow: hidden;
   user-select: none;
   text-decoration: none;
   cursor: pointer;
-  border: 1px solid transparent;
-  background: #ebe2cb;
-  color: #3d3421;
-  border-radius:
-    var(--l, var(--in)) var(--r, var(--in))
-    var(--r, var(--in)) var(--l, var(--in));
-  transition:
-    border-radius 0.4s cubic-bezier(0.34, 1.56, 0.64, 1),
-    background-color 0.2s ease,
-    border-color 0.2s ease,
-    color 0.2s ease;
-}
-
-:where(html.dark, [data-theme='dark']) .sd-card-action-btn {
-  background: #2f3320;
-  color: #dcd5bc;
+  border: 1px solid var(--sd-border-strong);
+  background: transparent;
+  color: var(--sd-text-secondary);
 }
 
 .sd-card-action-btn--icon {
@@ -1148,20 +1253,29 @@ html.dark .sd-connected-btn:has(:checked),
   width: auto;
 }
 
+/* Collapse text only for crowded groups, respecting the width of each card. */
+@container listing-actions (max-width: 358px) {
+  .sd-card-action-group:has(> :nth-child(6)) .sd-card-action-btn > span:not([aria-hidden]) {
+    display: none;
+  }
+}
+@container listing-actions (max-width: 310px) {
+  .sd-card-action-group:has(> :nth-child(5)) .sd-card-action-btn > span:not([aria-hidden]) {
+    display: none;
+  }
+}
+@container listing-actions (max-width: 264px) {
+  .sd-card-action-group:has(> :nth-child(4)) .sd-card-action-btn > span:not([aria-hidden]) {
+    display: none;
+  }
+}
+
 .sd-card-action-btn--danger {
   color: var(--sd-danger);
 }
 
-.sd-card-action-btn:first-child {
-  --l: 17px;
-}
-
-.sd-card-action-btn:last-child {
-  --r: 17px;
-}
-
 .sd-card-action-btn:hover {
-  --in: 4px;
+  --inner-radius: 4px;
   background: color-mix(in srgb, var(--sd-brand-primary) 16%, transparent);
   border-color: var(--sd-brand-primary);
   color: var(--sd-text-primary);
@@ -1181,7 +1295,7 @@ html.dark .sd-connected-btn:has(:checked),
 
 .sd-card-action-btn:active,
 .sd-card-action-btn[data-active='true'] {
-  --in: 17px;
+  --inner-radius: var(--end-radius);
   background: var(--sd-brand-primary);
   border-color: var(--sd-brand-primary);
   color: var(--sd-on-brand);
@@ -1258,9 +1372,6 @@ dialog.sd-glass-backdrop::backdrop, dialog.sd-sheet-backdrop::backdrop { backgro
 
 @media (max-width: 767px) {
 
-  .sd-card-action-btn, .sd-connected-btn { min-height: 40px; }
-  .sd-card-action-btn { padding: 0 3px; gap: 3px; }
-  .sd-card-action-btn--icon { flex-basis: 34px; }
   .sd-stat-tile { padding: 14px 12px; overflow-wrap: anywhere; }
   .sd-topbar { padding-top: calc(6px + env(safe-area-inset-top, 0px)); }
 }
@@ -1464,7 +1575,6 @@ html.dark .lekhon-store-hero-default,
   gap: 5px;
   align-items: center;
   justify-content: center;
-  min-height: 42px;
   padding: 0 12px;
   text-decoration: none;
 }
@@ -1485,14 +1595,20 @@ html.dark .lekhon-store-hero-default,
   --brand-primary: var(--sd-brand-primary);
   accent-color: var(--sd-brand-primary);
 }
+@container listings (max-width: 36rem) {
+  .sd-listings-tools, .sd-listing-actions { width: 100%; }
+  .sd-listing-actions .sd-connected-btn { font-size: .78rem; padding: 0 8px; }
+}
+@container listings (max-width: 18rem) {
+  .sd-listing-actions .sd-connected-btn { font-size: .72rem; padding: 0 4px; }
+}
+
 .sd-glass-dialog { max-height: calc(100dvh - 2rem); overflow-y: auto; }
 .sd-glass-dialog button { white-space: normal; min-height: 48px; height: auto; }
 @media (max-width: 480px) {
   .sd-mobile-tab { font-size: clamp(9px, 2.62vw, 11px); padding-inline: 1px; }
   .sd-listing-section { padding: 16px; }
   .sd-listing-input { min-height: 44px; font-size: 16px; }
-  .sd-listing-actions { width: 100%; }
-  .sd-listing-actions .sd-connected-btn { min-height: 44px; font-size: .78rem; padding: 0 8px; }
 }
 
 .seller-workspace.lekhon-store-page { background: var(--sd-bg-page); }

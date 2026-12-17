@@ -39,6 +39,20 @@ export function formatInrExact(amount) {
   return inrExactFormatter.format(num);
 }
 
+const usdExactFormatter = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+
+export function formatListingPrice(product) {
+  if (product.isFree) return 'Free';
+  const format = product.currency === 'USD' ? usdExactFormatter.format : formatInrExact;
+  const prices = (product.variantListings || [])
+    .filter(variant => variant.active !== false && Number.isFinite(variant.price))
+    .map(variant => variant.price);
+  if (!prices.length) return format(product.price ?? 0);
+  const lowest = Math.min(...prices);
+  const highest = Math.max(...prices);
+  return lowest === highest ? format(lowest) : format(lowest) + ' – ' + format(highest);
+}
+
 export function getListingStock(product) {
   if (!product) return 0;
   if (Array.isArray(product.variantListings) && product.variantListings.length > 0) {
