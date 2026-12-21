@@ -218,7 +218,7 @@ exports.apiKeyAuth = async (req, res, next) => {
 };
 
 // Admin authentication middleware
-exports.adminAuth = async (req, res, next) => {
+const requireIdentity = (loadUser, allowed, message) => async (req, res, next) => {
   try {
     const token = getBearerToken(req);
 
@@ -227,7 +227,7 @@ exports.adminAuth = async (req, res, next) => {
     }
 
     const decoded = verifyAccessToken(token);
-    req.user = await findAuthUserById(decoded.id);
+    req.user = await loadUser(decoded.id);
 
     if (!isAccessTokenCurrent(decoded, req.user)) {
       return res.status(401).json({ success: false, message: 'Not authorized' });
@@ -237,8 +237,8 @@ exports.adminAuth = async (req, res, next) => {
       return;
     }
 
-    if (req.user.role !== 'admin') {
-      return res.status(403).json({ success: false, message: 'Admin access required' });
+    if (!allowed(req.user)) {
+      return res.status(403).json({ success: false, message });
     }
 
     next();
@@ -246,6 +246,42 @@ exports.adminAuth = async (req, res, next) => {
     res.status(401).json({ success: false, message: 'Not authorized' });
   }
 };
+
+const requireAdmin = loadUser => requireIdentity(loadUser, user => user.role === 'admin', 'Admin access required');
+exports.adminAuth = requireAdmin(findAuthUserById);
+// Group verified token subjects waiting for a read. Detach the batch before
+// querying so a subsequent request never reuses a stale authorization result.
+let financeBatch;
+function financeIdentity(id) {
+  if (typeof id !== 'string' || !/^[a-f0-9]{24}$/i.test(id)) return null;
+  if (!financeBatch || financeBatch.size >= 64) {
+    const batch = new Map();
+    financeBatch = batch;
+    setImmediate(async () => {
+      if (financeBatch === batch) financeBatch = undefined;
+      try {
+        const users = await User.find({ _id: { $in: [...batch.keys()] } })
+          .select('role authVersion isActive isSeller suspendedUntil isGuest guestExpiresAt')
+          .lean().maxTimeMS(AUTH_USER_QUERY_MAX_TIME_MS);
+        const byId = new Map(users.map(user => [String(user._id), user]));
+        for (const [key, pending] of batch) pending.resolve(byId.get(key));
+      } catch (error) {
+        for (const pending of batch.values()) pending.reject(error);
+      }
+    });
+  }
+  const key = id.toLowerCase();
+  if (!financeBatch.has(key)) {
+    const pending = {};
+    pending.promise = new Promise((resolve, reject) => Object.assign(pending, { resolve, reject }));
+    financeBatch.set(key, pending);
+  }
+  // Suspension refresh may mutate its argument. Each request gets its own copy.
+  return financeBatch.get(key).promise.then(user => user && { ...user });
+}
+exports.financeAdminAuth = requireAdmin(financeIdentity);
+exports.advertisingSellerAuth = requireIdentity(financeIdentity,
+  user => user.isSeller === true && !user.isGuest, 'Seller access required');
 
 // Admin or CoAdmin authentication middleware (read-only for coAdmin)
 exports.adminOrCoAdminAuth = async (req, res, next) => {

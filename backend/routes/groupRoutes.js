@@ -605,7 +605,7 @@ router.post('/:groupId/members', protect, async (req, res) => {
             }
           }
         ],
-        { new: true, session }
+        { updatePipeline: true, new: true, session }
       );
 
       if (!updated) {

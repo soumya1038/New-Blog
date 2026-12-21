@@ -6,6 +6,7 @@ const Product = require('../models/Product');
 const SellerEarning = require('../models/SellerEarning');
 const { inventoryMutation } = require('../utils/purchaseVariant');
 const { minor, prorate, returnAmounts } = require('../utils/orderReturnAmounts');
+const { verifiedNetPaise } = require('../utils/sellerPricing');
 const { customerCareStatus, effectiveResolution } = require('../utils/orderReturnCollection');
 const gateway = require('./orderReturnGateway');
 
@@ -19,7 +20,7 @@ const refundReceipt = id => 'lekhon_ret_' + createHash('sha256').update(id).dige
 const hasInspection = record => record.events.some(event => event.confirmInspection === true);
 
 async function readPurchase(record, session) {
-  const order = await Order.findById(record.orderId).select('+returnRefundCommittedMinor +fullRefundProcessingId')
+  const order = await Order.findById(record.orderId).select('+returnRefundCommittedMinor +fullRefundProcessingId +sellerPricing')
     .session(session || null).maxTimeMS(timeout).lean();
   const item = order?.items.find(line => same(line._id, record.itemId) && same(line.sellerId, record.sellerId));
   const canSettle = ['delivered', 'completed'].includes(order?.status) ||
@@ -111,7 +112,21 @@ async function quoteRefund(record, session) {
       !order.payment.paidAt)) {
     fail(409, 'This payment needs a manual refund review by Finance.');
   }
-  return { order, amountMinor: refundMinor, grossMinor, paidMinor, currency: order.currency };
+  let feeReversal;
+  if (order.eventDiscount || order.settlementVersion) {
+    const { receiptTotals, receiptLine } = require('./campaignEarnings');
+    let row;
+    try {
+      if (order.settlementVersion) receiptTotals(order);
+      row = receiptLine(order, order.items.indexOf(item));
+    } catch {
+      fail(409, 'Finance must reconcile the original receipt before refund.');
+    }
+    const share = amount => prorate(amount, record.quantity, item.qty);
+    feeReversal = { platformMinor: share(row.platformMinor), gatewayMinor: share(row.gatewayMinor),
+      eventMinor: share(row.event?.commissionPaise || 0) };
+  }
+  return { order, amountMinor: refundMinor, grossMinor, paidMinor, feeReversal, currency: order.currency };
 }
 
 async function getRefundQuote(recordId, user) {
@@ -142,12 +157,22 @@ async function startRefund(id, user, confirmedAmount, expectedRevision) {
         grossAmount: { $gte: grossMinor / 100 },
       }, { $inc: { returnRefundHolds: 1 } }, { new: true, session }).lean().maxTimeMS(timeout)
       : null;
-    if (grossMinor && !earning) fail(409, 'Finance must reconcile these seller earnings before the refund can be issued.');
+    if (grossMinor && verifiedNetPaise(earning) === null) {
+      fail(409, 'Finance must reconcile these seller earnings before the refund can be issued.');
+    }
+    if (plan.feeReversal && earning) {
+      const { platformMinor, gatewayMinor, eventMinor } = plan.feeReversal;
+      if (platformMinor > minor(earning.platformFee) || gatewayMinor > minor(earning.gatewayFee) ||
+          eventMinor > minor(earning.eventCommission ?? 0) ||
+          grossMinor - platformMinor - gatewayMinor - eventMinor > minor(earning.netAmount)) {
+        fail(409, 'Campaign fees require reconciliation before refund.');
+      }
+    }
     await Order.updateOne({ _id: order._id }, { $inc: { returnRefundCommittedMinor: amountMinor, returnRefundCount: 1 } },
       { session }).maxTimeMS(timeout);
     return writeCase(current, { status: 'refund_pending', action: 'issue_item_refund', actorId: user._id, actorRole: 'admin' },
       { refund: {
-        amountMinor, grossMinor, currency, paidMinor, providerKeyId, receipt: refundReceipt(current._id),
+        amountMinor, grossMinor, currency, paidMinor, feeReversal: plan.feeReversal, providerKeyId, receipt: refundReceipt(current._id),
         paymentId: order.payment?.razorpayPaymentId, providerOrderId: order.payment?.razorpayOrderId, earningId: earning?._id,
       } }, session);
   });
@@ -173,26 +198,34 @@ async function applyRefundResult(id, provider) {
     if (record.status === status) return record;
     const fields = provider.id ? { 'refund.providerId': provider.id } : {};
     if (status === 'refunded' && earningId) {
-      const earning = await SellerEarning.findOne({ _id: earningId, returnRefundHolds: { $gt: 0 },
+      const earning = await SellerEarning.findOne({ _id: earningId, orderId: record.orderId, sellerId: record.sellerId,
+        currency: record.refund.currency, returnRefundHolds: { $gt: 0 },
         status: { $in: ['pending', 'available'] } }).session(session).lean().maxTimeMS(timeout);
       const grossBefore = minor(earning?.grossAmount);
-      if (!Number.isSafeInteger(grossBefore) || grossBefore < grossMinor) {
+      if (verifiedNetPaise(earning) === null || grossBefore < grossMinor) {
         fail(409, 'Finance must reconcile seller earnings for this confirmed gateway refund.');
       }
       const remaining = grossBefore - grossMinor;
       const platform = minor(earning.platformFee);
       const gatewayFee = minor(earning.gatewayFee);
-      const remainingPlatform = platform - prorate(platform, grossMinor, grossBefore);
-      const remainingGateway = gatewayFee - prorate(gatewayFee, grossMinor, grossBefore);
+      const fees = record.refund.feeReversal;
+      const remainingPlatform = platform - (fees?.platformMinor ?? prorate(platform, grossMinor, grossBefore));
+      const remainingGateway = gatewayFee - (fees?.gatewayMinor ?? prorate(gatewayFee, grossMinor, grossBefore));
+      const remainingEvent = minor(earning.eventCommission ?? 0) - (fees?.eventMinor ?? 0);
+      const remainingNet = remaining - remainingPlatform - remainingGateway - remainingEvent;
+      if (![remainingPlatform, remainingGateway, remainingEvent, remainingNet].every(n => Number.isSafeInteger(n) && n >= 0)) {
+        fail(409, 'Finance must reconcile the remaining seller balance.');
+      }
       fields['refund.sellerReversal'] = {
         grossMinor, platformMinor: platform - remainingPlatform, gatewayMinor: gatewayFee - remainingGateway,
-        netMinor: grossMinor - (platform - remainingPlatform) - (gatewayFee - remainingGateway),
+        ...(fees && { eventMinor: fees.eventMinor }),
+        netMinor: grossMinor - (platform - remainingPlatform) - (gatewayFee - remainingGateway) - (fees?.eventMinor ?? 0),
       };
       await SellerEarning.updateOne({ _id: earningId }, {
         $inc: { returnRefundHolds: -1 },
         $set: {
           grossAmount: remaining / 100, platformFee: remainingPlatform / 100, gatewayFee: remainingGateway / 100,
-          netAmount: (remaining - remainingPlatform - remainingGateway) / 100,
+          eventCommission: remainingEvent / 100, netAmount: remainingNet / 100,
           ...(remaining === 0 && { status: 'reversed' }),
         },
       }, { session }).maxTimeMS(timeout);

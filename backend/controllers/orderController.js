@@ -1,5 +1,6 @@
 const Order           = require('../models/Order');
 const Product         = require('../models/Product');
+const { releaseCoupons } = require('../services/couponReservations');
 const Coupon          = require('../models/Coupon');
 const SellerFeedback  = require('../models/SellerFeedback');
 const StoreSettings   = require('../models/StoreSettings');
@@ -49,12 +50,19 @@ const sellerOwnsEntireOrder = (order, sellerId) =>
 
 const sanitizeOrderForResponse = (order) => {
   const obj = typeof order.toObject === 'function' ? order.toObject() : { ...order };
+  delete obj.couponClaims;
+  delete obj.sellerPricing;
+  delete obj.settlementVersion;
+  if (obj.items) {
+    obj.items = obj.items.map(({ qcApproval, qcOfferId, qcListingId, directoryVersion, ...line }) => line);
+  }
   return {
     ...obj,
     payment: {
       method: obj.payment?.method || '',
       razorpayPaymentId: obj.payment?.razorpayPaymentId || '',
       paidAt: obj.payment?.paidAt || null,
+      cancellationRefundStatus: obj.payment?.cancellationRefundStatus,
     }
   };
 };
@@ -129,21 +137,22 @@ const safeItemQuantity = value => {
 
 const physicalStockQty = product => Math.max(0, Number(product?.physical?.stock) || 0);
 
-const releasePhysicalInventory = async (order) => {
-  if (!order || order.inventoryReleased) return false;
-
-  const session = await mongoose.startSession();
-  session.startTransaction();
-  try {
-    const releaseResult = await Order.updateOne(
-      { _id: order._id, inventoryReleased: { $ne: true } },
-      { $set: { inventoryReleased: true } },
+const cancelAndRelease = async (order, notes) => mongoose.connection.transaction(async session => {
+    const changed = await Order.updateOne(
+      { _id: order._id, buyerId: order.buyerId, status: order.status, inventoryReleased: order.inventoryReleased },
+      { $set: { status: 'cancelled', inventoryReleased: true, ...(notes && { notes }),
+        ...((order.eventDiscount || order.settlementVersion) && order.payment?.paidAt && order.payment?.razorpayPaymentId && {
+          'payment.cancellationRefundStatus': 'pending',
+        }),
+        ...(order.status === 'pending_payment' && (order.couponClaims?.length || order.eventDiscount) && {
+          'payment.expiredAt': new Date(), 'payment.reservationExpiresAt': null,
+        }) } },
       { session }
     ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-    if (releaseResult.modifiedCount !== 1) {
-      throw new Error('Unable to mark order inventory as released.');
-    }
-
+    if (!changed.matchedCount) return false;
+    if (order.inventoryReleased) return true;
+    await require('../services/campaignEarnings').reverseCampaignEarnings(order, session);
+    if (!order.payment?.paidAt || order.payment.method === 'free') await releaseCoupons(order, session);
     for (const item of order.items.filter(i => i.type === 'physical')) {
       const qty = safeItemQuantity(item.qty);
       if (!qty) continue;
@@ -153,20 +162,15 @@ const releasePhysicalInventory = async (order) => {
       if (item.qcOfferId && !restored.modifiedCount) throw new Error('Inventory restoration failed.');
     }
 
-    await session.commitTransaction();
-    order.inventoryReleased = true;
     return true;
-  } catch (error) {
-    await session.abortTransaction();
-    throw error;
-  } finally {
-    session.endSession();
-  }
-};
+  }, { writeConcern: { w: 'majority' } });
 
 const sellerScopedOrder = (order, sellerId) => {
   const obj = typeof order.toObject === 'function' ? order.toObject() : order;
   const items = (obj.items || []).filter(item => isSellerOrderItem(item, sellerId));
+  const sellerDiscount = obj.couponClaims?.length
+    ? items.reduce((sum, item) => sum + (item.couponDiscountMinor || 0), 0) / 100 : 0;
+  const eventDiscount = items.reduce((sum, item) => sum + (item.eventDiscountMinor || 0), 0) / 100;
   const sellerSubtotal = Math.round(
     items.reduce((sum, item) => sum + Number(item.subtotal || 0), 0) * 100
   ) / 100;
@@ -187,9 +191,10 @@ const sellerScopedOrder = (order, sellerId) => {
     items,
     status: obj.status,
     currency: obj.currency,
-    total: sellerSubtotal,
+    eventDiscount,
+    total: Math.round((sellerSubtotal - sellerDiscount - eventDiscount) * 100) / 100,
     sellerSubtotal,
-    couponDiscount: 0,
+    couponDiscount: sellerDiscount,
     shippingFee: 0,
     platformFee: 0,
     shipping,
@@ -204,7 +209,7 @@ exports.getMyOrders = async (req, res) => {
   try {
     const { status, page = 1, limit = 20 } = req.query;
     const pagination = getPagination({ page, limit });
-    const query = { buyerId: req.user._id };
+    const query = { buyerId: req.user._id, buyerHiddenAt: null };
     const normalizedStatus = normalizeOrderStatusFilter(status);
     if (normalizedStatus === null) {
       return res.status(400).json({ success: false, message: 'Invalid order status.' });
@@ -237,7 +242,7 @@ exports.getOrderById = async (req, res) => {
       : {
           _id: req.params.id,
           $or: [
-            { buyerId: req.user._id },
+            { buyerId: req.user._id, buyerHiddenAt: null },
             { 'items.sellerId': req.user._id },
           ],
         };
@@ -525,24 +530,13 @@ exports.cancelOrder = async (req, res) => {
     const previousStatus = order.status;
     const safeReason = normalizeOrderNoteText(req.body.reason);
     const baseCancellationNote = `Cancelled by buyer.${safeReason ? ` ${safeReason}` : ''}`;
-    const claimResult = await Order.updateOne(
-      { _id: order._id, buyerId: req.user._id, status: previousStatus },
-      { $set: { status: 'cancelled', notes: baseCancellationNote } }
-    ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-    if (claimResult.modifiedCount !== 1) {
+    if (!await cancelAndRelease(order, baseCancellationNote)) {
       return res.status(409).json({ success: false, message: 'Order status changed. Refresh and try again.' });
     }
     order.status = 'cancelled';
     order.notes = baseCancellationNote;
-
-    try {
-      await releasePhysicalInventory(order);
-    } catch (error) {
-      await Order.updateOne(
-        { _id: order._id, status: 'cancelled', inventoryReleased: { $ne: true } },
-        { $set: { status: previousStatus }, $unset: { notes: '' } }
-      ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-      throw error;
+    if ((order.eventDiscount || order.settlementVersion) && order.payment?.paidAt && order.payment?.razorpayPaymentId) {
+      order.payment.cancellationRefundStatus = 'pending';
     }
 
     const wasFulfilled = !!order.payment?.paidAt || ['paid', 'processing', 'shipped', 'delivered', 'completed'].includes(previousStatus);
@@ -555,9 +549,9 @@ exports.cancelOrder = async (req, res) => {
         }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
       }
 
-      if (order.couponCode) {
+      if (!order.couponClaims?.length && order.couponCode) {
         await Coupon.findOneAndUpdate(
-          { code: order.couponCode, usedCount: { $gt: 0 } },
+          { code: order.couponCode, 'usedBy.orderId': order._id, usedCount: { $gt: 0 } },
           {
             $inc: { usedCount: -1 },
             $pull: { usedBy: { orderId: order._id } },
@@ -584,7 +578,9 @@ exports.cancelOrder = async (req, res) => {
 
     if (refundId) {
       order.notes = `${baseCancellationNote} Refund ID: ${refundId}`.trim();
-      await Order.updateOne({ _id: order._id }, { $set: { notes: order.notes } })
+      await Order.updateOne({ _id: order._id,
+        ...((order.eventDiscount || order.settlementVersion) && { 'payment.cancellationRefundStatus': 'pending' }),
+      }, { $set: { notes: order.notes, ...((order.eventDiscount || order.settlementVersion) && { 'payment.cancellationRefundId': refundId }) } })
         .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     }
 
@@ -605,7 +601,9 @@ exports.cancelOrder = async (req, res) => {
       refundInitiated: !!refundId,
       message: refundId
         ? `Order cancelled. Refund of Rs. ${order.total} initiated (may take 5-7 business days).`
-        : 'Order cancelled.',
+        : order.payment?.cancellationRefundStatus === 'pending'
+          ? 'Order cancelled. Your refund is awaiting payment provider confirmation. Please contact support.'
+          : 'Order cancelled.',
     });
   } catch (error) {
     return sendOrderServerError(res, error);
@@ -625,26 +623,14 @@ exports.deleteUnpaidOrder = async (req, res) => {
     if (!deletableStatuses.includes(order.status)) {
       return res.status(400).json({ success: false, message: 'Only failed, unpaid, or cancelled orders can be deleted.' });
     }
-    const previousStatus = order.status;
-    const claimResult = await Order.updateOne(
-      { _id: order._id, buyerId: req.user._id, status: previousStatus },
-      { $set: { status: 'cancelled' } }
-    ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-    if (claimResult.matchedCount !== 1) {
+    if (!await cancelAndRelease(order)) {
       return res.status(409).json({ success: false, message: 'Order status changed. Refresh and try again.' });
     }
-    order.status = 'cancelled';
-
-    if (['pending_payment', 'failed'].includes(previousStatus)) {
-      try {
-        await releasePhysicalInventory(order);
-      } catch (error) {
-        await Order.updateOne(
-          { _id: order._id, status: 'cancelled', inventoryReleased: { $ne: true } },
-          { $set: { status: previousStatus } }
-        ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-        throw error;
-      }
+    // Keep the provider link and idempotency key for late captures and refunds.
+    if (order.couponClaims?.length || order.eventDiscount) {
+      await Order.updateOne({ _id: order._id, buyerId: req.user._id, status: 'cancelled' },
+        { $set: { buyerHiddenAt: new Date() } }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+      return res.json({ success: true, message: 'Order removed.' });
     }
     const deleteResult = await Order.deleteOne({ _id: order._id, buyerId: req.user._id, status: 'cancelled' })
       .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);

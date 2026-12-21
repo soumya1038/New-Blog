@@ -2,13 +2,16 @@ const Coupon = require('../models/Coupon');
 const Product = require('../models/Product');
 const mongoose = require('mongoose');
 const {
-  calculateCouponApplication,
   normalizeCouponCode,
   serializeCouponWithStatus,
   getCouponEffectiveStatus,
   COUPON_CODE_MAX_LENGTH,
   COUPON_CODE_MIN_LENGTH,
 } = require('../utils/couponRules');
+const { readCodes, priceCheckout, sanitizeShippingAddress } = require('../services/checkoutPricing');
+const { changeCoupon } = require('../services/offerCampaignPricing');
+const moderationCheckout = require('../services/moderationCheckout');
+const { deliveryStates } = require('../utils/catalogPostalDirectory');
 const { logError } = require('../utils/safeErrorLog');
 const { parseVariantId, resolvePurchaseVariant } = require('../utils/purchaseVariant');
 
@@ -25,6 +28,7 @@ const COUPON_QUERY_MAX_TIME_MS = Math.max(100, Number(process.env.COUPON_QUERY_M
 const MAX_COUPON_ORDER_QTY = Number(process.env.MAX_ORDER_ITEM_QTY || 99);
 
 const sendCouponServerError = (res, error) => {
+  if (error?.couponStatus) return res.status(error.couponStatus).json({ success: false, message: error.message });
   if (error?.code === 11000 && error?.keyPattern?.code) {
     return res.status(400).json({ success: false, message: 'Coupon code already exists. Try a different one.' });
   }
@@ -60,9 +64,18 @@ exports.createCoupon = async (req, res) => {
     const {
       code, discountType, discountValue, maxDiscountCap, minOrderValue,
       usageLimit, perUserLimit, applicableProducts, applicableTypes,
-      isStackable, validFrom, validUntil, scope,
+      validFrom, validUntil, scope, budgetCapPaise, category, states = [],
     } = req.body;
 
+    if ((category !== undefined && (typeof category !== 'string' || !category.trim() || category.length > 120)) ||
+        !Array.isArray(states) || states.length > deliveryStates.length || states.some(state => !deliveryStates.includes(state)) ||
+        (applicableProducts != null && !Array.isArray(applicableProducts)) ||
+        (applicableTypes != null && !Array.isArray(applicableTypes))) {
+      return res.status(400).json({ success: false, message: 'Choose valid coupon products, category and regions.' });
+    }
+    if (budgetCapPaise != null && (!Number.isSafeInteger(budgetCapPaise) || budgetCapPaise <= 0)) {
+      return res.status(400).json({ success: false, message: 'Enter a positive budget in paise.' });
+    }
     const upper = normalizeCouponCode(code);
     if (!upper) {
       return res.status(400).json({
@@ -106,8 +119,9 @@ exports.createCoupon = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid discount value.' });
     }
 
-    const parsedMaxDiscountCap = maxDiscountCap ? parseMoney(maxDiscountCap) : null;
-    if (parsedMaxDiscountCap !== null && (parsedMaxDiscountCap <= 0 || parsedMaxDiscountCap > MAX_COUPON_FLAT_AMOUNT)) {
+    const parsedMaxDiscountCap = parseMoney(maxDiscountCap);
+    if (maxDiscountCap != null && maxDiscountCap !== '' &&
+        (parsedMaxDiscountCap === null || parsedMaxDiscountCap <= 0 || parsedMaxDiscountCap > MAX_COUPON_FLAT_AMOUNT)) {
       return res.status(400).json({ success: false, message: 'Invalid max discount cap.' });
     }
     const parsedMinOrderValue = parseMoney(minOrderValue, 0);
@@ -132,7 +146,9 @@ exports.createCoupon = async (req, res) => {
     const existing = await Coupon.findOne({ code: upper }).maxTimeMS(COUPON_QUERY_MAX_TIME_MS);
     if (existing) return res.status(400).json({ success: false, message: 'Coupon code already exists. Try a different one.' });
 
-    const coupon = await Coupon.create({
+    const coupon = new Coupon({
+      category: category?.trim(),
+      states: [...new Set(states)],
       code:               upper,
       createdBy:          req.user._id,
       scope:              'seller',
@@ -140,15 +156,20 @@ exports.createCoupon = async (req, res) => {
       discountValue:      parsedDiscountValue,
       maxDiscountCap:     discountType === 'percentage' ? parsedMaxDiscountCap : null,
       minOrderValue:      parsedMinOrderValue,
+      budgetCapPaise,
       usageLimit:         parsedUsageLimit,
       perUserLimit:       parsedPerUserLimit,
       applicableProducts: cleanProductIds,
       applicableTypes:    cleanApplicableTypes,
-      isStackable:        !!isStackable,
+      isStackable:        false,
       validFrom:          startsAt,
       validUntil:         endsAt,
     });
 
+    if (!await moderationCheckout.couponFitsApprovedOffers(req.user._id, coupon)) {
+      return res.status(409).json({ success: false, message: 'Check the approved floor for every targeted variant.' });
+    }
+    await changeCoupon(coupon, session => coupon.save({ session }));
     res.status(201).json({ success: true, coupon: serializeCouponWithStatus(coupon) });
   } catch (error) {
     return sendCouponServerError(res, error);
@@ -156,19 +177,38 @@ exports.createCoupon = async (req, res) => {
 };
 
 // POST /api/coupons/validate
-exports.validateCoupon = async (req, res) => {
+const { applyHold, removeHold } = require('../services/couponHolds');
+const { enterCouponBurst } = require('../services/couponBurst');
+exports.quoteCart = (req, res) => quoteCoupons(req, res, false, true);
+exports.validateCoupon = (req, res) => quoteCoupons(req, res, false);
+exports.holdCoupons = (req, res) => quoteCoupons(req, res, true);
+exports.releaseHold = async (req, res) => {
+  try {
+    await removeHold(req.user._id, req.params.holdId);
+    return res.json({ success: true });
+  } catch (error) {
+    if (error.couponStatus) return res.status(409).json({ success: false, message: error.message });
+    return sendCouponServerError(res, error);
+  }
+};
+
+async function quoteCoupons(req, res, reserve, cartOnly = false) {
+  let finishBurst;
   try {
     const { code, cartItems } = req.body || {};
     const userId = req.user._id;
-    const normalizedCode = normalizeCouponCode(code);
-    if (!normalizedCode) return invalidCouponResponse(res);
-
-    const coupon = await Coupon.findOne({ code: normalizedCode }).maxTimeMS(COUPON_QUERY_MAX_TIME_MS);
-    if (!coupon) return invalidCouponResponse(res);
-
     if (!Array.isArray(cartItems) || !cartItems.length || cartItems.length > COUPON_VALIDATE_MAX_ITEMS) {
       return res.status(400).json({ success: false, message: 'Select eligible cart items to check a coupon.' });
     }
+    const codes = readCodes(code, req.body.codes, cartItems.length);
+    if (cartOnly ? codes.length : !codes.length) return invalidCouponResponse(res);
+    if (reserve && req.body.holdId != null &&
+        (typeof req.body.holdId !== 'string' || req.body.holdId.length !== 36)) {
+      return res.status(400).json({ success: false, message: 'Invalid coupon reservation.' });
+    }
+    const address = sanitizeShippingAddress(req.body.shippingAddress);
+    const items = [];
+    const floors = new Map();
     const cleanCartItems = cartItems.map(item => ({
       productId: String(item?.productId || item?._id || '').toLowerCase(),
       variantId: parseVariantId(item?.variantId),
@@ -181,9 +221,9 @@ exports.validateCoupon = async (req, res) => {
     ))) {
       return res.status(400).json({ success: false, message: 'Invalid cart item for coupon validation.' });
     }
+    if (reserve && !req.body.holdId) finishBurst = await enterCouponBurst(codes, userId);
     const productIds = [...new Set(cleanCartItems.map(item => item.productId))];
     const products = await Product.find({ _id: { $in: productIds }, status: 'active' })
-      .select('sellerId type price physical.stock physical.minimumOrderQuantity variantListings.id variantListings.price variantListings.stock variantListings.active')
       .maxTimeMS(COUPON_QUERY_MAX_TIME_MS);
     const byId = new Map(products.map(product => [String(product._id), product]));
     for (const item of cleanCartItems) {
@@ -196,37 +236,35 @@ exports.validateCoupon = async (req, res) => {
         ))) {
         return res.status(409).json({ success: false, message: 'A product, variant, or quantity is unavailable. Check your selection.' });
       }
+      const binding = await moderationCheckout.check(product, item.variantId, address, null);
+      if (binding) floors.set(items.length, binding.floor);
+      const price = variant.price ?? product.price;
+      const qty = product.type === 'physical' ? item.qty : 1;
+      items.push({ ...binding, productId: product._id, sellerId: product.sellerId,
+        variantId: item.variantId, qty, price, subtotal: Math.round(price * qty * 100) / 100 });
     }
-
-    const application = calculateCouponApplication({
-      coupon,
-      userId,
-      cartItems: cleanCartItems,
-      products,
-    });
-
-    if (!application.valid) {
-      const effectiveStatus = getCouponEffectiveStatus(coupon);
-      if (coupon.isActive && ['expired', 'used_up'].includes(effectiveStatus.status)) {
-        await Coupon.updateOne({ _id: coupon._id }, { $set: { isActive: false } });
-      }
-      return invalidCouponResponse(res);
-    }
-
+    const input = { items, products, codes, buyerId: userId, address, floors };
+    const held = reserve ? await applyHold(input, req.body.holdId) : null;
+    const priced = held ? held.priced : await priceCheckout(input);
+    const summaries = priced.coupons.map(coupon => ({
+      code: coupon.code, source: coupon.scope === 'platform' ? 'Platform' : coupon.scope === 'product' ? 'Product' : 'Seller',
+      discountType: coupon.discountType, discountValue: coupon.discountValue,
+    }));
     res.json({
-      success: true,
-      discount: application.discount,
-      isFreeShipping: application.isFreeShipping,
-      eligibleSubtotal: application.eligibleSubtotal,
-      coupon: {
-        code:          coupon.code,
-        source:        coupon.scope === 'platform' ? 'Platform' : coupon.scope === 'product' ? 'Product' : 'Seller',
-        discountType:  coupon.discountType,
-        discountValue: coupon.discountValue,
-      },
+      success: true, discount: priced.breakdown.couponDiscount, eligibleSubtotal: priced.eligibleSubtotal,
+      isFreeShipping: !priced.breakdown.shippingFee && priced.lines.some(row => row.shippingDiscountPaise > 0),
+      coupon: summaries.length === 1 ? summaries[0] : undefined, coupons: summaries,
+      ...(held && { holdId: held.holdId, expiresAt: held.expiresAt, serverNow: new Date() }),
+      lines: priced.lines, breakdown: priced.breakdown, couponQuote: priced.couponQuote,
     });
   } catch (error) {
+    if (error.code === 11000 || error.hasErrorLabel?.('TransientTransactionError')) {
+      return res.status(409).json({ success: false, message: 'Coupon availability changed. Try again.' });
+    }
+    if (error.couponStatus || error.qcConflict) return res.status(error.couponStatus || 409).json({ success: false, message: error.message });
     return sendCouponServerError(res, error);
+  } finally {
+    finishBurst?.();
   }
 };
 
@@ -278,9 +316,14 @@ exports.toggleCoupon = async (req, res) => {
       }
     }
 
-    coupon.isActive = !coupon.isActive;
-    await coupon.save();
-    res.json({ success: true, coupon: serializeCouponWithStatus(coupon) });
+    if (!coupon.isActive && !await moderationCheckout.couponFitsApprovedOffers(req.user._id, coupon)) {
+      return res.status(409).json({ success: false, message: 'Check the approved floor for every targeted variant.' });
+    }
+    const updated = await changeCoupon(coupon, session => Coupon.findOneAndUpdate(
+      { _id: coupon._id, createdBy: req.user._id, isActive: coupon.isActive },
+      { $set: { isActive: !coupon.isActive } }, { session, new: true }).maxTimeMS(COUPON_QUERY_MAX_TIME_MS));
+    if (!updated) return res.status(409).json({ success: false, message: 'Coupon changed. Refresh and try again.' });
+    res.json({ success: true, coupon: serializeCouponWithStatus(updated) });
   } catch (error) {
     return sendCouponServerError(res, error);
   }
@@ -292,9 +335,17 @@ exports.deleteCoupon = async (req, res) => {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ success: false, message: 'Invalid coupon id.' });
     }
-    const coupon = await Coupon.findOneAndDelete({ _id: req.params.id, createdBy: req.user._id })
-      .maxTimeMS(COUPON_QUERY_MAX_TIME_MS);
-    if (!coupon) return res.status(404).json({ success: false, message: 'Coupon not found.' });
+    const current = await Coupon.findOne({ _id: req.params.id, createdBy: req.user._id }).lean().maxTimeMS(COUPON_QUERY_MAX_TIME_MS);
+    if (!current) return res.status(404).json({ success: false, message: 'Coupon not found.' });
+    const coupon = await changeCoupon(current, session => Coupon.findOneAndDelete({
+      _id: current._id, createdBy: req.user._id, reservedCount: { $in: [0, null] }, allocatedPaise: { $in: [0, null] },
+    }, { session }).maxTimeMS(COUPON_QUERY_MAX_TIME_MS));
+    if (!coupon) {
+      if (await Coupon.exists({ _id: req.params.id, createdBy: req.user._id }).maxTimeMS(COUPON_QUERY_MAX_TIME_MS)) {
+        return res.status(409).json({ success: false, message: 'This coupon has orders. Turn it off instead.' });
+      }
+      return res.status(404).json({ success: false, message: 'Coupon not found.' });
+    }
     res.json({ success: true, message: 'Coupon deleted.' });
   } catch (error) {
     return sendCouponServerError(res, error);

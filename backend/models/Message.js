@@ -412,7 +412,7 @@ const messageSchema = new mongoose.Schema({
   timestamps: true
 });
 
-messageSchema.pre('validate', function(next) {
+messageSchema.pre('validate', function() {
   if (this.senderType === 'bot') {
     const validBotAuthor = (
       this.sender === null
@@ -471,7 +471,6 @@ messageSchema.pre('validate', function(next) {
       'Only poll messages can carry poll closure state'
     );
   }
-  next();
 });
 
 // Pre-delete hook to cleanup Cloudinary files

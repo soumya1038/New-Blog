@@ -109,7 +109,7 @@ const recordInvalidAttempt = async (record) =>
         },
       },
     ],
-    { new: true }
+    { updatePipeline: true, returnDocument: 'after' }
   ).select('attempts consumedAt');
 
 const updateSuccessfulVerification = async ({ record, markVerified, consume }) => {
@@ -130,7 +130,7 @@ const updateSuccessfulVerification = async ({ record, markVerified, consume }) =
       attempts: { $lt: MAX_CODE_ATTEMPTS },
     },
     { $set },
-    { new: true }
+    { returnDocument: 'after' }
   ).select('+codeHash +metadata');
 };
 
@@ -177,7 +177,7 @@ const consumeVerificationCode = async (record) => {
   return VerificationCode.findOneAndUpdate(
     getActiveRecordClaim(record),
     { $set: { consumedAt: new Date() } },
-    { new: true }
+    { returnDocument: 'after' }
   ).select('+codeHash +metadata');
 };
 

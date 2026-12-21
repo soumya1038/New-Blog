@@ -28,7 +28,9 @@ function hostGrants(db) {
   return [
     ...collections.map((collection) => ({
       resource: { db, collection },
-      actions: ['find', 'insert', 'update', 'remove', 'createCollection', 'listIndexes', 'createIndex'],
+      actions: collection === 'offerreviewevents' ? ['find', 'insert'] :
+        ['offerreconciliations', 'financialevents'].includes(collection) ? ['find', 'insert', 'update'] :
+          ['find', 'insert', 'update', 'remove', 'createCollection', 'listIndexes', 'createIndex'],
     })),
     { resource: { db, collection: 'counters' }, actions: ['find', 'insert', 'update'] },
     // Database size monitor. No database-wide document or schema writes.

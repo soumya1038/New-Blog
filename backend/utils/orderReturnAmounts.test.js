@@ -12,6 +12,8 @@ test('quotes the returned quantity after the saved discount and handles older re
   const first = { subtotal: 125, qty: 3, couponDiscountMinor: 1999 };
   assert.deepEqual(returnAmounts({ couponDiscount: 19.99, items: [first, {}] }, first, 2),
     { grossMinor: 8333, refundMinor: 7000 });
+  assert.deepEqual(returnAmounts({ couponClaims: [{ amountPaise: 1999 }], couponDiscount: 19.99, items: [first, {}] }, first, 2),
+    { grossMinor: 7000, refundMinor: 7000 });
   const old = { subtotal: 100, qty: 2 };
   assert.equal(returnAmounts({ couponDiscount: 10, items: [old, {}] }, old, 1), null);
   assert.deepEqual(returnAmounts({ couponDiscount: 10, items: [old] }, old, 1), { grossMinor: 5000, refundMinor: 4500 });

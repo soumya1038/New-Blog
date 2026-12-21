@@ -6,7 +6,7 @@ const {
   toPositiveInt,
 } = require('../utils/rateLimiterFactory');
 const {
-  createCoupon, validateCoupon,
+  createCoupon, quoteCart, validateCoupon, holdCoupons, releaseHold,
   getSellerCoupons, toggleCoupon, deleteCoupon,
 } = require('../controllers/couponController');
 
@@ -20,7 +20,10 @@ const couponValidateLimiter = createRedisBackedRateLimiter({
 });
 
 // ── Authenticated (any logged-in user can validate a coupon at checkout) ───────
+router.post('/quote', protect, couponValidateLimiter, quoteCart);
 router.post('/validate', protect, couponValidateLimiter, validateCoupon);
+router.post('/hold', protect, couponValidateLimiter, holdCoupons);
+router.delete('/hold/:holdId', protect, couponValidateLimiter, releaseHold);
 
 // ── Seller ────────────────────────────────────────────────────────────────────
 router.post('/',          sellerAuth, createCoupon);
@@ -28,4 +31,5 @@ router.get('/seller',     sellerAuth, getSellerCoupons);
 router.patch('/:id/toggle', sellerAuth, toggleCoupon);
 router.delete('/:id',     sellerAuth, deleteCoupon);
 
+router.use(require('./offerCampaignRoutes'));
 module.exports = router;

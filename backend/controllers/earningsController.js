@@ -1,3 +1,4 @@
+const { fee, rate, verifiedNetPaise } = require('../utils/sellerPricing');
 const SellerEarning   = require('../models/SellerEarning');
 const Payout          = require('../models/Payout');
 const Order           = require('../models/Order');
@@ -19,6 +20,16 @@ const MAX_PAYOUT_EARNING_BATCH = Math.max(1, Number(process.env.MAX_PAYOUT_EARNI
 const EARNINGS_QUERY_MAX_TIME_MS = Math.max(100, Number(process.env.EARNINGS_QUERY_MAX_TIME_MS) || 5000);
 const EARNING_STATUSES = new Set(['pending', 'available', 'processing', 'paid_out', 'reversed']);
 const PAYOUT_STATUSES = new Set(['queued', 'processing', 'processed', 'reversed', 'failed']);
+const payoutFields = '_id grossAmount platformFee gatewayFee eventCommission netAmount';
+const batchPaise = rows => {
+  let total = 0;
+  for (const row of rows) {
+    const net = verifiedNetPaise(row);
+    if (net === null || !Number.isSafeInteger(total + net)) return null;
+    total += net;
+  }
+  return total;
+};
 
 const sendEarningsServerError = (res, error) => {
   logError('[earningsController] request failed:', error);
@@ -86,6 +97,7 @@ const serializePayout = (payout, { includeFailureReason = false } = {}) => {
   }
   if (!includeFailureReason || item.status !== 'failed') item.failureReason = '';
   delete item.earningIds;
+  delete item.razorpayFundAccountId;
   delete item.__v;
   return item;
 };
@@ -103,8 +115,10 @@ const queuePayoutForManualProcessing = async (
 // ─────────────────────────────────────────────────────────────────────────────
 //  Internal helper — called from paymentController after order is paid
 // ─────────────────────────────────────────────────────────────────────────────
-exports.createEarningsForOrder = async (order) => {
+exports.createEarningsForOrder = async (order, session) => {
   try {
+    // Discounted orders with a frozen receipt were posted in the payment transaction.
+    if (order.eventDiscount || order.settlementVersion) return;
     // Group items by seller
     const bySeller = {};
     for (const item of order.items) {
@@ -117,10 +131,15 @@ exports.createEarningsForOrder = async (order) => {
     const availableAt = holdUntil;
 
     for (const [sellerId, items] of Object.entries(bySeller)) {
-      const grossAmount = items.reduce((s, i) => s + i.subtotal, 0);
-      const platformFee = Math.round((grossAmount * COMMISSION_RATE) / 100 * 100) / 100;
-      const gatewayFee  = Math.round((grossAmount * GATEWAY_FEE_RATE) / 100 * 100) / 100;
-      const netAmount   = Math.round((grossAmount - platformFee - gatewayFee) * 100) / 100;
+      const grossMinor = items.reduce((sum, item) => sum + Math.round(item.subtotal * 100)
+        - (order.couponClaims?.length ? item.couponDiscountMinor : 0), 0);
+      if (!Number.isSafeInteger(grossMinor) || grossMinor < 0) throw new Error('Order discount allocation requires reconciliation.');
+      const platformMinor = fee(grossMinor, rate(COMMISSION_RATE));
+      const gatewayMinor = fee(grossMinor, rate(GATEWAY_FEE_RATE));
+      const grossAmount = grossMinor / 100;
+      const platformFee = platformMinor / 100;
+      const gatewayFee = gatewayMinor / 100;
+      const netAmount = (grossMinor - platformMinor - gatewayMinor) / 100;
 
       await SellerEarning.updateOne(
         { orderId: order._id, sellerId },
@@ -139,7 +158,7 @@ exports.createEarningsForOrder = async (order) => {
             availableAt,
           }
         },
-        { upsert: true }
+        { upsert: true, session }
       ).maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
     }
   } catch (err) {
@@ -151,14 +170,15 @@ exports.createEarningsForOrder = async (order) => {
 // ─────────────────────────────────────────────────────────────────────────────
 //  Reverse earnings when order is cancelled or refunded
 // ─────────────────────────────────────────────────────────────────────────────
-exports.reverseEarningsForOrder = async (orderId) => {
+exports.reverseEarningsForOrder = async (orderId, session) => {
   try {
     await SellerEarning.updateMany(
       { orderId, status: { $in: ['pending', 'available'] } },
-      { status: 'reversed', notes: 'Order cancelled/refunded' }
+      { status: 'reversed', notes: 'Order cancelled/refunded' }, { session }
     ).maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
   } catch (err) {
     logError('[earningsController] reverseEarningsForOrder error:', err);
+    if (session) throw err;
   }
 };
 
@@ -186,52 +206,49 @@ exports.getMyEarnings = async (req, res) => {
         .skip(pagination.skip)
         .limit(pagination.limit)
         .populate('orderId', 'orderNumber status createdAt')
+        .lean()
         .maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS),
       SellerEarning.countDocuments(query).maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS),
     ]);
 
+    const paise = field => ({ $round: [{ $multiply: [{ $ifNull: [field, 0] }, 100] }, 0] });
+    const netFor = status => ({ $sum: { $cond: [
+      { $eq: ['$status', status] }, paise('$netAmount'), 0,
+    ] } });
+    // The withdrawal rail is INR-only. Keep other currencies in the history,
+    // but never combine them with the rupee balances or transfer amount.
     const [summaryTotals] = await SellerEarning.aggregate([
-      { $match: { sellerId } },
-      {
-        $group: {
-          _id: null,
-          totalGross: { $sum: '$grossAmount' },
-          totalFees: { $sum: { $add: ['$platformFee', '$gatewayFee'] } },
-          totalNet: {
-            $sum: {
-              $cond: [{ $ne: ['$status', 'reversed'] }, '$netAmount', 0],
-            },
-          },
-          available: {
-            $sum: {
-              $cond: [{ $eq: ['$status', 'available'] }, '$netAmount', 0],
-            },
-          },
-          pending: {
-            $sum: {
-              $cond: [{ $eq: ['$status', 'pending'] }, '$netAmount', 0],
-            },
-          },
-          paidOut: {
-            $sum: {
-              $cond: [{ $eq: ['$status', 'paid_out'] }, '$netAmount', 0],
-            },
-          },
-        },
-      },
+      { $match: { sellerId, currency: 'INR', status: { $ne: 'reversed' } } },
+      { $group: {
+        _id: null,
+        totalGross: { $sum: paise('$grossAmount') },
+        totalFees: { $sum: { $add: [paise('$platformFee'), paise('$gatewayFee'), paise('$eventCommission')] } },
+        totalEventCommission: { $sum: paise('$eventCommission') },
+        totalNet: { $sum: paise('$netAmount') },
+        available: { $sum: { $cond: [{ $and: [
+          { $eq: ['$status', 'available'] }, { $eq: [{ $ifNull: ['$returnRefundHolds', 0] }, 0] },
+        ] }, paise('$netAmount'), 0] } },
+        pending: netFor('pending'), paidOut: netFor('paid_out'),
+      } },
     ]).option({ maxTimeMS: EARNINGS_QUERY_MAX_TIME_MS });
     const summary = {
-      totalGross:     summaryTotals?.totalGross || 0,
-      totalFees:      summaryTotals?.totalFees || 0,
-      totalNet:       summaryTotals?.totalNet || 0,
-      available:      summaryTotals?.available || 0,
-      pending:        summaryTotals?.pending || 0,
-      paidOut:        summaryTotals?.paidOut || 0,
+      currency: 'INR',
+      totalGross: (summaryTotals?.totalGross || 0) / 100,
+      totalFees: (summaryTotals?.totalFees || 0) / 100,
+      totalEventCommission: (summaryTotals?.totalEventCommission || 0) / 100,
+      totalNet: (summaryTotals?.totalNet || 0) / 100,
+      available: (summaryTotals?.available || 0) / 100,
+      pending: (summaryTotals?.pending || 0) / 100,
+      paidOut: (summaryTotals?.paidOut || 0) / 100,
       commissionRate: COMMISSION_RATE,
       gatewayFeeRate: GATEWAY_FEE_RATE,
       holdDays:       HOLD_DAYS,
     };
 
+    for (const row of earnings) {
+      row.totalFees = [row.platformFee, row.gatewayFee, row.eventCommission]
+        .reduce((sum, value) => sum + Math.round((value ?? 0) * 100), 0) / 100;
+    }
     res.json({ success: true, earnings, total, summary, page: pagination.page });
   } catch (error) {
     return sendEarningsServerError(res, error);
@@ -246,11 +263,11 @@ exports.requestPayout = async (req, res) => {
   try {
     const sellerId = req.user._id;
 
-    const payoutEligible = { sellerId, status: 'available', returnRefundHolds: { $in: [0, null] } };
+    const payoutEligible = { sellerId, currency: 'INR', status: 'available', returnRefundHolds: { $in: [0, null] } };
     const availableCount = await SellerEarning.countDocuments(payoutEligible)
       .maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
     const available = await SellerEarning.find(payoutEligible)
-      .select('_id netAmount')
+      .select(payoutFields)
       .sort({ createdAt: 1, _id: 1 })
       .limit(MAX_PAYOUT_EARNING_BATCH)
       .maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS)
@@ -260,7 +277,11 @@ exports.requestPayout = async (req, res) => {
     }
 
     const earningIds = available.map(e => e._id);
-    const totalAmount = available.reduce((s, e) => s + (Number(e.netAmount) || 0), 0);
+    const payoutPaise = batchPaise(available);
+    if (payoutPaise === null) {
+      return res.status(409).json({ success: false, message: 'Earnings require reconciliation before payout.' });
+    }
+    const totalAmount = payoutPaise / 100;
     if (totalAmount < 10) {
       return res.status(400).json({ success: false, message: 'Minimum payout amount is ₹10.' });
     }
@@ -275,11 +296,12 @@ exports.requestPayout = async (req, res) => {
 
     const { type, upiId, bankAccount, ifsc, accountHolderName } = application.payoutMethod;
 
-    // Create payout record
-    const payout = await Payout.create({
+    // Publish a payout only if the whole quoted batch is still payable.
+    const automatic = AUTO_RAZORPAYX_PAYOUTS && isRazorpayXConfigured();
+    const payout = new Payout({
       sellerId,
       earningIds,
-      amount:        Math.round(totalAmount * 100) / 100,
+      amount:        totalAmount,
       method:        type,
       payoutDetails: {
         upiId:             type === 'upi' ? upiId : '',
@@ -287,28 +309,29 @@ exports.requestPayout = async (req, res) => {
         ifsc:              type === 'bank' ? ifsc : '',
         accountHolderName: accountHolderName || '',
       },
-      status:     'queued',
+      // Persist the hold before the first network call. Another instance
+      // cannot mistake an in-flight or ambiguous transfer for a manual job.
+      status: automatic ? 'processing' : 'queued',
       initiatedBy: req.user._id,
     });
 
-    // Mark earnings as processing
-    const claimResult = await SellerEarning.updateMany(
-      { ...payoutEligible, $or: available.map(({ _id, netAmount }) => ({ _id, netAmount })) },
-      { status: 'processing', payoutId: payout._id }
-    ).maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
-    const claimedCount = claimResult.modifiedCount ?? claimResult.nModified ?? 0;
-    if (claimedCount !== available.length) {
-      await SellerEarning.updateMany(
-        { sellerId, payoutId: payout._id, status: 'processing' },
-        { $set: { status: 'available' }, $unset: { payoutId: '' } }
-      ).maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
-      payout.status = 'failed';
-      payout.failureReason = 'Payout request conflicted with another in-flight request.';
-      payout.notes = 'No earnings were paid. Please retry.';
-      await payout.save();
+    const conflict = new Error('Payout batch changed');
+    try {
+      await mongoose.connection.transaction(async session => {
+        await payout.save({ session });
+        const claim = await SellerEarning.updateMany(
+          { ...payoutEligible, $or: available.map(row => ({ ...row, eventCommission: row.eventCommission ?? null })) },
+          { $set: { status: 'processing', payoutId: payout._id } },
+          { session }
+        ).maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
+        if (claim.modifiedCount !== available.length) throw conflict;
+      }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
+      payout.$session(null);
+    } catch (err) {
+      if (err !== conflict) throw err;
       return res.status(409).json({
         success: false,
-        message: 'Another payout request is already processing these earnings. Please refresh and retry.',
+        message: 'Available earnings changed. Please refresh and retry.',
       });
     }
 
@@ -323,8 +346,8 @@ exports.requestPayout = async (req, res) => {
       );
     } else {
       try {
-        const razorpayPayoutId = await initiateRazorpayXPayout({
-          amount: Math.round(totalAmount * 100), // paise
+        const transfer = await initiateRazorpayXPayout({
+          amount: payoutPaise, // paise
           type,
           upiId: type === 'upi' ? upiId : undefined,
           bankAccount: type === 'bank' ? decrypt(bankAccount || '') : undefined,
@@ -334,18 +357,17 @@ exports.requestPayout = async (req, res) => {
           reference: payout._id.toString(),
         });
 
-        payout.status = 'processing';
-        payout.razorpayPayoutId = razorpayPayoutId;
+        payout.razorpayPayoutId = transfer.id;
+        payout.razorpayFundAccountId = transfer.fundAccountId;
         payout.failureReason = '';
         payout.notes = '';
         await payout.save();
       } catch (rzpErr) {
-      // RazorpayX failed — mark as queued for manual processing
-        logError('[earningsController] RazorpayX payout failed:', rzpErr);
-        await queuePayoutForManualProcessing(
-          payout,
-          'Automatic transfer could not start. Queued for manual admin processing.'
-        );
+        // A timeout or lost write can follow provider acceptance. Never
+        // initiate a second payment, or represent this outcome as settled.
+        console.error('[earnings] Transfer needs reconciliation', { status: Number(rzpErr.response?.status) || 0 });
+        return res.status(202).json({ success: true, reviewRequired: true,
+          message: 'Transfer confirmation is pending review. Your earnings remain reserved.' });
       }
     }
 
@@ -363,7 +385,7 @@ exports.requestPayout = async (req, res) => {
 
     const io = req.app.get('io');
     if (io) io.to(`user:${sellerId}`).emit('notification:payout_processed', {
-      message: `Payout of ₹${totalAmount.toFixed(2)} has been initiated to your ${type === 'upi' ? 'UPI' : 'bank account'}.`,
+      message: payoutMessage,
     });
 
     res.json({
@@ -374,7 +396,7 @@ exports.requestPayout = async (req, res) => {
         limit: MAX_PAYOUT_EARNING_BATCH,
         hasMoreAvailable: availableCount > available.length,
       },
-      message: `Payout of ₹${totalAmount.toFixed(2)} initiated successfully.`,
+      message: payoutMessage,
     });
   } catch (error) {
     return sendEarningsServerError(res, error);
@@ -456,33 +478,75 @@ exports.adminMarkPayoutPaid = async (req, res) => {
     }
     const reference = String(req.body.reference || 'manual').trim().slice(0, 120) || 'manual';
     const notes = String(req.body.notes || '').trim().slice(0, 1000);
-    const payout = await Payout.findOneAndUpdate(
-      { _id: req.params.id, status: { $in: ['queued', 'processing'] } },
-      {
-        $set: {
-          status: 'processed',
-          razorpayPayoutId: reference,
-          processedAt: new Date(),
-          failureReason: '',
-          notes,
-        },
-      },
-      { new: true }
-    ).maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
-    if (!payout) {
-      const existing = await Payout.findById(req.params.id)
-        .select('status')
-        .maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS)
-        .lean();
-      if (!existing) return res.status(404).json({ success: false, message: 'Payout not found.' });
-      return res.status(409).json({ success: false, message: `Cannot mark a ${existing.status} payout as paid.` });
+    const mismatch = new Error('Payout requires reconciliation.');
+    const initial = await Payout.findById(req.params.id).select('status amount currency razorpayPayoutId razorpayFundAccountId')
+      .lean().maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
+    if (!initial) return res.status(404).json({ success: false, message: 'Payout not found.' });
+    let confirmed;
+    if (initial.status === 'processing') {
+      if (!/^pout_[a-zA-Z0-9]{1,80}$/.test(initial.razorpayPayoutId) || initial.razorpayPayoutId !== reference ||
+          !initial.razorpayFundAccountId || !isRazorpayXConfigured()) {
+        return res.status(409).json({ success: false, message: mismatch.message });
+      }
+      try {
+        const timeout = getRazorpayProviderTimeoutMs();
+        const { data } = await require('axios').get('https://api.razorpay.com/v1/payouts/' + initial.razorpayPayoutId, {
+          auth: { username: process.env.RAZORPAY_KEY_ID, password: process.env.RAZORPAY_KEY_SECRET },
+          timeout, signal: AbortSignal.timeout(timeout), maxRedirects: 0, maxContentLength: 262144,
+        });
+        confirmed = data;
+      } catch {
+        return res.status(503).json({ success: false, message: 'Transfer verification unavailable. Retry later.' });
+      }
     }
+    let result;
+    try {
+      result = await mongoose.connection.transaction(async session => {
+        const payout = await Payout.findById(req.params.id).session(session).maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
+        if (!payout) return null;
+        const replay = payout.status === 'processed';
+        if (!replay && payout.status === 'processing' &&
+            (!confirmed || confirmed.status !== 'processed' || confirmed.id !== payout.razorpayPayoutId ||
+             confirmed.reference_id !== String(payout._id) || confirmed.fund_account_id !== payout.razorpayFundAccountId ||
+             confirmed.currency !== payout.currency || !Number.isSafeInteger(confirmed.amount) ||
+             confirmed.amount / 100 !== payout.amount)) throw mismatch;
+        if (!replay && payout.status === 'queued' && (initial.status !== 'queued' || /^pout_/i.test(reference))) throw mismatch;
+        if ((!replay && !['queued', 'processing'].includes(payout.status)) ||
+            ((replay || payout.razorpayPayoutId) && payout.razorpayPayoutId !== reference) ||
+            payout.currency !== 'INR' || !payout.earningIds.length || payout.amount <= 0) throw mismatch;
 
-    // Mark earnings as paid_out
-    await SellerEarning.updateMany(
-      { _id: { $in: payout.earningIds }, payoutId: payout._id, status: 'processing' },
-      { status: 'paid_out', paidOutAt: new Date(), razorpayPayoutId: payout.razorpayPayoutId }
-    ).maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
+        // Verify the entire linked set, including unexpected rows. Never use
+        // an amount from the admin request or apply a partial batch.
+        const rows = await SellerEarning.find({ payoutId: payout._id }).session(session)
+          .select(payoutFields + ' sellerId currency status returnRefundHolds razorpayPayoutId')
+          .limit(payout.earningIds.length + 1).maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS).lean();
+        const ids = new Set(payout.earningIds.map(String));
+        const net = batchPaise(rows);
+        if (rows.length !== payout.earningIds.length || net === null || net / 100 !== payout.amount ||
+            rows.some(row => !ids.delete(String(row._id)) || String(row.sellerId) !== String(payout.sellerId) ||
+              row.currency !== payout.currency || (row.returnRefundHolds ?? 0) !== 0 ||
+              row.status !== (replay ? 'paid_out' : 'processing') ||
+              (replay && row.razorpayPayoutId !== reference))) throw mismatch;
+        if (replay) return { payout, replay };
+
+        const processedAt = new Date();
+        const change = await SellerEarning.updateMany(
+          { _id: { $in: payout.earningIds }, payoutId: payout._id, status: 'processing' },
+          { $set: { status: 'paid_out', paidOutAt: processedAt, razorpayPayoutId: reference } },
+          { session }
+        ).maxTimeMS(EARNINGS_QUERY_MAX_TIME_MS);
+        if (change.modifiedCount !== rows.length) throw mismatch;
+        payout.set({ status: 'processed', razorpayPayoutId: reference, processedAt, failureReason: '', notes });
+        await payout.save({ session });
+        return { payout, replay };
+      }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
+    } catch (error) {
+      if (error !== mismatch) throw error;
+      return res.status(409).json({ success: false, message: mismatch.message });
+    }
+    if (!result) return res.status(404).json({ success: false, message: 'Payout not found.' });
+    const { payout, replay } = result;
+    if (replay) return res.json({ success: true, payout: serializePayout(payout), reused: true });
 
     // Notify seller
     const io = req.app.get('io');
@@ -520,6 +584,7 @@ async function initiateRazorpayXPayout({ amount, type, upiId, bankAccount, ifsc,
     baseURL: 'https://api.razorpay.com/v1',
     headers,
     timeout,
+    maxRedirects: 0,
   });
   const contactName = sanitizeRazorpayContactName(name);
   const sellerReference = buildRazorpayReference('seller', sellerId || reference);
@@ -574,5 +639,10 @@ async function initiateRazorpayXPayout({ amount, type, upiId, bankAccount, ifsc,
     }
   );
 
-  return response.data.id;
+  const transfer = response.data;
+  if (!/^pout_[a-zA-Z0-9]{1,80}$/.test(transfer?.id) || transfer.reference_id !== reference ||
+      transfer.fund_account_id !== fundAccountId || transfer.amount !== amount || transfer.currency !== 'INR') {
+    throw Error('RazorpayX transfer needs reconciliation.');
+  }
+  return { id: transfer.id, fundAccountId };
 }

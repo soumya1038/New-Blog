@@ -1083,7 +1083,7 @@ const moderateVoiceChatParticipant = async ({
             },
           },
         }],
-        { session }
+        { updatePipeline: true, session }
       );
     }
 

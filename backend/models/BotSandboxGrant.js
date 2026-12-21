@@ -70,7 +70,7 @@ const botSandboxGrantSchema = new mongoose.Schema({
   minimize: false,
 });
 
-botSandboxGrantSchema.pre('validate', function validateTarget(next) {
+botSandboxGrantSchema.pre('validate', function validateTarget() {
   const hasUser = Boolean(this.targetUser);
   const hasConversation = Boolean(this.targetConversation);
   if (
@@ -78,9 +78,8 @@ botSandboxGrantSchema.pre('validate', function validateTarget(next) {
     || (this.targetType === 'user' && !hasUser)
     || (this.targetType === 'conversation' && !hasConversation)
   ) {
-    return next(new Error('A sandbox grant requires exactly one matching target'));
+    throw new Error('A sandbox grant requires exactly one matching target');
   }
-  return next();
 });
 
 botSandboxGrantSchema.index(

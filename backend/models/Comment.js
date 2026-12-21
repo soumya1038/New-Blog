@@ -16,14 +16,12 @@ const commentSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now }
 }, { timestamps: true });
 
-commentSchema.pre('validate', function(next) {
+commentSchema.pre('validate', function() {
   const refs = [this.blog, this.article, this.short].filter(Boolean);
   if (refs.length === 0) {
-    next(new Error('Comment must reference a blog, article, or short'));
+    throw new Error('Comment must reference a blog, article, or short');
   } else if (refs.length > 1) {
-    next(new Error('Comment can only reference one content type'));
-  } else {
-    next();
+    throw new Error('Comment can only reference one content type');
   }
 });
 

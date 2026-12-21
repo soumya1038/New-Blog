@@ -1,7 +1,18 @@
 const Order = require('../models/Order');
 const Product = require('../models/Product');
 const Shipment = require('../models/Shipment');
-const { runOnce } = require('./idempotencyService');
+const { runDatabaseOnce } = require('./idempotencyService');
+const PAID_ORDER_STATUSES = new Set(['paid', 'processing', 'shipped', 'delivered', 'completed']);
+
+// Serialize fulfillment with simultaneous cancellation and full refunds.
+async function lockPaidOrder(order, session, select = '_id') {
+  const locked = await Order.findOneAndUpdate({ _id: order._id, status: { $in: [...PAID_ORDER_STATUSES] },
+    'payment.paidAt': { $type: 'date' }, fullRefundProcessingId: null, inventoryReleased: { $ne: true } },
+  { $currentDate: { updatedAt: true } }, { session, timestamps: false, returnDocument: 'after' })
+    .select(select).lean().maxTimeMS(SHIPMENT_QUERY_MAX_TIME_MS);
+  if (!locked) throw Error('Order no longer available for fulfillment.');
+  return locked;
+}
 
 const SHIPMENT_QUERY_MAX_TIME_MS = Math.max(100, Number(process.env.ORDER_QUERY_MAX_TIME_MS) || 5000);
 
@@ -30,7 +41,8 @@ const groupPhysicalItemsBySeller = (order, productMap) => {
       productId: item.productId,
       title: item.title || '',
       qty: item.qty || 1,
-      subtotal: item.subtotal || 0,
+      subtotal: (item.chargedMinor ?? (Math.round((item.subtotal || 0) * 100)
+        - (order.couponClaims?.length ? item.couponDiscountMinor : 0))) / 100,
       thumbnail: item.thumbnail || '',
       weightGrams
     };
@@ -56,33 +68,31 @@ const buildPackageSnapshot = (items) => {
 };
 
 const prepareShipmentsForOrder = async (orderId) => {
-  return runOnce({
+  return runDatabaseOnce({
     key: `order:${toId(orderId)}:shipment-preparation`,
     scope: 'marketplace-shipment-preparation',
     resourceType: 'Order',
     resourceId: toId(orderId),
-    lockMs: 15 * 60 * 1000,
-    handler: async () => {
-      const order = await Order.findById(orderId).maxTimeMS(SHIPMENT_QUERY_MAX_TIME_MS);
-      if (!order) throw new Error(`Order not found: ${orderId}`);
+    handler: async session => {
+      const order = await lockPaidOrder({ _id: orderId }, session, 'orderNumber buyerId shipping items couponClaims');
 
       const physicalItems = order.items.filter((item) => item.type === 'physical');
-      if (!physicalItems.length) {
-        return { orderId: toId(order._id), shipments: 0 };
-      }
+      if (!physicalItems.length) return;
 
       const productIds = physicalItems.map((item) => item.productId);
       const products = await Product.find({ _id: { $in: productIds } })
-        .select('physical')
+        .select('physical.weight').session(session).lean()
         .maxTimeMS(SHIPMENT_QUERY_MAX_TIME_MS);
       const productMap = new Map(products.map((product) => [toId(product._id), product]));
+      if (productIds.some(productId => !productMap.has(toId(productId)))) {
+        throw Error('Product missing during shipment preparation.');
+      }
       const bySeller = groupPhysicalItemsBySeller(order, productMap);
       const providerConfigured = isShiprocketConfigured();
-      let shipmentCount = 0;
 
       for (const [sellerId, items] of bySeller.entries()) {
         const status = providerConfigured ? 'queued' : 'credentials_required';
-        await Shipment.findOneAndUpdate(
+        await Shipment.updateOne(
           {
             orderId: order._id,
             sellerId,
@@ -105,21 +115,15 @@ const prepareShipmentsForOrder = async (orderId) => {
           },
           {
             upsert: true,
-            new: true
+            session
           }
         ).maxTimeMS(SHIPMENT_QUERY_MAX_TIME_MS);
-        shipmentCount += 1;
       }
-
-      return {
-        orderId: toId(order._id),
-        orderNumber: order.orderNumber,
-        shipments: shipmentCount
-      };
     }
   });
 };
 
 module.exports = {
+  PAID_ORDER_STATUSES, lockPaidOrder,
   prepareShipmentsForOrder
 };

@@ -39,7 +39,7 @@ const getCouponEffectiveStatus = (coupon, now = new Date()) => {
     };
   }
 
-  if (now > new Date(coupon.validUntil)) {
+  if (now >= new Date(coupon.validUntil)) {
     return {
       status: 'expired',
       label: 'Expired',
@@ -57,6 +57,11 @@ const getCouponEffectiveStatus = (coupon, now = new Date()) => {
       canActivate: false,
       message: 'This coupon has reached its usage limit.',
     };
+  }
+
+  if (hasUsageLimit(coupon) && toNumber(coupon.usedCount) + toNumber(coupon.reservedCount) >= coupon.usageLimit) {
+    return { status: 'reserved', label: 'Reserved', isUsable: false, canActivate: true,
+      message: 'All remaining uses are reserved. Try again later.' };
   }
 
   if (!coupon.isActive) {
@@ -111,7 +116,9 @@ const buildEligibleCartLines = ({ coupon, cartItems = [], products = [] }) => {
       if (coupon.scope === 'seller') {
         eligible = toId(product.sellerId) === toId(coupon.createdBy);
       } else if (coupon.scope === 'product') {
-        eligible = applicableProductIds.has(productId);
+        eligible = toId(product.sellerId) === toId(coupon.createdBy) && applicableProductIds.has(productId);
+      } else if (coupon.scope !== 'platform') {
+        eligible = false;
       }
 
       if (eligible && applicableProductIds.size > 0) {
@@ -121,6 +128,8 @@ const buildEligibleCartLines = ({ coupon, cartItems = [], products = [] }) => {
       if (eligible && applicableTypes.size > 0) {
         eligible = applicableTypes.has(product.type);
       }
+      if (coupon.category && product.category?.[0] !== coupon.category) return null;
+      if (coupon.states?.length && !coupon.states.includes(item.deliveryState)) return null;
 
       if (!eligible) return null;
 
@@ -135,10 +144,18 @@ const buildEligibleCartLines = ({ coupon, cartItems = [], products = [] }) => {
         index,
         product,
         qty,
-        subtotal: Math.round(price * qty * 100) / 100,
+        subtotalPaise: Math.round(price * 100) * qty,
       };
     })
     .filter(Boolean);
+};
+
+const merchandiseDiscountPaise = (coupon, subtotalPaise) => {
+  if (coupon.discountType === 'flat') return Math.min(subtotalPaise, Math.round(coupon.discountValue * 100));
+  if (coupon.discountType !== 'percentage') return 0;
+  const basisPoints = Math.round(coupon.discountValue * 100);
+  const amount = Number((BigInt(subtotalPaise) * BigInt(basisPoints) + 5000n) / 10000n);
+  return coupon.maxDiscountCap ? Math.min(amount, Math.round(coupon.maxDiscountCap * 100)) : amount;
 };
 
 const calculateCouponApplication = ({
@@ -173,9 +190,9 @@ const calculateCouponApplication = ({
 
   const eligibleLines = buildEligibleCartLines({ coupon, cartItems, products });
   const hasProductContext = cartItems.length > 0 && products.length > 0;
-  const eligibleSubtotal = hasProductContext
-    ? eligibleLines.reduce((sum, line) => sum + line.subtotal, 0)
-    : toNumber(cartTotal);
+  const eligiblePaise = hasProductContext
+    ? eligibleLines.reduce((sum, line) => sum + line.subtotalPaise, 0)
+    : Math.round(toNumber(cartTotal) * 100);
 
   if (hasProductContext && eligibleLines.length === 0) {
     return {
@@ -187,7 +204,7 @@ const calculateCouponApplication = ({
     };
   }
 
-  if (eligibleSubtotal < toNumber(coupon.minOrderValue)) {
+  if (!Number.isSafeInteger(eligiblePaise) || eligiblePaise < Math.round(toNumber(coupon.minOrderValue) * 100)) {
     return {
       valid: false,
       message: `Minimum order value of Rs. ${toNumber(coupon.minOrderValue).toLocaleString('en-IN')} required for this coupon.`,
@@ -197,15 +214,10 @@ const calculateCouponApplication = ({
     };
   }
 
-  let discount = 0;
+  const discountPaise = merchandiseDiscountPaise(coupon, eligiblePaise);
   let isFreeShipping = false;
 
-  if (coupon.discountType === 'percentage') {
-    discount = (eligibleSubtotal * toNumber(coupon.discountValue)) / 100;
-    if (coupon.maxDiscountCap) discount = Math.min(discount, toNumber(coupon.maxDiscountCap));
-  } else if (coupon.discountType === 'flat') {
-    discount = Math.min(toNumber(coupon.discountValue), eligibleSubtotal);
-  } else if (coupon.discountType === 'free_shipping') {
+  if (coupon.discountType === 'free_shipping') {
     isFreeShipping = !hasProductContext || eligibleLines.some((line) => line.product.type === 'physical');
   }
 
@@ -213,9 +225,9 @@ const calculateCouponApplication = ({
     valid: true,
     message: '',
     effectiveStatus,
-    eligibleSubtotal,
+    eligibleSubtotal: eligiblePaise / 100,
     eligibleLineIndexes: eligibleLines.map(line => line.index),
-    discount: Math.round(discount * 100) / 100,
+    discount: discountPaise / 100,
     isFreeShipping,
   };
 };
@@ -239,5 +251,7 @@ module.exports = {
   normalizeCouponCode,
   getCouponEffectiveStatus,
   calculateCouponApplication,
+  merchandiseDiscountPaise,
+  countUserUses,
   serializeCouponWithStatus,
 };

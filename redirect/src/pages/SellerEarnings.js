@@ -352,7 +352,9 @@ const SellerEarnings = () => {
                       </thead>
                       <tbody className="divide-y" style={{ borderColor: 'var(--sd-border)' }}>
                         {filteredEarnings.map((e) => {
-                          const fees = (e.platformFee || 0) + (e.gatewayFee || 0);
+                          const amount = value => e.currency === 'INR'
+                            ? formatInrExact(value)
+                            : `${e.currency || 'Unspecified'} ${Number(value).toFixed(2)}`;
                           return (
                             <tr key={e._id} style={{ borderColor: 'var(--sd-border)' }}>
                               <td className="px-4 py-3">
@@ -368,19 +370,22 @@ const SellerEarnings = () => {
                                 className="px-4 py-3 text-right sd-tabular"
                                 style={{ color: 'var(--sd-text-secondary)' }}
                               >
-                                {formatInrExact(e.grossAmount)}
+                                {amount(e.grossAmount)}
                               </td>
                               <td
                                 className="px-4 py-3 text-right sd-tabular"
                                 style={{ color: 'var(--sd-danger)' }}
                               >
-                                -{formatInrExact(fees)}
+                                {e.totalFees == null ? '—' : `-${amount(e.totalFees)}`}
+                                {e.eventCommission > 0 && <small className="block" style={{ color: 'var(--sd-text-secondary)' }}>
+                                  Includes {amount(e.eventCommission)} event fee
+                                </small>}
                               </td>
                               <td
                                 className="px-4 py-3 text-right font-semibold sd-tabular"
                                 style={{ color: 'var(--sd-success)' }}
                               >
-                                {formatInrExact(e.netAmount)}
+                                {amount(e.netAmount)}
                               </td>
                               <td className="px-4 py-3">
                                 <SellerStatusPill status={e.status} />

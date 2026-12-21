@@ -5,6 +5,7 @@ import api                      from '../services/api';
 import { FaChevronDown, FaChevronUp, FaCommentDots, FaDownload, FaRedo, FaStar, FaTrash, FaTruck, FaUndoAlt, FaCheckCircle, FaTimesCircle, FaBoxOpen, FaReceipt } from 'react-icons/fa';
 import ReviewForm from '../components/ReviewForm';
 import OrderReturns from '../components/OrderReturns';
+import '../components/SellerDashboardLayout.css';
 import { getSafeHttpUrl, getSafeImageUrl } from '../utils/safeMediaUrls';
 
 const STATUS_STEPS  = ['paid', 'processing', 'shipped', 'delivered'];
@@ -356,7 +357,15 @@ const OrderDetail = () => {
                     className="w-14 h-14 rounded-xl object-cover bg-[var(--bg-secondary)] shrink-0 border border-[var(--border-color)]"
                     referrerPolicy="no-referrer"
                   />
-                  <p className="text-sm font-medium text-[var(--text-primary)] truncate min-w-0">{item.title}</p>
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-[var(--text-primary)] truncate">{item.title}</p>
+                    {item.chargedMinor != null && <p className="sd-theme text-xs" style={{ color: 'var(--sd-text-secondary)' }}>
+                      {item.qty} × ₹{item.price?.toLocaleString('en-IN')}
+                      {item.couponDiscountMinor > 0 && ' · ' + item.appliedCode + ' −₹' + (item.couponDiscountMinor / 100).toLocaleString('en-IN')}
+                      {item.eventDiscountMinor > 0 && ' · ' + item.eventName + ' −₹' + (item.eventDiscountMinor / 100).toLocaleString('en-IN')}
+                      {' · ₹' + (item.chargedMinor / 100).toLocaleString('en-IN') + ' total'}
+                    </p>}
+                  </div>
                 </Link>
               );
             })}
@@ -552,8 +561,12 @@ const OrderDetail = () => {
             <>
               <div className="space-y-2 text-sm mt-3">
                 {[
-                  { label: 'Subtotal', value: `Rs. ${(order.total + (order.couponDiscount || 0) - (order.shippingFee || 0)).toLocaleString('en-IN')}`, muted: true },
-                  order.couponDiscount > 0 && { label: `Coupon (${order.couponCode})`, value: `-Rs. ${order.couponDiscount?.toLocaleString('en-IN')}`, green: true },
+                  { label: 'Subtotal', value: `Rs. ${((Math.round(order.total * 100) + Math.round((order.couponDiscount || 0) * 100) +
+                    Math.round((order.eventDiscount || 0) * 100) - Math.round((order.shippingFee || 0) * 100) -
+                    Math.round((order.platformFee || 0) * 100)) / 100).toLocaleString('en-IN')}`, muted: true },
+                  order.couponDiscount > 0 && { label: order.couponCode ? `Coupon (${order.couponCode})` : 'Coupon savings', value: `-Rs. ${order.couponDiscount?.toLocaleString('en-IN')}`, green: true },
+                  order.eventDiscount > 0 && { label: 'Campaign savings', value: '-Rs. ' + order.eventDiscount.toLocaleString('en-IN'), green: true },
+                  order.platformFee > 0 && { label: 'Platform fee', value: 'Rs. ' + order.platformFee.toLocaleString('en-IN'), muted: true },
                   order.shippingFee > 0    && { label: 'Shipping', value: `Rs. ${order.shippingFee?.toLocaleString('en-IN')}`, muted: true },
                 ].filter(Boolean).map((row, i) => (
                   <div key={i} className={`flex justify-between ${row.green ? 'text-green-600 dark:text-green-400' : 'text-[var(--text-secondary)]'}`}>
@@ -565,6 +578,12 @@ const OrderDetail = () => {
                   <span>Rs. {order.total?.toLocaleString('en-IN')}</span>
                 </div>
               </div>
+              {isBuyer && order.payment?.cancellationRefundStatus && (
+                <p role="status" className="sd-theme text-sm mt-3" style={{ color: 'var(--sd-text-secondary)' }}>
+                  {order.payment.cancellationRefundStatus === 'confirmed'
+                    ? 'The payment provider confirmed your refund.' : 'Awaiting payment provider confirmation of your refund.'}
+                </p>
+              )}
               {isBuyer && ['pending_payment', 'paid', 'processing'].includes(order.status) && (
                 <div className="pt-3 border-t border-[var(--border-color)] mt-3">
                   <button

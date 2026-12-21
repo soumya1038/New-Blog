@@ -256,7 +256,7 @@ const run = async () => {
             discoveryVersion: { $ifNull: ['$discoveryVersion', 0] },
           },
         }],
-        { maxTimeMS: maxTimeMs }
+        { updatePipeline: true, maxTimeMS: maxTimeMs }
       ),
       Conversation.updateMany(
         {
@@ -276,7 +276,7 @@ const run = async () => {
             discoveryVersion: { $ifNull: ['$discoveryVersion', 0] },
           },
         }],
-        { maxTimeMS: maxTimeMs }
+        { updatePipeline: true, maxTimeMS: maxTimeMs }
       ),
       ConversationMember.updateMany(
         { historyStartSequence: { $exists: false } },

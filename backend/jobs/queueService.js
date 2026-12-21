@@ -66,12 +66,15 @@ let emailWorker = null;
 let indexingWorker = null;
 let marketplaceWorker = null;
 const fallbackJobDedupeMap = new Map();
+const localMarketplace = [];
+let localActive = 0;
+let localRejected = 0;
 
 const isQueueFeatureEnabled = () => process.env.QUEUE_ENABLED !== 'false';
 const isQueueRequired = () => process.env.NODE_ENV === 'production';
 
 const getBackgroundQueueStatus = () => {
-  const required = isQueueRequired();
+  const required = isQueueRequired() || process.env.QUEUE_START_WORKERS_IN_API === 'false';
   const redisStatus = connection?.status || 'disconnected';
   const redisReady = queueEnabled && redisStatus === 'ready';
   return {
@@ -79,10 +82,33 @@ const getBackgroundQueueStatus = () => {
     initialized,
     enabled: queueEnabled,
     workersStarted,
+    marketplaceFallback: { pending: localMarketplace.length, active: localActive, rejected: localRejected },
     redisStatus,
     ready: required ? redisReady : (!isQueueFeatureEnabled() || !process.env.REDIS_URL || redisReady),
   };
 };
+
+// One short-lived signal per release and queue. A surviving worker may
+// renew it. Never delete another worker's signal during shutdown.
+const heartbeatKey = () => marketplaceQueue.toKey(
+  'fulfillment-heartbeat-' + process.env.FINANCIAL_MONITOR_SCOPE
+);
+
+async function markFulfillmentWorker() {
+  if (!getBackgroundQueueStatus().ready || !marketplaceWorker?.isRunning() ||
+      marketplaceWorker.isPaused()) return false;
+  return await connection.set(heartbeatKey(), String(Date.now()), 'PX', 15000) === 'OK';
+}
+
+async function readFulfillmentQueue() {
+  if (!getBackgroundQueueStatus().ready || !marketplaceQueue) throw Error('Queue unavailable');
+  const [stamp, counts, paused] = await Promise.all([
+    connection.get(heartbeatKey()),
+    marketplaceQueue.getJobCounts('waiting', 'active', 'delayed', 'failed', 'paused'),
+    marketplaceQueue.isPaused(),
+  ]);
+  return { workerAt: stamp === null ? null : Number(stamp), counts, paused };
+}
 
 const createEmailRemoveOnFailOptions = () => ({
   age: EMAIL_FAILED_JOB_RETENTION_SECONDS,
@@ -523,18 +549,36 @@ const runFallbackIndexingJob = (options = {}) => {
   return true;
 };
 
+// Keep local fallback from opening one transaction per waiting order at
+// once. The caller checks the durable handoff before accepting overflow.
+function pumpMarketplace() {
+  while (localActive < MARKETPLACE_QUEUE_CONCURRENCY && localMarketplace.length) {
+    const { jobName, payload } = localMarketplace.shift();
+    localActive++;
+    setImmediate(async () => {
+      try {
+        await handleMarketplaceJob(jobName, payload);
+      } catch (error) {
+        logError(`[queue:fallback] Marketplace job failed (${jobName}):`, error);
+      } finally {
+        localActive--;
+        pumpMarketplace();
+      }
+    });
+  }
+}
+
 const runFallbackMarketplaceJob = (jobName, payload, options = {}) => {
+  if (localMarketplace.length >= 256) {
+    localRejected++;
+    throw Error('Local marketplace queue at capacity');
+  }
   if (shouldSkipFallbackJob(options.jobId)) {
     return false;
   }
 
-  setImmediate(async () => {
-    try {
-      await handleMarketplaceJob(jobName, payload);
-    } catch (error) {
-      logError(`[queue:fallback] Marketplace job failed (${jobName}):`, error);
-    }
-  });
+  localMarketplace.push({ jobName, payload });
+  pumpMarketplace();
   return true;
 };
 
@@ -745,13 +789,16 @@ const enqueueEmailJob = async (jobName, payload = {}, options = {}) => {
     return { mode: 'fallback', queued, deduped: !queued };
   }
 
-  const job = await emailQueue.add(jobName, payload, {
+  const fulfillmentNotice = jobName === 'buyer-order-confirmed' || jobName === 'seller-new-order';
+  if (fulfillmentNotice && connection?.status !== 'ready') throw Error('Notification queue offline');
+  const pending = emailQueue.add(jobName, payload, {
     jobId: options.jobId,
     attempts: options.attempts || EMAIL_JOB_ATTEMPTS,
     backoff: options.backoff || { type: 'exponential', delay: EMAIL_JOB_BACKOFF_MS },
     removeOnComplete: options.removeOnComplete || { age: 60 * 60, count: 2000 },
     removeOnFail: options.removeOnFail || createEmailRemoveOnFailOptions()
   });
+  const job = await (fulfillmentNotice ? withTimeout(pending, 'Notification dispatch', 2000) : pending);
 
   return { mode: 'bullmq', queued: true, jobId: job.id };
 };
@@ -792,27 +839,37 @@ const enqueueMarketplaceJob = async (jobName, payload = {}, options = {}) => {
   }
 
   if (!queueEnabled || !marketplaceQueue) {
+    if (process.env.QUEUE_START_WORKERS_IN_API === 'false') {
+      throw Error('Separate marketplace worker requires Redis');
+    }
     const queued = runFallbackMarketplaceJob(jobName, payload, options);
     return { mode: 'fallback', queued, deduped: !queued };
   }
 
-  const job = await marketplaceQueue.add(jobName, payload, {
+  // Workers reconnect indefinitely. A paid HTTP request must not inherit
+  // that wait. A late Redis write still uses the same stable job ID.
+  if (connection?.status !== 'ready') throw Error('Marketplace queue offline');
+  const job = await withTimeout(marketplaceQueue.add(jobName, payload, {
     jobId: options.jobId,
     attempts: options.attempts || MARKETPLACE_JOB_ATTEMPTS,
     backoff: options.backoff || { type: 'exponential', delay: MARKETPLACE_JOB_BACKOFF_MS },
     removeOnComplete: options.removeOnComplete || { age: 60 * 60 * 24 * 7, count: 10000 },
     removeOnFail: options.removeOnFail || { age: 60 * 60 * 24 * 14, count: 10000 }
-  });
+  }), 'Marketplace dispatch', 2000);
 
   return { mode: 'bullmq', queued: true, jobId: job.id };
 };
 
 const shutdownBackgroundQueues = async () => {
   try {
+    // An in-flight fulfillment still needs the producer queues to publish
+    // notifications and any final failure record before disconnecting.
     await Promise.all([
       emailWorker?.close(),
       indexingWorker?.close(),
-      marketplaceWorker?.close(),
+      marketplaceWorker?.close()
+    ]);
+    await Promise.all([
       emailQueue?.close(),
       emailDeadLetterQueue?.close(),
       indexingQueue?.close(),
@@ -831,6 +888,8 @@ const shutdownBackgroundQueues = async () => {
 };
 
 module.exports = {
+  markFulfillmentWorker,
+  readFulfillmentQueue,
   getBackgroundQueueStatus,
   initializeBackgroundQueues,
   startBackgroundWorkers,

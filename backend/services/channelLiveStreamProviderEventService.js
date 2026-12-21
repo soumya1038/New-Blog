@@ -141,7 +141,7 @@ const decrementParticipantCounts = async ({
   await ChannelLiveStream.updateOne(
     { _id: stream._id },
     [{ $set: updates }],
-    { session }
+    { updatePipeline: true, session }
   );
 };
 const revokeParticipant = async ({

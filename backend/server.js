@@ -278,7 +278,7 @@ app.use(cors({
   credentials: true,
   exposedHeaders: ['X-Request-ID'],
 }));
-app.use('/api/payments/webhook/razorpay', express.raw({ type: 'application/json', limit: webhookRawBodyLimit }));
+app.use('/api/payments/webhook/razorpay', express.raw({ type: 'application/json', limit: webhookRawBodyLimit, inflate: false }));
 app.use('/api/catalog-pilot/webhooks/razorpay', express.raw({ type: 'application/json', limit: webhookRawBodyLimit, inflate: false }));
 app.use(
   '/api/group-calls/provider/livekit/webhook',
@@ -513,7 +513,9 @@ app.get('/ready', async (req, res) => {
   const queue = getBackgroundQueueStatus();
   const realtime = getRealtimeInfrastructureStatus();
   const apie = await apieReadiness(mongoose.connection);
-  const isReady = metrics.database === 'connected' && queue.ready && realtime.ready && apie !== 'unavailable';
+  const fulfillment = require('./jobs/financialMonitor').snapshot();
+  const isReady = metrics.database === 'connected' && queue.ready && realtime.ready && apie !== 'unavailable' &&
+    (!fulfillment || fulfillment.ready);
 
   res.status(isReady ? 200 : 503).json({
     status: isReady ? 'ready' : 'not-ready',
@@ -523,6 +525,7 @@ app.get('/ready', async (req, res) => {
       database: metrics.database,
       queue: queue.ready ? 'ready' : queue.redisStatus,
       realtime: realtime.status,
+      ...(fulfillment && { fulfillment: fulfillment.ready ? 'ready' : 'unavailable' }),
       ...(apie !== 'disabled' && { apie }),
     }
   });
@@ -581,8 +584,17 @@ app.use('/api/template-presets', apiLimiter, templatePresetRoutes);
 app.use('/api/widgets', apiLimiter, widgetRoutes);
 app.use('/api/system', apiLimiter, systemRoutes);
 app.use('/api/support', apiLimiter, supportRoutes);
+if (['development', 'test'].includes(process.env.NODE_ENV)) {
+  // A failing preview must never use up the organic marketplace quota.
+  const previewLimiter = rateLimit(createLimiterOptions({
+    windowMs: 60000, max: 60, prefix: 'sponsored-preview', message: 'Preview limit reached.',
+  }));
+  app.use('/api/sponsored', previewLimiter, require('./routes/sponsoredRoutes'));
+  app.use('/api/seller/advertising', apiLimiter, require('./routes/sellerAdvertisingRoutes'));
+}
 app.use('/api/seller', apiLimiter, sellerRoutes);
 app.use('/api/seller', apiLimiter, earningsRoutes);
+app.use('/api/finance', apiLimiter, require('./routes/financeRoutes'));
 app.use('/api/marketplace', apiLimiter, productRoutes);
 app.use('/api/catalog-pilot', apiLimiter, catalogPilotRoutes);
 app.use('/api/catalog/v1', apiLimiter, catalogListingRoutes);
@@ -677,6 +689,9 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
     }
 
     startPendingPaymentExpiryJob();
+    require('./jobs/offerReconciliation').start();
+    require('./jobs/financialRecovery').start();
+    require('./jobs/financialMonitor').start('api');
     if (require('./services/moderationListing').enabled()) {
       const run = async () => {
         try { await require('./services/moderationService').sweep(); }

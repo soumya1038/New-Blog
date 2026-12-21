@@ -1548,6 +1548,7 @@ import SellerBadge from '../components/SellerBadge';
 import CartDrawer from '../components/CartDrawer';
 import ProductCard from '../components/ProductCard';
 import FrequentlyBoughtTogether from '../components/FrequentlyBoughtTogether';
+import { SponsoredProducts, useSponsored } from '../components/SponsoredProducts';
 import BackInStockAlert from '../components/BackInStockAlert';
 import PdpSellerCard from '../components/PdpSellerCard';
 import { CouponInput } from '../components/CouponInput';
@@ -2563,6 +2564,8 @@ const ProductDetail = () => {
     };
   }, [imageViewerOpen]);
 
+  const sponsored = useSponsored('product',
+    !loading && product?.slug === slug && product.type === 'physical' ? product._id : '');
   if (loading) return <ProductDetailLoading />;
   if (!product) return null;
 
@@ -3073,13 +3076,16 @@ const ProductDetail = () => {
           {(product.category || []).slice(0, 2).map((cat) => (
             <React.Fragment key={cat}>
               <span>/</span>
-              <span>{cat}</span>
+              {cat.length <= 80 && !cat.includes(',')
+                ? <Link to={'/marketplace?' + new URLSearchParams({ category: cat })}>{cat}</Link>
+                : <span>{cat}</span>}
             </React.Fragment>
           ))}
           <span>/</span>
           <span className="max-w-[200px] truncate text-[var(--text-secondary)]">{product.title}</span>
         </nav>
 
+        <SponsoredProducts placement="pdp_banner" cards={sponsored}/>
         <div className={`pdp-layout mb-10 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_320px] lg:gap-8${debugLayout ? ' pdp-layout-debug' : ''}`}>
           {/* Gallery */}
           <div className="pdp-gallery space-y-3">
@@ -3727,6 +3733,7 @@ const ProductDetail = () => {
         </div>
 
         <RelatedCarousel title={isPhysicalPdp ? 'More in this category' : 'Products related to this item'} items={related} />
+        <SponsoredProducts placement="pdp_related" cards={sponsored}/>
 
         <ProductRail
           title="Your browsing history"

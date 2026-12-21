@@ -32,7 +32,7 @@ export const sellerSections = [
   { id: 'listings', label: 'Listings', icon: Package },
   { id: 'orders', label: 'Orders', icon: ShoppingBag },
   { id: 'pricing', label: 'Pricing & Offers', icon: Tag },
-  { id: 'advertising', label: 'Advertising', icon: Megaphone, upcoming: true },
+  { id: 'advertising', label: 'Advertising', icon: Megaphone, upcoming: process.env.NODE_ENV === 'production' },
   { id: 'performance', label: 'Performance', icon: Award, upcoming: true },
   { id: 'payouts', label: 'Payouts', icon: Wallet, link: '/seller/earnings' },
   { id: 'settings', label: 'Settings', icon: Settings },

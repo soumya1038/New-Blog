@@ -199,17 +199,17 @@ const run = async () => {
       GroupAdminAction.updateMany(
         { retentionReviewAt: { $exists: false } },
         [{ $set: { retentionReviewAt: addDaysExpression(actionRetentionDays) } }],
-        { maxTimeMS: maxTimeMs }
+        { updatePipeline: true, maxTimeMS: maxTimeMs }
       ),
       GroupContentReport.updateMany(
         { retentionReviewAt: { $exists: false } },
         [{ $set: { retentionReviewAt: addDaysExpression(reportRetentionDays) } }],
-        { maxTimeMS: maxTimeMs }
+        { updatePipeline: true, maxTimeMS: maxTimeMs }
       ),
       GroupModeratorNote.updateMany(
         { retentionReviewAt: { $exists: false } },
         [{ $set: { retentionReviewAt: addDaysExpression(noteRetentionDays) } }],
-        { maxTimeMS: maxTimeMs }
+        { updatePipeline: true, maxTimeMS: maxTimeMs }
       ),
     ]);
     migrated.actionRetentionReview = actions.modifiedCount;

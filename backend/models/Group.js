@@ -119,11 +119,10 @@ groupSchema.index(
 );
 
 // Generate invite code before saving
-groupSchema.pre('save', function(next) {
+groupSchema.pre('save', function() {
   if (!this.inviteCode) {
     this.inviteCode = crypto.randomBytes(12).toString('hex');
   }
-  next();
 });
 
 module.exports = mongoose.model('Group', groupSchema);

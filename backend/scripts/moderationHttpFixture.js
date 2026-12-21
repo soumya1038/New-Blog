@@ -6,8 +6,27 @@ const { Writable } = require('node:stream');
 module.exports = async function fixture(t, { admin, seller, junior, checks, verify, request }) {
   const app = express();
   require('razorpay');
+  const refunds = [];
+  const payments = new Map();
   require.cache[require.resolve('razorpay')].exports = class TestPayments {
-    orders = { create: async ({ amount }) => ({ id: 'order_test_only', amount }) };
+    orders = { create: async ({ amount }) => {
+      const id = 'order_test_' + payments.size;
+      payments.set(id, amount);
+      return { id, amount };
+    } };
+    payments = {
+      fetchRefund: async (payment_id, id) => ({ id, payment_id, status: 'processed', currency: 'INR',
+        amount: refunds.find(row => row.id === payment_id)?.amount }),
+      fetch: async id => {
+        const order_id = id === 'pay_blue' ? 'order_test_1' : 'order_test_0';
+        return { id, order_id, status: 'captured', currency: 'INR', created_at: Math.floor(Date.now() / 1000),
+          amount: payments.get(order_id) - (id === 'pay_wrong' ? 1 : 0) };
+      },
+      refund: async (id, { amount }) => {
+        refunds.push({ id, amount });
+        return { id: 'refund_test_' + refunds.length };
+      },
+    };
   };
   process.env.RAZORPAY_KEY_ID = 'isolated_test_key';
   process.env.RAZORPAY_KEY_SECRET = 'isolated_test_secret';
@@ -155,5 +174,5 @@ module.exports = async function fixture(t, { admin, seller, junior, checks, veri
     const status = await call(seller, 'moderation/seller');
     assert.ok(status.items.some((row) => row.productId === product._id && row.outcome === 'approve'));
   }
-  return { call, app, token, origin };
+  return { call, app, token, origin, refunds };
 };

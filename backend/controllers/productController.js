@@ -19,6 +19,7 @@ const {
 const { getMediaFileSignatureValidationError } = require('../utils/mediaSignatures');
 const { normalizeHttpUrl } = require('../utils/safeUrls');
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
+const { normalizeSearchTerm, productSearchRank } = require('../utils/productSearchRank');
 const { logWarn, sendSafeServerError } = require('../utils/safeErrorLog');
 const { hasUserId } = require('../utils/userVisibility');
 const { parseVariantId, resolvePurchaseVariant } = require('../utils/purchaseVariant');
@@ -399,9 +400,6 @@ const MARKETPLACE_PREF_LIMITS = {
 const escapeRegex = (value = '') =>
   String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-const normalizeSearchTerm = (value = '') =>
-  String(value).trim().replace(/\s+/g, ' ').toLowerCase();
-
 const normalizeMarketplaceFilterValue = (value = '') =>
   String(value || '').trim().slice(0, MARKETPLACE_FILTER_VALUE_MAX_LENGTH);
 
@@ -457,28 +455,6 @@ const buildMarketplaceSearchQuery = (baseQuery, search) => {
   ];
 
   return { ...baseQuery, $or: searchOr };
-};
-
-const productSearchRank = (product, search) => {
-  const term = normalizeSearchTerm(search);
-  if (!term) return 0;
-
-  const title = normalizeSearchTerm(product.title);
-  const slug = normalizeSearchTerm(product.slug);
-  const description = normalizeSearchTerm(product.description);
-  const tags = (product.tags || []).map(normalizeSearchTerm);
-  const categories = (product.category || []).map(normalizeSearchTerm);
-  const tokens = term.split(' ').filter(Boolean);
-
-  if (title === term || slug === term) return 100;
-  if (title.startsWith(term) || slug.startsWith(term)) return 90;
-  if (tokens.length && tokens.every(token => title.includes(token))) return 75;
-  if (title.includes(term) || slug.includes(term)) return 65;
-  if (tags.some(tag => tag === term || tag.includes(term))) return 55;
-  if (categories.some(category => category === term || category.includes(term))) return 45;
-  if (description.includes(term)) return 35;
-  if (tokens.length && tokens.some(token => title.includes(token) || tags.some(tag => tag.includes(token)))) return 25;
-  return 0;
 };
 
 const sortProductsForSearch = (products, search) =>

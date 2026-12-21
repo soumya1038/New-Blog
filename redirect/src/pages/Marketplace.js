@@ -3,6 +3,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AuthContext }     from '../context/AuthContext';
 import api                 from '../services/api';
 import ProductCard         from '../components/ProductCard';
+import { BrowseSponsored } from '../components/SponsoredProducts';
 import { useCatalogPilotAvailability } from '../components/CatalogPilotLink';
 import CartDrawer          from '../components/CartDrawer';
 import MarketplaceState    from '../components/MarketplaceState';
@@ -511,6 +512,8 @@ const Marketplace = () => {
 
   const [filters, setFilters] = useState({
     search:   searchParams.get('q')    || '',
+    category: searchParams.get('q') || searchParams.get('type') === SAVED_TYPE_FILTER
+      ? '' : (searchParams.get('category') || '').trim().slice(0, 80),
     type:     searchParams.get('type') || '',
     minPrice: '',
     maxPrice: '',
@@ -540,7 +543,7 @@ const Marketplace = () => {
   const applySearchPreview = useCallback((query) => {
     setFilters(prev => {
       if (prev.search === query) return prev;
-      return { ...prev, search: query };
+      return { ...prev, search: query, category: '' };
     });
   }, []);
 
@@ -629,6 +632,7 @@ const Marketplace = () => {
         order: sortOrder,
         ...(filters.type     && { type:     filters.type }),
         ...(filters.search   && { search:   filters.search }),
+        ...(filters.category && { category: filters.category }),
         ...(filters.minPrice && { minPrice: filters.minPrice }),
         ...(filters.maxPrice && { maxPrice: filters.maxPrice }),
         ...(filters.isFree   && { isFree:   'true' }),
@@ -755,9 +759,10 @@ const Marketplace = () => {
   useEffect(() => {
     const nextParams = new URLSearchParams();
     if (filters.search) nextParams.set('q', filters.search);
+    if (filters.category) nextParams.set('category', filters.category);
     if (filters.type) nextParams.set('type', filters.type);
     setSearchParams(nextParams, { replace: true });
-  }, [filters.search, filters.type, setSearchParams]);
+  }, [filters.search, filters.category, filters.type, setSearchParams]);
 
   useEffect(() => {
     const handleDocumentMouseDown = (event) => {
@@ -1033,14 +1038,14 @@ const Marketplace = () => {
     setSuggestions([]);
     setHighlightedSuggestion(-1);
     setFilters(prev => {
-      return { ...prev, search: query };
+      return { ...prev, search: query, category: '' };
     });
     if (query) updatePersonalization(prev => addRecentSearch(prev, query));
   }, [updatePersonalization]);
 
   const setFilter = (k, v) => {
     setFilters(prev => {
-      return { ...prev, [k]: v };
+      return { ...prev, [k]: v, ...(k === 'type' && v === SAVED_TYPE_FILTER && { category: '' }) };
     });
   };
 
@@ -1050,13 +1055,21 @@ const Marketplace = () => {
     setSuggestionsOpen(false);
     setHighlightedSuggestion(-1);
     setFilters({
-      search: '', type: '', minPrice: '', maxPrice: '', sort: 'createdAt', isFree: false,
+      search: '', category: '', type: '', minPrice: '', maxPrice: '', sort: 'createdAt', isFree: false,
     });
     setSearchParams({}, { replace: true });
   };
 
   const handleSuggestionSelect = (suggestion) => {
     if (!suggestion) return;
+    if (suggestion.type === 'category' && suggestion.value && !suggestion.value.includes(',') &&
+        suggestion.value.length <= 80 && filters.type !== SAVED_TYPE_FILTER) {
+      setSearchInput('');
+      setSuggestionsOpen(false);
+      setSuggestions([]);
+      setFilters(prev => ({ ...prev, search: '', category: suggestion.value }));
+      return;
+    }
     commitSearch(suggestion.value || suggestion.label);
   };
 
@@ -1136,13 +1149,13 @@ const Marketplace = () => {
     setFilter('type', value);
   };
 
-  const hasActiveFilters = filters.type || filters.minPrice || filters.maxPrice || filters.isFree;
+  const hasActiveFilters = filters.type || filters.category || filters.minPrice || filters.maxPrice || filters.isFree;
   const selectedSortOption = SORT_OPTIONS.find(option => option.value === filters.sort) || SORT_OPTIONS[0];
   const selectedTypeOption = TYPES.find(type => type.value === filters.type);
   const emptyStateType = marketplaceError?.type || (filters.search && !filters.type ? 'search' : filters.type || 'overall');
   const hasMarketplaceState = !loading && (Boolean(marketplaceError) || products.length === 0);
   const hasMoreProducts = filters.type !== SAVED_TYPE_FILTER && products.length < total;
-  const showPersonalizedSections = !hasMarketplaceState && !filters.search && filters.type !== SAVED_TYPE_FILTER;
+  const showPersonalizedSections = !hasMarketplaceState && !filters.search && !filters.category && filters.type !== SAVED_TYPE_FILTER;
   const addressDraftComplete = ['name', 'phone', 'addressLine1', 'city', 'state', 'pin', 'country']
     .every(key => String(addressDraft[key] || '').trim());
 
@@ -1660,7 +1673,12 @@ const Marketplace = () => {
       {/* Marketplace loading state */}
       {/* ── Product grid ──────────────────────────────────────────────────────── */}
       <div className="lekhon-marketplace-content max-w-7xl mx-auto px-4 py-6">
+        {filters.category && <div className="sd-theme sp-category">
+          <h1>{filters.category}</h1>
+          <button type="button" className="sd-btn-secondary" onClick={() => setFilter('category', '')}>Clear category</button>
+        </div>}
         {loading && <MarketplaceLoading compact={products.length > 0} />}
+        <BrowseSponsored filters={filters} input={searchInput} ready={!loading && !hasMarketplaceState}/>
 
         {personalization.recommendedProducts.length > 0 && showPersonalizedSections && (
           <section className="mb-8">

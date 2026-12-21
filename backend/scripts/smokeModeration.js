@@ -87,6 +87,12 @@ const verify = {
 
 async function isolated(t) {
   process.env.NODE_ENV = 'test';
+  process.env.OFFER_CAMPAIGNS_ENABLED = 'false';
+  process.env.COMMISSION_RATE = '0';
+  process.env.RAZORPAYX_AUTO_PAYOUTS = 'false';
+  if (process.env.CAMPAIGN_LOAD === 'true') process.env.COUPON_VALIDATE_RATE_LIMIT_MAX = '1000';
+  process.env.RAZORPAY_FEE_RATE = '2.36';
+  process.env.PLATFORM_TRANSACTION_FEE = '0';
   const network = require('node:net');
   process.env.ENCRYPTION_KEY = randomBytes(32).toString('hex');
   process.env.JWT_SECRET = randomBytes(32).toString('hex');
@@ -182,10 +188,23 @@ async function isolated(t) {
     require('../models/Cart'),
     require('../models/Review'),
     require('../models/Order'),
+    require('../models/Coupon'),
+    require('../models/CouponHold'),
+    require('../models/SellerEarning'),
+    require('../models/Payout'),
+    require('../models/OrderReturn'),
+    require('../models/FinancialEvent'),
+    ...Object.values(require('../models/OfferReconciliation')),
+    ...Object.values(require('../models/OfferCampaign')),
   ];
   for (const model of hostModels) await model.createCollection();
   await mongoose.connection.db.createCollection('counters');
   await require('../models/Order').createIndexes();
+  await require('../models/Coupon').createIndexes();
+  await require('../models/SellerEarning').createIndexes();
+  await require('../models/FinancialEvent').createIndexes();
+  for (const model of Object.values(require('../models/OfferReconciliation'))) await model.createIndexes();
+  for (const model of Object.values(require('../models/OfferCampaign'))) await model.createIndexes();
   for (const user of ['setup', 'runtime', 'registrar']) {
     const grants = rolePlans[user].actions.flatMap(({ action, resources }) => {
       const name = action.toLowerCase().replace(/_([a-z])/g, (_, c) => c.toUpperCase());
@@ -231,6 +250,12 @@ async function isolated(t) {
   await require('../models/StoreSettings').collection.insertOne({ sellerId: seller, storeName: 'Local' });
   await Grant.create({ _id: junior, enabled: true, grantedBy: admin });
   await Settings.create({ _id: 'default', hours: { medium: 24, high: 4 }, samplePercent: 100 });
+  async function restartReplica() {
+    const stopped = new Promise(resolve => server.once('exit', resolve));
+    assert.equal(server.kill('SIGKILL'), true);
+    await stopped;
+    server = startDatabase();
+  }
   async function interruptAndRecover(flagId) {
     const inventory = async () => ({
       flag: await Flag.findById(flagId).lean(),
@@ -246,10 +271,7 @@ async function isolated(t) {
     const edit = await Flag.updateOne({ _id: flagId }, { $set: { status: 'resolved' } }, { session });
     assert.equal(edit.modifiedCount, 1);
     const start = performance.now();
-    const stopped = new Promise((resolve) => server.once('exit', resolve));
-    assert.equal(server.kill('SIGKILL'), true);
-    await stopped;
-    server = startDatabase();
+    await restartReplica();
     await session.abortTransaction();
     await session.endSession();
     await require('../services/moderationStorage').verifyRole(mongoose.connection, 'runtime');
@@ -274,13 +296,14 @@ async function isolated(t) {
       await monitor.close();
     }
   }
-  return { measure, interruptAndRecover };
+  return { measure, interruptAndRecover, restartReplica };
 }
 test(
   'physical moderation lifecycle on disposable storage',
   { timeout: process.env.MODERATION_PREVIEW ? 720000 : 180000 },
   async (t) => {
-    const { measure, interruptAndRecover } = await isolated(t);
+    const { measure, interruptAndRecover, restartReplica } = await isolated(t);
+    t.mock.method(require('../jobs/queueService'), 'enqueueEmailJob', async () => {});
     const p = original(),
       req = request();
     await stage(p, req, true);
@@ -398,6 +421,7 @@ test(
     req2.declarations.rows = variantDoc.variantListings.map((v) => ({
       ...req2.declarations.rows[0],
       id: v.id,
+      floor: 180,
       alt: [v.id],
     }));
     await stage(variantDoc, req2, true);
@@ -419,6 +443,7 @@ test(
     const variantLive = await Product.findById(variantDoc.id);
     const order = await checkout.check(variantLive, 'Rose', address, null);
     const payment = require('../controllers/paymentController');
+    http.app.use('/api/coupons', require('../routes/couponRoutes'));
     http.app.post('/api/test-payment', require('../middleware/auth').protect, (req, res) => {
       req.headers['idempotency-key'] = req.body.key;
       return payment.createPaymentOrder(req, res);
@@ -429,7 +454,109 @@ test(
       key: randomBytes(16).toString('hex'),
     };
     await http.call(admin, 'test-payment', { ...purchase, shippingAddress: { ...address, pin: '110002' } }, 409);
+    const terms = { code: 'DELHI20', usageLimit: 1, applicableProducts: [variantDoc.id], states: ['Delhi'],
+      discountType: 'flat', discountValue: 20, validUntil: new Date(Date.now() + 3600000).toISOString() };
+    await http.call(seller, 'coupons', { ...terms, code: 'TOODEEP', discountValue: 21 }, 409);
+    await http.call(seller, 'coupons', terms, 201);
+    const quote = await http.call(admin, 'coupons/validate', {
+      codes: [terms.code], cartItems: purchase.items, shippingAddress: address,
+    });
+    assert.equal(quote.discount, 20);
+    assert.ok(!JSON.stringify(quote).includes('floor'));
+    const holdBody = { codes: [terms.code], cartItems: purchase.items, shippingAddress: address };
+    const early = await http.call(junior, 'coupons/hold', holdBody);
+    await require('../models/CouponHold').updateOne({ _id: junior }, { $set: { expiresAt: new Date(0) } });
+    const held = await http.call(admin, 'coupons/hold', holdBody);
+    await http.call(junior, 'test-payment', { ...purchase, couponHoldId: early.holdId,
+      couponQuote: early.couponQuote, couponCodes: [terms.code] }, 409);
+    assert.ok(Date.parse(held.expiresAt) - Date.parse(held.serverNow) <= 300000);
+    assert.ok(Date.parse(held.expiresAt) - Date.parse(held.serverNow) > 290000);
+    const refreshed = await http.call(admin, 'coupons/hold', holdBody);
+    assert.equal(refreshed.expiresAt, held.expiresAt);
+    assert.equal(refreshed.holdId, held.holdId);
+    await http.call(junior, 'coupons/hold', holdBody, 409);
+    purchase.couponHoldId = held.holdId;
+    purchase.couponCodes = [terms.code];
+    purchase.couponQuote = quote.couponQuote;
     await assert.rejects(checkout.check(variantLive, 'White', address, null));
+    const event = {
+      requestId: require('node:crypto').randomUUID(), name: 'Delhi book week', kind: 'percent', value: 2000, minimumBasisPoints: 500, commissionBasisPoints: 100,
+      priority: 2, states: ['Delhi'], startsAt: new Date(Date.now() + 3600000), endsAt: new Date(Date.now() + 7200000),
+    };
+    await http.call(seller, 'coupons/admin/events', event, 403);
+    const created = await http.call(admin, 'coupons/admin/events', event, 201);
+    assert.equal((await http.call(admin, 'coupons/admin/events', event, 201)).event._id, created.event._id);
+    await http.call(admin, 'coupons/admin/events', { ...event, value: 3000 }, 409);
+    const offers = await http.call(seller, 'coupons/invitations');
+    const choice = offers.offers.find(row => row.variantId === 'Rose');
+    assert.ok(choice);
+    const join = { eventId: created.event._id, revision: 1, offerId: choice.offerId, approval: choice.approval, accept: true };
+    await http.call(seller, 'coupons/participation', { ...join, revision: 2 }, 409);
+    await http.call(seller, 'coupons/participation', join);
+    await http.call(seller, 'coupons/participation', join);
+    assert.equal((await http.call(seller, 'coupons/invitations')).accepted.length, 1);
+    await http.call(seller, 'coupons/participation', { ...join, accept: false });
+    await http.call(seller, 'coupons/participation', join);
+    const editEvent = 'coupons/admin/events/' + created.event._id;
+    await http.call(admin, editEvent, { ...event, revision: 1, value: 2500 }, 200, false, 'PUT');
+    assert.equal((await http.call(seller, 'coupons/invitations')).accepted.length, 0);
+    await http.call(admin, editEvent, { revision: 1, end: true }, 409, false, 'PUT');
+    await http.call(admin, editEvent, { revision: 2, end: true }, 200, false, 'PUT');
+    assert.equal((await http.call(seller, 'coupons/invitations')).events.length, 0);
+    process.env.OFFER_CAMPAIGNS_ENABLED = 'true';
+    const sale = { ...event, billable: true, startsAt: new Date(Date.now() - 10000).toISOString(),
+      requestId: require('node:crypto').randomUUID(), commissionBasisPoints: 1000 };
+    const liveEvent = (await http.call(admin, 'coupons/admin/events', sale, 201)).event;
+    const accept = { ...join, eventId: liveEvent._id, billable: true };
+    const preview = await http.call(seller, 'coupons/participation/quote', { ...accept, price: 1 });
+    assert.deepEqual(preview.estimate, { eligible: true, merchandisePaise: 18000, eventDiscountPaise: 2100,
+      commissionPaise: 210, platformPaise: 0, gatewayPaise: 425, netPaise: 17365 });
+    await http.call(seller, 'coupons/participation/quote', { ...accept, revision: 99 }, 409);
+    await http.call(seller, 'coupons/participation', { ...accept, billable: false }, 409);
+    await http.call(seller, 'coupons/participation', accept);
+    // Even an accepted rehearsal invitation cannot change a disabled quote.
+    process.env.OFFER_CAMPAIGNS_ENABLED = 'false';
+    const disabledQuote = await http.call(admin, 'coupons/quote', {
+      cartItems: purchase.items, shippingAddress: address, eventDiscount: 200, billable: true,
+    });
+    assert.equal(disabledQuote.breakdown.eventDiscount, undefined);
+    assert.equal(disabledQuote.breakdown.total, 201);
+    process.env.OFFER_CAMPAIGNS_ENABLED = 'true';
+    try {
+      process.env.NODE_ENV = 'production';
+      assert.equal(require('../services/offerCampaignPricing').enabled(), false);
+    } finally {
+      process.env.NODE_ENV = 'test';
+    }
+    await http.call(seller, 'coupons', { ...terms, code: 'LOCKED' }, 409);
+    await http.call(seller, 'coupons/participation', { ...accept, accept: false }, 409);
+    const instant = await http.call(admin, 'coupons/quote', {
+      cartItems: purchase.items, shippingAddress: address,
+    });
+    assert.equal(instant.breakdown.eventDiscount, 21);
+    assert.equal(instant.lines[0].eventDiscountPaise, 2100);
+    assert.equal(instant.lines[0].eventName, sale.name);
+    assert.ok(!/floor|commission|approval/i.test(JSON.stringify(instant)));
+    if (process.env.CAMPAIGN_LOAD === 'true') {
+      for (const count of [4, 40, 400]) {
+        const before = await measure();
+        const cpu = process.cpuUsage();
+        const start = performance.now();
+        const times = await Promise.all(Array.from({ length: count }, async (_, index) => {
+          const due = 12000 * index / count;
+          await delay(due);
+          const response = await http.call(admin, 'coupons/quote', { cartItems: purchase.items, shippingAddress: address });
+          assert.equal(response.breakdown.eventDiscount, 21);
+          return performance.now() - start - due;
+        }));
+        const used = process.cpuUsage(cpu);
+        const after = await measure();
+        console.log(JSON.stringify({ campaignQuotes: count, elapsedMs: Math.round(performance.now() - start),
+          p95Ms: Math.ceil(times.sort((a, b) => a - b)[Math.ceil(count * 0.95) - 1]),
+          cpuMs: Math.round((used.user + used.system) / 1000), rssMiB: Math.round(process.memoryUsage().rss / 1048576),
+          conflicts: after.conflicts - before.conflicts, dbMiB: after.residentMB, connections: after.connections }));
+      }
+    }
     const proposed = await http.call(seller, 'marketplace/seller/products/' + variantDoc.id);
     const editBody = {
       ...req2,
@@ -448,12 +575,36 @@ test(
     await http.call(seller, 'marketplace/seller/products/' + variantDoc.id, editBody, 200, false, 'PUT');
     const revised = await Flag.findOne({ productId: variantDoc.id, revision: 2 });
     await action(admin, verifyVariants, revised);
+    await assert.rejects(action(admin, approve, revised), /campaign/i);
+    await http.call(admin, 'test-payment', purchase, 409);
+    await http.call(junior, 'test-payment', { items: purchase.items, shippingAddress: address,
+      key: randomBytes(16).toString('hex'), eventDiscount: 200 }, 409);
+    const refreshedHold = await http.call(admin, 'coupons/hold', { ...holdBody, holdId: held.holdId });
+    assert.equal(refreshedHold.expiresAt, held.expiresAt);
+    assert.equal(refreshedHold.breakdown.couponDiscount, 20);
+    assert.equal(refreshedHold.breakdown.eventDiscount, 1);
+    purchase.couponQuote = refreshedHold.couponQuote;
+    purchase.couponHoldId = refreshedHold.holdId;
+    purchase.eventDiscount = 190;
+    purchase.commissionBasisPoints = 0;
     const reservation = await http.call(admin, 'test-payment', purchase);
+    assert.equal(reservation.amount, 18000);
+    assert.equal(reservation.breakdown.eventDiscount, 1);
     const retry = await http.call(admin, 'test-payment', purchase);
+    assert.equal(reservation.couponExpiresAt, held.expiresAt);
+    assert.equal(retry.couponExpiresAt, held.expiresAt);
     assert.ok(retry.reused && reservation.orderId === retry.orderId);
     assert.equal((await CatalogOffer.findById(order.qcOfferId)).stock, 4);
     const reserved = await require('../models/Order').findById(reservation.orderId);
     assert.equal(reserved.items[0].deliveryState, 'Delhi');
+    assert.equal(reserved.items[0].couponDiscountMinor, 2000);
+    assert.equal(reserved.items[0].eventDiscountMinor, 100);
+    assert.equal(reserved.items[0].chargedMinor, 18000);
+    assert.equal(retry.breakdown.eventDiscount, 1);
+    assert.equal(reserved.sellerPricing, undefined);
+    const receipt = await require('../models/Order').findById(reservation.orderId).select('+sellerPricing');
+    assert.equal(receipt.sellerPricing[0].event.commissionPaise, 10);
+    assert.equal(receipt.sellerPricing[0].event.eventId, liveEvent._id);
     assert.equal(reserved.items[0].qcListingId, order.qcListingId);
     await assert.rejects(action(admin, approve, revised), /Stock/);
     assert.equal((await Product.findById(variantDoc.id)).title, variantDoc.title);
@@ -462,9 +613,141 @@ test(
     assert.equal(correction.review.stockChanged, true);
     assert.equal(correction.product.variantListings[1].stock, 4);
     assert.equal(correction.product.physical.stock, 9);
+    const blue = offers.offers.find(row => row.variantId === 'Blue');
+    const blueBuy = { items: [{ productId: variantDoc.id, variantId: 'Blue', qty: 2 }],
+      shippingAddress: address, key: randomBytes(16).toString('hex') };
+    const blueQuote = () => http.call(junior, 'coupons/quote', { cartItems: blueBuy.items, shippingAddress: address });
+    assert.equal((await blueQuote()).breakdown.eventDiscount, undefined);
+    for (const [name, commissionBasisPoints, states] of [
+      ['Wrong region', 0, ['Goa']], ['Higher fee', 2000, []], ['Blue offer', 1000, ['Delhi']],
+    ]) {
+      const next = await http.call(admin, 'coupons/admin/events', { ...sale, requestId: require('node:crypto').randomUUID(),
+        name, states, commissionBasisPoints, minimumBasisPoints: 100, value: 703, kind: 'amount' }, 201);
+      await http.call(seller, 'coupons/participation', { ...accept, eventId: next.event._id,
+        offerId: blue.offerId, approval: blue.approval });
+    }
+    process.env.COMMISSION_RATE = '3';
+    const bluePrice = await blueQuote();
+    assert.equal(bluePrice.lines[0].eventName, 'Blue offer');
+    assert.equal(bluePrice.breakdown.eventDiscount, 14.06);
+    assert.equal(bluePrice.breakdown.platformFee, 11.58);
+    const blueReservation = await http.call(junior, 'test-payment', { ...blueBuy, couponQuote: bluePrice.couponQuote });
+    assert.equal(blueReservation.amount, 39752);
+    process.env.COMMISSION_RATE = '0';
     await Product.updateOne({ _id: variantDoc.id }, { $set: { qcValidUntil: new Date(0) } });
     assert.equal(await Product.findOne({ _id: variantDoc.id, status: 'active' }), null);
     await http.call(admin, 'test-payment', purchase, 409);
+    await http.call(admin, 'coupons/admin/events/' + liveEvent._id, { revision: 1, end: true }, 200, false, 'PUT');
+    const earnings = require('../controllers/earningsController');
+    const { protect, sellerAuth } = require('../middleware/auth');
+    http.app.post('/api/test-verify', protect, payment.verifyPayment);
+    http.app.get('/api/test-earnings', sellerAuth, earnings.getMyEarnings);
+    t.mock.method(require('../jobs/queueService'), 'enqueueMarketplaceJob', async () => {});
+    const confirm = (paymentId, purchase = reservation) => ({
+      orderId: purchase.orderId, razorpay_payment_id: paymentId, razorpay_order_id: purchase.razorpayOrderId,
+      razorpay_signature: require('node:crypto').createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+        .update(purchase.razorpayOrderId + '|' + paymentId).digest('hex'),
+    });
+    await http.call(admin, 'test-verify', confirm('pay_wrong'), 400);
+    assert.equal((await http.call(seller, 'test-earnings')).total, 0);
+    await http.call(admin, 'test-verify', confirm('pay_right'));
+    await http.call(admin, 'test-verify', confirm('pay_right'));
+    http.app.get('/api/test-stats', sellerAuth, require('../controllers/sellerController').getSellerStats);
+    const stats = (await http.call(seller, 'test-stats')).stats;
+    assert.equal(stats.totalRevenue, 180);
+    assert.deepEqual(Object.values(stats.revenueByDay), [180]);
+    const statement = await http.call(seller, 'test-earnings');
+    assert.equal(statement.total, 1);
+    assert.equal(statement.earnings[0].grossAmount, 180);
+    assert.equal(statement.earnings[0].gatewayFee, 4.25);
+    assert.equal(statement.earnings[0].eventCommission, 0.10);
+    assert.equal(statement.earnings[0].netAmount, 175.65);
+    assert.equal(statement.summary.totalFees, 4.35);
+    assert.equal(statement.summary.totalEventCommission, 0.10);
+    await Promise.all([1, 2].map(() => http.call(junior, 'test-verify', confirm('pay_blue', blueReservation))));
+    const bothPaid = await http.call(seller, 'test-earnings');
+    assert.equal(bothPaid.total, 2);
+    const second = bothPaid.earnings.find(row => row.orderId._id === blueReservation.orderId);
+    assert.deepEqual([second.grossAmount, second.platformFee, second.gatewayFee, second.eventCommission,
+      second.netAmount], [385.94, 11.58, 9.11, 1.41, 363.84]);
+    http.app.post('/api/test-cancel/:id', protect, require('../controllers/orderController').cancelOrder);
+    const cancelled = await http.call(junior, 'test-cancel/' + blueReservation.orderId, {});
+    assert.equal(cancelled.order.sellerPricing, undefined);
+    assert.equal(cancelled.order.items[0].qcApproval, undefined);
+    assert.equal(cancelled.order.items[0].qcOfferId, undefined);
+    assert.equal(cancelled.order.items[0].chargedMinor, 38594);
+    await http.call(junior, 'test-cancel/' + blueReservation.orderId, {}, 400);
+    assert.deepEqual(http.refunds, [{ id: 'pay_blue', amount: 39752 }]);
+    const blueStatus = async () => (await require('../models/Order').findById(blueReservation.orderId))
+      .payment.cancellationRefundStatus;
+    assert.equal(await blueStatus(), 'pending');
+    process.env.RAZORPAY_WEBHOOK_SECRET = randomBytes(32).toString('hex');
+    const notifyRefund = async amount => {
+      const body = Buffer.from(JSON.stringify({ event: 'refund.processed', payload: { refund: { entity: {
+        id: 'refund_test_1', order_id: blueReservation.razorpayOrderId, payment_id: 'pay_blue',
+        status: 'processed', currency: 'INR', amount,
+      } } } }));
+      const signature = require('node:crypto').createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET)
+        .update(body).digest('hex');
+      const response = { status(n) { this.code = n; return this; }, json(data) { this.data = data; } };
+      await payment.razorpayWebhook({ body, headers: { 'x-razorpay-signature': signature } }, response);
+      if (response.code === 503) return 503;
+      assert.equal(response.data.success, true);
+      return 200;
+    };
+    await notifyRefund(39751);
+    assert.equal(await blueStatus(), 'pending');
+    const confirmed = await Promise.all([notifyRefund(39752), notifyRefund(39752)]);
+    assert.ok(confirmed.includes(200));
+    assert.equal(await notifyRefund(39752), 200);
+    assert.equal(await blueStatus(), 'confirmed');
+    const foreign = await require('../models/SellerEarning').create({ sellerId: seller, orderId: id(),
+      grossAmount: 100, netAmount: 100, currency: 'USD', status: 'available' });
+    const afterCancel = await http.call(seller, 'test-earnings');
+    assert.equal(afterCancel.summary.available, 0);
+    assert.equal(afterCancel.earnings.find(row => row.orderId?._id === reservation.orderId).totalFees, 4.35);
+    assert.equal(afterCancel.summary.totalNet, 175.65);
+    assert.equal(afterCancel.summary.totalEventCommission, 0.10);
+    // Advance only the isolated fixture's payout hold. Automatic transfers are off.
+    await require('../models/SellerEarning').updateOne({ orderId: reservation.orderId },
+      { $set: { status: 'available', holdUntil: new Date(0), availableAt: new Date(0) } });
+    http.app.post('/api/test-payout', sellerAuth, earnings.requestPayout);
+    // A concurrent change after reading the batch must leave no orphaned payout.
+    const ledger = require('../models/SellerEarning');
+    await ledger.updateOne({ orderId: reservation.orderId }, { $set: { netAmount: 175.66 } });
+    await http.call(seller, 'test-payout', {}, 409);
+    await ledger.updateOne({ orderId: reservation.orderId }, { $set: { netAmount: 175.65 } });
+    const claim = t.mock.method(ledger, 'updateMany', () => ({
+      maxTimeMS: async () => ({ modifiedCount: 0 }),
+    }));
+    await http.call(seller, 'test-payout', {}, 409);
+    claim.mock.restore();
+    assert.equal(await require('../models/Payout').countDocuments({ sellerId: seller }), 0);
+    const payout = await http.call(seller, 'test-payout', {});
+    assert.equal(payout.payout.amount, 175.65);
+    assert.equal(payout.payout.status, 'queued');
+    assert.equal(payout.payoutBatch.count, 1);
+    assert.equal((await require('../models/SellerEarning').findById(foreign._id)).status, 'available');
+    await http.call(seller, 'test-payout', {}, 400);
+    http.app.use('/api/test-seller', require('../routes/earningsRoutes'));
+    const paidPath = 'test-seller/admin/payouts/' + payout.payout._id + '/mark-paid';
+    const settle = (reference, status = 200) => http.call(admin, paidPath, { reference, amount: 1 },
+      status, 'admin_mark_payout_paid', 'PATCH');
+    await http.call(seller, paidPath, { reference: 'test' }, 403, false, 'PATCH');
+    const Payout = require('../models/Payout');
+    await Payout.updateOne({ _id: payout.payout._id }, { $set: { amount: 175.66 } });
+    await settle('test-settled', 409);
+    assert.equal((await Payout.findById(payout.payout._id)).status, 'queued');
+    assert.equal((await ledger.findOne({ orderId: reservation.orderId })).status, 'processing');
+    await Payout.updateOne({ _id: payout.payout._id }, { $set: { amount: 175.65 } });
+    const settled = await Promise.all([settle('test-settled'), settle('test-settled')]);
+    assert.equal(settled.filter(r => r.reused).length, 1);
+    assert.ok(settled.every(r => r.payout.status === 'processed' && r.payout.amount === 175.65));
+    assert.equal((await ledger.findOne({ orderId: reservation.orderId })).status, 'paid_out');
+    assert.equal((await http.call(seller, 'test-earnings')).summary.paidOut, 175.65);
+    await settle('different-reference', 409);
+    await require('./smokeFinanceReview')(t, { http, admin, seller, junior, restartReplica, payoutId: payout.payout._id,
+      orderId: reservation.orderId, cancelledId: blueReservation.orderId });
     await sweep();
     assert.equal((await Product.findById(variantDoc.id)).status, 'paused');
     const pending = original();

@@ -10,19 +10,40 @@ if (!/^mongodb:\/\/127\.0\.0\.1:\d+\/(?:\?.*)?$/.test(uri)) {
 }
 process.env.ENCRYPTION_KEY = 'variant-smoke-test-key-local-only-not-a-secret';
 process.env.COMMISSION_RATE = '0';
+process.env.RAZORPAY_FEE_RATE = '2.36';
+process.env.OFFER_CAMPAIGNS_ENABLED = 'false';
 process.env.PLATFORM_TRANSACTION_FEE = '0';
 process.env.FREE_SHIPPING_THRESHOLD = '1000';
+process.env.RAZORPAY_KEY_SECRET = randomUUID();
+process.env.RAZORPAY_WEBHOOK_SECRET = randomUUID();
+let refunds = 0;
+let captured;
+let lookupFails = false;
+let lookupPayment;
 let providerCalls = 0;
 let providerFails = false;
+let refundMismatch = false;
+let lostRefund;
 class FakeRazorpay {
   constructor() {
+    this.payments = {
+      fetch: async () => ({ ...captured, captured: true }),
+      fetchRefund: async (payment_id, id) => ({ id, payment_id, amount: captured.amount - Number(refundMismatch),
+        currency: 'INR', status: 'processed' }),
+      refund: async (payment_id, data) => ({ id: 'refund_test_' + ++refunds, payment_id,
+        amount: data.amount, receipt: data.receipt, currency: 'INR', status: 'pending' }),
+      fetchMultipleRefund: async () => ({ items: lostRefund ? [lostRefund] : [] }),
+    };
     this.orders = {
       create: async ({ amount }) => {
         providerCalls += 1;
         if (providerFails) throw Error('synthetic provider failure');
         return { id: 'order_variant_test_' + providerCalls, amount };
       },
-      fetchPayments: async () => ({ items: [] }),
+      fetchPayments: async () => {
+        if (lookupFails) throw new Error('synthetic payment lookup failure');
+        return { items: lookupPayment ? [lookupPayment] : [] };
+      },
     };
   }
 }
@@ -32,7 +53,10 @@ const Product = load('./models/Product');
 const Order = load('./models/Order');
 const Cart = load('./models/Cart');
 load('./models/User');
+// Never send real jobs or notifications from this disposable payment fixture.
+load('./jobs/queueService').enqueueMarketplaceJob = async () => {};
 const cart = load('./controllers/productController');
+const coupons = load('./controllers/couponController');
 const payments = load('./controllers/paymentController');
 const orders = load('./controllers/orderController');
 const expiry = load('./services/paymentReservationService');
@@ -47,9 +71,61 @@ async function action(controller, req = {}) {
   await controller({ body: {}, query: {}, params: {}, app: { get: () => null }, get: () => '', ...req }, res);
   return res;
 }
+async function raceWorker() {
+  const { once } = require('node:events');
+  assert.match(process.env.COUPON_RACE_DB, /^variant_purchases_[0-9a-f]{32}$/);
+  await mongoose.connect(uri, { dbName: process.env.COUPON_RACE_DB, autoIndex: false, autoCreate: false });
+  const ready = once(process, 'message');
+  process.send('ready');
+  const [rows] = await ready;
+  const results = await Promise.all(rows.map(async ({ user, items }) => {
+    const start = performance.now();
+    const response = await action(coupons.holdCoupons, { user, body: { codes: ['CLUSTER'], cartItems: items } });
+    return { status: response.statusCode, elapsed: performance.now() - start, user, holdId: response.body?.holdId };
+  }));
+  process.send(results);
+  process.disconnect();
+}
+
+async function raceProcesses(candidates) {
+  const { fork } = require('node:child_process');
+  const workers = Array.from({ length: 4 }, () => fork(__filename, [], { windowsHide: true,
+    env: { ...process.env, COUPON_RACE_DB: mongoose.connection.name } }));
+  const receive = child => new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(Error('Coupon worker timeout')), 45000);
+    const failed = () => { clearTimeout(timeout); reject(Error('Coupon worker exited early')); };
+    child.once('exit', failed);
+    child.once('message', value => {
+      clearTimeout(timeout);
+      child.off('exit', failed);
+      resolve(value);
+    });
+  });
+  try {
+    assert.ok((await Promise.all(workers.map(receive))).every(x => x === 'ready'));
+    const completed = workers.map(receive);
+    workers.forEach((child, i) => child.send(candidates.filter((_, j) => j % workers.length === i)));
+    const results = (await Promise.all(completed)).flat().sort((a, b) => a.elapsed - b.elapsed);
+    const winners = results.filter(row => row.status === 200);
+    const conflicts = results.filter(row => row.status === 409).length;
+    assert.equal(winners.length, 1);
+    assert.equal(conflicts, candidates.length - 1);
+    const stored = await load('./models/Coupon').findOne({ code: 'CLUSTER' });
+    assert.deepEqual([stored.usedCount, stored.reservedCount, stored.allocatedPaise], [9, 1, 10000]);
+    assert.equal(await load('./models/CouponHold').countDocuments({ 'claims.code': 'CLUSTER' }), 1);
+    const { user, holdId } = winners[0];
+    assert.equal((await action(coupons.releaseHold, { user, params: { holdId } })).statusCode, 200);
+    assert.equal((await load('./models/Coupon').findById(stored.id)).allocatedPaise, 9000);
+    console.log(JSON.stringify({ workers: workers.length, racers: candidates.length, successes: winners.length,
+      conflicts, p95Ms: Math.ceil(results[Math.ceil(results.length * 0.95) - 1].elapsed) }));
+  } finally {
+    for (const worker of workers) if (worker.exitCode === null) worker.kill();
+  }
+}
+
 async function run() {
   await mongoose.connect(uri, { dbName: 'variant_purchases_' + randomUUID().replaceAll('-', ''), serverSelectionTimeoutMS: 10000 });
-  await Promise.all([Product.init(), Cart.init(), Order.init()]);
+  await Promise.all([Product.init(), Cart.init(), Order.init(), load('./models/FinancialEvent').init()]);
   const sellerId = new mongoose.Types.ObjectId();
   const user = { _id: new mongoose.Types.ObjectId() };
   const create = (suffix, opts) => Product.create({ sellerId, status: 'active', type: 'physical', title: 'Demo mug', slug: 'demo-' + suffix + '-' + user._id, price: 999, physical: { stock: 50, shippingFee: 20 }, ...opts });
@@ -84,7 +160,7 @@ async function run() {
     && estimate.body.estimate.stockAvailable && estimate.body.estimate.deliverable === null
     && estimate.body.estimate.serviceability === 'unverified');
   const coupon = calculateCouponApplication({
-    coupon: { code: 'TEST', isActive: true, scope: 'product', applicableProducts: [productId], discountType: 'percentage', discountValue: 10 },
+    coupon: { code: 'TEST', createdBy: sellerId, isActive: true, scope: 'product', applicableProducts: [productId], discountType: 'percentage', discountValue: 10 },
     userId: user._id, cartTotal: 475, cartItems: [{ productId, variantId: 'sand', qty: 2 }, { productId, variantId: 'blue', qty: 1 }], products: [product],
   });
   check('coupon uses selected variant prices', coupon.valid && coupon.discount === 47.5);
@@ -117,6 +193,543 @@ async function run() {
   const rival = { _id: new mongoose.Types.ObjectId() };
   const racing = await Promise.all([checkout([{ ...blue, qty: 3 }], 'racing-one'), checkout([{ ...blue, qty: 3 }], 'racing-two', rival)]);
   check('concurrent checkouts cannot oversell or reserve base stock', racing.map(result => result.statusCode).sort().join(',') === '200,409' && JSON.stringify(await stock()) === '[50,4,0,5]');
+
+  // Same merchandise, variant ID and price, separate seller-owned Product records.
+  const buyer = { _id: new mongoose.Types.ObjectId() };
+  const otherSeller = new mongoose.Types.ObjectId();
+  const mug = owner => create('mug-' + owner, {
+    sellerId: owner, variantListings: [{ id: 'white', price: 100, stock: 3 }],
+  });
+  const a = await mug(sellerId);
+  const b = await mug(otherSeller);
+  const line = item => ({ productId: String(item._id), variantId: 'white', qty: 1 });
+  const issue = (owner, code, targets) => action(coupons.createCoupon, {
+    user: { _id: owner }, body: {
+      code, applicableProducts: targets, discountType: 'percentage', discountValue: 10,
+      validUntil: new Date(Date.now() + 3600000).toISOString(),
+    },
+  });
+  assert.equal((await issue(otherSeller, 'OTHER10', [a._id])).statusCode, 403);
+  assert.equal((await issue(sellerId, 'MUGA10', [a._id])).statusCode, 201);
+  assert.equal((await issue(otherSeller, 'MUGB10', [])).statusCode, 201);
+  const preview = (code, cartItems) => action(coupons.validateCoupon, { user: buyer, body: { code, cartItems } });
+  assert.equal((await preview('MUGA10', [line(a)])).body.discount, 10);
+  assert.equal((await preview('MUGA10', [{ productId: baseId, qty: 1 }])).statusCode, 400);
+  assert.equal((await preview('MUGB10', [line(a)])).statusCode, 400);
+  check('coupon creation and preview respect both seller ownership and product selection',
+    (await preview('MUGB10', [line(b)])).body.discount === 10);
+  const place = (items, couponCode, key) => action(payments.createPaymentOrder, {
+    user: buyer, body: { items, couponCode }, get: () => key.padEnd(20, '0'),
+  });
+  const callsBefore = providerCalls;
+  assert.equal((await place([line(a)], 'MUGB10', 'wrong-seller')).statusCode, 400);
+  assert.equal(providerCalls, callsBefore);
+  assert.equal(await Order.countDocuments({ buyerId: buyer._id }), 0);
+  check('wrong seller code rolls back stock before contacting payment provider',
+    (await Product.findById(a._id)).variantListings[0].stock === 3);
+  const mixed = await place([line(b), line(a)], 'MUGA10', 'mixed-sellers');
+  assert.equal(mixed.statusCode, 200, JSON.stringify(mixed.body));
+  const receipt = await Order.findById(mixed.body.orderId);
+  assert.equal(receipt.couponDiscount, 10);
+  assert.deepEqual(receipt.items.map(item => [String(item.sellerId), item.couponDiscountMinor]),
+    [[String(otherSeller), 0], [String(sellerId), 1000]]);
+  check('mixed cart discounts only eligible items from the selected seller', providerCalls === callsBefore + 1);
+  const pennies = await Promise.all([1.13, 1.01, 1].map((price, i) => create('boundary-' + i, { price })));
+  const edge = pennies.map(p => ({ productId: String(p._id), qty: 1, price: 5000 }));
+  assert.equal((await action(coupons.createCoupon, { user: { _id: sellerId }, body: {
+    code: 'EXACT214', discountType: 'flat', discountValue: 1, minOrderValue: 2.14,
+    applicableProducts: pennies.map(p => p._id), validUntil: new Date(Date.now() + 3600000).toISOString(),
+  } })).statusCode, 201);
+  const below = [edge[0], edge[2], line(b)];
+  assert.equal((await preview('EXACT214', below)).statusCode, 400);
+  assert.equal((await place(below, 'EXACT214', 'below-minimum')).statusCode, 400);
+  const exact = edge.slice(0, 2);
+  const accepted = await preview('EXACT214', exact);
+  assert.equal(accepted.statusCode, 200, JSON.stringify(accepted.body));
+  assert.equal(accepted.body.eligibleSubtotal, 2.14);
+  assert.equal(accepted.body.discount, 1);
+  const exactOrder = await place(exact, 'EXACT214', 'exact-minimum');
+  assert.equal(exactOrder.body.amount, 4114);
+  assert.equal((await action(orders.cancelOrder, { user: buyer, params: { id: exactOrder.body.orderId } })).statusCode, 200);
+  check('minimum is exact to the paise using eligible seller lines and server prices only', true);
+  // Independent stock rows. Retry after the order counter write conflict clears.
+  const once = await action(coupons.createCoupon, { user: { _id: sellerId }, body: {
+    code: 'LAST10', discountType: 'flat', discountValue: 10, usageLimit: 1,
+    validUntil: new Date(Date.now() + 3600000).toISOString(),
+  } });
+  assert.equal(once.statusCode, 201);
+  const racers = Number(process.env.COUPON_RACE_BUYERS || 12);
+  assert.ok(Number.isInteger(racers) && racers >= 4 && racers <= 200);
+  const candidates = await Promise.all(Array.from({ length: racers }, async (_, i) => ({
+    user: { _id: new mongoose.Types.ObjectId() },
+    items: [{ productId: String((await create('race-' + i, {}))._id), qty: 1 }],
+  })));
+  const compete = ({ user, items }, key) => action(payments.createPaymentOrder, {
+    user, body: { items, couponCode: 'LAST10' }, get: () => key.padEnd(20, 'x'),
+  });
+  const beforeRace = providerCalls;
+  const shortage = { user: candidates[0].user, items: [{ ...candidates[0].items[0], qty: 51 }] };
+  assert.equal((await compete(shortage, 'not-enough-stock')).statusCode, 409);
+  for (const c of candidates.slice(0, 2)) {
+    const attempt = await action(coupons.validateCoupon, { user: c.user, body: { code: 'LAST10', cartItems: c.items } });
+    assert.equal(attempt.statusCode, 200, 'preview must leave the last use free');
+  }
+  const Coupon = load('./models/Coupon');
+  if (process.env.COUPON_MULTI_PROCESS === '1') {
+    await Coupon.create({ code: 'CLUSTER', createdBy: sellerId, discountType: 'flat', discountValue: 10,
+      usageLimit: 10, usedCount: 9, allocatedPaise: 9000, budgetCapPaise: 10000,
+      validUntil: new Date(Date.now() + 600000) });
+    await raceProcesses(candidates);
+  }
+  const monitor = async () => {
+    const db = () => mongoose.connection.db.admin().serverStatus();
+    const before = await db();
+    const cpu = process.cpuUsage();
+    return async () => {
+      const used = process.cpuUsage(cpu);
+      const after = await db();
+      return {
+        cpuMs: Math.round((used.system + used.user) / 1000),
+        dbBytesIn: after.network.bytesIn - before.network.bytesIn,
+        dbTransactions: after.transactions.totalStarted - before.transactions.totalStarted,
+        dbAborts: after.transactions.totalAborted - before.transactions.totalAborted,
+        connections: after.connections.current,
+      };
+    };
+  };
+  const applyMetrics = await monitor();
+  const holdTimes = [];
+  const holdStart = performance.now();
+  const holds = await Promise.all(candidates.map(async c => {
+    const start = performance.now();
+    const response = await action(coupons.holdCoupons, {
+      user: c.user, body: { codes: ['LAST10'], cartItems: c.items },
+    });
+    holdTimes.push(performance.now() - start);
+    return response;
+  }));
+  const holdElapsed = performance.now() - holdStart;
+  holdTimes.sort((a, b) => a - b);
+  const holder = holds.findIndex(r => r.statusCode === 200);
+  const applyStats = await applyMetrics();
+  console.log(JSON.stringify({ phase: 'apply', racers, elapsedMs: Math.round(holdElapsed), ...applyStats,
+    p95Ms: Math.round(holdTimes[Math.ceil(racers * 0.95) - 1]), requestsPerSecond: Math.round(1000 * racers / holdElapsed),
+    successes: holds.filter(r => r.statusCode === 200).length, conflicts: holds.filter(r => r.statusCode === 409).length,
+    rssMiB: Math.round(process.memoryUsage().rss / 1048576) }));
+  assert.equal(holds.filter(r => r.statusCode === 200).length, 1);
+  assert.equal(holds.filter(r => r.statusCode === 409).length, racers - 1);
+  const draftRetries = await Promise.all([candidates[(holder + 1) % racers], candidates[holder]].map(c =>
+    action(coupons.holdCoupons, { user: c.user, body: { codes: ['LAST10'], cartItems: c.items } })));
+  assert.equal(draftRetries[0].statusCode, 409);
+  assert.equal(draftRetries[1].body.holdId, holds[holder].body.holdId);
+  assert.equal(+new Date(draftRetries[1].body.expiresAt), +new Date(holds[holder].body.expiresAt));
+  const params = { holdId: holds[holder].body.holdId };
+  await action(coupons.releaseHold, { user: candidates[(holder + 1) % racers].user, params });
+  assert.equal((await Coupon.findOne({ code: 'LAST10' })).reservedCount, 1);
+  assert.equal(providerCalls, beforeRace);
+  assert.equal((await action(coupons.releaseHold, { user: candidates[holder].user, params })).statusCode, 200);
+  assert.equal((await Coupon.findOne({ code: 'LAST10' })).reservedCount, 0);
+  const durations = [];
+  const checkoutMetrics = await monitor();
+  const started = performance.now();
+  const bids = await Promise.all(candidates.map(async c => {
+    const start = performance.now();
+    const response = await compete(c, 'last-use');
+    durations.push(performance.now() - start);
+    return response;
+  }));
+  durations.sort((a, b) => a - b);
+  const elapsed = performance.now() - started;
+  const checkoutStats = await checkoutMetrics();
+  console.log(JSON.stringify({ phase: 'checkout', racers, elapsedMs: Math.round(elapsed), ...checkoutStats,
+    p95Ms: Math.round(durations[Math.ceil(racers * 0.95) - 1]), requestsPerSecond: Math.round(1000 * racers / elapsed),
+    successes: bids.filter(r => r.statusCode === 200).length, conflicts: bids.filter(r => r.statusCode === 409).length,
+    rssMiB: Math.round(process.memoryUsage().rss / 1048576) }));
+  const winner = bids.findIndex(r => r.statusCode === 200);
+  assert.equal(bids.filter(r => r.statusCode === 200).length, 1, 'one committed checkout gets the last use');
+  assert.equal(bids.filter(r => r.statusCode === 409).length, candidates.length - 1);
+  assert.equal((await compete(candidates[winner], 'last-use')).body.reused, true);
+  const won = bids[winner].body.orderId;
+  await Order.updateOne({ _id: won }, { $set: { 'payment.reservationExpiresAt': new Date(Date.now() + 900000) } });
+  const retry = await compete(candidates[winner], 'last-use');
+  assert.equal(+new Date(retry.body.couponExpiresAt), +new Date(bids[winner].body.couponExpiresAt));
+  const next = candidates[(winner + 1) % candidates.length];
+  const orderRetries = await Promise.all([compete(next, 'lost-race'), compete(candidates[winner], 'last-use')]);
+  assert.equal(orderRetries[0].statusCode, 409);
+  assert.equal(String(orderRetries[1].body.orderId), String(won));
+  assert.equal(orderRetries[1].body.reused, true);
+  assert.ok(applyStats.dbTransactions < racers && checkoutStats.dbTransactions < racers,
+    'simultaneous final-use contenders should avoid redundant transactions');
+  assert.equal((await compete(next, 'second-try')).statusCode, 409);
+  assert.equal(providerCalls, beforeRace + 1);
+  assert.equal(await Order.countDocuments({ couponCode: 'LAST10' }), 1);
+  assert.equal(await Product.countDocuments({ _id: { $in: candidates.map(c => c.items[0].productId) }, 'physical.stock': 50 }), racers - 1);
+  assert.equal((await Product.findById(next.items[0].productId)).physical.stock, 50);
+  check('last coupon has one winner across independent stock rows and repeated requests', winner >= 0);
+  const cancelWinner = { user: candidates[winner].user, params: { id: String(bids[winner].body.orderId) } };
+  assert.equal((await action(orders.cancelOrder, cancelWinner)).statusCode, 200);
+  const replacement = await compete(next, 'released');
+  assert.equal(replacement.statusCode, 200);
+  await action(orders.cancelOrder, cancelWinner);
+  assert.equal((await compete(candidates[winner], 'repeat-cancel')).statusCode, 409);
+  await Order.updateOne({ _id: replacement.body.orderId }, { $set: { 'payment.reservationExpiresAt': new Date(0) } });
+  lookupFails = true;
+  assert.equal((await expiry.runPaymentReservationExpirySweep()).failed, 1);
+  assert.equal((await compete(candidates[winner], 'unconfirmed')).statusCode, 409);
+  lookupFails = false;
+  assert.equal((await expiry.runPaymentReservationExpirySweep()).expired, 1);
+  providerFails = true;
+  assert.equal((await compete(next, 'provider-down')).statusCode, 500);
+  providerFails = false;
+  const held = await compete(next, 'retry-after-down');
+  assert.equal(held.statusCode, 200);
+  check('cancel, repeated cancel, expiry and failed provider creation release only the owned reservation',
+    (await action(orders.deleteUnpaidOrder, { user: next.user, params: { id: String(held.body.orderId) } })).statusCode === 200);
+
+  const both = [line(a), line(b)];
+  const mixedBuyer = { _id: new mongoose.Types.ObjectId() };
+  const quote = codes => action(coupons.validateCoupon, {
+    user: mixedBuyer, body: { codes, cartItems: both },
+  });
+  const codes = ['muga10', 'MUGB10'];
+  const priced = await quote(codes);
+  assert.equal(priced.statusCode, 200, JSON.stringify(priced.body));
+  assert.equal(priced.body.discount, 20);
+  assert.deepEqual(priced.body.lines.map(row => [row.code, row.discountPaise]), [['MUGA10', 1000], ['MUGB10', 1000]]);
+  const payBoth = (couponQuote, key, extra = {}) => action(payments.createPaymentOrder, {
+    user: mixedBuyer, body: { items: both, couponCodes: codes, couponQuote, ...extra },
+    get: () => key.padEnd(20, '0'),
+  });
+  const quoteId = priced.body.couponQuote;
+  assert.equal((await payBoth(quoteId, 'changed', { shippingAddress: { city: 'New town' } })).statusCode, 409);
+  assert.equal((await payBoth(quoteId, 'changed', { couponCodes: ['MUGA10'] })).statusCode, 409);
+  const change = (codes, holdId) => action(coupons.holdCoupons, {
+    user: mixedBuyer, body: { cartItems: both, codes, holdId },
+  });
+  const firstHold = (await change([codes[0]])).body;
+  const secondHold = (await change(codes, firstHold.holdId)).body;
+  assert.equal(+secondHold.expiresAt, +firstHold.expiresAt);
+  assert.notEqual(secondHold.holdId, firstHold.holdId);
+  const replay = await change(codes, firstHold.holdId);
+  assert.equal(replay.body.holdId, secondHold.holdId);
+  assert.equal(+replay.body.expiresAt, +firstHold.expiresAt);
+  assert.equal((await change([codes[0]], firstHold.holdId)).statusCode, 409);
+  const checkoutHold = { couponHoldId: secondHold.holdId };
+  const pair = await payBoth(quoteId, 'mixed-paid', checkoutHold);
+  assert.equal(pair.statusCode, 200, JSON.stringify(pair.body));
+  assert.equal(pair.body.amount, 22000);
+  assert.equal((await payBoth(quoteId, 'mixed-paid', { ...checkoutHold, couponCodes: [...codes].reverse() })).body.reused, true);
+  const pairOrder = await Order.findById(pair.body.orderId);
+  check('server quote binds address and allocations, retry preserves both discounts',
+    pairOrder.items.map(x => x.appliedCode).join(',') === 'MUGA10,MUGB10');
+  captured = { id: 'pay_test_mixed', order_id: pair.body.razorpayOrderId, amount: pair.body.amount, currency: 'INR', status: 'captured' };
+  const signed = require('node:crypto').createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
+    .update(captured.order_id + '|' + captured.id).digest('hex');
+  const verify = () => action(payments.verifyPayment, { user: mixedBuyer, body: {
+    orderId: pair.body.orderId, razorpay_order_id: captured.order_id, razorpay_payment_id: captured.id,
+    razorpay_signature: signed,
+  } });
+  captured.amount -= 1;
+  assert.equal((await verify()).statusCode, 400);
+  captured.amount += 1;
+  // Simulate one damaged fee in a stored receipt, then repair it and replay.
+  await Order.collection.updateOne({ _id: pairOrder._id }, { $set: { 'sellerPricing.0.gatewayMinor': 213 } });
+  assert.equal((await verify()).statusCode, 500);
+  assert.equal((await Order.findById(pairOrder.id)).status, 'pending_payment');
+  assert.equal(await load('./models/SellerEarning').countDocuments({ orderId: pairOrder._id }), 0);
+  assert.equal((await Coupon.findOne({ code: 'MUGB10' })).reservedCount, 1);
+  await Order.collection.updateOne({ _id: pairOrder._id }, { $set: { 'sellerPricing.0.gatewayMinor': 212 } });
+  // A fee configuration change after the quote cannot change the seller's settlement.
+  process.env.RAZORPAY_FEE_RATE = '4';
+  const confirmations = await Promise.all([verify(), verify()]);
+  process.env.RAZORPAY_FEE_RATE = '2.36';
+  assert.deepEqual(confirmations.map(r => r.statusCode), [200, 200]);
+  const booked = await load('./models/SellerEarning').find({ orderId: pair.body.orderId });
+  assert.equal(booked.length, 2, 'both earnings must commit with payment before fulfillment');
+  assert.deepEqual(booked.map(r => [r.grossAmount, r.gatewayFee, r.platformFee, r.eventCommission, r.netAmount]),
+    [[90, 2.12, 0, 0, 87.88], [90, 2.12, 0, 0, 87.88]]);
+  const paidCoupon = await Coupon.findOne({ code: 'MUGB10' });
+  check('duplicate payment confirmations convert both reservations to uses exactly once',
+    paidCoupon.usedCount === 1 && paidCoupon.reservedCount === 0 && paidCoupon.allocatedPaise === 1000 &&
+    (await Coupon.findOne({ code: 'MUGA10' })).usedCount === 1);
+  await load('./controllers/earningsController').createEarningsForOrder(await Order.findById(pair.body.orderId));
+  const earnings = await load('./models/SellerEarning').find({ orderId: pair.body.orderId });
+  assert.deepEqual(earnings.map(row => row.grossAmount), [90, 90]);
+  const webhook = event => {
+    const body = Buffer.from(JSON.stringify(event));
+    const signature = require('node:crypto').createHmac('sha256', process.env.RAZORPAY_WEBHOOK_SECRET).update(body).digest('hex');
+    return action(payments.razorpayWebhook, { body, headers: { 'x-razorpay-signature': signature } });
+  };
+  const refundEvent = { event: 'refund.processed', payload: { refund: { entity: {
+    id: 'refund_test_' + (refunds + 1), payment_id: captured.id, order_id: captured.order_id, amount: captured.amount, currency: 'INR', status: 'processed',
+  } } } };
+  assert.equal((await action(orders.cancelOrder, { user: mixedBuyer, params: { id: String(pair.body.orderId) } })).statusCode, 200);
+  assert.equal(await load('./models/SellerEarning').countDocuments({ orderId: pair.body.orderId, status: 'reversed' }), 2);
+  const wrongReference = structuredClone(refundEvent);
+  wrongReference.payload.refund.entity.id = 'refund_unrelated';
+  await webhook(wrongReference);
+  refundMismatch = true;
+  assert.equal((await webhook(refundEvent)).statusCode, 503);
+  refundMismatch = false;
+  assert.equal((await Order.findById(pair.body.orderId)).payment.cancellationRefundStatus, 'pending');
+  assert.equal((await Coupon.findOne({ code: 'MUGB10' })).usedCount, 1);
+  assert.equal((await webhook(refundEvent)).statusCode, 200);
+  assert.equal((await webhook(refundEvent)).statusCode, 200);
+  assert.equal((await Order.findById(pair.body.orderId)).payment.cancellationRefundStatus, 'confirmed');
+  check('paid cancellation keeps the use until a confirmed full refund, including duplicate delivery',
+    (await Coupon.findOne({ code: 'MUGB10' })).usedCount === 0 && (await Coupon.findOne({ code: 'MUGA10' })).reservedCount === 1);
+  const oneSeller = async (code, terms) => {
+    const response = await action(coupons.createCoupon, { user: { _id: sellerId }, body: {
+      code, validUntil: new Date(Date.now() + 3600000).toISOString(), ...terms,
+    } });
+    assert.equal(response.statusCode, 201, JSON.stringify(response.body));
+  };
+  await oneSeller('SHIPONLY', { discountType: 'free_shipping' });
+  await oneSeller('SHARED', { discountType: 'flat', discountValue: 10, perUserLimit: 1 });
+  const shared = Array.from({ length: 32 }, (_, i) => ({
+    user: { _id: new mongoose.Types.ObjectId() }, body: { codes: ['SHARED'],
+      cartItems: i === 10 ? [line(b)] : candidates[i % racers].items },
+  }));
+  const beforeShared = await monitor();
+  const applied = await Promise.all(shared.map(req => action(coupons.holdCoupons, req)));
+  assert.equal(applied[10].statusCode, 400);
+  assert.equal(applied.filter(r => r.statusCode === 200).length, 31);
+  const sharedBalance = await Coupon.findOne({ code: 'SHARED' });
+  assert.deepEqual([sharedBalance.reservedCount, sharedBalance.allocatedPaise], [31, 31000]);
+  assert.equal((await action(coupons.holdCoupons, shared[0])).body.holdId, applied[0].body.holdId);
+  const dropped = await Promise.all(applied.map((r, i) => r.body.holdId && action(coupons.releaseHold,
+    { user: shared[i].user, params: { holdId: r.body.holdId } })));
+  assert.equal(dropped.filter(r => r?.statusCode === 200).length, 31);
+  assert.equal((await Coupon.findById(sharedBalance.id)).allocatedPaise, 0);
+  const sharedStats = await beforeShared();
+  assert.ok(sharedStats.dbTransactions < 31, 'overlapping requests should share transactions');
+  console.log(JSON.stringify({ shared: 32, ...sharedStats }));
+  await oneSeller('LIMITEDBATCH', { discountType: 'flat', discountValue: 10, usageLimit: 10, budgetCapPaise: 4000 });
+  const applyLimited = c => action(coupons.holdCoupons, { user: { _id: String(c.user._id) },
+    body: { codes: ['LIMITEDBATCH'], cartItems: c.items } });
+  const firstLimited = await action(payments.createPaymentOrder, { user: candidates[0].user,
+    body: { items: candidates[0].items, couponCode: 'LIMITEDBATCH' }, get: () => randomUUID() });
+  assert.equal(firstLimited.statusCode, 200);
+  const grouped = await Promise.all(candidates.slice(0, 12).map(applyLimited));
+  assert.equal(grouped[0].statusCode, 409);
+  assert.equal(grouped.filter(r => r.statusCode === 200).length, 3);
+  const capped = await Coupon.findOne({ code: 'LIMITEDBATCH' });
+  assert.deepEqual([capped.reservedCount, capped.allocatedPaise], [4, 4000]);
+  for (const [i, result] of grouped.entries()) {
+    if (result.statusCode !== 200) continue;
+    const req = { user: candidates[i].user, params: { holdId: result.body.holdId } };
+    const duplicates = await Promise.all([1, 2].map(() => action(coupons.releaseHold, req)));
+    assert.ok(duplicates.every(r => r.statusCode === 200));
+  }
+  assert.equal((await Coupon.findById(capped.id)).allocatedPaise, 1000);
+  await action(orders.cancelOrder, { user: candidates[0].user, params: { id: firstLimited.body.orderId } });
+  check('batch enforces buyer history and remaining budget and releases duplicates once',
+    (await Coupon.findById(capped.id)).reservedCount === 0);
+  const ship = await place(both, 'SHIPONLY', 'seller-shipping');
+  assert.equal(ship.statusCode, 200, JSON.stringify(ship.body));
+  check('a shipping coupon waives only the eligible seller charge', ship.body.breakdown.shippingFee === 20);
+  await oneSeller('BUDGET', { discountType: 'flat', discountValue: 10, budgetCapPaise: 1500 });
+  const limited = (c, key, code) => action(payments.createPaymentOrder, {
+    user: c.user, body: { items: c.items, couponCode: code }, get: () => key.padEnd(20, 'x'),
+  });
+  assert.equal((await limited(candidates[0], 'budget1', 'BUDGET')).statusCode, 200);
+  assert.equal((await limited(candidates[1], 'budget2', 'BUDGET')).statusCode, 409);
+  await oneSeller('PERSON', { discountType: 'flat', discountValue: 10 });
+  assert.equal((await limited(candidates[2], 'person1', 'PERSON')).statusCode, 200);
+  assert.equal((await limited(candidates[2], 'person2', 'PERSON')).statusCode, 409);
+  assert.equal((await limited(candidates[3], 'person3', 'PERSON')).statusCode, 200);
+  check('budget and per-buyer limits include unpaid reservations',
+    (await Coupon.findOne({ code: 'PERSON' })).reservedCount === 2);
+  const lastPayment = await compete(next, 'last-paid');
+  assert.equal(lastPayment.statusCode, 200);
+  captured = { id: 'pay_last', amount: lastPayment.body.amount, order_id: lastPayment.body.razorpayOrderId,
+    status: 'captured', currency: 'INR' };
+  const lateCapture = { event: 'payment.captured', payload: { payment: { entity: {
+    ...captured, order_id: replacement.body.razorpayOrderId, id: 'pay_expired', amount: replacement.body.amount,
+  } } } };
+  const currentCapture = captured;
+  captured = lateCapture.payload.payment.entity;
+  assert.equal((await webhook(lateCapture)).statusCode, 200);
+  assert.equal((await webhook(lateCapture)).statusCode, 200);
+  captured = currentCapture;
+  check('late capture is refunded once and cannot take the replacement hold',
+    refunds === 2 && (await Coupon.findOne({ code: 'LAST10' })).reservedCount === 1);
+  const interrupted = new Order({ orderNumber: 'INTERRUPTED', currency: 'INR', total: 100,
+    inventoryReleased: true, status: 'failed', payment: { expiredAt: new Date(),
+      lateRefundInitiatedAt: new Date(), razorpayOrderId: 'order_lost', razorpayPaymentId: 'pay_lost' } });
+  await Order.collection.insertOne(interrupted.toObject());
+  const resume = () => expiry.refundExpiredCapturedPayment(interrupted, { id: 'pay_lost',
+    order_id: 'order_lost', amount: 10000, currency: 'INR', status: 'captured' });
+  await assert.rejects(resume, /provider reconciliation/);
+  lostRefund = { id: 'rfnd_lost', payment_id: 'pay_lost', amount: 9999, currency: 'INR',
+    receipt: 'expired_' + interrupted._id, status: 'processed' };
+  await assert.rejects(resume, /provider reconciliation/);
+  lostRefund.amount++;
+  await resume();
+  check('ambiguous refund retries only read and require an exact match',
+    refunds === 2 && (await Order.findById(interrupted._id)).payment.lateRefundId === 'rfnd_lost');
+  const captureEvent = { event: 'payment.captured', payload: { payment: { entity: captured } } };
+  if (process.env.WEBHOOK_RECOVERY === '1') {
+    await require('./smokeWebhookRecovery')(captured, lastPayment.body.orderId);
+  }
+  assert.equal((await webhook(captureEvent)).statusCode, 200);
+  assert.equal((await webhook(captureEvent)).statusCode, 200);
+  const last = await Coupon.findOne({ code: 'LAST10' });
+  check('webhook capture alone consumes the final use once', last.usedCount === 1 && last.reservedCount === 0);
+  assert.equal((await compete(candidates[winner], 'after-paid')).statusCode, 409);
+  await oneSeller('TOOLATE', { discountType: 'flat', discountValue: 10, usageLimit: 1 });
+  const overdue = await limited(candidates[0], 'too-late', 'TOOLATE');
+  assert.equal(overdue.statusCode, 200);
+  // Simulate gateway reconciliation extending the worker's retry time past the buyer cutoff.
+  await Order.collection.updateOne({ _id: new mongoose.Types.ObjectId(overdue.body.orderId) },
+    { $set: { 'payment.couponExpiresAt': new Date(Date.now() - 2000) } });
+  assert.equal((await limited(candidates[0], 'too-late', 'TOOLATE')).statusCode, 409);
+  captured = { id: 'pay_toolate', order_id: overdue.body.razorpayOrderId, amount: overdue.body.amount,
+    created_at: Math.floor(Date.now() / 1000), status: 'captured', currency: 'INR' };
+  const afterDeadline = { event: 'payment.captured', payload: { payment: { entity: captured } } };
+  assert.equal((await webhook(afterDeadline)).statusCode, 200);
+  assert.equal((await webhook(afterDeadline)).statusCode, 200);
+  assert.equal(refunds, 3);
+  assert.equal((await Order.findById(overdue.body.orderId)).status, 'failed');
+  assert.equal((await limited(candidates[1], 'after-expiry', 'TOOLATE')).statusCode, 200);
+  await oneSeller('INFLIGHT', { discountType: 'flat', discountValue: 10, usageLimit: 1 });
+  const pending = await limited(candidates[0], 'in-flight', 'INFLIGHT');
+  const pendingId = new mongoose.Types.ObjectId(pending.body.orderId);
+  const cutoff = new Date(Date.now() - 2000);
+  await Order.collection.updateOne({ _id: pendingId }, { $set: {
+    'payment.couponExpiresAt': cutoff, 'payment.reservationExpiresAt': cutoff,
+  } });
+  lookupPayment = { id: 'pay_inflight', order_id: pending.body.razorpayOrderId, amount: pending.body.amount,
+    created_at: Math.floor(cutoff.getTime() / 1000) - 1, status: 'authorized', currency: 'INR' };
+  assert.equal((await expiry.runPaymentReservationExpirySweep()).deferred, 1);
+  const deferred = await Order.findById(pendingId);
+  assert.ok(deferred.payment.reservationExpiresAt > new Date());
+  assert.equal(+deferred.payment.couponExpiresAt, +cutoff);
+  assert.equal((await limited(candidates[0], 'in-flight', 'INFLIGHT')).statusCode, 409);
+  assert.equal((await limited(candidates[1], 'in-flight-two', 'INFLIGHT')).statusCode, 409);
+  await Order.updateOne({ _id: pendingId }, { $set: { 'payment.reservationExpiresAt': cutoff } });
+  lookupPayment.status = 'captured';
+  assert.equal((await expiry.runPaymentReservationExpirySweep()).reconciled, 1);
+  lookupPayment = undefined;
+  const settled = await Coupon.findOne({ code: 'INFLIGHT' });
+  check('an in-time authorization settles once without reopening the buyer timer',
+    settled.usedCount === 1 && settled.reservedCount === 0 && refunds === 3);
+  await oneSeller('DELHIONLY', { discountType: 'percentage', discountValue: 10, states: ['Delhi'] });
+  const local = (pin, state) => action(coupons.validateCoupon, {
+    user: buyer, body: { codes: ['DELHIONLY'], cartItems: candidates[0].items, shippingAddress: { pin, state } },
+  });
+  assert.equal((await local('700001', 'Delhi')).statusCode, 409);
+  assert.equal((await local('110001', 'Delhi')).body.discount, 99.9);
+  await oneSeller('FREEITEM', { discountType: 'percentage', discountValue: 100, usageLimit: 1 });
+  const freeItem = await create('no-shipping', { price: 50, physical: { stock: 2, shippingFee: 0 } });
+  const freeBuyer = { user: { _id: new mongoose.Types.ObjectId() }, items: [{ productId: freeItem.id, qty: 1 }] };
+  const previousCalls = providerCalls;
+  assert.equal((await limited(freeBuyer, 'freeorder', 'FREEITEM')).body.free, true);
+  assert.equal((await limited({ ...freeBuyer, user: buyer }, 'secondfree', 'FREEITEM')).statusCode, 409);
+  const zero = await Coupon.findOne({ code: 'FREEITEM' });
+  check('zero-total checkout consumes directly and cannot be reused',
+    zero.usedCount === 1 && zero.reservedCount === 0 && previousCalls === providerCalls);
+  if (process.env.COUPON_EXPIRY_LOAD === '1') {
+    const Hold = load('./models/CouponHold');
+    const sweep = load('./services/couponHolds').sweepHolds;
+    await oneSeller('ABANDONED', { discountType: 'flat', discountValue: 1 });
+    const coupon = await Coupon.findOneAndUpdate({ code: 'ABANDONED' },
+      { $set: { reservedCount: 401, allocatedPaise: 40100 } }, { new: true });
+    const draft = (expiresAt, couponId = coupon._id) => ({
+      _id: new mongoose.Types.ObjectId(), holdId: randomUUID(), quote: 'test', expiresAt,
+      claims: [{ couponId, code: 'ABANDONED', amountPaise: 100 }],
+    });
+    const broken = draft(new Date(0), new mongoose.Types.ObjectId());
+    const active = draft(new Date(Date.now() + 300000));
+    await Hold.insertMany([broken, active, ...Array.from({ length: 400 }, () => draft(new Date(1000)))]);
+    const metrics = await monitor();
+    const start = performance.now();
+    const report = await sweep();
+    console.log(JSON.stringify({ expiry: report, elapsedMs: Math.ceil(performance.now() - start), ...await metrics() }));
+    assert.equal(report.released, 400);
+    assert.equal(report.failed, 1);
+    assert.equal((await Hold.findById(active._id)).holdId, active.holdId);
+    assert.equal((await Hold.findById(broken._id)).holdId, broken.holdId);
+    const balance = await Coupon.findById(coupon._id);
+    assert.deepEqual([balance.reservedCount, balance.allocatedPaise], [1, 100]);
+    await Hold.deleteOne({ _id: broken._id });
+    await Hold.updateOne({ _id: active._id }, { $set: { expiresAt: new Date(0) } });
+    const overlapping = await Promise.all([sweep(), sweep()]);
+    assert.equal(overlapping[0].released + overlapping[1].released, 1);
+    assert.equal((await Coupon.findById(coupon._id)).allocatedPaise, 0);
+  }
+  // Optional paced, open-loop load, on the same disposable replica as the race.
+  if (process.env.COUPON_PACED_LOAD === '1') {
+    await oneSeller('PACED', { discountType: 'flat', discountValue: 10 });
+    const status = () => mongoose.connection.db.admin().serverStatus();
+    const sustained = Number(process.env.COUPON_SUSTAINED_RPS || 0);
+    assert.ok(Number.isInteger(sustained) && sustained >= 0 && sustained <= 400);
+    const seconds = sustained ? 60 : 12;
+    const { runPage, scopes, Report } = load('./services/offerReconciliation');
+    await Promise.all([Report, load('./models/OrderReturn'), load('./models/Payout')].map(model => model.init()));
+    const audit = async () => {
+      const checked = [];
+      for (const scope of scopes) checked.push(await runPage(scope, { intervalMs: 0 }));
+      return checked;
+    };
+    const tiers = sustained ? [seconds * sustained] : process.env.COUPON_STRESS_LOAD === '1' ? [800, 1200] : [4, 40, 400];
+    for (const count of tiers) {
+      const before = await status();
+      const cpu = process.cpuUsage();
+      const start = performance.now();
+      const scans = sustained && !process.env.COUPON_MULTI_PROCESS ? Promise.all(Array.from({ length: 6 }, async (_, slot) => {
+        await new Promise(resolve => setTimeout(resolve, (slot * 10 + 5) * 1000));
+        return audit();
+      })) : Promise.resolve([]);
+      const work = Promise.all(Array.from({ length: count }, async (_, index) => {
+        const due = index * seconds * 1000 / count;
+        await new Promise(resolve => setTimeout(resolve, due));
+        const user = { _id: new mongoose.Types.ObjectId() };
+        const result = await action(coupons.holdCoupons, {
+          user, body: { codes: ['PACED'], cartItems: candidates[0].items },
+        });
+        const latency = performance.now() - start - due;
+        const released = result.statusCode === 200 && await action(coupons.releaseHold, {
+          user, params: { holdId: result.body.holdId },
+        });
+        return { latency, applied: result.statusCode, released: released?.statusCode };
+      }));
+      const [samples, pages] = await Promise.all([work, scans]);
+      if (pages.length) {
+        const flagged = pages.flat().filter(r => r.flagged);
+        console.log(JSON.stringify({ pages: pages.flat().length, flagged, maxScanMs: Math.max(...pages.flat().map(r => r.durationMs)) }));
+        assert.deepEqual(flagged, []);
+      }
+      const elapsed = performance.now() - start;
+      const used = process.cpuUsage(cpu);
+      const after = await status();
+      const errors = samples.filter(s => s.released !== 200).length;
+      const conflicts = samples.filter(s => s.applied === 409).length;
+      const releaseFailures = samples.filter(s => s.applied === 200 && s.released !== 200).length;
+      const balance = await Coupon.findOne({ code: 'PACED' });
+      const remaining = await load('./models/CouponHold').countDocuments({ 'claims.code': 'PACED' });
+      const p95 = samples.map(s => s.latency).sort((a,b) => a-b)[Math.ceil(0.95 * count) - 1];
+      const windows = [];
+      if (sustained) for (let i = 0; i < seconds; i += 10) {
+        const slice = samples.slice(i * sustained, (i + 10) * sustained);
+        windows.push({ p95: Math.ceil(slice.map(s => s.latency).sort((a,b) => a-b)[Math.ceil(slice.length * .95) - 1]),
+          completed: slice.filter(s => s.released === 200).length });
+      }
+      console.log(JSON.stringify({ paced: count, offeredPerSecond: count / seconds, elapsedMs: Math.round(elapsed), windows,
+        p95Ms: Math.ceil(p95), errors, conflicts, releaseFailures, remaining,
+        cpuMs: Math.round((used.system + used.user) / 1000),
+        rssMiB: Math.round(process.memoryUsage().rss / 1048576),
+        dbBytesIn: after.network.bytesIn - before.network.bytesIn,
+        dbCommits: after.transactions.totalCommitted - before.transactions.totalCommitted,
+        dbAborts: after.transactions.totalAborted - before.transactions.totalAborted,
+        connections: after.connections.current }));
+      assert.deepEqual([releaseFailures, remaining, balance.reservedCount, balance.allocatedPaise], [0, 0, 0, 0]);
+      // Stress probes report admission conflicts above the planning envelope.
+      // No other failure or missing release is acceptable even at overload.
+      assert.equal(errors, count / seconds > 34 ? conflicts : 0);
+    }
+  }
   console.log('All isolated variant purchase checks passed.');
 }
-run().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => mongoose.disconnect());
+const main = process.send && process.env.COUPON_RACE_DB ? raceWorker : run;
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => mongoose.disconnect());

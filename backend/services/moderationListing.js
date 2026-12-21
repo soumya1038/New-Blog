@@ -451,6 +451,7 @@ async function publish(f, work, decision, evidence, session) {
     canonicalHash(stock(live)) !== canonicalHash(baseStock)
   )
     fail(409, 'Stock or ownership changed. Request a fresh submission.');
+  await require('./offerCampaignPricing').checkPublication(live, session);
   const product = {
     title: p.title,
     description: p.description,
@@ -559,6 +560,9 @@ async function archive(product) {
     if (!work || !work.sellerId.equals(product.sellerId)) fail(404, 'Listing unavailable.');
     const flag = work.current && (await Flag.findById(work.current).session(session));
     if (flag && flag.status !== 'resolved') fail(409, 'Wait for the open review before archiving.');
+    const current = await Product.findById(product._id).session(session);
+    if (!current || !current.sellerId.equals(product.sellerId)) fail(409, 'Listing changed.');
+    await require('./offerCampaignPricing').checkPublication(current, session);
     await Product.updateOne({ _id: product._id }, { $set: { status: 'archived' } }, { session });
     work.current = undefined;
     work.revision++;

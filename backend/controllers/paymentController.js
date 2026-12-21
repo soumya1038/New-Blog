@@ -4,21 +4,20 @@ const mongoose        = require('mongoose');
 const Order           = require('../models/Order');
 const Product         = require('../models/Product');
 const Coupon          = require('../models/Coupon');
+const { HOLD_MS, transferHold } = require('../services/couponHolds');
+const { enterCouponBurst } = require('../services/couponBurst');
+const { reserveCoupons, captureOrder, releaseCoupons } = require('../services/couponReservations');
 const Cart            = require('../models/Cart');
 const cloudinary      = require('../utils/cloudinary');
 const { enqueueEmailJob } = require('../jobs/queueService');
 const { reverseEarningsForOrder } = require('./earningsController');
 const { enqueueOrderFulfillment } = require('../services/marketplaceFulfillmentService');
-const {
-  calculateCouponApplication,
-  normalizeCouponCode,
-} = require('../utils/couponRules');
+const { readCodes, priceCheckout, sanitizeShippingAddress } = require('../services/checkoutPricing');
 const { logError } = require('../utils/safeErrorLog');
 const { makeReturnPolicy } = require('../utils/orderReturnPolicy');
-const { allocateLineDiscounts } = require('../utils/orderReturnAmounts');
 const { reconcileRefundWebhook } = require('../services/orderReturnSettlement');
-const { runOnce } = require('../services/idempotencyService');
-const { refundExpiredCapturedPayment } = require('../services/paymentReservationService');
+const { runOnce, runDatabaseOnce } = require('../services/idempotencyService');
+const { refundExpiredCapturedPayment, rejectLateCouponPayment } = require('../services/paymentReservationService');
 const { getRazorpayProviderTimeoutMs, withProviderTimeout } = require('../utils/providerTimeouts');
 const { parseVariantId, resolvePurchaseVariant, inventoryMutation, orderProductQuantities } = require('../utils/purchaseVariant');
 const moderationCheckout = require('../services/moderationCheckout');
@@ -28,10 +27,6 @@ const razorpay = () => new Razorpay({
   key_secret: process.env.RAZORPAY_KEY_SECRET,
 });
 
-// Fee configuration — single source of truth, always from env
-const COMMISSION_RATE  = () => parseFloat(process.env.COMMISSION_RATE           || '0');
-const TRANSACTION_FEE  = () => parseFloat(process.env.PLATFORM_TRANSACTION_FEE  || '0');
-const FREE_SHIPPING_THRESHOLD = () => parseFloat(process.env.FREE_SHIPPING_THRESHOLD || '1000');
 const MIN_PAYMENT_PAISE = 100; // Razorpay minimum ₹1 = 100 paise
 const MAX_ORDER_ITEM_QTY = Number(process.env.MAX_ORDER_ITEM_QTY || 99);
 const MAX_PAYMENT_ITEMS = Math.max(1, Number(process.env.MAX_PAYMENT_ITEMS || 100));
@@ -77,17 +72,6 @@ const isSafeHttpsUrl = (value, maxLength = 4096) => {
   }
 };
 
-const sanitizeShippingAddress = (shippingAddress = {}) => ({
-  name: boundedString(shippingAddress.name, 120),
-  phone: boundedString(shippingAddress.phone, 40),
-  addressLine1: boundedString(shippingAddress.addressLine1, 220),
-  addressLine2: boundedString(shippingAddress.addressLine2, 220),
-  city: boundedString(shippingAddress.city, 100),
-  ...(shippingAddress.district && {district:boundedString(shippingAddress.district,100)}),
-  state: boundedString(shippingAddress.state, 100),
-  pin: boundedString(shippingAddress.pin, 20),
-  country: boundedString(shippingAddress.country || 'India', 80),
-});
 const RAZORPAY_PROVIDER_TIMEOUT_MS = getRazorpayProviderTimeoutMs();
 const callRazorpay = (promise, label) =>
   withProviderTimeout(promise, label, RAZORPAY_PROVIDER_TIMEOUT_MS);
@@ -143,7 +127,7 @@ const normalizeIdempotencyKey = value => {
 
 const sha256 = value => crypto.createHash('sha256').update(String(value || '')).digest('hex');
 
-const buildCheckoutRequestHash = ({ items, shippingAddress, couponCode, currency }) => sha256(
+const buildCheckoutRequestHash = ({ items, shippingAddress, couponCode, currency, couponQuote, couponHoldId }) => sha256(
   JSON.stringify({
     items: items.map(item => ({
       productId: String(item.productId || ''),
@@ -153,11 +137,14 @@ const buildCheckoutRequestHash = ({ items, shippingAddress, couponCode, currency
     shippingAddress,
     couponCode,
     currency,
+    ...(couponQuote && { couponQuote }),
+    ...(couponHoldId && { couponHoldId }),
   })
 );
 
 const getStoredOrderBreakdown = order => ({
   subtotal: Math.round((order.items || []).reduce((sum, item) => sum + Number(item.subtotal || 0), 0) * 100) / 100,
+  ...(order.eventDiscount && { eventDiscount: order.eventDiscount }),
   couponDiscount: Number(order.couponDiscount || 0),
   shippingFee: Number(order.shippingFee || 0),
   platformFee: Number(order.platformFee || 0),
@@ -197,6 +184,10 @@ const sendExistingCheckoutResponse = async (res, order, requestHash) => {
     });
   }
 
+  const couponExpiresAt = order.payment.couponExpiresAt || order.payment.reservationExpiresAt;
+  if (order.couponClaims?.length && !(couponExpiresAt > new Date())) {
+    return res.status(409).json({ success: false, message: 'Reservation expired.' });
+  }
   if (order.items.some(item=>item.qcApproval)) {
     if (!(order.payment.reservationExpiresAt > new Date())) return res.status(409).json({success:false,message:'Reservation expired.'});
     await moderationCheckout.recheck(order);
@@ -209,6 +200,7 @@ const sendExistingCheckoutResponse = async (res, order, requestHash) => {
     amount: toPaise(order.total),
     currency: String(order.currency || 'INR').toUpperCase(),
     keyId: process.env.RAZORPAY_KEY_ID,
+    ...(order.couponClaims?.length && { couponExpiresAt, serverNow: new Date() }),
     breakdown: getStoredOrderBreakdown(order),
   });
 };
@@ -285,6 +277,7 @@ const markPaymentOrderFailed = async (order, reason) => {
     if (failResult.modifiedCount !== 1) {
       throw new Error('Unable to mark failed payment order after provider failure.');
     }
+    await releaseCoupons(order, cleanupSession);
     await cleanupSession.commitTransaction();
   } catch (error) {
     await cleanupSession.abortTransaction();
@@ -310,6 +303,8 @@ const releasePhysicalStockOnce = async order => {
     }
 
     await restorePhysicalStock(order.items || [], session);
+    await require('../services/campaignEarnings').reverseCampaignEarnings(order, session);
+    await releaseCoupons(order, session);
     await session.commitTransaction();
     return true;
   } catch (error) {
@@ -324,21 +319,17 @@ const releasePhysicalStockOnce = async order => {
 //  POST /api/payments/create-order
 // ─────────────────────────────────────────────────────────────────────────────
 exports.createPaymentOrder = async (req, res) => {
+  let finishBurst;
+  let checkoutKeyHash;
+  let checkoutRequestHash;
   const session = await mongoose.startSession(); // for atomic stock reservation
-  session.startTransaction();
+  session.startTransaction({ readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
   try {
     const { items: requestedItems, shippingAddress, couponCode, currency = 'INR' } = req.body;
     const orderCurrency = String(currency || 'INR').toUpperCase();
-    const rawCouponCode = String(couponCode || '').trim();
-    const normalizedCouponCode = rawCouponCode ? normalizeCouponCode(rawCouponCode) : '';
-
     if (!Array.isArray(requestedItems) || !requestedItems.length) {
       await session.abortTransaction();
       return res.status(400).json({ success: false, message: 'Cart is empty.' });
-    }
-    if (rawCouponCode && !normalizedCouponCode) {
-      await session.abortTransaction();
-      return res.status(400).json({ success: false, message: 'Invalid coupon.' });
     }
     if (requestedItems.length > MAX_PAYMENT_ITEMS) {
       await session.abortTransaction();
@@ -375,17 +366,31 @@ exports.createPaymentOrder = async (req, res) => {
       });
     }
 
+    const codes = readCodes(couponCode, req.body.couponCodes, items.length);
+    const normalizedCouponCode = codes.length === 1 ? codes[0] : '';
+    const { couponQuote, couponHoldId } = req.body;
+    if (couponHoldId != null && (!codes.length || typeof couponHoldId !== 'string' || couponHoldId.length !== 36)) {
+      await session.abortTransaction();
+      return res.status(400).json({ success: false, message: 'Invalid coupon reservation.' });
+    }
+    if ((codes.length > 1 || req.body.couponCodes !== undefined || couponQuote !== undefined) &&
+        (typeof couponQuote !== 'string' || !/^[a-f0-9]{64}$/.test(couponQuote))) {
+      await session.abortTransaction();
+      return res.status(409).json({ success: false, message: 'Confirm a current coupon quote first.' });
+    }
     const sanitizedShippingAddress = sanitizeShippingAddress(shippingAddress);
-    const checkoutKeyHash = sha256(`${req.user._id}:${idempotencyKey}`);
-    const checkoutRequestHash = buildCheckoutRequestHash({
+    checkoutKeyHash = sha256(`${req.user._id}:${idempotencyKey}`);
+    checkoutRequestHash = buildCheckoutRequestHash({
       items,
       shippingAddress: sanitizedShippingAddress,
-      couponCode: normalizedCouponCode,
+      couponCode: codes.length > 1 ? codes : normalizedCouponCode,
+      couponQuote, couponHoldId,
       currency: orderCurrency,
     });
 
+    if (!couponHoldId) finishBurst = await enterCouponBurst(codes, req.user._id, checkoutKeyHash);
     const existingOrder = await Order.findOne({ buyerId: req.user._id, checkoutKeyHash })
-      .select('+checkoutKeyHash +checkoutRequestHash')
+      .select('+checkoutKeyHash +checkoutRequestHash +sellerPricing')
       .session(session)
       .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     if (existingOrder) {
@@ -424,8 +429,7 @@ exports.createPaymentOrder = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Cart contains products with mixed currencies.' });
     }
 
-    // ── ATOMIC stock check + reservation ─────────────────────────────────────
-    // Uses findOneAndUpdate with $inc so two concurrent requests cannot both succeed
+    // Resolve all terms before attempting any stock writes.
     const productsById = new Map(dbProducts.map(product => [String(product._id), product]));
     const orderItems = [];
     const floors = new Map();
@@ -448,15 +452,6 @@ exports.createPaymentOrder = async (req, res) => {
       if (binding) {
         floors.set(orderItems.length,binding.floor);
         delete binding.floor;
-        await moderationCheckout.move(binding.qcOfferId,-qty,session);
-      }
-      if (p.type === 'physical') {
-        const [filter, update] = inventoryMutation(p._id, variant.id, -qty, binding?.qcOfferId);
-        const result = await Product.updateOne(filter, update, { session }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-        if (result.modifiedCount !== 1) {
-          await session.abortTransaction();
-          return res.status(409).json({ success: false, message: `"${p.title}" just went out of stock. Please refresh your cart.` });
-        }
       }
       const price = variant.price ?? p.price;
       orderItems.push({
@@ -474,56 +469,25 @@ exports.createPaymentOrder = async (req, res) => {
       });
     }
 
-    let subtotal       = orderItems.reduce((s, i) => s + i.subtotal, 0);
-    let shippingFee    = 0;
-    let couponDiscount = 0;
-    let isFreeShipping = false;
-
-    // ── Shipping ──────────────────────────────────────────────────────────────
-    const physicalProducts = dbProducts.filter(p => p.type === 'physical');
-    if (physicalProducts.length) {
-      shippingFee = physicalProducts.reduce((s, p) => s + (p.physical.shippingFee || 0), 0);
+    const deadline = codes.length ? await transferHold(req.user._id, couponHoldId, couponQuote, codes, session) : null;
+    const priced = await priceCheckout({ items: orderItems, products: dbProducts, codes, buyerId: req.user._id,
+      address: sanitizedShippingAddress, floors, session });
+    if ((couponQuote || priced.breakdown.eventDiscount) && priced.couponQuote !== couponQuote) {
+      await session.abortTransaction();
+      return res.status(409).json({ success: false, code: 'QUOTE_CHANGED', message: 'Your quote changed. Review the latest price and apply any coupons again.' });
     }
-
-    // ── Coupon validation (atomic — checked again at order creation) ──────────
-    if (normalizedCouponCode) {
-      const coupon = await Coupon.findOne({ code: normalizedCouponCode })
-        .session(session)
-        .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-      const application = calculateCouponApplication({
-        coupon,
-        userId: req.user._id,
-        cartTotal: subtotal,
-        cartItems: orderItems,
-        products: dbProducts,
-      });
-
-      if (!application.valid) {
-        await session.abortTransaction();
-        return res.status(400).json({ success: false, message: application.message || 'Invalid coupon.' });
+    const { subtotal, couponDiscount, shippingFee, platformFee, total } = priced.breakdown;
+    const couponClaims = codes.length ? priced.claims : undefined;
+    if (couponClaims || priced.settlement) priced.lines.forEach((row, index) => {
+      if (priced.settlement) {
+        orderItems[index].chargedMinor = priced.settlement[index].grossMinor;
+        orderItems[index].eventDiscountMinor = row.eventDiscountPaise || 0;
+        orderItems[index].eventName = row.eventName;
       }
-
-      couponDiscount = application.discount;
-      isFreeShipping = application.isFreeShipping;
-      allocateLineDiscounts(orderItems, couponDiscount, application.eligibleLineIndexes)
-        .forEach((discountMinor, index) => { orderItems[index].couponDiscountMinor = discountMinor; });
-    }
-
-    for (const [index,floor] of floors) {
-      const line = orderItems[index];
-      if (Math.round(line.price*100)*line.qty - (line.couponDiscountMinor || 0) < floor*line.qty) {
-        await session.abortTransaction();
-        return res.status(409).json({success:false,message:'This discount is unavailable for the selected product.'});
-      }
-    }
-    if (isFreeShipping || subtotal >= FREE_SHIPPING_THRESHOLD()) shippingFee = 0;
-
-    // ── Platform fee (FIX: single calculation from env, synced with frontend) ─
-    const amountBeforeFee = Math.max(0, subtotal - couponDiscount + shippingFee);
-    const platformFee     = amountBeforeFee > 0
-      ? Math.round(((amountBeforeFee * COMMISSION_RATE()) / 100 + TRANSACTION_FEE()) * 100) / 100
-      : 0;
-    const total = Math.round((amountBeforeFee + platformFee) * 100) / 100;
+      orderItems[index].couponDiscountMinor = row.discountPaise;
+      orderItems[index].shippingDiscountMinor = row.shippingDiscountPaise;
+      if (row.code) orderItems[index].appliedCode = row.code;
+    });
 
     // ── Minimum amount check ──────────────────────────────────────────────────
     const amountInPaise = Math.round(total * 100);
@@ -534,55 +498,47 @@ exports.createPaymentOrder = async (req, res) => {
 
     const downloadItems = orderItems.filter(i => i.type === 'digital').map(i => ({ productId: i.productId, count: 0 }));
 
-    // ── Free order — skip Razorpay ─────────────────────────────────────────────
+    const couponExpiresAt = deadline || (couponClaims
+      ? new Date(Math.min(Date.now() + HOLD_MS, ...priced.coupons.map(c => c.validUntil.getTime())))
+      : undefined);
+    // The coupon write serializes competing buyers before we touch inventory.
+    const order = new Order({
+      checkoutKeyHash, checkoutRequestHash, buyerId: req.user._id, items: orderItems,
+      eventDiscount: priced.breakdown.eventDiscount, sellerPricing: priced.settlement,
+      ...(priced.settlement && { settlementVersion: 1 }),
+      couponClaims, couponCode: normalizedCouponCode, couponDiscount, shippingFee, platformFee,
+      total, currency: orderCurrency, shipping: sanitizedShippingAddress, downloads: downloadItems,
+      status: total === 0 ? 'paid' : 'pending_payment',
+      payment: total === 0 ? { method: 'free', paidAt: new Date() } : {
+        razorpayOrderId: '',
+        couponExpiresAt,
+        reservationExpiresAt: couponExpiresAt || new Date(Date.now() + PAYMENT_RESERVATION_TTL_MINUTES * 60 * 1000),
+      },
+    });
+    await reserveCoupons(order, session);
+    for (const line of orderItems) {
+      if (line.type !== 'physical') continue;
+      if (line.qcOfferId) await moderationCheckout.move(line.qcOfferId, -line.qty, session);
+      const [filter, update] = inventoryMutation(line.productId, line.variantId, -line.qty, line.qcOfferId);
+      const result = await Product.updateOne(filter, update, { session }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+      if (result.modifiedCount !== 1) {
+        await session.abortTransaction();
+        return res.status(409).json({ success: false, message: 'An item just went out of stock. Refresh your cart.' });
+      }
+    }
+    if (couponExpiresAt && couponExpiresAt <= new Date()) throw require('../services/couponReservations').conflict();
+    await order.save({ session });
     if (total === 0) {
-      const order = new Order({
-        checkoutKeyHash,
-        checkoutRequestHash,
-        buyerId:        req.user._id,
-        items:          orderItems,
-        couponCode:     normalizedCouponCode,
-        couponDiscount,
-        shippingFee,
-        platformFee,
-        total:          0,
-        currency:        orderCurrency,
-        status:         'paid',
-        payment:        { method: 'free', paidAt: new Date() },
-        shipping:       sanitizedShippingAddress,
-        downloads:      downloadItems,
-      });
-      await order.save({ session });
-      await session.commitTransaction();
-
+      await require('../services/campaignEarnings').postCampaignEarnings(order, session);
+      await require('../services/financialEvents').recordFulfillment(order, session);
+    }
+    await session.commitTransaction();
+    finishBurst?.();
+    if (total === 0) {
       await enqueueOrderFulfillment(order, { source: 'free-order' });
-      await Cart.findOneAndUpdate({ userId: req.user._id }, { items: [], couponCode: '' })
-        .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+      await Cart.findOneAndUpdate({ userId: req.user._id }, { items: [], couponCode: '' }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
       return res.json({ success: true, free: true, orderId: order._id, orderNumber: order.orderNumber });
     }
-
-    // ── Create Razorpay order ──────────────────────────────────────────────────
-    const order = new Order({
-      checkoutKeyHash,
-      checkoutRequestHash,
-      buyerId:        req.user._id,
-      items:          orderItems,
-      couponCode:     normalizedCouponCode,
-      couponDiscount,
-      shippingFee,
-      platformFee,
-      total,
-      currency:        orderCurrency,
-      status:         'pending_payment',
-      payment:        {
-        razorpayOrderId: '',
-        reservationExpiresAt: new Date(Date.now() + PAYMENT_RESERVATION_TTL_MINUTES * 60 * 1000),
-      },
-      shipping:       sanitizedShippingAddress,
-      downloads:      downloadItems,
-    });
-    await order.save({ session });
-    await session.commitTransaction();
 
     // Keep slow provider I/O outside the MongoDB transaction so checkout load does not hold DB locks.
     let rzpOrder;
@@ -594,11 +550,14 @@ exports.createPaymentOrder = async (req, res) => {
         receipt:  `lekhon_${order._id.toString().slice(-18)}`,
       }), 'Razorpay order creation');
 
+      if (!isBoundedText(rzpOrder?.id, PAYMENT_ID_MAX_LENGTH) || Number(rzpOrder.amount) !== amountInPaise ||
+          (rzpOrder.currency && rzpOrder.currency !== orderCurrency)) throw new Error('Provider order mismatch.');
       const linkResult = await Order.updateOne(
         {
           _id: order._id,
           buyerId: req.user._id,
           status: 'pending_payment',
+          'payment.reservationExpiresAt': { $gt: new Date() },
           'payment.razorpayOrderId': '',
         },
         { $set: { 'payment.razorpayOrderId': rzpOrder.id } }
@@ -619,31 +578,23 @@ exports.createPaymentOrder = async (req, res) => {
       amount:           rzpOrder.amount,
       currency:          orderCurrency,
       keyId:            process.env.RAZORPAY_KEY_ID,
-      breakdown:        { subtotal, couponDiscount, shippingFee, platformFee, total },
+      ...(couponClaims && { couponExpiresAt, serverNow: new Date() }),
+      breakdown:        priced.breakdown,
     });
   } catch (error) {
     if (session.inTransaction()) {
       await session.abortTransaction();
     }
+    if (error?.couponStatus) return res.status(error.couponStatus).json({ success: false, message: error.message,
+      ...(error.couponStatus === 409 && { code: 'COUPON_CONFLICT' }) });
     if (error?.qcConflict) return res.status(409).json({success:false,message:error.message});
-    if (error?.code === 11000 && error?.keyPattern?.checkoutKeyHash) {
-      const idempotencyKey = normalizeIdempotencyKey(req.get('Idempotency-Key'));
-      const requestItems = Array.isArray(req.body?.items) ? req.body.items : [];
-      if (idempotencyKey && requestItems.length) {
-        const checkoutKeyHash = sha256(`${req.user._id}:${idempotencyKey}`);
-        const checkoutRequestHash = buildCheckoutRequestHash({
-          items: requestItems.map(item => ({ ...item, variantId: parseVariantId(item?.variantId) })),
-          shippingAddress: sanitizeShippingAddress(req.body?.shippingAddress),
-          couponCode: normalizeCouponCode(req.body?.couponCode || ''),
-          currency: String(req.body?.currency || 'INR').toUpperCase(),
-        });
-        const existingOrder = await Order.findOne({ buyerId: req.user._id, checkoutKeyHash })
-          .select('+checkoutKeyHash +checkoutRequestHash')
-          .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-        if (existingOrder) {
-          return sendExistingCheckoutResponse(res, existingOrder, checkoutRequestHash).catch(()=>
-            res.status(409).json({success:false,message:'Unable to revalidate this reservation.'}));
-        }
+    if (checkoutRequestHash && (error?.code === 11000 && error?.keyPattern?.checkoutKeyHash ||
+        error?.hasErrorLabel?.('UnknownTransactionCommitResult'))) {
+      const existingOrder = await Order.findOne({ buyerId: req.user._id, checkoutKeyHash })
+        .select('+checkoutKeyHash +checkoutRequestHash +sellerPricing').maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+      if (existingOrder) {
+        return sendExistingCheckoutResponse(res, existingOrder, checkoutRequestHash).catch(() =>
+          res.status(409).json({ success: false, message: 'Unable to revalidate this reservation.' }));
       }
     }
     if (error?.hasErrorLabel?.('TransientTransactionError')) {
@@ -652,6 +603,7 @@ exports.createPaymentOrder = async (req, res) => {
     logError('[paymentController] createPaymentOrder:', error);
     res.status(500).json({ success: false, message: genericPaymentError });
   } finally {
+    finishBurst?.();
     session.endSession();
   }
 };
@@ -689,7 +641,7 @@ exports.verifyPayment = async (req, res) => {
     }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     if (!order) return res.status(404).json({ success: false, message: 'Order not found for this payment.' });
 
-    if (order.status === 'failed' && order.payment?.expiredAt && order.inventoryReleased) {
+    if (['failed', 'cancelled'].includes(order.status) && order.payment?.expiredAt && order.inventoryReleased) {
       const expiredPayment = await callRazorpay(
         razorpay().payments.fetch(razorpay_payment_id),
         'Razorpay payment lookup'
@@ -725,7 +677,7 @@ exports.verifyPayment = async (req, res) => {
     const orderCurrency = String(order.currency || 'INR').toUpperCase();
 
     if (
-      !payment ||
+      !payment || payment.id !== razorpay_payment_id ||
       payment.order_id !== razorpay_order_id ||
       payment.status !== 'captured' ||
       paymentAmount !== expectedAmount ||
@@ -734,7 +686,10 @@ exports.verifyPayment = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Payment details do not match the order.' });
     }
 
-    const paidOrder = await Order.findOneAndUpdate(
+    if (await rejectLateCouponPayment(order, payment)) {
+      return res.status(409).json({ success: false, message: 'Payment started after coupon expiry. A refund was requested.' });
+    }
+    const paidOrder = await captureOrder(
       {
         _id: order._id,
         buyerId: req.user._id,
@@ -750,9 +705,8 @@ exports.verifyPayment = async (req, res) => {
           'payment.reservationExpiresAt': null,
           'payment.expiryCheckStartedAt': null
         }
-      },
-      { new: true }
-    ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+      }
+    );
 
     if (!paidOrder) {
       const latestOrder = await Order.findOne({
@@ -767,7 +721,7 @@ exports.verifyPayment = async (req, res) => {
         await enqueueOrderFulfillment(latestOrder, { source: 'verify-payment-retry' });
         return res.json({ success: true, orderNumber: latestOrder.orderNumber, orderId: latestOrder._id });
       }
-      if (latestOrder?.status === 'failed' && latestOrder.payment?.expiredAt && latestOrder.inventoryReleased) {
+      if (['failed', 'cancelled'].includes(latestOrder?.status) && latestOrder.payment?.expiredAt && latestOrder.inventoryReleased) {
         await refundExpiredCapturedPayment(latestOrder, payment);
         return res.status(409).json({
           success: false,
@@ -816,243 +770,305 @@ exports.razorpayWebhook = async (req, res) => {
       return res.status(400).json({ success: false });
     }
 
-    if (event.event === 'payment.captured') {
-      const paymentEntity = event.payload?.payment?.entity || {};
-      const rzpOrderId = paymentEntity.order_id;
-      const rzpPaymentId = boundedString(paymentEntity.id, PAYMENT_ID_MAX_LENGTH);
-      if (!rzpOrderId) return res.json({ success: true });
+    if (!event || typeof event.event !== 'string') return res.status(400).json({ success: false });
+    const status = await require('../services/financialEvents').receive(event, req.app?.get('io'));
+    if (status === 200) return res.json({ success: true });
+    return res.status(status).json({ success: false });
+  } catch (error) {
+    console.error('[payments] Webhook storage or validation failed', { code: Number(error.code) || 0 });
+    return res.status(503).json({ success: false });
+  }
+};
 
-      await runOnce({
-        key: `razorpay:v2:payment-captured:${rzpPaymentId || rzpOrderId}`,
-        scope: 'razorpay-webhook-payment',
-        resourceType: 'RazorpayPayment',
-        resourceId: rzpPaymentId || rzpOrderId,
+// Invoked only after raw signature verification or a verified durable replay.
+exports.applyFinancialEvent = async (event, io) => {
+  if (event.event === 'payment.captured') {
+    const paymentEntity = event.payload?.payment?.entity || {};
+    const rzpOrderId = paymentEntity.order_id;
+    const rzpPaymentId = paymentEntity.id;
+
+    // Never consume a payment's retry key for a mismatched or unlinked event.
+    if (typeof rzpOrderId !== 'string' || !/^order_[A-Za-z0-9_]{1,90}$/.test(rzpOrderId)) {
+      return { status: 400, issue: 'payment_mismatch' };
+    }
+    const links = await Order.collection.find({ 'payment.razorpayOrderId': rzpOrderId }, {
+      projection: { total: 1, currency: 1, status: 1, orderNumber: 1, inventoryReleased: 1,
+        'payment.razorpayOrderId': 1, 'payment.razorpayPaymentId': 1, 'payment.paidAt': 1,
+        'payment.expiredAt': 1, 'payment.couponExpiresAt': 1, 'couponClaims.couponId': 1, eventDiscount: 1 },
+      limit: 2, maxTimeMS: ORDER_QUERY_MAX_TIME_MS,
+    }).toArray();
+    if (links.length !== 1) return { status: 200, issue: 'unmatched_payment' };
+    const [order] = links;
+    if (!paymentMatchesOrder(paymentEntity, order, rzpOrderId)) return { status: 400, issue: 'payment_mismatch' };
+    if (order.payment.razorpayPaymentId && order.payment.razorpayPaymentId !== rzpPaymentId) {
+      return { status: 200, issue: 'payment_mismatch' };
+    }
+    const capture = await runOnce({
+      key: `razorpay:v2:payment-captured:${rzpPaymentId}`,
+      scope: 'razorpay-webhook-payment',
+      returnRecord: false,
+      resourceType: 'RazorpayPayment',
+      resourceId: rzpPaymentId,
+      lockMs: 15 * 60 * 1000,
+      retentionMs: IDEMPOTENCY_EVENT_RETENTION_MS,
+      handler: async () => {
+        const verified = await callRazorpay(razorpay().payments.fetch(rzpPaymentId), 'Payment webhook lookup');
+        if (verified?.id !== rzpPaymentId || verified.captured !== true || verified.amount !== paymentEntity.amount ||
+            verified.currency !== order.currency || !paymentMatchesOrder(verified, order, rzpOrderId)) {
+          throw new Error('Unable to confirm captured payment.');
+        }
+        if ((order.couponClaims?.length || order.eventDiscount) && order.status === 'pending_payment') {
+          if (await rejectLateCouponPayment(order, verified)) {
+            return { expiredPaymentRefund: true, orderId: String(order._id) };
+          }
+        }
+
+        if (['failed', 'cancelled'].includes(order.status) && order.payment?.expiredAt && order.inventoryReleased) {
+          const refundResult = await refundExpiredCapturedPayment(order, verified);
+          return {
+            expiredPaymentRefund: true,
+            orderId: order._id.toString(),
+            refundResult,
+          };
+        }
+
+        if (order.status === 'paid') {
+          if (!order.payment?.razorpayPaymentId && rzpPaymentId) {
+            const attached = await Order.updateOne(
+              { _id: order._id, status: 'paid', total: order.total, currency: order.currency,
+                'payment.razorpayOrderId': rzpOrderId, 'payment.razorpayPaymentId': '' },
+              { $set: { 'payment.razorpayPaymentId': rzpPaymentId } }
+            ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+            if (!attached.matchedCount) throw Error('Paid order linkage changed.');
+          }
+          // A previous owner may have died between transaction commit
+          // and dispatch. The fulfillment job has a stable per-order ID.
+          await enqueueOrderFulfillment(order, { source: 'razorpay-webhook' });
+          return { alreadyPaid: true, orderId: order._id.toString() };
+        }
+
+        if (order.status !== 'pending_payment') {
+          if (order.payment.paidAt && order.payment.razorpayPaymentId === rzpPaymentId) {
+            return { alreadyPaid: true, orderId: String(order._id) };
+          }
+          console.warn('[paymentController] Ignored payment webhook for non-payable order:', order.orderNumber || order._id);
+          return { ignored: true, reason: 'non_payable_status', orderId: order._id.toString(), status: order.status };
+        }
+
+        const paidOrder = await captureOrder(
+          {
+            _id: order._id,
+            'payment.razorpayOrderId': rzpOrderId,
+            'payment.razorpayPaymentId': { $in: [null, '', rzpPaymentId] },
+            total: order.total, currency: order.currency,
+            status: 'pending_payment'
+          },
+          {
+            $set: {
+              status: 'paid',
+              'payment.razorpayPaymentId': rzpPaymentId,
+              'payment.paidAt': new Date(),
+              'payment.reservationExpiresAt': null,
+              'payment.expiryCheckStartedAt': null
+            }
+          }
+        );
+
+        if (paidOrder) {
+          await enqueueOrderFulfillment(paidOrder, { source: 'razorpay-webhook' });
+          return { paid: true, orderId: paidOrder._id.toString() };
+        }
+
+        const latestOrder = await Order.findById(order._id).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+        if (['failed', 'cancelled'].includes(latestOrder?.status) && latestOrder.payment?.expiredAt && latestOrder.inventoryReleased) {
+          const refundResult = await refundExpiredCapturedPayment(latestOrder, verified);
+          return {
+            expiredPaymentRefund: true,
+            orderId: latestOrder._id.toString(),
+            refundResult,
+          };
+        }
+
+        if (latestOrder?.payment?.paidAt && latestOrder.payment.razorpayPaymentId === rzpPaymentId) {
+          return { alreadyPaid: true, orderId: String(order._id) };
+        }
+        throw Error('Payment state changed during confirmation.');
+      }
+    });
+    if (capture.response?.ignored || capture.response?.skipped) return { status: 200, issue: 'payment_review' };
+    if (capture.inProgress) return { status: 503, issue: 'provider_retry' };
+  }
+
+  // ── COMPLETE refund webhook handling ──────────────────────────────────────
+  if (['refund.created', 'refund.processed', 'refund.failed'].includes(event.event)) {
+    const refundEntity = event.payload?.refund?.entity || {};
+    if (await reconcileRefundWebhook(refundEntity)) return { status: 200 };
+    const refundStatus = String(refundEntity.status || '').toLowerCase();
+    if (event.event !== 'refund.processed' || refundStatus !== 'processed') {
+      return { status: 200 };
+    }
+    const rzpRefundId = refundEntity.id;
+    const rzpOrderId = refundEntity.order_id;
+    const rzpPaymentId = refundEntity.payment_id;
+    const filter = rzpOrderId ? { 'payment.razorpayOrderId': rzpOrderId } : { 'payment.razorpayPaymentId': rzpPaymentId };
+    const orders = await Order.find(filter).limit(2).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+    if (orders.length !== 1) return { status: 200, issue: 'unmatched_refund' };
+    const [order] = orders;
+    if (order.payment.cancellationRefundId && order.payment.cancellationRefundId !== rzpRefundId) {
+      return { status: 200, issue: 'refund_mismatch' };
+    }
+    if (order.status === 'pending_payment' && !order.payment.razorpayPaymentId) {
+      return { status: 503, issue: 'provider_retry' };
+    }
+    if (!refundMatchesOrder(refundEntity, order)) return { status: 200, issue: 'refund_mismatch' };
+    const verifiedRefund = await callRazorpay(razorpay().payments.fetchRefund(rzpPaymentId, rzpRefundId), 'Refund webhook lookup');
+    if (verifiedRefund?.id !== rzpRefundId || verifiedRefund.status !== 'processed' ||
+        verifiedRefund.amount !== refundEntity.amount || verifiedRefund.currency !== order.currency ||
+        !refundMatchesOrder(verifiedRefund, order)) return { status: 503, issue: 'provider_retry' };
+    if (order?.status === 'cancelled' && order.payment?.paidAt && (order.couponClaims?.length || order.eventDiscount) &&
+        refundMatchesOrder(refundEntity, order)) {
+      await mongoose.connection.transaction(async session => {
+        if (order.eventDiscount || order.settlementVersion) {
+          const changed = await Order.updateOne({ _id: order._id, status: 'cancelled',
+            'payment.cancellationRefundStatus': 'pending',
+            'payment.cancellationRefundId': { $in: [rzpRefundId, null] },
+          }, { $set: { 'payment.cancellationRefundStatus': 'confirmed',
+            'payment.cancellationRefundId': rzpRefundId } }, { session });
+          if (!changed.modifiedCount) return;
+        }
+        await releaseCoupons(order, session);
+      }, { writeConcern: { w: 'majority' } });
+      return { status: 200 };
+    }
+    if (order && REFUNDABLE_ORDER_STATUSES.has(order.status)) {
+      const refund = await runOnce({
+        key: `razorpay:refund-processed:${rzpRefundId}`,
+        scope: 'razorpay-webhook-refund',
+        resourceType: 'RazorpayRefund',
+        resourceId: rzpRefundId,
         lockMs: 15 * 60 * 1000,
         retentionMs: IDEMPOTENCY_EVENT_RETENTION_MS,
         handler: async () => {
-          const order = await Order.findOne({ 'payment.razorpayOrderId': rzpOrderId })
+          const currentOrder = await Order.findById(order._id)
             .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-          if (!order) return { ignored: true, reason: 'order_not_found', razorpayOrderId: rzpOrderId };
-
-          if (!paymentMatchesOrder(paymentEntity, order, rzpOrderId)) {
-            console.warn('[paymentController] Ignored payment webhook with mismatched payment data:', rzpOrderId);
-            return { ignored: true, reason: 'payment_mismatch', orderId: order._id.toString() };
+          if (!currentOrder || !REFUNDABLE_ORDER_STATUSES.has(currentOrder.status)) {
+            return { ignored: true, reason: 'order_not_refundable', orderId: order._id.toString() };
+          }
+          if (!refundMatchesOrder(refundEntity, currentOrder)) {
+            console.warn('[paymentController] Ignored non-full or mismatched refund webhook for order:', currentOrder.orderNumber || currentOrder._id);
+            return { ignored: true, reason: 'refund_mismatch', orderId: currentOrder._id.toString() };
           }
 
-          if (order.status === 'failed' && order.payment?.expiredAt && order.inventoryReleased) {
-            const refundResult = await refundExpiredCapturedPayment(order, paymentEntity);
-            return {
-              expiredPaymentRefund: true,
-              orderId: order._id.toString(),
-              refundResult,
-            };
+          const claimed = await Order.updateOne({
+            _id: currentOrder._id,
+            status: { $in: [...REFUNDABLE_ORDER_STATUSES] },
+            returnRefundCommittedMinor: { $in: [0, null] },
+            returnRefundCount: { $in: [0, null] },
+            returnReplacementCount: { $in: [0, null] },
+            fullRefundProcessingId: { $in: [rzpRefundId, null] },
+          }, { $set: { fullRefundProcessingId: rzpRefundId } }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+          if (!claimed.matchedCount) {
+            console.warn('[paymentController] Full order refund needs reconciliation with existing return settlement:', currentOrder.orderNumber);
+            return { ignored: true, reason: 'item_return_reconciliation', orderId: currentOrder._id.toString() };
           }
 
-          if (order.status === 'paid') {
-            if (!order.payment?.razorpayPaymentId && rzpPaymentId) {
-              await Order.updateOne(
-                { _id: order._id, 'payment.razorpayPaymentId': '' },
-                { $set: { 'payment.razorpayPaymentId': rzpPaymentId } }
-              ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+          const wasFulfilled = Boolean(currentOrder.payment?.paidAt) || FULFILLED_ORDER_STATUSES.has(currentOrder.status);
+
+          // 1. Restore reserved physical stock exactly once across cancellation,
+          // expiry, and refund races.
+          await releasePhysicalStockOnce(currentOrder);
+          if (wasFulfilled) {
+            // An early refund may precede queue delivery. New paid orders
+            // carry a durable dispatch and a transactional marker per sale.
+            const dispatch = await require('../models/FinancialEvent').exists({
+              _id: require('../services/financialEvents').fulfillmentKey(currentOrder._id),
+            });
+            for (const [productId, qty] of orderProductQuantities(currentOrder.items)) {
+              await runDatabaseOnce({
+                key: `razorpay:refund-sales:${rzpRefundId}:${productId}`,
+                scope: 'razorpay-refund-sales',
+                resourceType: 'Product',
+                resourceId: productId,
+                handler: async session => {
+                  if (dispatch && !await require('../models/IdempotencyKey').exists({
+                    key: `order:${currentOrder._id}:product-sales:${productId}`, status: 'completed',
+                  }).session(session)) return;
+                  await Product.findByIdAndUpdate(productId, { $inc: { 'stats.sales': -qty } }, { session })
+                    .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+                }
+              });
             }
-            return { alreadyPaid: true, orderId: order._id.toString() };
+            // 3. Reverse coupon usage
+            if (!currentOrder.couponClaims?.length && currentOrder.couponCode) {
+              await runDatabaseOnce({
+                key: `razorpay:refund-coupon:${rzpRefundId}:${String(currentOrder.couponCode).toUpperCase()}`,
+                scope: 'razorpay-refund-coupon',
+                resourceType: 'Coupon',
+                resourceId: String(currentOrder.couponCode).toUpperCase(),
+                handler: async session => {
+                  await Coupon.findOneAndUpdate(
+                    { code: currentOrder.couponCode, 'usedBy.orderId': currentOrder._id, usedCount: { $gt: 0 } },
+                    { $inc: { usedCount: -1 }, $pull: { usedBy: { orderId: currentOrder._id } } }, { session }
+                  ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+                }
+              });
+            }
+            // 4. Reverse seller earnings
+            await runDatabaseOnce({
+              key: `razorpay:refund-earnings:${rzpRefundId}:${currentOrder._id}`,
+              scope: 'razorpay-refund-earnings',
+              resourceType: 'Order',
+              resourceId: currentOrder._id.toString(),
+              handler: session => reverseEarningsForOrder(currentOrder._id, session)
+            });
           }
 
-          if (order.status !== 'pending_payment') {
-            console.warn('[paymentController] Ignored payment webhook for non-payable order:', order.orderNumber || order._id);
-            return { ignored: true, reason: 'non_payable_status', orderId: order._id.toString(), status: order.status };
+          // 5. Notify buyer and seller
+          if (io) {
+            io.to(`user:${currentOrder.buyerId}`).emit('notification:refund', {
+              message: `Refund for order ${currentOrder.orderNumber} has been processed.`,
+            });
+            const sids = [...new Set(currentOrder.items.map(i => i.sellerId.toString()))];
+            for (const sid of sids) {
+              io.to(`user:${sid}`).emit('notification:order_refunded', {
+                message: `Order ${currentOrder.orderNumber} has been refunded.`,
+              });
+            }
           }
+          await enqueueEmailJob('buyer-order-refunded', {
+            userId: currentOrder.buyerId.toString(),
+            orderId: currentOrder._id.toString(),
+            orderNumber: currentOrder.orderNumber,
+          }, {
+            jobId: `buyer-order-refunded-${currentOrder._id}`
+          });
 
-          const paidOrder = await Order.findOneAndUpdate(
+          const refundedOrder = await Order.findOneAndUpdate(
             {
-              _id: order._id,
-              'payment.razorpayOrderId': rzpOrderId,
-              status: 'pending_payment'
+              _id: currentOrder._id,
+              status: { $in: [...REFUNDABLE_ORDER_STATUSES] }
             },
             {
               $set: {
-                status: 'paid',
-                'payment.razorpayPaymentId': rzpPaymentId,
-                'payment.paidAt': new Date(),
-                'payment.reservationExpiresAt': null,
-                'payment.expiryCheckStartedAt': null
+                status: 'refunded',
+                notes: boundedString(`${currentOrder.notes || ''} Refund ID: ${rzpRefundId}`, 1000)
               }
             },
-            { new: true }
+            { returnDocument: 'after' }
           ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
 
-          if (paidOrder) {
-            await enqueueOrderFulfillment(paidOrder, { source: 'razorpay-webhook' });
-            return { paid: true, orderId: paidOrder._id.toString() };
+          if (!refundedOrder) {
+            return { skipped: true, reason: 'status_race_lost', orderId: currentOrder._id.toString() };
           }
 
-          const latestOrder = await Order.findById(order._id).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-          if (latestOrder?.status === 'failed' && latestOrder.payment?.expiredAt && latestOrder.inventoryReleased) {
-            const refundResult = await refundExpiredCapturedPayment(latestOrder, paymentEntity);
-            return {
-              expiredPaymentRefund: true,
-              orderId: latestOrder._id.toString(),
-              refundResult,
-            };
-          }
-
-          return { skipped: true, reason: 'status_race_lost', orderId: order._id.toString() };
+          return { refunded: true, orderId: refundedOrder._id.toString() };
         }
       });
+      if (refund.response?.ignored || refund.response?.skipped) return { status: 200, issue: 'refund_review' };
+      if (refund.inProgress) return { status: 503, issue: 'provider_retry' };
     }
-
-    // ── COMPLETE refund webhook handling ──────────────────────────────────────
-    if (['refund.created', 'refund.processed', 'refund.failed'].includes(event.event)) {
-      const refundEntity = event.payload?.refund?.entity || {};
-      if (await reconcileRefundWebhook(refundEntity)) return res.json({ success: true });
-      const refundStatus = String(refundEntity.status || '').toLowerCase();
-      if (event.event !== 'refund.processed' && refundStatus !== 'processed') {
-        return res.json({ success: true });
-      }
-      const rzpRefundId = boundedString(refundEntity.id, PAYMENT_ID_MAX_LENGTH);
-      if (!rzpRefundId) return res.json({ success: true });
-
-      const rzpOrderId = refundEntity.order_id;
-      const rzpPaymentId = refundEntity.payment_id;
-      let order = null;
-      if (rzpOrderId) {
-        order = await Order.findOne({ 'payment.razorpayOrderId': rzpOrderId })
-          .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-      } else if (rzpPaymentId) {
-        order = await Order.findOne({ 'payment.razorpayPaymentId': rzpPaymentId })
-          .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-      }
-      if (order && REFUNDABLE_ORDER_STATUSES.has(order.status)) {
-        await runOnce({
-          key: `razorpay:refund-processed:${rzpRefundId}`,
-          scope: 'razorpay-webhook-refund',
-          resourceType: 'RazorpayRefund',
-          resourceId: rzpRefundId,
-          lockMs: 15 * 60 * 1000,
-          retentionMs: IDEMPOTENCY_EVENT_RETENTION_MS,
-          handler: async () => {
-            const currentOrder = await Order.findById(order._id)
-              .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-            if (!currentOrder || !REFUNDABLE_ORDER_STATUSES.has(currentOrder.status)) {
-              return { ignored: true, reason: 'order_not_refundable', orderId: order._id.toString() };
-            }
-            if (!refundMatchesOrder(refundEntity, currentOrder)) {
-              console.warn('[paymentController] Ignored non-full or mismatched refund webhook for order:', currentOrder.orderNumber || currentOrder._id);
-              return { ignored: true, reason: 'refund_mismatch', orderId: currentOrder._id.toString() };
-            }
-
-            const claimed = await Order.updateOne({
-              _id: currentOrder._id,
-              status: { $in: [...REFUNDABLE_ORDER_STATUSES] },
-              returnRefundCommittedMinor: { $in: [0, null] },
-              returnRefundCount: { $in: [0, null] },
-              returnReplacementCount: { $in: [0, null] },
-              fullRefundProcessingId: { $in: [rzpRefundId, null] },
-            }, { $set: { fullRefundProcessingId: rzpRefundId } }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-            if (!claimed.matchedCount) {
-              console.warn('[paymentController] Full order refund needs reconciliation with existing return settlement:', currentOrder.orderNumber);
-              return { ignored: true, reason: 'item_return_reconciliation', orderId: currentOrder._id.toString() };
-            }
-
-            const wasFulfilled = Boolean(currentOrder.payment?.paidAt) || FULFILLED_ORDER_STATUSES.has(currentOrder.status);
-
-            // 1. Restore reserved physical stock exactly once across cancellation,
-            // expiry, and refund races.
-            await releasePhysicalStockOnce(currentOrder);
-            if (wasFulfilled) {
-              // 2. Decrement sales counter
-              for (const [productId, qty] of orderProductQuantities(currentOrder.items)) {
-                await runOnce({
-                  key: `razorpay:refund-sales:${rzpRefundId}:${productId}`,
-                  scope: 'razorpay-refund-sales',
-                  resourceType: 'Product',
-                  resourceId: productId,
-                  handler: async () => {
-                    await Product.findByIdAndUpdate(productId, { $inc: { 'stats.sales': -qty } })
-                      .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-                    return { orderId: currentOrder._id.toString(), qty };
-                  }
-                });
-              }
-              // 3. Reverse coupon usage
-              if (currentOrder.couponCode) {
-                await runOnce({
-                  key: `razorpay:refund-coupon:${rzpRefundId}:${String(currentOrder.couponCode).toUpperCase()}`,
-                  scope: 'razorpay-refund-coupon',
-                  resourceType: 'Coupon',
-                  resourceId: String(currentOrder.couponCode).toUpperCase(),
-                  handler: async () => {
-                    await Coupon.findOneAndUpdate(
-                      { code: currentOrder.couponCode, usedCount: { $gt: 0 } },
-                      { $inc: { usedCount: -1 }, $pull: { usedBy: { orderId: currentOrder._id } } }
-                    ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-                    return { orderId: currentOrder._id.toString(), couponCode: currentOrder.couponCode };
-                  }
-                });
-              }
-              // 4. Reverse seller earnings
-              await runOnce({
-                key: `razorpay:refund-earnings:${rzpRefundId}:${currentOrder._id}`,
-                scope: 'razorpay-refund-earnings',
-                resourceType: 'Order',
-                resourceId: currentOrder._id.toString(),
-                handler: async () => {
-                  await reverseEarningsForOrder(currentOrder._id);
-                  return { orderId: currentOrder._id.toString() };
-                }
-              });
-            }
-
-            // 5. Notify buyer and seller
-            const io = req.app.get('io');
-            if (io) {
-              io.to(`user:${currentOrder.buyerId}`).emit('notification:refund', {
-                message: `Refund for order ${currentOrder.orderNumber} has been processed.`,
-              });
-              const sids = [...new Set(currentOrder.items.map(i => i.sellerId.toString()))];
-              for (const sid of sids) {
-                io.to(`user:${sid}`).emit('notification:order_refunded', {
-                  message: `Order ${currentOrder.orderNumber} has been refunded.`,
-                });
-              }
-            }
-            await enqueueEmailJob('buyer-order-refunded', {
-              userId: currentOrder.buyerId.toString(),
-              orderId: currentOrder._id.toString(),
-              orderNumber: currentOrder.orderNumber,
-            }, {
-              jobId: `buyer-order-refunded:${currentOrder._id}`
-            });
-
-            const refundedOrder = await Order.findOneAndUpdate(
-              {
-                _id: currentOrder._id,
-                status: { $in: [...REFUNDABLE_ORDER_STATUSES] }
-              },
-              {
-                $set: {
-                  status: 'refunded',
-                  notes: boundedString(`${currentOrder.notes || ''} Refund ID: ${rzpRefundId}`, 1000)
-                }
-              },
-              { new: true }
-            ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-
-            if (!refundedOrder) {
-              return { skipped: true, reason: 'status_race_lost', orderId: currentOrder._id.toString() };
-            }
-
-            return { refunded: true, orderId: refundedOrder._id.toString() };
-          }
-        });
-      }
-    }
-
-    res.json({ success: true });
-  } catch (error) {
-    logError('[paymentController] webhook error:', error);
-    res.status(500).json({ success: false });
   }
+  return { status: 200 };
 };
 
 // ─────────────────────────────────────────────────────────────────────────────

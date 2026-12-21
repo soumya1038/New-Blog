@@ -17,7 +17,11 @@ const createCheckoutIdempotencyKey = () => {
 const RazorpayButton = ({
   items,
   shippingAddress,
-  couponCode,
+  coupon,
+  cartQuote,
+  onPriceChange,
+  onReserved,
+  onBusyChange,
   onSuccess,
   onFailure,
   disabled = false,
@@ -42,6 +46,10 @@ const RazorpayButton = ({
     }
   }, [loading]);
 
+  useEffect(() => {
+    onBusyChange?.(loading);
+  }, [loading, onBusyChange]);
+
   const loadScript = () =>
     new Promise((resolve) => {
       if (window.Razorpay) return resolve(true);
@@ -63,6 +71,9 @@ const RazorpayButton = ({
         return;
       }
 
+      if (coupon && coupon.deadline <= Date.now()) throw new Error('Coupon time ended.');
+      if (coupon) idempotencyKeyRef.current = 'coupon-' + coupon.holdId;
+      else if (idempotencyKeyRef.current.startsWith('coupon-')) idempotencyKeyRef.current = '';
       if (!idempotencyKeyRef.current) {
         idempotencyKeyRef.current = createCheckoutIdempotencyKey();
       }
@@ -71,7 +82,10 @@ const RazorpayButton = ({
         {
           items: items.map(i => ({ productId: i.productId || i._id, qty: i.qty || 1, variantId: i.variantId })),
           shippingAddress: shippingAddress || {},
-          couponCode: couponCode || '',
+          ...(!coupon && cartQuote && { couponQuote: cartQuote }),
+          ...(coupon && {
+            couponCodes: coupon.coupons.map(row => row.code), couponQuote: coupon.couponQuote, couponHoldId: coupon.holdId,
+          }),
           currency: 'INR',
         },
         {
@@ -99,7 +113,16 @@ const RazorpayButton = ({
         return;
       }
 
+      const remaining = coupon && Math.floor(Math.min(coupon.deadline - Date.now(),
+        Date.parse(data.couponExpiresAt) - Date.parse(data.serverNow)) / 1000);
+      if (coupon && !(remaining > 0)) {
+        setLoading(false);
+        onFailure?.('Coupon time ended. Check your order before trying again.');
+        return;
+      }
+      if (coupon) onReserved?.();
       const options = {
+        ...(coupon && { timeout: remaining }),
         key: data.keyId,
         amount: data.amount,
         currency: data.currency || 'INR',
@@ -133,7 +156,7 @@ const RazorpayButton = ({
         theme: { color: '#c9a227' },
         modal: {
           ondismiss: () => {
-            onFailure && onFailure('Payment cancelled.');
+            onFailure?.(coupon ? 'Payment closed. You can retry while the timer is running.' : 'Payment cancelled.');
             setLoading(false);
           },
         },
@@ -146,6 +169,7 @@ const RazorpayButton = ({
       });
       rzp.open();
     } catch (err) {
+      if (err.response?.data?.code === 'QUOTE_CHANGED') onPriceChange?.();
       if (err.response?.status === 409 && !err.response?.data?.retryAfterSeconds) {
         idempotencyKeyRef.current = '';
       }

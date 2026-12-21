@@ -22,6 +22,11 @@ const orderSchema = new mongoose.Schema({
     qty:        { type: Number, default: 1 },
     subtotal:   { type: Number },
     couponDiscountMinor: { type: Number, min: 0, validate: Number.isSafeInteger, immutable: true },
+    eventDiscountMinor: { type: Number, min: 0, validate: Number.isSafeInteger, immutable: true },
+    eventName: { type: String, immutable: true },
+    chargedMinor: { type: Number, min: 0, validate: Number.isSafeInteger, immutable: true },
+    appliedCode: { type: String, immutable: true },
+    shippingDiscountMinor: { type: Number, min: 0, validate: Number.isSafeInteger, immutable: true },
     thumbnail:  { type: String, default: '' },
     returnPolicy: {
       type: new mongoose.Schema({
@@ -34,6 +39,29 @@ const orderSchema = new mongoose.Schema({
   }],
 
   couponCode:     { type: String, default: '' },
+  couponReleasedAt: Date,
+  buyerHiddenAt: Date,
+  couponClaims: {
+    type: [new mongoose.Schema({
+      couponId: { type: mongoose.Schema.Types.ObjectId, required: true },
+      code: { type: String, required: true },
+      amountPaise: { type: Number, required: true, min: 1, validate: Number.isSafeInteger },
+    }, { _id: false })],
+    immutable: true, default: undefined,
+  },
+  eventDiscount: { type: Number, immutable: true, min: 0 },
+  settlementVersion: { type: Number, immutable: true, enum: [1] },
+  sellerPricing: {
+    type: [new mongoose.Schema({
+      sellerId: String, grossMinor: Number, platformMinor: Number, gatewayMinor: Number,
+      platformRate: Number, gatewayRate: Number,
+      event: new mongoose.Schema({
+        eventId: String, revision: Number, name: String, kind: String, value: Number, priority: Number,
+        minimumBasisPoints: Number, amountPaise: Number, commissionBasisPoints: Number, commissionPaise: Number,
+      }, { _id: false }),
+    }, { _id: false })],
+    default: undefined, immutable: true, select: false,
+  },
   couponDiscount: { type: Number, default: 0 },
   shippingFee:    { type: Number, default: 0 },
   platformFee:    { type: Number, default: 0 },
@@ -52,6 +80,9 @@ const orderSchema = new mongoose.Schema({
     razorpayPaymentId:  { type: String, default: '' },
     razorpaySignature:  { type: String, default: '' },
     paidAt:             { type: Date,   default: null },
+    cancellationRefundStatus: { type: String, enum: ['pending', 'confirmed'] },
+    cancellationRefundId: String,
+    couponExpiresAt: { type: Date, immutable: true },
     reservationExpiresAt: { type: Date, default: null },
     expiryCheckStartedAt: { type: Date, default: null },
     expiredAt:            { type: Date, default: null },
@@ -141,18 +172,17 @@ const getNextOrderNumber = async (doc) => {
   return `LEK-${year}-${String(counter.seq).padStart(4, '0')}`;
 };
 
-orderSchema.pre('save', async function (next) {
-  try {
-    if (!this.orderNumber) {
-      this.orderNumber = await getNextOrderNumber(this);
-    }
-    next();
-  } catch (error) {
-    next(error);
+orderSchema.pre('save', async function () {
+  if (!this.orderNumber) {
+    this.orderNumber = await getNextOrderNumber(this);
   }
 });
 
 orderSchema.index({ buyerId: 1, createdAt: -1 });
+orderSchema.index({ 'couponClaims.couponId': 1, couponReleasedAt: 1 },
+  { partialFilterExpression: { 'couponClaims.couponId': { $exists: true } } });
+orderSchema.index({ buyerId: 1, 'couponClaims.couponId': 1, couponReleasedAt: 1 },
+  { partialFilterExpression: { 'couponClaims.couponId': { $exists: true } } });
 orderSchema.index({ 'items.sellerId': 1, createdAt: -1 });
 orderSchema.index({ buyerId: 1, status: 1, createdAt: -1 });
 orderSchema.index({ 'items.sellerId': 1, status: 1, createdAt: -1 });
@@ -161,6 +191,9 @@ orderSchema.index({ 'items.productId': 1, createdAt: -1 });
 orderSchema.index({ status: 1, 'payment.reservationExpiresAt': 1, 'payment.expiryCheckStartedAt': 1, _id: 1 });
 orderSchema.index({ status: 1, 'shipping.shippedAt': 1, _id: 1 });
 orderSchema.index({ 'payment.razorpayOrderId': 1 });
+orderSchema.index({ 'payment.razorpayPaymentId': 1 }, { sparse: true });
+orderSchema.index({ 'payment.cancellationRefundStatus': 1, updatedAt: 1 },
+  { partialFilterExpression: { 'payment.cancellationRefundStatus': 'pending' } });
 orderSchema.index({ 'shipping.trackingNumber': 1 }, { sparse: true });
 orderSchema.index(
   { buyerId: 1, checkoutKeyHash: 1 },

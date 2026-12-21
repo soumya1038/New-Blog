@@ -1,10 +1,12 @@
 import React from 'react';
 import { Plus, Tag, Trash2, ToggleLeft, ToggleRight } from 'lucide-react';
+import OfferCampaigns, { CouponScope } from '../OfferCampaigns';
 import SellerStatusPill from './SellerStatusPill';
 import { formatInrExact } from '../../utils/sellerDashboardFormat';
 
 export default function SellerPricingOffersSection({
   coupons = [],
+  products = [],
   priceRequests = [],
   subTab,
   setSubTab,
@@ -37,7 +39,7 @@ export default function SellerPricingOffersSection({
         <div>
           <h1 className="sd-display text-2xl font-semibold">Pricing & Offers</h1>
           <p className="text-sm mt-1" style={{ color: 'var(--sd-text-secondary)' }}>
-            Manage store coupons and request price increases.
+            Create coupons, review campaigns and request price changes.
           </p>
         </div>
         {subTab === 'price-tokens' && (
@@ -59,6 +61,7 @@ export default function SellerPricingOffersSection({
       >
         {[
           { id: 'coupons', label: `Coupons (${coupons.length})` },
+          { id: 'campaigns', label: 'Campaigns' },
           { id: 'price-tokens', label: `Price-change tokens (${priceRequests.length})` },
         ].map((item) => {
           const active = subTab === item.id;
@@ -80,6 +83,7 @@ export default function SellerPricingOffersSection({
         })}
       </div>
 
+      {subTab === 'campaigns' && <OfferCampaigns />}
       {subTab === 'coupons' && (
         <div className="space-y-5">
           <div className="sd-card p-5 space-y-4">
@@ -203,6 +207,7 @@ export default function SellerPricingOffersSection({
                 />
               </div>
             </div>
+            <CouponScope products={products} form={couponForm} update={setCouponForm} />
             <button
               type="button"
               disabled={creatingCoupon}
@@ -289,6 +294,8 @@ export default function SellerPricingOffersSection({
                           </td>
                           <td className="px-4 py-3 text-right sd-tabular">
                             {cp.usedCount} / {cp.usageLimit ?? '∞'}
+                            {cp.reservedCount > 0 && <small className="block">{cp.reservedCount} held</small>}
+                            {cp.budgetCapPaise && <small className="block">₹{(cp.allocatedPaise || 0) / 100} of ₹{cp.budgetCapPaise / 100}</small>}
                           </td>
                           <td
                             className="px-4 py-3 text-xs sd-tabular"

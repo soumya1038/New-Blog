@@ -17,6 +17,8 @@ const ORDER_QUERY_MAX_TIME_MS = parsePositiveInt(process.env.ORDER_QUERY_MAX_TIM
 const SCHEDULER_COMMAND_TIMEOUT_MS = parsePositiveInt(process.env.QUEUE_SCHEDULER_COMMAND_TIMEOUT_MS, 10000);
 const QUEUE_NAME = 'auto-complete-orders';
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+const SCHEDULE_ID = 'auto-complete-orders-recurring';
+const SCHEDULE_PATTERN = '0 */6 * * *';
 
 let initialized = false;
 let connection = null;
@@ -170,6 +172,10 @@ const initializeBullQueue = () => {
   }), 'Redis connection');
 
   autoCompleteQueue = attachQueueErrorLogger(new Queue(QUEUE_NAME, { connection }), 'queue');
+};
+
+const startWorker = () => {
+  if (worker) return;
   worker = attachQueueErrorLogger(new Worker(QUEUE_NAME, runAutoComplete, { connection }), 'worker');
 
   worker.on('failed', (job, err) => {
@@ -178,6 +184,29 @@ const initializeBullQueue = () => {
   worker.on('stalled', (jobId) => {
     console.warn(`[autoCompleteOrders] Job stalled: ${String(jobId || '').slice(0, 128)}`);
   });
+};
+
+// The old six-hour interval was aligned to UTC boundaries. An interval
+// scheduler can fire immediately on registration, so use explicit boundaries.
+const expectedSchedule = row => row?.key === SCHEDULE_ID && row.name === 'run' &&
+  row.pattern === SCHEDULE_PATTERN && row.tz === 'UTC';
+
+async function scheduleHealthy() {
+  if (!autoCompleteQueue || !worker?.isRunning() || worker.isPaused()) return false;
+  const entries = await autoCompleteQueue.getJobSchedulers(0, 1);
+  return entries.length === 1 && expectedSchedule(entries[0]) &&
+    Number.isSafeInteger(entries[0].next) && entries[0].next >= Date.now() - 60000;
+}
+
+const configureSchedule = async queue => {
+  const schedules = await withSchedulerTimeout(queue.getJobSchedulers(0, 1), 'auto-complete scheduler lookup');
+  if (schedules.some(row => !expectedSchedule(row))) {
+    const error = new Error('Unexpected auto-complete schedule. Review legacy schedules with BullMQ 5 before startup.');
+    error.code = 'ORDER_SCHEDULE_CONFLICT';
+    throw error;
+  }
+  await withSchedulerTimeout(queue.upsertJobScheduler(SCHEDULE_ID,
+    { pattern: SCHEDULE_PATTERN, tz: 'UTC' }, { name: 'run', data: {} }), 'auto-complete scheduling');
 };
 
 const scheduleJob = async () => {
@@ -192,33 +221,13 @@ const scheduleJob = async () => {
   try {
     initializeBullQueue();
 
-    const repeatables = await withSchedulerTimeout(
-      autoCompleteQueue.getRepeatableJobs(),
-      'auto-complete repeatable-job lookup'
-    );
-    for (const repeatable of repeatables) {
-      await withSchedulerTimeout(
-        autoCompleteQueue.removeRepeatableByKey(repeatable.key),
-        'auto-complete repeatable-job cleanup'
-      );
-    }
-
-    await withSchedulerTimeout(
-      autoCompleteQueue.add(
-        'run',
-        {},
-        {
-          repeat: { every: SIX_HOURS_MS },
-          jobId: 'auto-complete-orders-recurring',
-        }
-      ),
-      'auto-complete repeatable-job scheduling'
-    );
+    await configureSchedule(autoCompleteQueue);
+    startWorker();
     console.log('[autoCompleteOrders] Scheduled to run every 6 hours.');
   } catch (error) {
     await closeBullResources();
     initialized = false;
-    if (process.env.NODE_ENV === 'production') {
+    if (process.env.NODE_ENV === 'production' || error.code === 'ORDER_SCHEDULE_CONFLICT') {
       throw error;
     }
     logWarn('[autoCompleteOrders] Failed to schedule BullMQ job. Using local interval fallback.', error);
@@ -231,8 +240,9 @@ const triggerNow = async () => {
     return runAutoComplete();
   }
 
-  initializeBullQueue();
+  if (!worker) await scheduleJob();
+  if (!worker) throw new Error('Auto-complete scheduler unavailable');
   return autoCompleteQueue.add('run-now', {}, { jobId: `manual-${Date.now()}` });
 };
 
-module.exports = { scheduleJob, triggerNow };
+module.exports = { scheduleJob, triggerNow, configureSchedule, scheduleHealthy };

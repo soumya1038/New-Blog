@@ -1807,7 +1807,7 @@ exports.addReaction = async (req, res) => {
       await runTransactionWithRetry(async session => {
         if (topicScope) await checkTopicAction(message, req.user._id, session);
         updatedMessage = await Message.findOneAndUpdate(
-          { _id: messageId, deletedForEveryone: { $ne: true }, ...(topicScope ? { deletedBy: { $ne: req.user._id }, ...unexpiredMedia() } : {}) }, updatePipeline, { new: true, session }
+          { _id: messageId, deletedForEveryone: { $ne: true }, ...(topicScope ? { deletedBy: { $ne: req.user._id }, ...unexpiredMedia() } : {}) }, updatePipeline, { updatePipeline: true, new: true, session }
         ).select('reactions');
         if (!updatedMessage || !dualWrite) return;
         await MessageReaction.findOneAndUpdate(
@@ -1822,7 +1822,7 @@ exports.addReaction = async (req, res) => {
       }
     } else {
       updatedMessage = await Message.findOneAndUpdate(
-        { _id: messageId, deletedForEveryone: { $ne: true } }, updatePipeline, { new: true }
+        { _id: messageId, deletedForEveryone: { $ne: true } }, updatePipeline, { updatePipeline: true, new: true }
       )
       .select('reactions')
       .populate('reactions.user', 'name username fullName')
@@ -1995,7 +1995,7 @@ exports.pinMessage = async (req, res) => {
     let pinResult;
     if (isNormalizedMutationsDualWriteEnabled() && message.conversation) {
       await runTransactionWithRetry(async session => {
-        pinResult = await Message.updateOne(pinFilter, pinPipeline, { session }).maxTimeMS(MESSAGE_QUERY_MAX_TIME_MS);
+        pinResult = await Message.updateOne(pinFilter, pinPipeline, { updatePipeline: true, session }).maxTimeMS(MESSAGE_QUERY_MAX_TIME_MS);
         if (pinResult.matchedCount === 1) {
           await ConversationPin.findOneAndUpdate(
             { conversation: message.conversation, message: messageId, pinnedBy: req.user._id },
@@ -2005,7 +2005,7 @@ exports.pinMessage = async (req, res) => {
         }
       });
     } else {
-      pinResult = await Message.updateOne(pinFilter, pinPipeline).maxTimeMS(MESSAGE_QUERY_MAX_TIME_MS);
+      pinResult = await Message.updateOne(pinFilter, pinPipeline, { updatePipeline: true }).maxTimeMS(MESSAGE_QUERY_MAX_TIME_MS);
     }
     if (pinResult.matchedCount !== 1) {
       return res.status(404).json({ message: 'Message not found' });

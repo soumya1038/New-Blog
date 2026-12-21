@@ -97,7 +97,7 @@ const incrementGroupUnreadCounts = async ({ groupId, senderId, memberIds = [] } 
           },
         },
       },
-    ]
+    ], { updatePipeline: true }
   );
 
   return {

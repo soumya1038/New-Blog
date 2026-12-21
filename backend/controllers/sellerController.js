@@ -2,6 +2,7 @@ const User             = require('../models/User');
 const SellerApplication= require('../models/SellerApplication');
 const StoreSettings    = require('../models/StoreSettings');
 const Product          = require('../models/Product');
+const SellerEarning    = require('../models/SellerEarning');
 const Order            = require('../models/Order');
 const Notification     = require('../models/Notification');
 const { encrypt }      = require('../utils/encryption');
@@ -549,7 +550,7 @@ exports.getSellerStats = async (req, res) => {
     const revenueWindowEnd = new Date();
     const thirtyDaysAgo = new Date(revenueWindowEnd.getTime() - 30 * 24 * 60 * 60 * 1000);
 
-    const [totalProducts, activeProducts, pendingOrders, orderStatsRows, revenueRows] = await Promise.all([
+    const [totalProducts, activeProducts, pendingOrders, [report]] = await Promise.all([
       Product.countDocuments({ sellerId, status: { $ne: 'archived' } })
         .maxTimeMS(SELLER_QUERY_MAX_TIME_MS),
       Product.countDocuments({ sellerId, status: 'active' })
@@ -559,53 +560,50 @@ exports.getSellerStats = async (req, res) => {
         status: { $in: ['paid', 'processing'] },
       }).maxTimeMS(SELLER_QUERY_MAX_TIME_MS),
       Order.aggregate([
-        { $match: { 'items.sellerId': sellerObjectId, status: { $in: revenueStatuses } } },
-        { $unwind: '$items' },
-        { $match: { 'items.sellerId': sellerObjectId } },
-        {
-          $group: {
-            _id: null,
-            orderIds: { $addToSet: '$_id' },
-            totalRevenue: { $sum: { $ifNull: ['$items.subtotal', 0] } },
-          },
-        },
-        {
-          $project: {
-            _id: 0,
-            totalOrders: { $size: '$orderIds' },
-            totalRevenue: 1,
-          },
-        },
-      ]).option({ maxTimeMS: SELLER_QUERY_MAX_TIME_MS }),
-      Order.aggregate([
-        {
-          $match: {
-            'items.sellerId': sellerObjectId,
-            status: { $in: revenueStatuses },
-            createdAt: { $gte: thirtyDaysAgo, $lte: revenueWindowEnd },
-          },
-        },
-        { $unwind: '$items' },
-        { $match: { 'items.sellerId': sellerObjectId } },
-        {
-          $group: {
-            _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
-            total: { $sum: { $ifNull: ['$items.subtotal', 0] } },
-          },
-        },
-        { $sort: { _id: 1 } },
+        { $match: { 'items.sellerId': sellerObjectId, currency: 'INR', status: { $in: revenueStatuses } } },
+        // One row per order. Use the booked seller gross on orders with return
+        // cases, since only confirmed refunds change the earning.
+        { $project: {
+          createdAt: 1,
+          returnOrder: { $cond: [{ $gt: ['$returnRefundCount', 0] }, '$_id', null] },
+          charged: { $sum: { $map: {
+            input: { $filter: { input: '$items', as: 'item', cond: { $eq: ['$$item.sellerId', sellerObjectId] } } },
+            as: 'item',
+            in: { $ifNull: ['$$item.chargedMinor', { $subtract: [
+              { $round: [{ $multiply: ['$$item.subtotal', 100] }, 0] },
+              { $cond: [{ $isArray: '$couponClaims' }, { $ifNull: ['$$item.couponDiscountMinor', 0] }, 0] },
+            ] }] },
+          } } },
+        } },
+        { $lookup: {
+          from: SellerEarning.collection.name, localField: 'returnOrder', foreignField: 'orderId',
+          pipeline: [{ $match: { sellerId: sellerObjectId } }, { $project: { grossAmount: 1 } }],
+          as: 'balance',
+        } },
+        { $set: { revenue: { $ifNull: [
+          { $round: [{ $multiply: [{ $first: '$balance.grossAmount' }, 100] }, 0] }, '$charged',
+        ] } } },
+        { $facet: {
+          summary: [{ $group: { _id: null, totalOrders: { $sum: 1 }, totalRevenue: { $sum: '$revenue' } } }],
+          days: [
+            { $match: { createdAt: { $gte: thirtyDaysAgo, $lte: revenueWindowEnd } } },
+            { $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } },
+              total: { $sum: '$revenue' } } },
+            { $sort: { _id: 1 } },
+          ],
+        } },
       ]).option({ maxTimeMS: SELLER_QUERY_MAX_TIME_MS }),
     ]);
 
-    const orderStats = orderStatsRows[0] || { totalOrders: 0, totalRevenue: 0 };
-    const totalRevenue = Number(orderStats.totalRevenue || 0);
+    const orderStats = report?.summary?.[0] || { totalOrders: 0, totalRevenue: 0 };
+    const totalRevenue = orderStats.totalRevenue / 100;
 
     // Revenue chart — last 30 days, grouped by day
-    const recentOrders  = revenueRows;
+    const recentOrders  = report?.days || [];
     const revenueByDay  = {};
     recentOrders.forEach(o => {
       const day  = o._id;
-      revenueByDay[day] = o.total;
+      revenueByDay[day] = o.total / 100;
     });
 
     res.json({

@@ -140,7 +140,7 @@ const productSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 // ── Auto-generate slug from title ─────────────────────────────────────────────
-productSchema.pre('save', async function (next) {
+productSchema.pre('save', async function () {
   if (this.isModified('title') && !this.slug) {
     const base = this.title
       .toLowerCase()
@@ -155,7 +155,6 @@ productSchema.pre('save', async function (next) {
   }
   // Sync isFree with price
   if (this.isFree) this.price = 0;
-  next();
 });
 
 // ── Indexes ───────────────────────────────────────────────────────────────────

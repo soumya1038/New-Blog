@@ -121,7 +121,7 @@ const applyRoomCountDelta = async ({ roomId, delta, session }) => {
         },
       },
     }],
-    { session }
+    { updatePipeline: true, session }
   );
 };
 

@@ -6,6 +6,8 @@ const couponSchema = new mongoose.Schema({
   scope:      { type: String, enum: ['product', 'seller', 'platform'], default: 'seller' },
 
   applicableProducts: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Product' }],
+  category: { type: String, maxlength: 120 },
+  states: [String],
   discountType:  { type: String, enum: ['percentage', 'flat', 'free_shipping'], required: true },
   discountValue: { type: Number, required: true, min: 0 },
   maxDiscountCap:{ type: Number, default: null },  // cap for % discounts (e.g. max ₹200)
@@ -14,6 +16,9 @@ const couponSchema = new mongoose.Schema({
   usageLimit:   { type: Number, default: null },   // null = unlimited
   perUserLimit: { type: Number, default: 1 },
   usedCount:    { type: Number, default: 0 },
+  reservedCount: { type: Number, default: 0, min: 0 },
+  budgetCapPaise: { type: Number, default: null, min: 1, validate: { validator: value => value == null || Number.isSafeInteger(value) } },
+  allocatedPaise: { type: Number, default: 0, min: 0 },
   usedBy: [{
     userId:  { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
     usedAt:  { type: Date, default: Date.now },

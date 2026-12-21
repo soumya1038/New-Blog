@@ -5,8 +5,7 @@ const { deliveryStates } = require('../utils/catalogPostalDirectory');
 
 const campaignKey = 'platform-campaign';
 const fail = (statusCode, message) => { throw Object.assign(new Error(message), { statusCode }); };
-const basisPointsOf = (paise, basisPoints) => Number(BigInt(paise) * BigInt(basisPoints) / 10000n);
-const discountAmount = (base, terms) => terms.kind === 'percent' ? basisPointsOf(base, terms.value) : terms.value;
+const { basisPointsOf, discountAmount, bestPlatformEvent } = require('../utils/platformEventPricing');
 
 const promotionTerms = (body, platform) => {
   if (body === null) return null;
@@ -145,15 +144,14 @@ const readPromotionPricing = async ({ offer, listing, checkoutFloorPricePaise },
     const requestedSellerAmount = eligible(seller?.terms, now, state) ? discountAmount(baseUnitPricePaise, seller.terms) : 0;
     const sellerAmount = requestedSellerAmount <= room ? requestedSellerAmount : 0;
     if (sellerAmount) discountBreakdown.push({ source: 'sellerCoupon', unitDiscountPaise: sellerAmount, revision: seller.revision });
-    if (campaign && seller?.acceptedCampaignRevision === campaign.revision && eligible(campaign.terms, now, state)) {
-      const eventTarget = discountAmount(baseUnitPricePaise, campaign.terms);
-      const remaining = campaign.terms.kind === 'percent' ? Math.max(0, eventTarget - sellerAmount) : eventTarget;
-      const platformAmount = Math.min(remaining, room - sellerAmount);
-      const minimum = basisPointsOf(baseUnitPricePaise, campaign.terms.minimumBasisPoints || 0);
-      if (platformAmount > 0 && sellerAmount + platformAmount >= minimum) {
-        discountBreakdown.push({ source: 'platformEvent', unitDiscountPaise: platformAmount, revision: campaign.revision });
-        campaignCommissionBasisPoints = campaign.terms.commissionBasisPoints || undefined;
-      }
+    const winner = bestPlatformEvent({
+      events: campaign ? [{ id: campaignKey, revision: campaign.revision, terms: campaign.terms,
+        acceptedRevision: seller?.acceptedCampaignRevision }] : [],
+      state, now, basePaise: baseUnitPricePaise, floorPaise: checkoutFloorPricePaise, sellerPaise: sellerAmount, quantity,
+    });
+    if (winner) {
+      discountBreakdown.push({ source: 'platformEvent', unitDiscountPaise: winner.unitDiscountPaise, revision: winner.revision });
+      campaignCommissionBasisPoints = winner.commissionBasisPoints || undefined;
     }
     unitPricePaise -= discountBreakdown.reduce((sum, row) => sum + row.unitDiscountPaise, 0);
   }
@@ -188,6 +186,6 @@ const readPromotionPreview = async (offerId, offer, session) => {
   };
 };
 
-module.exports = { readCampaign, saveCampaign, readOfferPromotion, saveSellerDiscount, saveParticipation,
+module.exports = { promotionTerms, readCampaign, saveCampaign, readOfferPromotion, saveSellerDiscount, saveParticipation,
   readOfferCampaignLock, requireOfferPromotionUnlocked,
   readPromotionPricing, readPromotionPreview, quoteView, discountView };

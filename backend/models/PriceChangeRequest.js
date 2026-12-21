@@ -78,13 +78,12 @@ const priceChangeRequestSchema = new mongoose.Schema({
   },
 }, { timestamps: true });
 
-priceChangeRequestSchema.pre('validate', function setRequestToken(next) {
+priceChangeRequestSchema.pre('validate', function setRequestToken() {
   if (!this.requestToken) {
     const stamp = Date.now().toString(36).toUpperCase();
     const suffix = crypto.randomBytes(3).toString('hex').toUpperCase();
     this.requestToken = `PCT-${stamp}-${suffix}`;
   }
-  next();
 });
 
 priceChangeRequestSchema.index({ sellerId: 1, status: 1, createdAt: -1 });

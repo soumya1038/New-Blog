@@ -1,6 +1,7 @@
 const Razorpay = require('razorpay');
 const mongoose = require('mongoose');
 const Order = require('../models/Order');
+const { captureOrder, releaseCoupons } = require('./couponReservations');
 const Product = require('../models/Product');
 const { enqueueOrderFulfillment } = require('./marketplaceFulfillmentService');
 const { runOnce } = require('./idempotencyService');
@@ -75,7 +76,7 @@ const unlockExpiryCheck = async (orderId, claimTime, extraSet = {}) => {
 };
 
 const markCapturedOrderPaid = async (order, payment, claimTime) => {
-  const paidOrder = await Order.findOneAndUpdate(
+  const paidOrder = await captureOrder(
     {
       _id: order._id,
       status: 'pending_payment',
@@ -89,9 +90,8 @@ const markCapturedOrderPaid = async (order, payment, claimTime) => {
         'payment.reservationExpiresAt': null,
         'payment.expiryCheckStartedAt': null,
       },
-    },
-    { new: true }
-  ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+    }
+  );
 
   if (!paidOrder) return { reconciled: false, reason: 'status_race_lost' };
   await enqueueOrderFulfillment(paidOrder, { source: 'payment-expiry-reconciliation' });
@@ -149,6 +149,7 @@ const expireClaimedOrder = async (orderId, claimTime) => {
       }
     }
 
+    await releaseCoupons(order, session);
     await session.commitTransaction();
     return { expired: true, orderId: order._id.toString() };
   } catch (error) {
@@ -157,6 +158,28 @@ const expireClaimedOrder = async (orderId, claimTime) => {
   } finally {
     session.endSession();
   }
+};
+
+// Only call with a payment fetched from the provider. A delayed capture of an
+// attempt created in time may settle while the reservation is still intact.
+const startedTooLate = (order, payment) => {
+  const cutoff = order.payment?.couponExpiresAt;
+  if (!cutoff || cutoff > new Date()) return false;
+  if (!Number.isSafeInteger(payment.created_at) || payment.created_at <= 0) {
+    throw new Error('Coupon payment time requires provider reconciliation.');
+  }
+  return payment.created_at * 1000 >= cutoff.getTime();
+};
+
+const rejectLateCouponPayment = async (order, payment, claimTime = null) => {
+  if (!startedTooLate(order, payment)) return false;
+  await expireClaimedOrder(order._id, claimTime);
+  const latest = await Order.findById(order._id).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+  if (!latest?.payment?.expiredAt || !latest.inventoryReleased) {
+    throw new Error('Late payment still under reconciliation.');
+  }
+  await refundExpiredCapturedPayment(latest, payment);
+  return true;
 };
 
 const reconcileClaimedOrder = async (order, claimTime) => {
@@ -176,15 +199,23 @@ const reconcileClaimedOrder = async (order, claimTime) => {
     throw error;
   }
 
-  const matchingPayments = getPaymentItems(paymentsResponse)
-    .filter(payment => paymentEntityMatchesOrder(payment, order));
-  const capturedPayment = matchingPayments.find(payment => payment.status === 'captured' || payment.captured === true);
+  const entries = getPaymentItems(paymentsResponse);
+  if ((!Array.isArray(paymentsResponse) && !Array.isArray(paymentsResponse?.items)) ||
+      entries.some(payment => !payment || !paymentEntityMatchesOrder(payment, order) ||
+        !['captured', 'authorized', 'created', 'failed', 'refunded'].includes(payment.status) ||
+        (payment.captured === true && !['captured', 'refunded'].includes(payment.status)))) {
+    await unlockExpiryCheck(order._id, claimTime);
+    throw new Error('Payment lookup needs reconciliation before releasing inventory.');
+  }
+  const matchingPayments = entries;
+  const capturedPayment = matchingPayments.find(payment => payment.status === 'captured');
   if (capturedPayment) {
+    if (await rejectLateCouponPayment(order, capturedPayment, claimTime)) return { expired: true };
     return markCapturedOrderPaid(order, capturedPayment, claimTime);
   }
 
   const authorizedPayment = matchingPayments.find(payment => payment.status === 'authorized');
-  if (authorizedPayment) {
+  if (authorizedPayment && !startedTooLate(order, authorizedPayment)) {
     const retryAt = new Date(Date.now() + AUTHORIZED_PAYMENT_GRACE_MINUTES * 60 * 1000);
     await unlockExpiryCheck(order._id, claimTime, { 'payment.reservationExpiresAt': retryAt });
     return { expired: false, authorized: true, retryAt };
@@ -246,7 +277,7 @@ const runPaymentReservationExpirySweep = async () => {
           ],
         },
         { $set: { 'payment.expiryCheckStartedAt': claimTime } },
-        { new: true }
+        { returnDocument: 'after' }
       ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
       if (!order) continue;
 
@@ -272,7 +303,9 @@ const findRefundByReceipt = async (client, paymentId, receipt) => {
     client.payments.fetchMultipleRefund(paymentId, { count: 100 }),
     'Razorpay refund lookup'
   );
-  return getPaymentItems(response).find(refund => refund.receipt === receipt) || null;
+  const items = getPaymentItems(response);
+  const matches = items.filter(refund => refund.receipt === receipt);
+  return items.length < 100 && matches.length === 1 ? matches[0] : null;
 };
 
 const refundExpiredCapturedPayment = async (order, paymentEntity) => {
@@ -287,7 +320,7 @@ const refundExpiredCapturedPayment = async (order, paymentEntity) => {
 
   const paymentId = boundedId(paymentEntity.id);
   const receipt = `expired_${order._id.toString().slice(-24)}`;
-  return runOnce({
+  const result = await runOnce({
     key: `razorpay:expired-payment-refund:${paymentId}`,
     scope: 'razorpay-expired-payment-refund',
     resourceType: 'Order',
@@ -296,26 +329,33 @@ const refundExpiredCapturedPayment = async (order, paymentEntity) => {
     retentionMs: IDEMPOTENCY_EVENT_RETENTION_MS,
     handler: async () => {
       const currentOrder = await Order.findById(order._id).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-      if (!currentOrder?.payment?.expiredAt || !currentOrder.inventoryReleased) {
-        return { refunded: false, reason: 'order_no_longer_expired' };
+      if (!currentOrder?.payment?.expiredAt || !currentOrder.inventoryReleased ||
+          !paymentEntityMatchesOrder(paymentEntity, currentOrder) ||
+          (currentOrder.payment.razorpayPaymentId && currentOrder.payment.razorpayPaymentId !== paymentId)) {
+        throw Error('Expired payment requires reconciliation.');
       }
       if (currentOrder.payment.lateRefundId) {
         return { refunded: true, refundId: currentOrder.payment.lateRefundId, alreadyInitiated: true };
       }
 
-      await Order.updateOne(
-        { _id: currentOrder._id, 'payment.lateRefundId': '' },
+      // Crash after sending is indistinguishable from a lost response. Once
+      // the intent commits, every other attempt is a read-only lookup.
+      const intent = await Order.updateOne(
+        { _id: currentOrder._id, 'payment.lateRefundId': { $in: ['', null] },
+          'payment.razorpayPaymentId': { $in: [paymentId, '', null] },
+          'payment.lateRefundInitiatedAt': null, inventoryReleased: true,
+          'payment.expiredAt': currentOrder.payment.expiredAt },
         {
           $set: {
             'payment.razorpayPaymentId': paymentId,
             'payment.lateRefundInitiatedAt': new Date(),
           },
-        }
+        }, { writeConcern: { w: 'majority' } }
       ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
 
       const client = createRazorpayClient();
       let refund;
-      try {
+      if (intent.modifiedCount) {
         refund = await callRazorpay(client.payments.refund(paymentId, {
           amount: toPaise(currentOrder.total),
           receipt,
@@ -324,28 +364,33 @@ const refundExpiredCapturedPayment = async (order, paymentEntity) => {
             orderId: currentOrder._id.toString(),
           },
         }), 'Razorpay refund creation');
-      } catch (error) {
-        try {
-          refund = await findRefundByReceipt(client, paymentId, receipt);
-        } catch (lookupError) {
-          logError('[payment-expiry] Refund recovery lookup failed:', lookupError);
-        }
-        if (!refund) throw error;
+      } else {
+        refund = await findRefundByReceipt(client, paymentId, receipt);
+      }
+      if (!refund || refund.receipt !== receipt || refund.payment_id !== paymentId ||
+          refund.amount !== toPaise(currentOrder.total) || refund.currency !== currentOrder.currency ||
+          !['pending', 'processed'].includes(refund.status) || !/^(rfnd|refund)_[A-Za-z0-9_]+$/.test(refund.id)) {
+        throw Error('Expired payment refund requires provider reconciliation.');
       }
 
       const refundId = boundedId(refund.id);
-      if (!refundId) throw new Error('Razorpay did not return a refund id.');
-      await Order.updateOne(
-        { _id: currentOrder._id, 'payment.razorpayPaymentId': paymentId },
-        { $set: { 'payment.lateRefundId': refundId } }
+      if (refundId !== refund.id) throw new Error('Unexpected refund identifier.');
+      const recorded = await Order.updateOne(
+        { _id: currentOrder._id, 'payment.razorpayPaymentId': paymentId,
+          'payment.lateRefundId': { $in: ['', null, refundId] } },
+        { $set: { 'payment.lateRefundId': refundId } }, { writeConcern: { w: 'majority' } }
       ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+      if (!recorded.matchedCount) throw Error('Expired refund linkage changed.');
 
       return { refunded: true, refundId };
     },
   });
+  if (!result.response?.refunded) throw Error('Expired refund reconciliation pending.');
+  return result;
 };
 
 module.exports = {
+  rejectLateCouponPayment,
   createRazorpayClient,
   paymentEntityMatchesOrder,
   refundExpiredCapturedPayment,

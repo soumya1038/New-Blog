@@ -398,7 +398,7 @@ const redactCommerceLedgersForAccount = async (userId) => {
             'payment.razorpaySignature': ''
           }
         }
-      ]
+      ], { updatePipeline: true }
     )),
     () => withAccountCleanupMaxTime(Shipment.updateMany(
       { buyerId: userId },
@@ -514,7 +514,10 @@ const cleanupUserAccountData = async (userOrId, { deleteUser = false } = {}) => 
       { $set: { channelAuthorProfileVisible: false } }
     )),
     () => withAccountCleanupMaxTime(TemplatePreset.deleteMany({ owner: userId })),
-    () => withAccountCleanupMaxTime(Coupon.deleteMany({ createdBy: userId })),
+    // Preserve financially linked rows so pending payments can settle or release.
+    () => withAccountCleanupMaxTime(Coupon.updateMany({ createdBy: userId }, { $set: { isActive: false } })),
+    () => withAccountCleanupMaxTime(Coupon.deleteMany({ createdBy: userId,
+      allocatedPaise: { $in: [0, null] }, reservedCount: { $in: [0, null] } })),
     () => withAccountCleanupMaxTime(Coupon.updateMany({}, { $pull: { usedBy: { userId } } })),
     () => withAccountCleanupMaxTime(StoreSettings.deleteMany({ sellerId: userId })),
     () => withAccountCleanupMaxTime(SellerApplication.deleteMany({ userId })),

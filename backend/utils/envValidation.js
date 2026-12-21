@@ -568,6 +568,7 @@ const INTEGER_RULES = [
   ['AI_PROVIDER_TIMEOUT_MS', 100, 120000],
   ['AI_PROVIDER_MAX_RETRIES', 0, 5],
   ['MONGODB_MAX_POOL_SIZE', 1, 500],
+  ['QUEUE_WORKER_MONGODB_MAX_POOL_SIZE', 1, 500],
   ['MONGODB_MIN_POOL_SIZE', 0, 100],
   ['MONGODB_MAX_IDLE_TIME_MS', 1000, 10 * 60 * 1000],
   ['MONGODB_WAIT_QUEUE_TIMEOUT_MS', 100, 60 * 1000],
@@ -584,6 +585,21 @@ const validateEnvironment = ({ profile = 'server', env = process.env } = {}) => 
   const warnings = [];
   const isProduction = env.NODE_ENV === 'production';
   const required = new Set(profile === 'worker' ? ['MONGODB_URI', 'JWT_SECRET', 'ENCRYPTION_KEY'] : CORE_REQUIRED);
+
+  if (env.FINANCIAL_MONITOR_ENABLED !== undefined &&
+      !['true', 'false'].includes(env.FINANCIAL_MONITOR_ENABLED)) {
+    errors.push('FINANCIAL_MONITOR_ENABLED must be true or false');
+  }
+  if (env.FINANCIAL_MONITOR_ENABLED === 'true') {
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(env.FINANCIAL_MONITOR_SCOPE || '')) {
+      errors.push('FINANCIAL_MONITOR_SCOPE must identify the shared deployment');
+    }
+    if (!getValue(env, 'REDIS_URL') || env.QUEUE_ENABLED === 'false' ||
+        env.QUEUE_START_WORKERS_IN_API !== 'false' || env.FINANCIAL_RECOVERY_ENABLED === 'false' ||
+        env.OFFER_RECONCILIATION_ENABLED === 'false') {
+      errors.push('Financial monitoring requires Redis, separate workers, recovery and reconciliation');
+    }
+  }
 
   if (isProduction) {
     PRODUCTION_REQUIRED.forEach((key) => required.add(key));

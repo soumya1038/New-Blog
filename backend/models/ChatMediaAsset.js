@@ -80,14 +80,13 @@ const chatMediaAssetSchema = new mongoose.Schema({
   linkedAt: { type: Date, default: null },
 }, { timestamps: true });
 
-chatMediaAssetSchema.pre('validate', function(next) {
+chatMediaAssetSchema.pre('validate', function() {
   if (Boolean(this.owner) === Boolean(this.botOwner)) {
     this.invalidate(
       'owner',
       'Media assets require exactly one human or bot owner'
     );
   }
-  next();
 });
 
 chatMediaAssetSchema.index({ conversation: 1, createdAt: -1, _id: -1 }, { name: 'chat_media_conversation_timeline' });

@@ -30,10 +30,9 @@ const shortSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 // Calculate word count before saving
-shortSchema.pre('save', function(next) {
+shortSchema.pre('save', function() {
   const words = this.content.split(/\s+/).filter(word => word.length > 0);
   this.wordCount = words.length;
-  next();
 });
 
 shortSchema.index({ createdAt: -1, _id: -1 });

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useContext, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthContext }   from '../context/AuthContext';
 import api               from '../services/api';
-import { CouponInput }   from '../components/CouponInput';
+import CheckoutCoupons, { CouponClock } from '../components/CheckoutCoupons';
 import RazorpayButton    from '../components/RazorpayButton';
 import {
   getCheckoutAddressStorageKey,
@@ -51,6 +51,9 @@ const Checkout = () => {
   const [cart,     setCart]     = useState({ items: [] });
   const [loading,  setLoading]  = useState(true);
   const [coupon,   setCoupon]   = useState(null);
+  const [couponBusy, setCouponBusy] = useState(false);
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const [expired, setExpired] = useState(false);
   const [error,    setError]    = useState('');
   const [cartUpdating, setCartUpdating] = useState('');
   const [savedAddresses, setSavedAddresses] = useState([]);
@@ -108,20 +111,52 @@ const Checkout = () => {
     setCart(data.cart || { items: [] });
   };
 
-  const subtotal    = cart.items.reduce((s, i) => s + (i.productId?.price ?? i.priceSnapshot ?? 0) * i.qty, 0);
+  const addressComplete = !hasPhysical || ['name', 'phone', 'addressLine1', 'city', 'state', 'pin', 'country']
+    .every(key => String(address[key] || '').trim());
+  const cartItems = cart.items.map(i => ({ productId: getCartProductId(i), variantId: i.variantId, qty: i.qty }));
+  const cartKey = JSON.stringify([cartItems, hasPhysical ? address : {}, user?._id]);
+  const [quote, setQuote] = useState(null);
+  const [refresh, requestPrices] = useState(0);
+  const needsQuote = Boolean(hasPhysical && addressComplete && user && !coupon && !confirmingOrder);
+  const current = needsQuote && quote?.key === cartKey && quote.refresh === refresh ? quote : null;
+  const pricing = coupon || current?.data;
+  useEffect(() => {
+    if (!needsQuote) {
+      setQuote(null);
+      return;
+    }
+    const request = new AbortController();
+    const timer = setTimeout(async () => {
+      const [items, shippingAddress] = JSON.parse(cartKey);
+      try {
+        const { data } = await api.post('/coupons/quote', { cartItems: items, shippingAddress }, { signal: request.signal });
+        if (!request.signal.aborted) setQuote({ key: cartKey, refresh, data });
+      } catch (err) {
+        if (!request.signal.aborted) setQuote({ key: cartKey, refresh,
+          error: err.response?.data?.message || 'Unable to check prices. Try again.' });
+      }
+    }, 400);
+    return () => {
+      clearTimeout(timer);
+      request.abort();
+    };
+  }, [cartKey, needsQuote, refresh]);
+
+  const subtotal    = pricing?.breakdown.subtotal ?? cart.items.reduce((s, i) => s + (i.productId?.price ?? i.priceSnapshot ?? 0) * i.qty, 0);
   const physicalProducts = new Map(cart.items.filter(i => i.productId?.type === 'physical').map(i => [getCartProductId(i), i.productId]));
   const shippingFee = [...physicalProducts.values()].reduce((sum, product) => sum + (product.physical?.shippingFee || 0), 0);
   const hasUnavailableItems = cart.items.some(item => item.unavailable || !getCartProductId(item));
-  const discount    = coupon?.discount || 0;
+  const eventDiscount = pricing?.breakdown.eventDiscount || 0;
+  const discount    = pricing?.discount || 0;
   const thresholdFreeShip = hasPhysical && subtotal >= FREE_SHIPPING_THRESHOLD;
-  const freeShip    = coupon?.isFreeShipping || thresholdFreeShip;
-  const finalShip   = freeShip ? 0 : shippingFee;
+  const finalShip   = pricing?.breakdown.shippingFee ?? (thresholdFreeShip ? 0 : shippingFee);
+  const freeShip    = finalShip === 0;
   const remainingForFreeShipping = Math.max(FREE_SHIPPING_THRESHOLD - subtotal, 0);
-  const amountBeforePlatformFee = Math.max(0, subtotal - discount + finalShip);
-  const platformFee = amountBeforePlatformFee > 0
+  const amountBeforePlatformFee = Math.max(0, subtotal - discount - eventDiscount + finalShip);
+  const platformFee = pricing?.breakdown.platformFee ?? (amountBeforePlatformFee > 0
     ? parseFloat(process.env.REACT_APP_PLATFORM_TRANSACTION_FEE || '0')
-    : 0;
-  const total       = Math.max(0, amountBeforePlatformFee + platformFee);
+    : 0);
+  const total       = pricing?.breakdown.total ?? Math.max(0, amountBeforePlatformFee + platformFee);
 
   const setAddr = (k, v) => setAddress(a => ({ ...a, [k]: v }));
 
@@ -165,9 +200,6 @@ const Checkout = () => {
     setShowAddressForm(true);
     setDeliveryOpen(true);
   }
-
-  const addressComplete = !hasPhysical || ['name', 'phone', 'addressLine1', 'city', 'state', 'pin', 'country']
-    .every(key => String(address[key] || '').trim());
 
   const persistAddresses = (addresses) => {
     const nextAddresses = writeCheckoutAddresses(addressStorageKey, addresses);
@@ -220,7 +252,6 @@ const Checkout = () => {
     if (!getCartProductId(item)) return;
     const lineKey = getCartLineKey(item);
     const normalizedQty = Math.max(parseInt(nextQty, 10) || 1, 1);
-    setCoupon(null);
     setError('');
     setCart(current => ({
       ...current,
@@ -244,7 +275,6 @@ const Checkout = () => {
     setError('');
     try {
       await api.delete(`/marketplace/cart/${productId}`, { params: { variantId: item.variantId } });
-      setCoupon(null);
       await fetchCart();
       window.dispatchEvent(new Event('cartUpdated'));
     } catch (err) {
@@ -253,15 +283,18 @@ const Checkout = () => {
     setCartUpdating('');
   };
 
-  const cartItems = cart.items.map(i => ({
-    productId: getCartProductId(i),
-    variantId: i.variantId,
-    qty:       i.qty,
-  }));
+  useEffect(() => {
+    if (coupon && coupon.cartKey !== cartKey) {
+      api.delete('/coupons/hold/' + coupon.holdId).catch(() => {});
+      setCoupon(null);
+      setError('Your cart or address changed. Apply your codes again.');
+    }
+  }, [cartKey, coupon]);
 
   const handlePaymentSuccess = (orderNumber, orderId) => {
     clearTimeout(confirmationTimerRef.current);
     window.dispatchEvent(new Event('cartUpdated'));
+    setCoupon(null);
     setConfirmingOrder({ orderNumber, orderId });
     confirmationTimerRef.current = setTimeout(() => {
       navigate(orderId ? `/order/${orderId}/success` : '/my-orders', { state: { orderNumber } });
@@ -322,7 +355,7 @@ const Checkout = () => {
           {/* ── Left: Address + Coupon ──────────────────────────────────────── */}
           <div className="lg:col-span-3 space-y-5">
             {hasPhysical && (
-              <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] overflow-hidden">
+              <fieldset disabled={couponBusy || paymentBusy || coupon?.paymentStarted} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] overflow-hidden">
                 <button
                   type="button"
                   onClick={() => setDeliveryOpen(open => !open)}
@@ -418,20 +451,22 @@ const Checkout = () => {
                     )}
                   </div>
                 )}
-              </div>
+              </fieldset>
             )}
 
             <div className="p-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)]">
               <h2 className="font-bold text-[var(--text-primary)] mb-3">Coupon Code</h2>
+              {coupon && <div className="mb-3"><CouponClock deadline={coupon.deadline} onExpire={() => {
+                setCoupon(null);
+                setExpired(true);
+                setError('');
+              }} /></div>}
               {suggestedCouponCode && !coupon && <p className="mb-2 text-sm text-[var(--text-secondary)]">Apply the suggested code to check it against your cart.</p>}
-              <CouponInput
-                key={JSON.stringify(cartItems)}
-                initialCode={suggestedCouponCode}
-                cartItems={cartItems}
-                appliedCoupon={coupon}
-                onApply={setCoupon}
-                onRemove={() => setCoupon(null)}
-              />
+              <CheckoutCoupons key={cartKey} initialCode={suggestedCouponCode}
+                items={cartItems} address={hasPhysical ? address : {}} coupon={coupon}
+                onChange={data => { setCoupon(data && { ...data, cartKey }); setExpired(false); setError(''); }}
+                busy={couponBusy} setBusy={setCouponBusy}
+                disabled={paymentBusy || !addressComplete || hasUnavailableItems || !!cartUpdating || !!coupon?.paymentStarted} />
             </div>
           </div>
 
@@ -448,7 +483,8 @@ const Checkout = () => {
                   const isPhysical = product.type === 'physical';
                   const minQty = Math.max(parseInt(product.physical?.minimumOrderQuantity, 10) || 1, 1);
                   const maxQty = product.physical?.stock ?? 99;
-                  const updating = cartUpdating === lineKey;
+                  const updating = cartUpdating === lineKey || couponBusy || paymentBusy || coupon?.paymentStarted;
+                  const saving = pricing?.lines.find(row => getCartLineKey(row) === lineKey);
                       return (
                         <div key={lineKey} className="flex gap-2 items-center">
                           <img
@@ -461,6 +497,17 @@ const Checkout = () => {
                         <p className="text-xs font-medium text-[var(--text-primary)] truncate">
                           {product.title || item.titleSnapshot}
                         </p>
+                        {saving?.code && (
+                          <p className="sd-theme text-xs font-semibold mt-1 break-all" style={{ color: 'var(--sd-success)' }}>
+                            {saving.code} · −₹{((saving.discountPaise + saving.shippingDiscountPaise) / 100).toLocaleString('en-IN')}
+                            {saving.shippingDiscountPaise > 0 && ' shipping'}
+                          </p>
+                        )}
+                        {saving?.eventDiscountPaise > 0 && (
+                          <p className="sd-theme text-xs font-semibold mt-1" style={{ color: 'var(--sd-success)' }}>
+                            {saving.eventName} · −₹{(saving.eventDiscountPaise / 100).toLocaleString('en-IN')}
+                          </p>
+                        )}
                         {item.unavailable && <p className="text-xs text-red-600 dark:text-red-400">Selection or quantity unavailable. Adjust or remove this item.</p>}
                         {isPhysical ? (
                           <div className="flex items-center gap-2 mt-1.5">
@@ -513,9 +560,15 @@ const Checkout = () => {
                   <span>Subtotal</span>
                   <span>Rs. {subtotal.toLocaleString('en-IN')}</span>
                 </div>
+                {eventDiscount > 0 && (
+                  <div className="sd-theme flex justify-between" style={{ color: 'var(--sd-success)' }}>
+                    <span>Campaign savings</span>
+                    <span>−₹{eventDiscount.toLocaleString('en-IN')}</span>
+                  </div>
+                )}
                 {discount > 0 && (
                   <div className="flex justify-between text-green-600 dark:text-green-400">
-                    <span>Coupon ({coupon.code})</span>
+                    <span>Coupon savings</span>
                     <span>-Rs. {discount.toLocaleString('en-IN')}</span>
                   </div>
                 )}
@@ -523,7 +576,7 @@ const Checkout = () => {
                   <>
                     <div className="flex justify-between text-[var(--text-secondary)]">
                       <span>Shipping</span>
-                      <span>{freeShip ? <span className="text-green-500">Free</span> : `Rs. ${shippingFee.toLocaleString('en-IN')}`}</span>
+                      <span>{freeShip ? <span className="text-green-500">Free</span> : `Rs. ${finalShip.toLocaleString('en-IN')}`}</span>
                     </div>
                     {!freeShip && (
                       <p className="text-xs text-[var(--text-muted)]">
@@ -551,11 +604,29 @@ const Checkout = () => {
               </div>
             )}
 
+            {expired && <div className="sd-theme sd-card p-3 text-sm" role="alert">
+              <strong>Your coupon time has ended.</strong>
+              <p className="my-2">Apply again to check availability. If you already paid, check your orders before trying again.</p>
+              <button className="sd-btn-secondary" type="button" onClick={() => setExpired(false)}>Continue without coupons</button>
+            </div>}
+            {needsQuote && !current && <p role="status" className="text-sm">Checking prices for your address…</p>}
+            {current?.error && <div className="sd-theme text-sm" role="alert">
+              <p>{current.error}</p>
+              <button type="button" className="sd-btn-secondary mt-2" onClick={() => requestPrices(n => n + 1)}>Check again</button>
+            </div>}
             <RazorpayButton
+              cartQuote={current?.data?.couponQuote}
+              onPriceChange={() => {
+                if (coupon) api.delete('/coupons/hold/' + coupon.holdId).catch(() => {});
+                setCoupon(null);
+                requestPrices(n => n + 1);
+              }}
               items={cartItems}
               shippingAddress={hasPhysical ? address : {}}
-              couponCode={coupon?.code}
-              disabled={!addressComplete || Boolean(confirmingOrder) || hasUnavailableItems}
+              coupon={coupon}
+              onBusyChange={setPaymentBusy}
+              onReserved={() => setCoupon(current => current && { ...current, paymentStarted: true })}
+              disabled={(needsQuote && !current?.data) || expired || couponBusy || !addressComplete || Boolean(confirmingOrder) || hasUnavailableItems || !!cartUpdating}
               onSuccess={handlePaymentSuccess}
               onFailure={(msg) => setError(msg)}
             />

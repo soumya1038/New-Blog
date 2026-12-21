@@ -6,7 +6,9 @@ const Order = require('../models/Order');
 const OrderReturn = require('../models/OrderReturn');
 const Product = require('../models/Product');
 const SellerEarning = require('../models/SellerEarning');
-const { requestPayout } = require('../controllers/earningsController');
+process.env.COMMISSION_RATE = '3';
+process.env.RAZORPAY_FEE_RATE = '2.36';
+const { requestPayout, createEarningsForOrder } = require('../controllers/earningsController');
 const gateway = require('../services/orderReturnGateway');
 const { getRefundQuote, startRefund, reconcileRefundWebhook, createReplacement } = require('../services/orderReturnSettlement');
 
@@ -68,6 +70,13 @@ async function run() {
     await Promise.all([Order.init(), OrderReturn.init(), Product.init(), SellerEarning.init()]);
     const product = await Product.create({ title: 'Fixture', slug: 'fixture', type: 'physical', sellerId: seller._id, price: 100,
       status: 'active', variantListings: [{ id: 'original', price: 100, stock: 1 }, { id: 'other', price: 50, stock: 20 }] });
+    const roundingOrder = await Order.create({ orderNumber: 'PAISE-ROUNDING', status: 'paid', total: 9.50,
+      buyerId: buyer._id, items: [{ productId: product._id, sellerId: seller._id, price: 10, qty: 1, subtotal: 10,
+        couponDiscountMinor: 50 }], couponClaims: [{ couponId: id(), code: 'HALF', amountPaise: 50 }], couponDiscount: 0.50 });
+    await createEarningsForOrder(roundingOrder);
+    const rounded = await SellerEarning.findOne({ orderId: roundingOrder._id });
+    assert.deepEqual([rounded.grossAmount, rounded.platformFee, rounded.gatewayFee, rounded.netAmount],
+      [9.50, 0.29, 0.22, 8.99]);
     const { order, earning, record } = await makeOrder(product, 'refund');
     await assert.rejects(getRefundQuote(record.id, buyer), { status: 404 });
     const quote = await getRefundQuote(record.id, admin);
@@ -99,6 +108,73 @@ async function run() {
     assert.equal(original.status, 'delivered');
     assert.equal(original.items.length, 2);
     console.log('PASS discounted item refund, lost response, concurrent reconciliation, seller hold and exact reversal');
+
+    // The seller has a second, unrelated line. The discounted pair paid
+    // 160.01 and carried a 2.00 event fee. Return one unit, leaving the odd paise.
+    const sale = await makeOrder(product, 'refund');
+    await Order.collection.updateOne({ _id: sale.order._id }, { $set: {
+      eventDiscount: 19.99, total: 225.01, couponClaims: [{ couponId: id(), code: 'PAIR', amountPaise: 2000 }],
+      'items.0.eventDiscountMinor': 1999, 'items.0.chargedMinor': 16001,
+      'items.1.eventDiscountMinor': 0, 'items.1.chargedMinor': 5000,
+      sellerPricing: [
+        { sellerId: String(seller._id), grossMinor: 16001, platformMinor: 480, gatewayMinor: 320,
+          event: { eventId: 'sale', revision: 1, amountPaise: 1999, commissionBasisPoints: 1000, commissionPaise: 200 } },
+        { sellerId: String(seller._id), grossMinor: 5000, platformMinor: 150, gatewayMinor: 100 },
+      ],
+    } });
+    await SellerEarning.updateOne({ _id: sale.earning._id }, { $set: { grossAmount: 210.01, platformFee: 6.30,
+      gatewayFee: 4.20, eventCommission: 2, netAmount: 197.51 } });
+    const saleQuote = await getRefundQuote(sale.record.id, admin);
+    assert.equal(saleQuote.amountMinor, 8000);
+    await assert.rejects(startRefund(sale.record.id, admin, 9000, saleQuote.revision), { status: 409 });
+    await SellerEarning.updateOne({ _id: sale.earning._id }, { $set: { netAmount: 197.52 } });
+    await assert.rejects(startRefund(sale.record.id, admin, 8000, saleQuote.revision), { status: 409 });
+    assert.equal((await SellerEarning.findById(sale.earning._id)).returnRefundHolds, 0);
+    await SellerEarning.updateOne({ _id: sale.earning._id }, { $set: { netAmount: 197.51 } });
+    result = 'pending';
+    const started = await startRefund(sale.record.id, admin, 8000, saleQuote.revision);
+    const confirmation = capturedEvents.get(started.refund.receipt);
+    result = 'processed';
+    await SellerEarning.updateOne({ _id: sale.earning._id }, { $set: { gatewayFee: 4.21 } });
+    await assert.rejects(reconcileRefundWebhook(confirmation), { status: 409 });
+    assert.equal((await OrderReturn.findById(sale.record.id)).status, 'refund_pending');
+    assert.equal((await SellerEarning.findById(sale.earning._id)).returnRefundHolds, 1);
+    await SellerEarning.updateOne({ _id: sale.earning._id }, { $set: { gatewayFee: 4.20 } });
+    await Promise.all([reconcileRefundWebhook(confirmation), reconcileRefundWebhook(confirmation)]);
+    const adjusted = await SellerEarning.findById(sale.earning._id);
+    const report = { json(data) { this.body = data; }, status() { return this; } };
+    await require('../controllers/sellerController').getSellerStats({ user: seller }, report);
+    // 9.50 rounded order, 250 legacy seller basis minus 100 reversed, plus 130.01 remaining.
+    assert.equal(report.body.stats.totalRevenue, 289.51);
+    assert.deepEqual([adjusted.grossAmount, adjusted.platformFee, adjusted.gatewayFee, adjusted.eventCommission,
+      adjusted.netAmount, adjusted.returnRefundHolds], [130.01, 3.90, 2.60, 1, 122.51, 0]);
+    assert.deepEqual((await OrderReturn.findById(sale.record.id)).refund.sellerReversal.toObject(), {
+      grossMinor: 8000, platformMinor: 240, gatewayMinor: 160, eventMinor: 100, netMinor: 7500,
+    });
+    console.log('PASS frozen campaign fees, partial return and duplicate concurrent refund events');
+
+    const couponOnly = await makeOrder(product, 'refund');
+    await Order.collection.updateOne({ _id: couponOnly.order._id }, { $set: {
+      settlementVersion: 1, couponClaims: [{ couponId: id(), code: 'PAIR', amountPaise: 2000 }],
+      'items.0.appliedCode': 'PAIR', 'items.0.chargedMinor': 18000, 'items.0.eventDiscountMinor': 0,
+      'items.1.chargedMinor': 5000, 'items.1.eventDiscountMinor': 0,
+      sellerPricing: [
+        { sellerId: String(seller._id), grossMinor: 18000, platformMinor: 540, gatewayMinor: 425,
+          platformRate: 300, gatewayRate: 236 },
+        { sellerId: String(seller._id), grossMinor: 5000, platformMinor: 150, gatewayMinor: 118,
+          platformRate: 300, gatewayRate: 236 },
+      ],
+    } });
+    await SellerEarning.updateOne({ _id: couponOnly.earning._id }, { $set: { grossAmount: 230,
+      platformFee: 6.90, gatewayFee: 5.43, netAmount: 217.67 } });
+    const couponQuote = await getRefundQuote(couponOnly.record.id, admin);
+    assert.equal(couponQuote.amountMinor, 9000);
+    const confirmed = await startRefund(couponOnly.record.id, admin, 9000, couponQuote.revision);
+    assert.equal(confirmed.status, 'refunded');
+    const remaining = await SellerEarning.findById(couponOnly.earning._id);
+    assert.deepEqual([remaining.grossAmount, remaining.platformFee, remaining.gatewayFee, remaining.netAmount],
+      [140, 4.20, 3.31, 132.49]);
+    console.log('PASS coupon-only partial return preserves the remaining fee paise');
 
     const paidOut = await makeOrder(product, 'refund', 'paid_out');
     await assert.rejects(startRefund(paidOut.record.id, admin, 9000, 0), { status: 409 });

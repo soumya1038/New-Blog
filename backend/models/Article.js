@@ -65,11 +65,10 @@ const articleSchema = new mongoose.Schema({
   updatedAt: { type: Date, default: Date.now }
 }, { timestamps: true });
 
-articleSchema.pre('save', function(next) {
+articleSchema.pre('save', function() {
   const words = this.content.split(/\s+/).filter(word => word.length > 0);
   this.wordCount = words.length;
   this.readingTime = Math.ceil(words.length / 200);
-  next();
 });
 
 articleSchema.index({ slugHistory: 1 });

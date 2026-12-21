@@ -56,11 +56,10 @@ const blogSchema = new mongoose.Schema({
 }, { timestamps: true });
 
 // Calculate word count and reading time before saving
-blogSchema.pre('save', function(next) {
+blogSchema.pre('save', function() {
   const words = this.content.split(/\s+/).filter(word => word.length > 0);
   this.wordCount = words.length;
   this.readingTime = Math.ceil(words.length / 200); // 200 words per minute
-  next();
 });
 
 blogSchema.index({ slugHistory: 1 });

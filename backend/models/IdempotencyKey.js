@@ -14,6 +14,7 @@ const idempotencyKeySchema = new mongoose.Schema({
   response: { type: mongoose.Schema.Types.Mixed, default: {} },
   error: { type: String, default: '' },
   lockedUntil: { type: Date, default: null, index: true },
+  leaseId: { type: String, select: false },
   completedAt: { type: Date, default: null },
   failedAt: { type: Date, default: null },
   expiresAt: { type: Date, default: null, select: false }

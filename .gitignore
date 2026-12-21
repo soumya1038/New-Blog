@@ -97,6 +97,7 @@ docs/*
 !docs/help-center-planning/**
 !docs/mobile-app-implementation-guidelines.md
 !docs/returns-workflow.md
+!docs/phase15-endurance.csv
 scripts/
 !scripts/
 scripts/*

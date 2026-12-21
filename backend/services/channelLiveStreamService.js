@@ -1267,7 +1267,7 @@ const removeUserChannelLiveStreamData = async ({
             } : {}),
           },
         }],
-        { session }
+        { updatePipeline: true, session }
       );
       await enqueueChannelLiveStreamProviderCommand({
         type: 'remove_participant',

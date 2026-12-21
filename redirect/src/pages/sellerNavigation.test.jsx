@@ -16,7 +16,7 @@ import MobileAppNav from '../components/MobileAppNav';
 vi.mock('../context/AuthContext', async () => ({ AuthContext: (await import('react')).createContext(null) }));
 vi.mock('../context/ThemeContext', () => ({ useTheme: () => ({ isDark: false, toggleTheme: vi.fn() }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: text => text, i18n: { language: 'en' } }) }));
-vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), request: vi.fn() } }));
 vi.mock('../components/seller/LivingDotfield', () => ({ default: () => null }));
 vi.mock('./AddProduct/components/ListingPreviewStage', () => ({
   default: ({ activeType }) => <div data-type={activeType} />,
@@ -94,15 +94,33 @@ async function editListing(title = 'Design service') {
   });
 }
 
-it('keeps Add listing on Listings and opens both upcoming sections', async () => {
+it('keeps a production advertising deep link on the upcoming screen without calling the simulator', async () => {
+  vi.stubEnv('NODE_ENV', 'production');
+  await mount('/seller/dashboard?section=advertising');
+  expect(document.body.textContent).toContain('Coming soon');
+  expect(document.body.textContent).not.toContain('Simulation only');
+  expect(api.request).not.toHaveBeenCalled();
+});
+
+it('opens seller advertising, keeps Performance upcoming and Add listing on Listings', async () => {
   vi.stubEnv('NODE_ENV', 'development');
+  api.request.mockImplementation(async ({ url }) => ({ data: {
+    simulation: true, servingEnabled: false, billingEnabled: false,
+    result: url.endsWith('/account') ? { checks: { eligible: false } } : { items: [] },
+  } }));
   await mount('/seller/dashboard');
   expect(find('.sd-topbar-store')).toBeTruthy();
   expect(find('.sd-topbar-left').textContent).not.toContain('Home');
   expect(find('a[href="/seller/add-product"]')).toBeNull();
   for (const label of ['Advertising', 'Performance', 'Listings']) {
     await click(find('.sd-rail-link[aria-label="' + label + '"]'));
-    if (label !== 'Listings') expect(document.body.textContent).toContain('Coming soon');
+    if (label === 'Advertising') {
+      expect(document.body.textContent).toContain('Simulation only');
+      expect(document.body.textContent).toContain('Verification required');
+      expect(button('New campaign').disabled).toBe(true);
+      expect(document.body.textContent).not.toContain('Coming soon');
+    }
+    if (label === 'Performance') expect(document.body.textContent).toContain('Coming soon');
   }
   expect([...document.querySelectorAll('.sd-listing-actions a')].map(a => a.textContent.trim()))
     .toEqual(['Product verification', 'Add listing']);

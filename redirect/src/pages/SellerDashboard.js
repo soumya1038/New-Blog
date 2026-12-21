@@ -10,6 +10,7 @@ import SellerActionQueue from '../components/seller/SellerActionQueue';
 import SellerTodayTiles from '../components/seller/SellerTodayTiles';
 import SellerListingsSection from '../components/seller/SellerListingsSection';
 import SellerOrdersSection from '../components/seller/SellerOrdersSection';
+import SellerAdvertising from '../components/seller/SellerAdvertising';
 import SellerSettingsSection from '../components/seller/SellerSettingsSection';
 import { formatInrExact } from '../utils/sellerDashboardFormat';
 
@@ -31,6 +32,7 @@ const SellerDashboard = () => {
 
   const rawSection = searchParams.get('section');
   const section = normalizeSellerSection(rawSection);
+  const showAdvertising = section === 'advertising' && process.env.NODE_ENV !== 'production';
   const filterParam = searchParams.get('filter') || '';
   const queryParam = searchParams.get('q') || '';
 
@@ -321,10 +323,22 @@ const SellerDashboard = () => {
       flashNotice('error', 'Enter coupon code, discount value, and expiry date.');
       return;
     }
+    if ((couponForm.target === 'products' && !couponForm.applicableProducts?.length) ||
+        (couponForm.target === 'category' && !couponForm.category)) {
+      flashNotice('error', 'Choose what the coupon applies to.');
+      return;
+    }
     if (creatingCoupon) return;
     setCreatingCoupon(true);
     try {
-      const { data } = await api.post('/coupons', couponForm);
+      const { budget, category, target, ...terms } = couponForm;
+      const { data } = await api.post('/coupons', {
+        ...terms, category: target === 'category' ? category : undefined,
+        maxDiscountCap: terms.discountType === 'percentage' ? terms.maxDiscountCap : undefined,
+        budgetCapPaise: budget ? Math.round(Number(budget) * 100) : undefined,
+        validFrom: terms.validFrom ? new Date(terms.validFrom + 'T00:00:00+05:30').toISOString() : undefined,
+        validUntil: new Date(terms.validUntil + 'T23:59:59.999+05:30').toISOString(),
+      });
       setCoupons((prev) => [data.coupon, ...prev]);
       setCouponForm({
         code: '',
@@ -486,19 +500,19 @@ const SellerDashboard = () => {
     onDeliverService: deliverServiceOrder,
   };
   const priceTab =
-    rawSection === 'price-changes' || filterParam === 'price-tokens' ? 'price-tokens' : 'coupons';
+    rawSection === 'price-changes' || filterParam === 'price-tokens' ? 'price-tokens' : filterParam === 'campaigns' ? 'campaigns' : 'coupons';
   const failedSection = {
     listings: 'Listings',
     orders: 'Orders',
     settings: 'Settings',
-    pricing: priceTab === 'coupons' ? 'Coupons' : 'Price changes',
+    pricing: priceTab === 'campaigns' ? 'Campaigns' : priceTab === 'coupons' ? 'Coupons' : 'Price changes',
   }[section];
   const modalOpen =
     shipModal.open || restockModal.open || productPickerOpen || priceRequestModal.open || confirmDialog.open;
   return (
     <SellerDashboardLayout
       section={section}
-      wide={section === 'listings'}
+      wide={section === 'listings' || showAdvertising}
       user={user}
       savedStoreName={savedStoreName}
       pendingOrdersCount={failed.includes('Sales') ? 0 : Number(stats?.pendingOrders ?? 0)}
@@ -622,6 +636,7 @@ const SellerDashboard = () => {
 
             {section === 'pricing' && (
               <SellerPricingOffersSection
+                products={products}
                 coupons={coupons}
                 priceRequests={priceRequests}
                 subTab={priceTab}
@@ -642,7 +657,8 @@ const SellerDashboard = () => {
               />
             )}
 
-            {(section === 'advertising' || section === 'performance') && (
+            {showAdvertising && <SellerAdvertising key={user._id || user.id} sellerId={user._id || user.id}/>}
+            {(section === 'performance' || (section === 'advertising' && !showAdvertising)) && (
               <section className="sd-card p-6 space-y-3">
                 <span className="sd-soon">Coming soon</span>
                 <h1 className="sd-display text-2xl font-semibold">{section === 'advertising' ? 'Advertising' : 'Performance'}</h1>

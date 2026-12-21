@@ -11,6 +11,7 @@ const sellerEarningSchema = new mongoose.Schema({
   // Money breakdown (all in INR)
   grossAmount:   { type: Number, required: true }, // sum of seller's items in this order
   platformFee:   { type: Number, default: 0 },     // Lekhon commission (e.g. 3%)
+  eventCommission: { type: Number, default: 0, min: 0 },
   gatewayFee:    { type: Number, default: 0 },     // Razorpay fee share (e.g. 2.36%)
   netAmount:     { type: Number, required: true },  // what seller actually gets
 

@@ -43,6 +43,7 @@ const ACTION_LABELS = {
   admin_delete_content: 'delete this content as an admin',
   admin_review_seller_application: 'review this seller application as an admin',
   admin_mark_payout_paid: 'mark this payout as paid as an admin',
+  review_finance: 'review financial discrepancies',
   admin_issue_item_return_refund: 'issue this item return refund',
   admin_review_price_change: 'review this price-change request as an admin',
   admin_revoke_seller: 'revoke this seller status as an admin',

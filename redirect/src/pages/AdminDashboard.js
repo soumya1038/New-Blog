@@ -11,6 +11,8 @@ import { MdOutlineSwitchAccessShortcutAdd } from 'react-icons/md';
 import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
 import { StatsCardSkeleton, TableRowSkeleton } from '../components/SkeletonLoader';
 import { BarLoader, PropagateLoader } from 'react-spinners';
+import OfferCampaigns from '../components/OfferCampaigns';
+import FinanceReview from '../components/FinanceReview';
 import AdminSellerApplications from '../components/AdminSellerApplications';
 import AdminSupportRequests from '../components/AdminSupportRequests';
 import CatalogPilotLink from '../components/CatalogPilotLink';
@@ -1200,6 +1202,14 @@ const AdminDashboard = () => {
             <FaRupeeSign size={14} />
             {t('Price Changes')}
           </button>
+          {isAdmin && <button onClick={() => setActiveTab('finance')} aria-pressed={activeTab === 'finance'}
+            className="px-3 py-2 font-semibold whitespace-nowrap text-sm md:text-base text-[var(--text-secondary)] aria-pressed:border-b-2 aria-pressed:border-[var(--brand-primary)]">
+            Financial review
+          </button>}
+          {isAdmin && <button onClick={() => setActiveTab('campaigns')} aria-pressed={activeTab === 'campaigns'}
+            className="px-3 py-2 font-semibold whitespace-nowrap text-sm md:text-base text-[var(--text-secondary)] aria-pressed:border-b-2 aria-pressed:border-[var(--brand-primary)]">
+            Campaigns
+          </button>}
           {isAdmin && (
             <button
               onClick={() => setActiveTab('returns')}
@@ -2005,6 +2015,9 @@ const AdminDashboard = () => {
           />
         )}
 
+        {activeTab === 'campaigns' && isAdmin && <OfferCampaigns admin />}
+        {activeTab === 'finance' && isAdmin && <FinanceReview runAdminProtectedAction={runAdminProtectedAction}
+          adminStepUpConfig={adminStepUpConfig} />}
         {activeTab === 'returns' && isAdmin && (
           <div className="space-y-4">
             <AdminReturnQueue />
