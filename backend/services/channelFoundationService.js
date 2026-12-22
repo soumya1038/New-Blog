@@ -354,7 +354,7 @@ const updateChannel = async ({
         ...(Object.keys(channelSet).length ? { $set: channelSet } : {}),
         $inc: { version: 1 },
       },
-      { new: true, session, runValidators: true }
+      { returnDocument: 'after', session, runValidators: true }
     );
     if (!channel) {
       throw channelError(409, 'Channel changed on another device', 'CHANNEL_VERSION_CONFLICT');
@@ -363,7 +363,7 @@ const updateChannel = async ({
       ? await Conversation.findOneAndUpdate(
         { _id: context.conversation._id, type: 'channel', status: 'active' },
         { $set: conversationSet },
-        { new: true, session, runValidators: true }
+        { returnDocument: 'after', session, runValidators: true }
       )
       : context.conversation;
     if (!conversation) {
@@ -409,7 +409,7 @@ const addChannelSubscriber = async ({ channelKey, actorUserId, targetUserId }) =
         subscriberCount: { $lt: maxSubscribers() },
       },
       { $inc: { subscriberCount: 1 } },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!channel) {
       throw channelError(409, 'Channel subscriber limit reached', 'CHANNEL_SUBSCRIBER_LIMIT');
@@ -438,7 +438,7 @@ const addChannelSubscriber = async ({ channelKey, actorUserId, targetUserId }) =
           banReason: '',
         },
       },
-      { new: true, upsert: true, session, setDefaultsOnInsert: true, runValidators: true }
+      { returnDocument: 'after', upsert: true, session, setDefaultsOnInsert: true, runValidators: true }
     );
     await incrementChannelAnalytics({
       channelId: context.channel._id,
@@ -480,7 +480,7 @@ const removeChannelSubscriber = async ({
           roleUpdatedBy: context.userId,
         },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!membership) {
       throw channelError(404, 'Active subscriber not found', 'SUBSCRIBER_NOT_FOUND');
@@ -527,7 +527,7 @@ const leaveChannel = async ({ channelKey, userId }) => {
         role: 'subscriber',
       },
       { $set: { status: 'left', leftAt: new Date() } },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!membership) {
       throw channelError(409, 'Channel subscription changed', 'SUBSCRIPTION_CONFLICT');
@@ -596,7 +596,7 @@ const addChannelAdministrator = async ({
         administratorCount: { $lt: maxAdministrators() },
       },
       { $inc: { administratorCount: 1 } },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!channel) {
       throw channelError(409, 'Channel administrator limit reached', 'CHANNEL_ADMIN_LIMIT');
@@ -620,7 +620,7 @@ const addChannelAdministrator = async ({
         },
         ...(current ? { $inc: { version: 1 } } : {}),
       },
-      { new: true, upsert: true, session, setDefaultsOnInsert: true, runValidators: true }
+      { returnDocument: 'after', upsert: true, session, setDefaultsOnInsert: true, runValidators: true }
     );
     const roleUpdate = await ConversationMember.updateOne(
       { _id: membership._id, status: 'active', role: 'subscriber' },
@@ -677,7 +677,7 @@ const updateChannelAdministrator = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session, runValidators: true }
+      { returnDocument: 'after', session, runValidators: true }
     );
     if (!administrator) {
       throw channelError(409, 'Administrator changed on another device', 'CHANNEL_ADMIN_VERSION_CONFLICT');
@@ -718,7 +718,7 @@ const removeChannelAdministrator = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!administrator) {
       throw channelError(409, 'Administrator changed on another device', 'CHANNEL_ADMIN_VERSION_CONFLICT');

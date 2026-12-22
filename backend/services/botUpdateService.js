@@ -221,7 +221,7 @@ const configureBotWebhook = async ({
           },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!endpoint) {
         throw botError(409, 'Webhook version changed', 'BOT_WEBHOOK_VERSION_CONFLICT');
@@ -292,7 +292,7 @@ const setBotWebhookStatus = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select('+urlEncrypted');
     if (!endpoint) {
       throw botError(409, 'Webhook version changed', 'BOT_WEBHOOK_VERSION_CONFLICT');
@@ -420,7 +420,7 @@ const enqueueBotUpdateInTransaction = async ({
     const counter = await BotUpdateSequenceCounter.findOneAndUpdate(
       { bot: botDocument._id },
       { $inc: { value: 1 }, $setOnInsert: { bot: botDocument._id } },
-      { new: true, upsert: true, session, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, session, setDefaultsOnInsert: true }
     );
     const [update] = await BotUpdate.create([{
       updateId: crypto.randomUUID(),
@@ -552,7 +552,7 @@ const requeueDeadBotUpdate = async ({
           lastErrorCode: '',
         },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!update) throw botError(404, 'Dead update not found', 'BOT_UPDATE_NOT_DEAD');
     await BotWebhookEndpoint.updateOne(

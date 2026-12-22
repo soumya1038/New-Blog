@@ -461,7 +461,7 @@ const answerBotCallback = async ({
           answeredAt: new Date(),
         },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select('+actorUser +answerTextEncrypted');
     if (!answered) {
       throw botError(

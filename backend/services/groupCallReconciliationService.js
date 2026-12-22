@@ -182,7 +182,7 @@ const claimGroupCallReconciliation = async ({
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
     }
   ).select('+leaseToken');
 };
@@ -237,7 +237,7 @@ const completeGroupCallReconciliation = async ({
       lastRunId: state.lastRunId,
     },
     { $set: update },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!persisted) {
     throw reconciliationError(

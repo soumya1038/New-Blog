@@ -305,7 +305,7 @@ exports.disconnectSocialProvider = async (req, res) => {
     const updatedUser = await User.findByIdAndUpdate(
       user._id,
       { $set: update },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updatedUser) {
       return res.status(404).json({ success: false, message: 'User not found' });
@@ -436,7 +436,7 @@ exports.updateProfile = async (req, res) => {
     const user = await User.findByIdAndUpdate(
       req.user._id,
       updates,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).select('-password -twoFactor.sms.phone');
 
     res.json({ success: true, user: sanitizeOwnerProfile(user.toObject()) });
@@ -962,7 +962,7 @@ exports.updateUsername = async (req, res) => {
     const user = await User.findByIdAndUpdate(
       req.user._id,
       { username: username.trim() },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('-password');
 
     res.json({ success: true, user: sanitizeOwnerProfile(user.toObject()) });
@@ -1456,7 +1456,7 @@ exports.createStatus = async (req, res) => {
         }
       },
       { $push: { statuses: newStatus } },
-      { new: true }
+      { returnDocument: 'after' }
     )
       .select('statuses')
       .maxTimeMS(SOCIAL_RELATIONSHIP_QUERY_MAX_TIME_MS);
@@ -1640,7 +1640,7 @@ exports.updateStoryPreference = async (req, res) => {
     const user = await User.findOneAndUpdate(
       { _id: req.user._id },
       update,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     )
       .select('mutedStoryUsers hiddenStoryUsers')
       .maxTimeMS(SOCIAL_RELATIONSHIP_QUERY_MAX_TIME_MS)

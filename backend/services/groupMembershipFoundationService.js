@@ -244,7 +244,7 @@ const reconcileNormalizedGroupState = async ({
       },
       {
         upsert: true,
-        new: true,
+        returnDocument: 'after',
         setDefaultsOnInsert: true,
         session,
         maxTimeMS: maxTimeMs,
@@ -294,7 +294,7 @@ const archiveNormalizedGroupState = async ({
         deletedAt: new Date(),
       },
     },
-    { new: true, session, maxTimeMS: maxTimeMs }
+    { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
   );
   if (!conversation) return null;
 
@@ -425,7 +425,7 @@ const markNormalizedGroupRead = async ({ groupId, userId, session = null } = {})
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
       upsert: true,
       setDefaultsOnInsert: true,
       session,
@@ -464,7 +464,7 @@ const removeUserFromSingleGroup = async ({ groupId, userId, session }) => {
   let group = await Group.findOneAndUpdate(
     { _id: groupId, ...groupUserReferenceFilter(userId) },
     legacyGroupUserRemoval(userId),
-    { new: true, session, maxTimeMS: maxTimeMs }
+    { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
   ).select('members admins coAdmins');
   if (!group) return 'missing';
 
@@ -491,7 +491,7 @@ const removeUserFromSingleGroup = async ({ groupId, userId, session }) => {
         $addToSet: { admins: promotedAdminId },
         $pull: { coAdmins: promotedAdminId },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     ).select('members admins coAdmins');
   }
 

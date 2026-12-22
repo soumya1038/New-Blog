@@ -211,7 +211,7 @@ const inspect = async () => {
               leftAt: null,
             },
           },
-          { upsert: true, new: true, session, setDefaultsOnInsert: true }
+          { upsert: true, returnDocument: 'after', session, setDefaultsOnInsert: true }
         );
         const subscriberCount = await ConversationMember.countDocuments({
           conversation: conversation._id,

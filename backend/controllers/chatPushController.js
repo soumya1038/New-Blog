@@ -50,7 +50,7 @@ exports.registerPush = async (req, res) => {
     const device = await DeviceSession.findOneAndUpdate(
       { user: req.user._id, deviceIdHash, revokedAt: null },
       { $set: { pushProvider: provider, pushTokenEncrypted: encrypt(serialized), pushTokenHash: tokenHash(serialized), pushEnabledAt: new Date(), pushFailureCount: 0, lastActiveAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('_id platform pushProvider pushEnabledAt');
     if (!device) return res.status(404).json({ message: 'Register this chat device before enabling push' });
     return res.json({ device });
@@ -93,7 +93,7 @@ exports.updateNotificationPreference = async (req, res) => {
     const preference = await runTransactionWithRetry(async session => {
       const member = await ConversationMember.findOneAndUpdate(
         { conversation: req.params.conversationId, user: req.user._id, status: 'active' },
-        { $set: { notificationLevel, mutedUntil } }, { new: true, session }
+        { $set: { notificationLevel, mutedUntil } }, { returnDocument: 'after', session }
       ).select('conversation notificationLevel mutedUntil updatedAt');
       if (!member) { const error = new Error('Conversation not found'); error.statusCode = 404; throw error; }
       await ChatOutboxEvent.create([{ eventId: crypto.randomUUID(), aggregateType: 'membership', aggregateId: member._id, conversation: member.conversation, eventType: 'membership.notification_changed', payload: { conversationId: member.conversation, userId: req.user._id, audienceUserIds: [req.user._id], notificationLevel, mutedUntil, version: Math.floor(new Date(member.updatedAt).getTime()) } }], { session });

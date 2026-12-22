@@ -328,7 +328,7 @@ router.patch('/:id', protect, member, handle(async (req, res) => {
   }
   const updated = await OrderReturn.findOneAndUpdate({ ...filter, __v: record.__v }, {
     $set: { status: event.status }, $inc: { __v: 1 }, $push: { events: { ...event, actorRole, actorId: req.user._id, note, at: new Date() } },
-  }, { new: true, runValidators: true }).lean().maxTimeMS(queryTimeout);
+  }, { returnDocument: 'after', runValidators: true }).lean().maxTimeMS(queryTimeout);
   if (updated) return res.json({ success: true, return: view(updated, req.user) });
   const latest = await findReturn(filter);
   if (!matchesUpdate(latest)) fail(409, 'This return changed. Refresh it before trying again.');

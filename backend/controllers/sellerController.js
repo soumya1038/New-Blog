@@ -711,7 +711,7 @@ exports.reviewSellerApplication = async (req, res) => {
             storeName: application.businessName || application.legalName,
           },
         },
-        { upsert: true, new: true }
+        { upsert: true, returnDocument: 'after' }
       ).maxTimeMS(SELLER_QUERY_MAX_TIME_MS);
     }
 

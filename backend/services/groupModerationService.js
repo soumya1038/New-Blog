@@ -230,7 +230,7 @@ const assignAdminTemplate = async ({
         },
         $inc: { permissionVersion: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!updated) {
       throw clientError(409, 'Administrator permissions changed; refresh and retry', 'VERSION_CONFLICT');
@@ -306,7 +306,7 @@ const demoteAdmin = async ({
         },
         $inc: { permissionVersion: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!updated) {
       throw clientError(409, 'Administrator permissions changed; refresh and retry', 'VERSION_CONFLICT');
@@ -385,7 +385,7 @@ const restrictMember = async ({
         },
         $inc: { moderationVersion: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!updated) {
       throw clientError(409, 'Member moderation state changed; refresh and retry', 'VERSION_CONFLICT');
@@ -444,7 +444,7 @@ const clearMemberRestriction = async ({
         },
         $inc: { moderationVersion: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!updated) {
       throw clientError(409, 'Member moderation state changed; refresh and retry', 'VERSION_CONFLICT');
@@ -537,7 +537,7 @@ const banMember = async ({
           permissionVersion: target.role === 'admin' ? 1 : 0,
         },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!updated) {
       throw clientError(409, 'Member moderation state changed; refresh and retry', 'VERSION_CONFLICT');
@@ -604,7 +604,7 @@ const unbanMember = async ({
         },
         $inc: { moderationVersion: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!updated) {
       throw clientError(409, 'Member moderation state changed; refresh and retry', 'VERSION_CONFLICT');
@@ -749,7 +749,7 @@ const transferGroupOwnership = async ({
         $addToSet: { admins: { $each: [actorUserId, targetUserId] } },
         $pull: { coAdmins: targetUserId },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!legacy) {
       throw clientError(409, 'Legacy ownership changed; refresh and retry', 'OWNER_CONFLICT');
@@ -783,7 +783,7 @@ const transferGroupOwnership = async ({
         },
         $inc: { permissionVersion: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     const nextOwner = await ConversationMember.findOneAndUpdate(
       {
@@ -802,7 +802,7 @@ const transferGroupOwnership = async ({
         },
         $inc: { permissionVersion: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!previousOwner || !nextOwner) {
       throw clientError(409, 'Membership roles changed; refresh and retry', 'VERSION_CONFLICT');
@@ -889,7 +889,7 @@ const createCustomAdminTemplate = async ({
         $inc: { version: 1 },
       },
       {
-        new: true,
+        returnDocument: 'after',
         upsert: true,
         session,
         setDefaultsOnInsert: true,
@@ -937,7 +937,7 @@ const deleteCustomAdminTemplate = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!template) {
       throw clientError(409, 'Template changed or was already deleted', 'VERSION_CONFLICT');

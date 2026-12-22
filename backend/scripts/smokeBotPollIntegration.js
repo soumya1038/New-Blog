@@ -86,7 +86,7 @@ const recordVote = async ({ messageId, userId, optionIndexes }) =>
       },
       {
         upsert: true,
-        new: true,
+        returnDocument: 'after',
         runValidators: true,
         session,
         setDefaultsOnInsert: true,
@@ -95,7 +95,7 @@ const recordVote = async ({ messageId, userId, optionIndexes }) =>
     const updated = await Message.findByIdAndUpdate(
       message._id,
       { $inc: { version: 1 } },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     await projectBotPollVoteInTransaction({
       message: updated,

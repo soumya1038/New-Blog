@@ -73,7 +73,8 @@ function start(role) {
   const started = performance.now();
   const poll = async () => {
     if (worker) {
-      if (mongoose.connection.readyState !== 1 || !recovery.activeLanes().includes('fulfillment') ||
+      if (mongoose.connection.readyState !== 1 || recovery.status() !== 'ready' ||
+          !recovery.activeLanes().includes('fulfillment') ||
           !await queue.markFulfillmentWorker()) throw Error('Worker unavailable');
       return;
     }

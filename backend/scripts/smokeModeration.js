@@ -201,6 +201,7 @@ async function isolated(t) {
   await mongoose.connection.db.createCollection('counters');
   await require('../models/Order').createIndexes();
   await require('../models/Coupon').createIndexes();
+  await require('../models/CouponHold').createIndexes();
   await require('../models/SellerEarning').createIndexes();
   await require('../models/FinancialEvent').createIndexes();
   for (const model of Object.values(require('../models/OfferReconciliation'))) await model.createIndexes();

@@ -40,7 +40,7 @@ const cleanupTombstoneMedia = async (messageId) => {
   const claimed = await Message.findOneAndUpdate(
     { _id: messageId, ...tombstoneMediaDue(claimTime) },
     { $set: { cleanupStartedAt: claimTime } },
-    { new: true }
+    { returnDocument: 'after' }
   ).select('_id cloudinaryPublicId mediaAsset').maxTimeMS(maxTimeMs).lean();
   if (!claimed) return;
 

@@ -313,7 +313,7 @@ const putBotSandboxGrant = async ({
           },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
     }
     await writeAudit({
@@ -397,7 +397,7 @@ const revokeBotSandboxGrant = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select('+targetUser');
     if (!grant) {
       throw botError(
@@ -458,7 +458,7 @@ const submitBotReview = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!updated) {
       throw botError(
@@ -532,7 +532,7 @@ const reviewBotRelease = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!updated) {
       throw botError(
@@ -848,7 +848,7 @@ const reviewBotReport = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     )
       .select('+reporter +detailsEncrypted +reviewer +resolutionEncrypted')
       .populate('bot', 'botId username status environment reviewStatus');

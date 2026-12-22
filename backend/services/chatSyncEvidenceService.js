@@ -102,7 +102,7 @@ const trackSyncCatchupPage = async ({
         lastActiveAt: now,
       },
     },
-    { new: false }
+    { returnDocument: 'before' }
   ));
   recordStaleRun({ run: staleRun, now });
 
@@ -121,7 +121,7 @@ const trackSyncCatchupPage = async ({
         lastActiveAt: now,
       },
     },
-    { new: true }
+    { returnDocument: 'after' }
   ));
   return progress
     ? {
@@ -166,7 +166,7 @@ const completeSyncCatchup = async ({
         lastActiveAt: now,
       },
     },
-    { new: false }
+    { returnDocument: 'before' }
   ));
   if (!completedRun?.syncCatchupStartedAt) {
     return { status: 'observation_unavailable' };

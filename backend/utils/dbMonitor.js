@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 const cron = require('node-cron');
-const { logError, logWarn } = require('./safeErrorLog');
+const { logError } = require('./safeErrorLog');
 
 const toPositiveInt = (value, fallback) => {
   const parsed = Number.parseInt(value, 10);
@@ -39,7 +39,7 @@ const listCollectionNames = async (db) => {
 
 const checkDatabaseSize = async () => {
   if (monitorInProgress) {
-    logWarn('[database-monitor] Previous database size check is still running; skipping overlap.');
+    console.warn('[database-monitor] Previous database size check is still running; skipping overlap.');
     return { skipped: true };
   }
 
@@ -55,9 +55,9 @@ const checkDatabaseSize = async () => {
 
     console.log(`[database-monitor] Usage: ${usedMB}MB / ${DB_STORAGE_ALERT_LIMIT_MB}MB (${percentage}%).`);
     if (percentage >= 80) {
-      logWarn(`[database-monitor] Critical storage utilization: ${percentage}%.`);
+      console.warn(`[database-monitor] Critical storage utilization: ${percentage}%.`);
     } else if (percentage >= 60) {
-      logWarn(`[database-monitor] Elevated storage utilization: ${percentage}%.`);
+      console.warn(`[database-monitor] Elevated storage utilization: ${percentage}%.`);
     }
 
     const collectionNames = await listCollectionNames(db);
@@ -72,7 +72,7 @@ const checkDatabaseSize = async () => {
       }
     }
     if (truncated) {
-      logWarn(`[database-monitor] Collection scan capped at ${DB_MONITOR_MAX_COLLECTIONS}.`);
+      console.warn(`[database-monitor] Collection scan capped at ${DB_MONITOR_MAX_COLLECTIONS}.`);
     }
 
     return { skipped: false, usedMB, percentage, collectionsChecked: Math.min(collectionNames.length, DB_MONITOR_MAX_COLLECTIONS) };

@@ -160,7 +160,7 @@ const recordChannelPostView = async ({
           version: 1,
         },
       },
-      { new: true, upsert: true, session, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, session, setDefaultsOnInsert: true }
     );
     const sourceCounter = {
       channel: 'viewSourceChannel',
@@ -283,7 +283,7 @@ const putChannelPostReaction = async ({
         },
         $inc: { count: 1 },
       },
-      { new: true, upsert: true, session, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, session, setDefaultsOnInsert: true }
     );
     await MessageReaction.findOneAndUpdate(
       { message: message._id, user: context.userId },
@@ -294,7 +294,7 @@ const putChannelPostReaction = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, upsert: true, session, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, session, setDefaultsOnInsert: true }
     );
     const metric = await ChannelPostMetric.findOneAndUpdate(
       {
@@ -314,7 +314,7 @@ const putChannelPostReaction = async ({
           version: 1,
         },
       },
-      { new: true, upsert: true, session, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, session, setDefaultsOnInsert: true }
     );
     await createReactionOutbox({
       context,
@@ -410,7 +410,7 @@ const deleteChannelPostReaction = async ({
           version: 1,
         },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!metric) {
       throw engagementError(409, 'Reaction count is inconsistent', 'CHANNEL_REACTION_COUNTER_MISMATCH');

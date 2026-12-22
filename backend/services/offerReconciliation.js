@@ -274,7 +274,7 @@ async function runPage(scope, { intervalMs = 300000, limit = 100 } = {}) {
   return mongoose.connection.transaction(async session => {
     const now = new Date();
     const cursor = await Report.findOneAndUpdate({ _id: key, ...(intervalMs && { nextAt: { $lte: now } }) },
-      { $set: { checkedAt: now } }, { session, new: true }).lean().maxTimeMS(timeout);
+      { $set: { checkedAt: now } }, { session, returnDocument: 'after' }).lean().maxTimeMS(timeout);
     if (!cursor) return { scope, skipped: true };
     const rows = await model.find(cursor.after ? { _id: { $gt: cursor.after } } : {})
       .select(fields).sort({ _id: 1 }).limit(limit).lean().session(session).maxTimeMS(timeout);

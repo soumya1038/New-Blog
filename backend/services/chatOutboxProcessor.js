@@ -35,7 +35,7 @@ const allocateSyncCursors = async (count, session) => {
   const counter = await ChatSequenceCounter.findOneAndUpdate(
     { key: SYNC_CURSOR_KEY },
     { $inc: { value: count }, $setOnInsert: { key: SYNC_CURSOR_KEY } },
-    { new: true, upsert: true, setDefaultsOnInsert: true, session }
+    { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true, session }
   ).maxTimeMS(OUTBOX_QUERY_MAX_TIME_MS);
   if (!Number.isSafeInteger(counter.value) || counter.value < count) {
     throw new Error('Invalid global sync cursor range');
@@ -47,7 +47,7 @@ const claimNextOutboxEvent = async (now = new Date(), eventIds = null) => {
   return ChatOutboxEvent.findOneAndUpdate(
     { ...outboxStateFilters(now).ready, ...(eventIds === null ? {} : { _id: { $in: eventIds } }) },
     { $set: { status: 'processing', lockedAt: now }, $inc: { attempts: 1 } },
-    { new: true, sort: { createdAt: 1, _id: 1 } }
+    { returnDocument: 'after', sort: { createdAt: 1, _id: 1 } }
   ).select('+payload').maxTimeMS(OUTBOX_QUERY_MAX_TIME_MS);
 };
 

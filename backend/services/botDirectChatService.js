@@ -227,7 +227,7 @@ const ensureDirectChatInTransaction = async ({
           title: bot.displayName,
         },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
   }
   await ConversationMember.findOneAndUpdate(
@@ -248,7 +248,7 @@ const ensureDirectChatInTransaction = async ({
     },
     {
       upsert: true,
-      new: true,
+      returnDocument: 'after',
       session,
       setDefaultsOnInsert: true,
     }
@@ -279,7 +279,7 @@ const ensureDirectChatInTransaction = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select('+user');
     if (!chat) {
       throw botError(
@@ -620,7 +620,7 @@ const stopBotDirectChat = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!updated) {
       throw botError(

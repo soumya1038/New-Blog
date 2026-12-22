@@ -605,7 +605,7 @@ router.post('/:groupId/members', protect, async (req, res) => {
             }
           }
         ],
-        { updatePipeline: true, new: true, session }
+        { updatePipeline: true, returnDocument: 'after', session }
       );
 
       if (!updated) {
@@ -761,7 +761,7 @@ router.post('/:groupId/co-admins/:memberId', protect, async (req, res) => {
           members: toObjectId(req.params.memberId)
         },
         { $addToSet: { coAdmins: toObjectId(req.params.memberId) } },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
 
       if (!updated) throw buildClientError(403, 'Only admins can make co-admins');
@@ -813,7 +813,7 @@ router.delete('/:groupId/co-admins/:memberId', protect, async (req, res) => {
       const updated = await Group.findOneAndUpdate(
         { _id: group._id, admins: req.user._id },
         { $pull: { coAdmins: toObjectId(req.params.memberId) } },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
 
       if (!updated) throw buildClientError(403, 'Only admins can remove co-admins');
@@ -865,7 +865,7 @@ router.post('/join/:inviteCode', protect, async (req, res) => {
           $expr: { $lt: [{ $size: '$members' }, GROUP_MAX_MEMBERS] }
         },
         { $addToSet: { members: req.user._id } },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
 
       if (!updated) {

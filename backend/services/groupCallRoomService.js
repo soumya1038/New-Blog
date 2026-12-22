@@ -588,7 +588,7 @@ const endGroupCallRoom = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!updated) {
       throw roomError(409, 'Group call state changed', 'GROUP_CALL_VERSION_CONFLICT');
@@ -764,7 +764,7 @@ const startScheduledVoiceChat = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!updated) {
       throw roomError(409, 'Scheduled voice-chat state changed', 'GROUP_CALL_VERSION_CONFLICT');
@@ -833,7 +833,7 @@ const cancelScheduledVoiceChat = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!updated) {
       throw roomError(409, 'Scheduled voice-chat state changed', 'GROUP_CALL_VERSION_CONFLICT');
@@ -951,7 +951,7 @@ const setVoiceChatHandRaised = async ({
         $set: { handRaisedAt: raised === true ? now : null },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!participant) {
       throw roomError(409, 'Voice-chat participant state changed', 'GROUP_CALL_PARTICIPANT_VERSION_CONFLICT');
@@ -1056,7 +1056,7 @@ const moderateVoiceChatParticipant = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select('+providerIdentity');
     if (!updated) {
       throw roomError(409, 'Voice-chat participant state changed', 'GROUP_CALL_PARTICIPANT_VERSION_CONFLICT');

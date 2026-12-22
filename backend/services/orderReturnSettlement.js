@@ -35,7 +35,7 @@ async function readPurchase(record, session) {
 function writeCase(record, event, fields, session) {
   return OrderReturn.findOneAndUpdate(cas(record), {
     $set: { status: event.status, ...fields }, $push: { events: { ...event, at: new Date() } }, $inc: { __v: 1 },
-  }, { new: true, runValidators: true, session }).lean().maxTimeMS(timeout);
+  }, { returnDocument: 'after', runValidators: true, session }).lean().maxTimeMS(timeout);
 }
 
 async function createReplacement(recordId, user, role, expectedRevision) {
@@ -155,7 +155,7 @@ async function startRefund(id, user, confirmedAmount, expectedRevision) {
       ? await SellerEarning.findOneAndUpdate({
         orderId: order._id, sellerId: current.sellerId, status: { $in: ['pending', 'available'] }, currency,
         grossAmount: { $gte: grossMinor / 100 },
-      }, { $inc: { returnRefundHolds: 1 } }, { new: true, session }).lean().maxTimeMS(timeout)
+      }, { $inc: { returnRefundHolds: 1 } }, { returnDocument: 'after', session }).lean().maxTimeMS(timeout)
       : null;
     if (grossMinor && verifiedNetPaise(earning) === null) {
       fail(409, 'Finance must reconcile these seller earnings before the refund can be issued.');

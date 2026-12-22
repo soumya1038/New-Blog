@@ -172,7 +172,7 @@ const seed = async () => {
   await ChatPushDelivery.create({ sourceOutboxEvent: outbox._id, device: pushDevice._id, user: users[1]._id, provider: 'fcm', payload: { title: 'New message', body: 'Open Lekhon to view it', conversationId: conversation._id }, status: 'sent', sentAt: new Date() });
   const firstCursor = await ChatSequenceCounter.findOneAndUpdate(
     { key: 'account-sync-global' }, { $inc: { value: 2 }, $setOnInsert: { key: 'account-sync-global' } },
-    { upsert: true, new: true, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true }
   );
   await SyncEvent.create([
     { sourceOutboxEvent: outbox._id, cursor: firstCursor.value - 1, user: users[0]._id, conversation: conversation._id, eventType: 'message.created', entityId: message._id },

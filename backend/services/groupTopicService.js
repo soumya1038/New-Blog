@@ -329,7 +329,7 @@ const createTopic = async ({
         forumTopicCount: { $lt: maxTopics },
       },
       { $inc: { forumTopicCount: 1 } },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     ).select('forumTopicCount');
     if (!counter) {
       throw clientError(409, `A group can have at most ${maxTopics} topics`, 'TOPIC_LIMIT');
@@ -541,7 +541,7 @@ const updateTopic = async ({
         $set: { ...changes, updatedBy: actorUserId },
         $inc: { version: 1 },
       },
-      { new: true, session, runValidators: true, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, runValidators: true, maxTimeMS: maxTimeMs }
     );
     if (!topic) {
       throw clientError(409, 'Topic changed; refresh and retry', 'VERSION_CONFLICT');
@@ -678,7 +678,7 @@ const markTopicReadCore = async ({ groupId, userId, topicKey, sequence } = {}) =
     if (!visible) throw clientError(409, 'Topic read cursor is outside available history', 'SEQUENCE_CONFLICT');
     const advance = (upsert) => ReadCursor.findOneAndUpdate(filter,
       { $max: { deliveredSequence: safeSequence, readSequence: safeSequence } },
-      { new: true, upsert, setDefaultsOnInsert: true, maxTimeMS: maxTimeMs, writeConcern: { w: 'majority' } }).select('readSequence').lean();
+      { returnDocument: 'after', upsert, setDefaultsOnInsert: true, maxTimeMS: maxTimeMs, writeConcern: { w: 'majority' } }).select('readSequence').lean();
     try {
       cursor = await advance(true);
     } catch (error) {
@@ -747,7 +747,7 @@ const putTopicPreference = async ({
         $set: { notificationLevel: level, mutedUntil: safeMutedUntil },
         $inc: { version: 1 },
       },
-      { new: true, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', maxTimeMS: maxTimeMs }
     ).lean();
   } else {
     try {
@@ -849,7 +849,7 @@ const putTopicDraft = async ({
         $set: { encryptedContent, replyTo: replyToId },
         $inc: { version: 1 },
       },
-      { new: true, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', maxTimeMS: maxTimeMs }
     ).select('+encryptedContent').lean();
   } else {
     try {
@@ -950,7 +950,7 @@ const pinTopicMessage = async ({
           pinCount: { $lt: maxPins },
         },
         { $inc: { pinsVersion: 1, pinCount: 1 } },
-        { new: true, session, maxTimeMS: maxTimeMs }
+        { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
       );
       if (!updatedTopic) {
         throw clientError(409, 'Topic pin limit or version changed', 'VERSION_CONFLICT');
@@ -1033,7 +1033,7 @@ const unpinTopicMessage = async ({
         pinCount: { $gt: 0 },
       },
       { $inc: { pinsVersion: 1, pinCount: -1 } },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!updatedTopic) {
       throw clientError(409, 'Topic pins changed; refresh and retry', 'VERSION_CONFLICT');

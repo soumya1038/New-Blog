@@ -90,10 +90,13 @@ async function verifyRole(connection, role) {
 let checked;
 async function requireStorage() {
   const connection = mongoose.connection;
-  if (checked?.client === connection.client && Date.now() < checked.until) return checked.ready;
+  if (checked && checked.client === connection.client && Date.now() < checked.until) return checked.ready;
+  let stage = 'primary';
   const ready = (async () => {
     await requireReplicaSetPrimary(connection.db);
+    stage = 'runtime';
     await verifyRole(connection, 'runtime');
+    stage = 'indexes';
     for (const model of models) {
       const found = await connection.db.collection(name(model)).listIndexes({ timeoutMS: 4000 }).toArray();
       for (const [fields, options] of model.schema.indexes()) {
@@ -112,7 +115,10 @@ async function requireStorage() {
           fail(503, 'Moderation indexes are incomplete.');
       }
     }
-  })().catch(() => fail(503, 'Product review storage needs setup. Your listing has not been submitted.'));
+  })().catch(error => {
+    console.warn('[moderation] Storage check failed', { stage, code: Number(error.code) || 0 });
+    fail(503, 'Product review storage needs setup. Your listing has not been submitted.');
+  });
   checked = { client: connection.client, until: Date.now() + 30000, ready };
   return ready;
 }

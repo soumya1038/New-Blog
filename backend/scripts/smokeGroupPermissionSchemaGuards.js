@@ -45,55 +45,62 @@ assert.deepEqual(
   { banMembers: true, manageConversation: false }
 );
 
-const member = new ConversationMember({
-  conversation: objectId(),
-  user: objectId(),
-  permissionTemplate: 'moderator',
-  permissions: moderatorPermissions,
+async function main() {
+  const member = new ConversationMember({
+    conversation: objectId(),
+    user: objectId(),
+    permissionTemplate: 'moderator',
+    permissions: moderatorPermissions,
+  });
+  await member.validate();
+  assert.equal(member.permissions.banMembers, true);
+  assert.equal(member.moderationVersion, 0);
+  assert.ok(ConversationMember.schema.path('banUntil'));
+  assert.ok(ConversationMember.schema.path('restrictedBy'));
+  assert.ok(ConversationMember.schema.path('mutedBy'));
+
+  const template = new ConversationAdminTemplate({
+    conversation: objectId(),
+    key: 'night_moderator',
+    name: 'Night moderator',
+    permissions: moderatorPermissions,
+    createdBy: objectId(),
+    updatedBy: objectId(),
+  });
+  await template.validate();
+  assert.ok(indexByName(ConversationAdminTemplate, 'conversation_admin_template_unique'));
+
+  const invalidTemplate = new ConversationAdminTemplate({
+    conversation: objectId(),
+    key: 'not allowed!',
+    name: 'Invalid template',
+    permissions: moderatorPermissions,
+    createdBy: objectId(),
+    updatedBy: objectId(),
+  });
+  await assert.rejects(invalidTemplate.validate(), error => Boolean(error.errors?.key));
+
+  assert.ok(Group.schema.path('owner'));
+  assert.ok(Conversation.schema.path('owner'));
+
+  const flags = fs.readFileSync(
+    path.resolve(__dirname, '..', 'utils', 'chatFeatureFlags.js'),
+    'utf8'
+  );
+  const environment = fs.readFileSync(
+    path.resolve(__dirname, '..', 'utils', 'envValidation.js'),
+    'utf8'
+  );
+  assert.match(flags, /groupPermissions: 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED'/);
+  assert.match(
+    environment,
+    /CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED requires CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED=true/
+  );
+
+  console.log('group permission schema and flag guards smoke ok');
+}
+
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
 });
-assert.equal(member.validateSync(), undefined);
-assert.equal(member.permissions.banMembers, true);
-assert.equal(member.moderationVersion, 0);
-assert.ok(ConversationMember.schema.path('banUntil'));
-assert.ok(ConversationMember.schema.path('restrictedBy'));
-assert.ok(ConversationMember.schema.path('mutedBy'));
-
-const template = new ConversationAdminTemplate({
-  conversation: objectId(),
-  key: 'night_moderator',
-  name: 'Night moderator',
-  permissions: moderatorPermissions,
-  createdBy: objectId(),
-  updatedBy: objectId(),
-});
-assert.equal(template.validateSync(), undefined);
-assert.ok(indexByName(ConversationAdminTemplate, 'conversation_admin_template_unique'));
-
-const invalidTemplate = new ConversationAdminTemplate({
-  conversation: objectId(),
-  key: 'not allowed!',
-  name: 'Invalid template',
-  permissions: moderatorPermissions,
-  createdBy: objectId(),
-  updatedBy: objectId(),
-});
-assert.ok(invalidTemplate.validateSync()?.errors?.key);
-
-assert.ok(Group.schema.path('owner'));
-assert.ok(Conversation.schema.path('owner'));
-
-const flags = fs.readFileSync(
-  path.resolve(__dirname, '..', 'utils', 'chatFeatureFlags.js'),
-  'utf8'
-);
-const environment = fs.readFileSync(
-  path.resolve(__dirname, '..', 'utils', 'envValidation.js'),
-  'utf8'
-);
-assert.match(flags, /groupPermissions: 'CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED'/);
-assert.match(
-  environment,
-  /CHAT_PHASE3_GROUP_PERMISSIONS_ENABLED requires CHAT_PHASE3_NORMALIZED_GROUPS_ENABLED=true/
-);
-
-console.log('group permission schema and flag guards smoke ok');

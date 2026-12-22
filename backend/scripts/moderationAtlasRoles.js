@@ -20,16 +20,30 @@ function hostCollections() {
     .sort();
 }
 
+// The deployment account provisions collections and indexes. A runtime
+// process must never acquire DDL permissions to repair a missing grant.
+const record = ['find', 'insert', 'update'];
+const releaseGrants = {
+  couponholds: [...record, 'remove'],
+  financialevents: record,
+  offercampaigns: record,
+  offercampaignconsents: record,
+  offercampaignsellerrevisions: record,
+  offerreconciliations: record,
+  offerreviewevents: ['find', 'insert'],
+  adPreviewCampaigns: ['find'],
+  adPreviewSellers: ['find'],
+};
+
 function hostGrants(db) {
   const collections = hostCollections();
   if (!['products', 'users', 'orders', 'notifications'].every((name) => collections.includes(name))) {
     throw new Error('Incomplete application model list.');
   }
   return [
-    ...collections.map((collection) => ({
+    ...[...new Set([...collections, ...Object.keys(releaseGrants)])].map((collection) => ({
       resource: { db, collection },
-      actions: collection === 'offerreviewevents' ? ['find', 'insert'] :
-        ['offerreconciliations', 'financialevents'].includes(collection) ? ['find', 'insert', 'update'] :
+      actions: releaseGrants[collection] ??
           ['find', 'insert', 'update', 'remove', 'createCollection', 'listIndexes', 'createIndex'],
     })),
     { resource: { db, collection: 'counters' }, actions: ['find', 'insert', 'update'] },
@@ -67,4 +81,4 @@ function atlasRoles(db, prefix) {
   );
 }
 
-module.exports = { hostCollections, hostGrants, atlasRoles };
+module.exports = { hostCollections, hostGrants, atlasRoles, releaseGrants };

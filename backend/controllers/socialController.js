@@ -321,7 +321,7 @@ exports.markAsRead = async (req, res) => {
     const notification = await Notification.findOneAndUpdate(
       { _id: id, recipient: req.user._id },
       { $set: { isRead: true } },
-      { new: true }
+      { returnDocument: 'after' }
     )
       .populate('sender', 'username profileImage')
       .maxTimeMS(NOTIFICATION_QUERY_MAX_TIME_MS);

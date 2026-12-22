@@ -73,7 +73,7 @@ const claimExpiredGuest = (guestId, now) => {
       ]
     },
     { $set: { guestCleanupStartedAt: now } },
-    { new: true }
+    { returnDocument: 'after' }
   )
     .select('_id profileImage statuses')
     .maxTimeMS(ACCOUNT_CLEANUP_QUERY_MAX_TIME_MS);

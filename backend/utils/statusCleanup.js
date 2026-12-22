@@ -61,7 +61,7 @@ const claimExpiredStatusUser = (userId, now, staleLockCutoff, claimTime) =>
       ],
     },
     { $set: { statusCleanupStartedAt: claimTime } },
-    { new: true }
+    { returnDocument: 'after' }
   )
     .select('+statusCleanupStartedAt statuses')
     .maxTimeMS(STATUS_CLEANUP_QUERY_MAX_TIME_MS);

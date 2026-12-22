@@ -219,7 +219,7 @@ const resolveTarget = async ({
           $inc: { lastSequence: 1, messageCount: 1 },
           $set: { lastMessageAt: new Date() },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       )
       : await ConversationTopic.findOne(topicQuery).session(session);
     if (!topic) {
@@ -526,7 +526,7 @@ const closeBotPoll = async ({
         $set: { pollClosedAt: new Date() },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!closed) {
       throw botError(

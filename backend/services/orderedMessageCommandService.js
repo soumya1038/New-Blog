@@ -757,7 +757,7 @@ const sendTopicTextCommand = async ({
         $inc: { lastSequence: 1, messageCount: 1 },
         $set: { lastMessageAt: new Date() },
       },
-      { new: true, session, maxTimeMS: 5000 }
+      { returnDocument: 'after', session, maxTimeMS: 5000 }
     ));
     if (!sequencedTopic) {
       throw commandError(409, 'Topic changed; refresh and retry', 'TOPIC_CONFLICT');
@@ -1033,7 +1033,7 @@ const sendMediaCommand = async ({ senderId, receiverId, groupId, topicKey, asset
     const antiAbuse = groupTarget ? await enforceGroupSendPolicy({ conversation, membership: groupTarget.membership, senderId: safeSenderId, content: captions, contentKind: 'media', session }) : null;
     const sequencedTopic = topic ? await ConversationTopic.findOneAndUpdate({ _id: topic._id, status: 'open' }, {
       $inc: { lastSequence: orderedAssets.length, messageCount: orderedAssets.length }, $set: { lastMessageAt: new Date() },
-    }, { new: true, session, maxTimeMS: 5000 }) : null;
+    }, { returnDocument: 'after', session, maxTimeMS: 5000 }) : null;
     if (topic && !sequencedTopic) throw commandError(409, 'Topic changed; refresh and retry', 'TOPIC_CONFLICT');
     const mediaGroupId = orderedAssets.length > 1 ? `${albumKey ? `${orderedAssets.length}:` : ''}${crypto.randomUUID()}` : null;
     const created = [];

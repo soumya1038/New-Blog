@@ -634,7 +634,7 @@ async function run() {
     const sweep = load('./services/couponHolds').sweepHolds;
     await oneSeller('ABANDONED', { discountType: 'flat', discountValue: 1 });
     const coupon = await Coupon.findOneAndUpdate({ code: 'ABANDONED' },
-      { $set: { reservedCount: 401, allocatedPaise: 40100 } }, { new: true });
+      { $set: { reservedCount: 401, allocatedPaise: 40100 } }, { returnDocument: 'after' });
     const draft = (expiresAt, couponId = coupon._id) => ({
       _id: new mongoose.Types.ObjectId(), holdId: randomUUID(), quote: 'test', expiresAt,
       claims: [{ couponId, code: 'ABANDONED', amountPaise: 100 }],

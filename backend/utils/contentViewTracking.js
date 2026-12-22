@@ -132,7 +132,7 @@ const trackPublishedContentView = async ({
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
       projection: { views: 1 },
     }
   ).maxTimeMS(CONTENT_VIEW_QUERY_MAX_TIME_MS).lean();

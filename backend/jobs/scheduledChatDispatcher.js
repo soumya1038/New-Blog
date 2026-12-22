@@ -21,7 +21,7 @@ const claimDueScheduledMessage = async () => {
       { status: { $in: ['pending', 'failed'] }, scheduledAt: { $lte: now }, nextAttemptAt: { $lte: now } },
       { status: 'processing', lockedAt: { $lte: new Date(now.getTime() - lockMs) } },
     ],
-  }, { $set: { status: 'processing', lockedAt: now }, $inc: { attempts: 1 } }, { new: true, sort: { scheduledAt: 1, _id: 1 } }).select('+encryptedContent');
+  }, { $set: { status: 'processing', lockedAt: now }, $inc: { attempts: 1 } }, { returnDocument: 'after', sort: { scheduledAt: 1, _id: 1 } }).select('+encryptedContent');
 };
 
 const dispatchClaimedScheduledMessage = async scheduled => {

@@ -86,7 +86,7 @@ const claimEndpoint = async () => {
         leaseUntil: new Date(now.getTime() + leaseMs()),
       },
     },
-    { new: true, sort: { nextDeliveryAt: 1, _id: 1 } }
+    { returnDocument: 'after', sort: { nextDeliveryAt: 1, _id: 1 } }
   ).select(
     '+claimToken +urlEncrypted +signingSecretEncrypted +signingSecretHash'
   );
@@ -142,7 +142,7 @@ const findAndClaimHeadUpdate = async endpoint => {
       },
       $inc: { attempts: 1 },
     },
-    { new: true }
+    { returnDocument: 'after' }
   ).select('+payloadEncrypted +payloadHash +claimToken');
   if (!claimed) {
     await releaseEmptyEndpoint(endpoint, new Date());

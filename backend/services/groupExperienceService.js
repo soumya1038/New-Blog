@@ -499,7 +499,7 @@ const pinGroupMessage = async ({
             groupPinsCount: 1,
           },
         },
-        { new: true, session, maxTimeMS: maxTimeMs }
+        { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
       );
       if (!updatedConversation) {
         const current = await Conversation.findById(actor.conversation._id)
@@ -587,7 +587,7 @@ const unpinGroupMessage = async ({
           groupPinsCount: -1,
         },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!updatedConversation) {
       throw clientError(409, 'Group pins changed; refresh and retry', 'VERSION_CONFLICT');
@@ -696,7 +696,7 @@ const tombstoneGroupMessageForEveryone = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     )
       .select(`_id sender receiver group conversation version deletedForEveryone updatedAt ${TOPIC_ACTION_FIELDS}`)
       .lean();

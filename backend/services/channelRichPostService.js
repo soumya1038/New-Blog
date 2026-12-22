@@ -362,13 +362,13 @@ const voteChannelPoll = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, upsert: true, session, setDefaultsOnInsert: true, runValidators: true }
+      { returnDocument: 'after', upsert: true, session, setDefaultsOnInsert: true, runValidators: true }
     );
     const [updatedMessage, metric] = await Promise.all([
       Message.findByIdAndUpdate(
         message._id,
         { $inc: { version: 1 } },
-        { new: true, session }
+        { returnDocument: 'after', session }
       ),
       ChannelPostMetric.findOneAndUpdate(
         { message: message._id },
@@ -378,7 +378,7 @@ const voteChannelPoll = async ({
             version: 1,
           },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       ),
     ]);
     if (!updatedMessage || !metric) {
@@ -689,7 +689,7 @@ const recordChannelPostForward = async ({
     const metric = await ChannelPostMetric.findOneAndUpdate(
       { message: source._id },
       { $inc: { forwardCount: 1, version: 1 } },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!metric) {
       throw richPostError(

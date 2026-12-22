@@ -81,7 +81,7 @@ const cleanupClaimedMessage = async (candidate, now, cutoff, staleLockCutoff) =>
       ...buildRetentionClaimQuery(now, cutoff, staleLockCutoff),
     },
     { $set: { cleanupStartedAt: claimTime } },
-    { new: true }
+    { returnDocument: 'after' }
   )
     .select('+cleanupStartedAt cloudinaryPublicId mediaAsset conversation topic channel')
     .maxTimeMS(MESSAGE_CLEANUP_QUERY_MAX_TIME_MS);

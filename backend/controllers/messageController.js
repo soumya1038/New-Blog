@@ -393,7 +393,7 @@ exports.putDirectDraft = async (req, res) => {
       draft = await ChatDraft.findOneAndUpdate(
         { owner: req.user._id, conversation: conversation._id, version: existing.version },
         { $set: { encryptedContent: encrypt(content), replyTo: null }, $inc: { version: 1 } },
-        { new: true }
+        { returnDocument: 'after' }
       ).select('+encryptedContent').maxTimeMS(MESSAGE_QUERY_MAX_TIME_MS);
       if (!draft) return res.status(409).json({ message: 'Draft changed on another device' });
     } else {
@@ -463,7 +463,7 @@ exports.cancelScheduledMessage = async (req, res) => {
     const canceled = await ScheduledChatMessage.findOneAndUpdate(
       { _id: req.params.id, sender: req.user._id, status: { $in: ['pending', 'failed'] } },
       { $set: { status: 'canceled', canceledAt: new Date(), lockedAt: null } },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('_id status canceledAt').lean().maxTimeMS(MESSAGE_QUERY_MAX_TIME_MS);
     if (!canceled) return res.status(409).json({ message: 'Scheduled message is already dispatching or unavailable' });
     return res.json({ scheduled: canceled });
@@ -1126,9 +1126,9 @@ exports.votePoll = async (req, res) => {
       const vote = await MessagePollVote.findOneAndUpdate(
         { message: message._id, user: req.user._id },
         { $set: { conversation: message.conversation, optionIndexes }, $inc: { version: 1 } },
-        { upsert: true, new: true, runValidators: true, session, setDefaultsOnInsert: true }
+        { upsert: true, returnDocument: 'after', runValidators: true, session, setDefaultsOnInsert: true }
       );
-      const updated = await Message.findByIdAndUpdate(message._id, { $inc: { version: 1 } }, { new: true, session })
+      const updated = await Message.findByIdAndUpdate(message._id, { $inc: { version: 1 } }, { returnDocument: 'after', session })
         .select(`_id conversation sender receiver group botSender type richPayload encrypted version pollClosedAt ${TOPIC_ACTION_FIELDS}`);
       const memberIds = await recordRichMutation({ message: updated, eventType: 'message.poll_updated', topicScope, session });
       await projectBotPollVoteInTransaction({
@@ -1172,7 +1172,7 @@ exports.updateLiveLocation = async (req, res) => {
       const updated = await Message.findOneAndUpdate(
         { _id: current._id, sender: req.user._id, type: 'location', version: expectedVersion, liveLocationStoppedAt: null, liveLocationExpiresAt: { $gt: new Date() } },
         { $set: { richPayload: encrypt(JSON.stringify(validation.value)), encrypted: true }, $inc: { version: 1, richPayloadVersion: 1 } },
-        { new: true, session }
+        { returnDocument: 'after', session }
       ).select('_id conversation sender receiver group type richPayload encrypted richPayloadVersion version liveLocationExpiresAt liveLocationStoppedAt updatedAt');
       if (!updated) { const error = new Error('Location changed on another device or sharing ended'); error.statusCode = 409; throw error; }
       const memberIds = await recordRichMutation({ message: updated, eventType: 'message.live_location_updated', topicScope, session });
@@ -1203,7 +1203,7 @@ exports.stopLiveLocation = async (req, res) => {
       if (!current?.conversation) { const error = new Error('Live location not found or already stopped'); error.statusCode = 409; throw error; }
       const topicScope = await requireRichMessageAccess(current, req.user._id, session);
       if (!current.liveLocationExpiresAt || current.liveLocationExpiresAt <= stoppedAt) { const error = new Error('Live location sharing has ended'); error.statusCode = 409; throw error; }
-      const updated = await Message.findOneAndUpdate({ _id: current._id, version: expectedVersion, liveLocationStoppedAt: null }, { $set: { liveLocationStoppedAt: stoppedAt }, $inc: { version: 1 } }, { new: true, session })
+      const updated = await Message.findOneAndUpdate({ _id: current._id, version: expectedVersion, liveLocationStoppedAt: null }, { $set: { liveLocationStoppedAt: stoppedAt }, $inc: { version: 1 } }, { returnDocument: 'after', session })
         .select('_id conversation sender receiver group type richPayload encrypted richPayloadVersion version liveLocationExpiresAt liveLocationStoppedAt updatedAt');
       if (!updated) { const error = new Error('Location changed on another device'); error.statusCode = 409; throw error; }
       const memberIds = await recordRichMutation({ message: updated, eventType: 'message.live_location_stopped', topicScope, session });
@@ -1315,7 +1315,7 @@ exports.editMessage = async (req, res) => {
           ...(topicScope ? { deletedBy: { $ne: req.user._id }, ...unexpiredMedia() } : {}),
         },
         { $set: { content: encrypt(contentValidation.value), encrypted: true, editedAt }, $inc: { version: 1 } },
-        { new: true, session }
+        { returnDocument: 'after', session }
       ).select('_id sender receiver group conversation topic topicKey topicSequence sequence type content encrypted version createdAt editedAt updatedAt').maxTimeMS(MESSAGE_QUERY_MAX_TIME_MS).lean();
       if (!next) return null;
       await MessageRevision.create([{
@@ -1405,7 +1405,7 @@ exports.deleteMessage = async (req, res) => {
             },
             $inc: { version: 1 }
           },
-          { new: true, session }
+          { returnDocument: 'after', session }
         ).select('_id sender receiver group version deletedForEveryone updatedAt').maxTimeMS(MESSAGE_QUERY_MAX_TIME_MS).lean();
         if (row && scope) await enqueueTopicMessageInvalidation({ message: row, scope, eventType: 'message.deleted', session });
         return row;
@@ -1807,7 +1807,7 @@ exports.addReaction = async (req, res) => {
       await runTransactionWithRetry(async session => {
         if (topicScope) await checkTopicAction(message, req.user._id, session);
         updatedMessage = await Message.findOneAndUpdate(
-          { _id: messageId, deletedForEveryone: { $ne: true }, ...(topicScope ? { deletedBy: { $ne: req.user._id }, ...unexpiredMedia() } : {}) }, updatePipeline, { updatePipeline: true, new: true, session }
+          { _id: messageId, deletedForEveryone: { $ne: true }, ...(topicScope ? { deletedBy: { $ne: req.user._id }, ...unexpiredMedia() } : {}) }, updatePipeline, { updatePipeline: true, returnDocument: 'after', session }
         ).select('reactions');
         if (!updatedMessage || !dualWrite) return;
         await MessageReaction.findOneAndUpdate(
@@ -1822,7 +1822,7 @@ exports.addReaction = async (req, res) => {
       }
     } else {
       updatedMessage = await Message.findOneAndUpdate(
-        { _id: messageId, deletedForEveryone: { $ne: true } }, updatePipeline, { updatePipeline: true, new: true }
+        { _id: messageId, deletedForEveryone: { $ne: true } }, updatePipeline, { updatePipeline: true, returnDocument: 'after' }
       )
       .select('reactions')
       .populate('reactions.user', 'name username fullName')
@@ -1867,7 +1867,7 @@ exports.removeReaction = async (req, res) => {
         updatedMessage = await Message.findOneAndUpdate(
           { _id: messageId, deletedForEveryone: { $ne: true }, ...(topicScope ? { deletedBy: { $ne: req.user._id }, ...unexpiredMedia() } : {}) },
           { $pull: { reactions: { user: req.user._id } } },
-          { new: true, session }
+          { returnDocument: 'after', session }
         ).select('reactions');
         if (updatedMessage && dualWrite) await MessageReaction.deleteOne({ message: messageId, user: req.user._id }).session(session);
       });
@@ -1879,7 +1879,7 @@ exports.removeReaction = async (req, res) => {
       updatedMessage = await Message.findOneAndUpdate(
         { _id: messageId, deletedForEveryone: { $ne: true } },
         { $pull: { reactions: { user: req.user._id } } },
-        { new: true }
+        { returnDocument: 'after' }
       )
       .select('reactions')
       .populate('reactions.user', 'name username fullName')

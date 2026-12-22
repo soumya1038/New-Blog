@@ -112,7 +112,7 @@ const claimNextProviderCommand = async (now = new Date()) => {
       $inc: { attempts: 1 },
     },
     {
-      new: true,
+      returnDocument: 'after',
       sort: { nextAttemptAt: 1, _id: 1 },
     }
   ).select('+providerRoomName +providerIdentity +claimToken');

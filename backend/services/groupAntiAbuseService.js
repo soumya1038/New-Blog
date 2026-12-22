@@ -271,7 +271,7 @@ const updateAntiAbuseSettings = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session, runValidators: true, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, runValidators: true, maxTimeMS: maxTimeMs }
     );
     if (!policy) {
       throw clientError(409, 'Anti-abuse settings changed; refresh and retry', 'VERSION_CONFLICT');
@@ -341,7 +341,7 @@ const createPolicyRule = async ({
           $set: { updatedBy: actorUserId, policyUpdatedAt: new Date() },
           $inc: { version: 1 },
         },
-        { new: true, session, maxTimeMS: maxTimeMs }
+        { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
       );
       if (!policy) {
         throw clientError(409, 'Anti-abuse settings changed; refresh and retry', 'VERSION_CONFLICT');
@@ -418,7 +418,7 @@ const updatePolicyRule = async ({
         $set: { updatedBy: actorUserId, policyUpdatedAt: new Date() },
         $inc: { version: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!policy) {
       throw clientError(409, 'Anti-abuse settings changed; refresh and retry', 'VERSION_CONFLICT');
@@ -437,7 +437,7 @@ const updatePolicyRule = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session, runValidators: true, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, runValidators: true, maxTimeMS: maxTimeMs }
     );
     if (!rule) {
       throw clientError(409, 'Policy rule changed; refresh and retry', 'VERSION_CONFLICT');
@@ -480,7 +480,7 @@ const removePolicyRule = async ({
         $set: { updatedBy: actorUserId, policyUpdatedAt: new Date() },
         $inc: { version: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!policy) {
       throw clientError(409, 'Anti-abuse settings changed; refresh and retry', 'VERSION_CONFLICT');
@@ -496,7 +496,7 @@ const removePolicyRule = async ({
         $set: { status: 'disabled', updatedBy: actorUserId },
         $inc: { version: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!rule) {
       throw clientError(409, 'Policy rule changed; refresh and retry', 'VERSION_CONFLICT');
@@ -863,7 +863,7 @@ const reviewPolicyIncident = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!incident) {
       throw clientError(409, 'Policy incident changed; refresh and retry', 'VERSION_CONFLICT');

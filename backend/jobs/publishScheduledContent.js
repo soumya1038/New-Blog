@@ -42,7 +42,7 @@ const claimScheduledContent = (Model, id) => Model.findOneAndUpdate(
       scheduledPublishDate: ''
     }
   },
-  { new: true }
+  { returnDocument: 'after' }
 )
   .maxTimeMS(SCHEDULED_PUBLISH_QUERY_MAX_TIME_MS)
   .populate('author', 'username email');

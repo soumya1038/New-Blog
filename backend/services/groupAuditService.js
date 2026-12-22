@@ -325,7 +325,7 @@ const reviewGroupReport = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!updated) {
       throw clientError(409, 'Report changed; refresh and retry', 'VERSION_CONFLICT');
@@ -375,7 +375,7 @@ const withdrawGroupReport = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!updated) {
       throw clientError(409, 'Report changed; refresh and retry', 'VERSION_CONFLICT');

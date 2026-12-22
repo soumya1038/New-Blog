@@ -304,7 +304,7 @@ const revokeInviteLink = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!invite) {
       throw clientError(409, 'Invite link changed; refresh and retry', 'VERSION_CONFLICT');
@@ -381,7 +381,7 @@ const consumeInviteUse = async ({ invite, session, now }) => {
       $inc: { useCount: 1, version: 1 },
       $set: { lastUsedAt: now },
     },
-    { new: true, session, maxTimeMS: maxTimeMs }
+    { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
   );
   if (!consumed) {
     throw clientError(409, 'Invite link is expired, revoked, or exhausted', 'INVITE_UNAVAILABLE');
@@ -457,7 +457,7 @@ const joinViaInviteLink = async ({ token, userId, message } = {}) => {
           $expr: { $lt: [{ $size: '$members' }, maxGroupMembers] },
         },
         { $addToSet: { members: userId } },
-        { new: true, session, maxTimeMS: maxTimeMs }
+        { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
       );
       if (!updatedGroup) {
         throw clientError(409, 'Group membership changed; refresh and retry', 'MEMBERSHIP_CONFLICT');
@@ -583,7 +583,7 @@ const decideJoinRequest = async ({
           },
           $inc: { version: 1 },
         },
-        { new: true, session, maxTimeMS: maxTimeMs }
+        { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
       );
       if (!declined) {
         throw clientError(409, 'Join request changed; refresh and retry', 'VERSION_CONFLICT');
@@ -644,7 +644,7 @@ const decideJoinRequest = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session, maxTimeMS: maxTimeMs }
+      { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
     );
     if (!approved) {
       throw clientError(409, 'Join request changed; refresh and retry', 'VERSION_CONFLICT');
@@ -681,7 +681,7 @@ const cancelJoinRequest = async ({ requestId, userId, expectedVersion } = {}) =>
       $set: { status, decidedAt: now },
       $inc: { version: 1 },
     },
-    { new: true, maxTimeMS: maxTimeMs }
+    { returnDocument: 'after', maxTimeMS: maxTimeMs }
   );
   if (!request) {
     throw clientError(409, 'Join request changed; refresh and retry', 'VERSION_CONFLICT');

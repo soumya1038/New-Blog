@@ -350,7 +350,7 @@ const processChatPushBatch = async ({ deliveryIds = null } = {}) => {
       const delivery = await ChatPushDelivery.findOneAndUpdate({
         ...scope, ...pushQueueStateFilters(now).ready,
       }, { $set: { status: 'processing', lockedAt: now }, $inc: { attempts: 1 } }, {
-        new: true, sort: { createdAt: 1, _id: 1 },
+        returnDocument: 'after', sort: { createdAt: 1, _id: 1 },
       }).maxTimeMS(maxTimeMs);
       if (!delivery) break;
       const claim = { _id: delivery._id, status: 'processing', lockedAt: delivery.lockedAt, attempts: delivery.attempts };

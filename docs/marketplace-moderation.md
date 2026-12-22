@@ -15,6 +15,19 @@ Follow the [admin architecture](<next plans for modify and new implementation/le
 
 ### Current development installation
 
+**Phase 23 runtime permissions, 21 December 2026.** The existing development runtime role was missing access to seven Offers collections and the two preview collections. The policy in `backend/scripts/moderationAtlasRoles.js` now specifies record-level permissions. Use a separate provisioning identity to create collections and indexes before deploying a new environment.
+
+| Collections | Runtime actions |
+|---|---|
+| couponholds | find, insert, update, remove |
+| financialevents, offercampaigns, offercampaignconsents, offercampaignsellerrevisions, offerreconciliations | find, insert, update |
+| offerreviewevents | find, insert |
+| adPreviewCampaigns, adPreviewSellers | find |
+
+To repair an existing scoped account, confirm the cluster, database, role membership and existing permissions first. Diff the current grants against this table. Apply just the missing actions to the single runtime role using an authorized management session. Do not replace the runtime account with an administrator. Verify the saved role, open a fresh runtime connection, repeat the moderation check, and confirm that expiry and both recovery lanes progress. End the management session. If access is incorrect, pause checkout and restore the previous role definition after reviewing concurrent changes. Preserve unfinished events for reconciliation.
+
+The sweep uses the runtime account for the replica primary check, role check and index inspection. Its storage failure log includes the stage and numeric code only. Correct the indicated dependency, then look for a successful sweep on the next one-minute attempt. The evidence registrar is used for new verification records. It must remain a separate insert-only account on the same cluster and database. This role repair does not authorize campaign edits, ledger writes or real ad delivery.
+
 The regular backend reads the two scoped connections from its ignored `backend/.env`. Keep this file private. Start the application normally. From the repository root on Node 24, run `node backend/scripts/activateModerationAtlas.js --check` for the development database preflight. This reads product records to compute a digest and checks the runtime, registrar, indexes, transaction support and active admin role without creating records. For a lighter repeat check, run `node -r dotenv/config scripts/provisionModeration.js --check` from `backend`. Neither check needs the Atlas management login.
 
 On this installation, the two checks passed in fresh processes. The local server returned 200 for health and readiness. Signed-out requests to the queue, reviewer access, settings and seller routes returned 401. The queue was empty. The existing admin role resolved to senior access without changing any user accounts in the application. In an isolated Chrome profile, the first background window was blank. After reopening with background rendering enabled, agent-desktop verified that **Sign in to review listings** on the actual route opened the username form. The shared app was not tested with an authenticated browser session. Use a real seller submission and a different authorized account for the first live decision.

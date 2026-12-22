@@ -90,7 +90,7 @@ const incrementChannelAnalytics = async ({
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
       upsert: true,
       session,
       setDefaultsOnInsert: true,

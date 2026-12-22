@@ -16,6 +16,12 @@ async function runBatch(lane) {
 }
 
 const pollers = new Map();
+function status() {
+  if (!pollers.size) return null;
+  const states = [...pollers.values()];
+  if (states.some(state => state.failed)) return 'unavailable';
+  return states.every(state => state.failed === false) ? 'ready' : 'checking';
+}
 let wakeIdlePoller = () => {};
 let expedited = 0;
 let nextWarning = 0;
@@ -47,11 +53,14 @@ function start(role = 'api') {
       try {
         state.active = runBatch(lane);
         const result = await state.active;
+        if (state.failed) console.info('[financial-recovery] Worker recovered', { lane });
+        state.failed = false;
         if (result.claimed) {
           console.info('[financial-recovery] Batch', result);
           wait = 250;
         } else idle = true;
       } catch (error) {
+        state.failed = true;
         console.error('[financial-recovery] Worker failed', { lane, code: Number(error.code) || 0 });
       } finally {
         state.active = null;
@@ -80,4 +89,4 @@ async function stop() {
   pollers.clear();
 }
 
-module.exports = { runBatch, start, stop, wakeFulfillment, activeLanes: () => [...pollers.keys()] };
+module.exports = { runBatch, start, stop, wakeFulfillment, status, activeLanes: () => [...pollers.keys()] };

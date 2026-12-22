@@ -109,7 +109,7 @@ const createOutboxEvent = async ({
   },
   {
     upsert: true,
-    new: true,
+    returnDocument: 'after',
     setDefaultsOnInsert: true,
     session,
   }
@@ -263,7 +263,7 @@ const respondVoiceChatInvitation = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!updated) {
       throw invitationError(409, 'Invitation state changed', 'INVITATION_VERSION_CONFLICT');

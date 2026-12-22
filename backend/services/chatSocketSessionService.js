@@ -89,7 +89,7 @@ const changeAccountPassword = async ({ userId, passwordHash, io }) => {
   const account = await User.findByIdAndUpdate(userId, {
     $set: { password: passwordHash, mustChangePasswordAfterGoogle: false },
     $inc: { authVersion: 1 },
-  }, { new: true }).select('authVersion').lean();
+  }, { returnDocument: 'after' }).select('authVersion').lean();
   if (!account) throw new Error('Password change account unavailable');
   try {
     io?.local.in(socketAuthVersionRoom(userId, account.authVersion - 1)).disconnectSockets(true);

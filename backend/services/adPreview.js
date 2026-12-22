@@ -7,6 +7,9 @@ const { policy } = require('./moderationListing');
 
 const LIMIT = 1000;
 const DEADLINE_MS = 250;
+// A product request waits on two separate placement results. The cap on
+// distinct pending auctions stays at eight, regardless of shared waiters.
+const MAX_SHARED_WAITERS = 96;
 const waiting = new WeakMap();
 function index(rows) {
   const result = new Map();
@@ -54,7 +57,7 @@ async function select(db, requests, session, signal, cards) {
   const contexts = [];
   const positions = new Map();
   const indices = requests.map(ctx => {
-    const key = term(ctx.query);
+    const key = ctx.placement + ':' + term(ctx.query);
     if (!positions.has(key)) {
       positions.set(key, contexts.length);
       contexts.push({ ...ctx });
@@ -64,7 +67,20 @@ async function select(db, requests, session, signal, cards) {
     return i;
   });
   const [context] = contexts;
+  const placements = [...new Set(contexts.map(ctx => ctx.placement))];
+  const combined = placements.length > 1;
   const skip = status => requests.map(() => ({ status, sponsored: [] }));
+  // Keep each placement's full candidate limit and price setters if the
+  // combined read would truncate them. Use the same session sequentially.
+  async function overflow() {
+    if (!combined) return skip('capacity');
+    const results = new Map();
+    for (const placement of placements) {
+      const group = requests.filter(ctx => ctx.placement === placement);
+      results.set(placement, await select(db, group, session, signal, cards));
+    }
+    return requests.map(ctx => results.get(ctx.placement).shift());
+  }
   const now = new Date();
   const read = (name, filter, projection) => {
     signal.throwIfAborted();
@@ -73,20 +89,15 @@ async function select(db, requests, session, signal, cards) {
   };
   const byId = async (name, ids, fields, filter = {}) => index(await read(name, { ...filter, _id: { $in: ids } }, fields));
   const visible = { ...active, qcValidUntil: { $gt: now } };
-  let category = term(context.category);
-  if (context.productId) {
-    const [viewed] = await read('products', { ...visible, _id: new ObjectId(context.productId) }, { category: 1 });
-    category = term(viewed?.category?.[0]);
-    if (!category) return skip('empty');
-  }
   const campaigns = await read('adPreviewCampaigns', {
-    placement: context.placement, status: 'active', startsAt: { $lte: now }, endsAt: { $gt: now },
+    placement: combined ? { $in: placements } : context.placement,
+    status: 'active', startsAt: { $lte: now }, endsAt: { $gt: now },
   });
-  if (campaigns.length > LIMIT) return skip('capacity');
+  if (campaigns.length > LIMIT) return overflow();
 
   const entries = [];
   for (const campaign of campaigns) {
-    const prices = campaign.campaignType === 'automatic'
+    const prices = !combined && campaign.campaignType === 'automatic'
       ? Array(contexts.length).fill(campaignBid(campaign, context, now))
       : contexts.map(ctx => campaignBid(campaign, ctx, now));
     if (!prices.some(validBid) || !(campaign.sellerId instanceof ObjectId) ||
@@ -96,10 +107,16 @@ async function select(db, requests, session, signal, cards) {
         entries.push({ campaign, item, prices });
       }
     }
-    if (entries.length > LIMIT) return skip('capacity');
+    if (entries.length > LIMIT) return overflow();
   }
 
   if (!entries.length) return skip('empty');
+  let category = term(context.category);
+  if (context.productId) {
+    const [viewed] = await read('products', { ...visible, _id: new ObjectId(context.productId) }, { category: 1 });
+    category = term(viewed?.category?.[0]);
+    if (!category) return skip('empty');
+  }
   const sellers = entries.map(e => e.campaign.sellerId);
   const evidence = await byId('adPreviewSellers', sellers, evidenceFields);
   const products = await byId('products', entries.map(e => e.item.productId), {
@@ -274,12 +291,12 @@ async function drain(db, queue) {
   while (queue.length) {
     const batch = [queue.shift()];
     const first = batch[0];
-    // Only requests already waiting can share this snapshot. PDP and
-    // category auctions must have an identical page and placement. Pair
-    // banner and related requests often alternate in the bounded queue.
+    // A banner and related cards for the same product share eligibility
+    // reads. Their bids, rankings, prices and slots stay separate.
     for (let i = 0; i < queue.length;) {
       const next = queue[i];
-      if (next.cards === first.cards && next.context.placement === first.context.placement &&
+      const samePlacement = next.context.placement === first.context.placement;
+      if (next.cards === first.cards && (samePlacement || (first.cards && first.context.productId)) &&
           next.context.productId === first.context.productId && next.context.category === first.context.category) {
         batch.push(queue.splice(i, 1)[0]);
       } else i++;
@@ -326,11 +343,13 @@ async function enqueue(db, context, organic, cards) {
   // share the full result and its original deadline. Never join a quote.
   const page = cards ? JSON.stringify([context.placement, context.slots, context.query,
     context.category, context.productId]) : null;
-  if (queue && queue.reduce((n, item) => n + item.waiters, 0) >= 128) return { ...base, status: 'busy' };
+  if (queue && queue.reduce((n, item) => n + item.waiters, 0) >= 2 * MAX_SHARED_WAITERS) {
+    return { ...base, status: 'busy' };
+  }
   if (queue && cards) {
     const pending = queue.find(item => item.page === page);
     if (pending) {
-      if (pending.waiters >= 64) return { ...base, status: 'busy' };
+      if (pending.waiters >= MAX_SHARED_WAITERS) return { ...base, status: 'busy' };
       pending.waiters++;
       return pending.response;
     }
@@ -359,7 +378,9 @@ async function enqueue(db, context, organic, cards) {
   else {
     const pending = [request];
     waiting.set(db.client, pending);
-    void drain(db, pending);
+    // Both PDP requests are submitted synchronously by the same router.
+    if (cards && context.productId) queueMicrotask(() => void drain(db, pending));
+    else void drain(db, pending);
   }
   return promise;
 }

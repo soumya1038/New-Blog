@@ -350,7 +350,7 @@ const createLiveStreamOutboxEvent = async ({
       nextAttemptAt: now,
     },
   },
-  { upsert: true, new: true, setDefaultsOnInsert: true, session }
+  { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true, session }
 );
 const loadStreamContext = async ({
   channelKey,
@@ -458,7 +458,7 @@ const reserveParticipant = async ({
       $expr: { $lt: [`$${counterField}`, `$${maximumField}`] },
     },
     { $inc: { [counterField]: 1 } },
-    { new: true, session }
+    { returnDocument: 'after', session }
   ).select(
     '+providerRoomName +createdBy +capacityEvidenceId +providerEgressId '
     + '+hlsPlaylistObjectKey +hlsLivePlaylistObjectKey +hlsSegmentPrefix'
@@ -668,7 +668,7 @@ const startScheduledChannelLiveStream = async ({
           },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       ).select(
         '+providerRoomName +createdBy +capacityEvidenceId +providerEgressId '
         + '+hlsPlaylistObjectKey +hlsLivePlaylistObjectKey +hlsSegmentPrefix'

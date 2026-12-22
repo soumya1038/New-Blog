@@ -514,8 +514,9 @@ app.get('/ready', async (req, res) => {
   const realtime = getRealtimeInfrastructureStatus();
   const apie = await apieReadiness(mongoose.connection);
   const fulfillment = require('./jobs/financialMonitor').snapshot();
+  const recovery = require('./jobs/financialRecovery').status();
   const isReady = metrics.database === 'connected' && queue.ready && realtime.ready && apie !== 'unavailable' &&
-    (!fulfillment || fulfillment.ready);
+    (!recovery || recovery === 'ready') && (!fulfillment || fulfillment.ready);
 
   res.status(isReady ? 200 : 503).json({
     status: isReady ? 'ready' : 'not-ready',
@@ -525,6 +526,7 @@ app.get('/ready', async (req, res) => {
       database: metrics.database,
       queue: queue.ready ? 'ready' : queue.redisStatus,
       realtime: realtime.status,
+      ...(recovery && { recovery }),
       ...(fulfillment && { fulfillment: fulfillment.ready ? 'ready' : 'unavailable' }),
       ...(apie !== 'disabled' && { apie }),
     }
@@ -693,9 +695,16 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
     require('./jobs/financialRecovery').start();
     require('./jobs/financialMonitor').start('api');
     if (require('./services/moderationListing').enabled()) {
+      let healthy;
       const run = async () => {
-        try { await require('./services/moderationService').sweep(); }
-        catch (error) { console.warn('[moderation] sweep failed',error.name); }
+        try {
+          const result = await require('./services/moderationService').sweep();
+          if (!healthy) console.info('[moderation] Sweep completed', result);
+          healthy = true;
+        } catch (error) {
+          healthy = false;
+          console.warn('[moderation] Sweep failed', { code: Number(error.code) || 0, status: Number(error.statusCode) || 0 });
+        }
         finally { setTimeout(run, 60000).unref(); }
       };
       void run();

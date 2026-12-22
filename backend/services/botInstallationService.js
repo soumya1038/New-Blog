@@ -288,7 +288,7 @@ const installBotInGroup = async ({
           },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!installation) {
         throw botError(409, 'Bot installation version changed', 'BOT_INSTALLATION_VERSION_CONFLICT');
@@ -340,7 +340,7 @@ const removeBotFromGroup = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!installation) {
       throw botError(409, 'Bot installation version changed', 'BOT_INSTALLATION_VERSION_CONFLICT');

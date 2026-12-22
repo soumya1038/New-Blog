@@ -115,7 +115,7 @@ const refreshSellerAverageRating = async (sellerId) => {
       },
       $setOnInsert: { sellerId: sellerObjectId },
     },
-    { upsert: true, new: true }
+    { upsert: true, returnDocument: 'after' }
   ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
 
   return {
@@ -339,7 +339,7 @@ exports.markShipped = async (req, res) => {
           'shipping.shippedAt': shippedAt,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     if (!updatedOrder) {
       return res.status(409).json({ success: false, message: 'Order status changed. Refresh and try again.' });
@@ -384,7 +384,7 @@ exports.completeOrder = async (req, res) => {
           'shipping.deliveredAt': completedAt,
         },
       },
-      { new: true }
+      { returnDocument: 'after' }
     ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     if (!updatedOrder) {
       return res.status(409).json({ success: false, message: 'Order status changed. Refresh and try again.' });
@@ -493,7 +493,7 @@ exports.deliverService = async (req, res) => {
     const updatedOrder = await Order.findOneAndUpdate(
       { _id: order._id, 'items.sellerId': req.user._id, status: { $in: ['paid', 'processing'] } },
       { $set: update },
-      { new: true }
+      { returnDocument: 'after' }
     ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     if (!updatedOrder) {
       return res.status(409).json({ success: false, message: 'Order status changed. Refresh and try again.' });
@@ -670,7 +670,7 @@ exports.restockProduct = async (req, res) => {
     const updatedProduct = await Product.findOneAndUpdate(
       { ...filter, sellerId: req.user._id, type: 'physical', status: product.status },
       update,
-      { new: true }
+      { returnDocument: 'after' }
     ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     if (!updatedProduct) return res.status(409).json({ success: false, message: 'The listing changed. Refresh and try again.' });
     const updatedVariant = resolvePurchaseVariant(updatedProduct, variantId);

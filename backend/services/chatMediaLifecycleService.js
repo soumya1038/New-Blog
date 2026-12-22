@@ -16,7 +16,7 @@ const claimMediaDeletion = (filter, now, { cancelledByOwner = false } = {}) => C
     status: 'deleting', 'cleanup.claimedAt': now,
     ...(cancelledByOwner ? { failureCode: ownerCancellation } : {}),
   }, $inc: { 'cleanup.attempts': 1 } },
-  { new: true, sort: { updatedAt: 1, _id: 1 }, ...majority },
+  { returnDocument: 'after', sort: { updatedAt: 1, _id: 1 }, ...majority },
 ).select('+storageKey +providerMetadata.resourceType +providerMetadata.deliveryType +cleanup.claimedAt +failureCode').maxTimeMS(maxTimeMs);
 
 const deleteClaimedMedia = async asset => {
@@ -57,7 +57,7 @@ const recordMediaScanResult = async ({ assetId, verdict, engine = '', session = 
   const asset = await ChatMediaAsset.findOneAndUpdate(
     { _id: assetId, status: { $in: ['pending_upload', 'processing'] }, message: null },
     { $set: { status, 'scan.verdict': verdict, 'scan.scannedAt': now, 'scan.engine': String(engine || '').slice(0, 120), 'derivatives.status': needsDerivatives ? 'pending' : 'not_required', readyAt: verdict === 'clean' && !needsDerivatives ? now : null, failureCode: verdict === 'error' ? 'SCAN_ERROR' : verdict === 'malicious' ? 'MALWARE_DETECTED' : null } },
-    { new: true, session }
+    { returnDocument: 'after', session }
   );
   if (!asset) throw Object.assign(new Error('Media asset is not awaiting a scan'), { statusCode: 409 });
   return asset;
@@ -72,7 +72,7 @@ const recordMediaDerivatives = async ({ assetId, preview = null, playback = null
       'derivatives.previewFormat': preview?.format || '', 'derivatives.previewTransformation': preview?.transformation || null,
       'derivatives.playbackFormat': playback?.format || '', 'derivatives.playbackTransformation': playback?.transformation || null,
       'scan.claimedAt': null,
-    } }, { new: true, session }
+    } }, { returnDocument: 'after', session }
   );
   if (!asset) throw Object.assign(new Error('Media asset is not awaiting derivatives'), { statusCode: 409 });
   return asset;

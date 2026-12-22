@@ -475,7 +475,7 @@ exports.updateAdminSupportRequest = async (req, res) => {
       ? await SupportRequest.findOneAndUpdate(
           { _id: request._id },
           update,
-          { new: true, runValidators: true }
+          { returnDocument: 'after', runValidators: true }
         ).maxTimeMS(SUPPORT_QUERY_MAX_TIME_MS)
       : request;
 

@@ -54,7 +54,7 @@ exports.putRetention = async (req, res) => {
       const conversation = await Conversation.findOneAndUpdate(
         { _id: req.params.conversationId, status: 'active', ...versionFilter },
         { $set: { 'retention.mode': mode, 'retention.seconds': seconds, 'retention.updatedBy': req.user._id, 'retention.updatedAt': now }, $inc: { 'retention.version': 1 } },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!conversation) { const error = new Error('Retention changed on another device'); error.statusCode = 409; throw error; }
       await ChatOutboxEvent.create([{

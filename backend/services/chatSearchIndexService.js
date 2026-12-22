@@ -56,7 +56,7 @@ const upsertMessageSearchIndex = async ({ message, content, session = null }) =>
         messageCreatedAt: message.createdAt || new Date(),
       },
     },
-    { upsert: true, new: true, session, setDefaultsOnInsert: true }
+    { upsert: true, returnDocument: 'after', session, setDefaultsOnInsert: true }
   );
 };
 

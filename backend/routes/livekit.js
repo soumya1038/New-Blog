@@ -81,7 +81,7 @@ const endActiveCallIfCurrent = (call) =>
   GroupCall.findOneAndUpdate(
     { _id: call._id, status: 'active' },
     { $set: buildEndedCallFields(call) },
-    { new: true, runValidators: true }
+    { returnDocument: 'after', runValidators: true }
   ).maxTimeMS(CALL_QUERY_MAX_TIME_MS);
 
 const getLiveKitConfig = () => {
@@ -204,7 +204,7 @@ router.post('/token', protect, async (req, res) => {
       const joinedCall = await GroupCall.findOneAndUpdate(
         { _id: call._id, status: 'active', 'participants.user': { $ne: req.user._id } },
         { $push: { participants: { user: req.user._id } } },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       ).maxTimeMS(CALL_QUERY_MAX_TIME_MS);
 
       if (!joinedCall) {
@@ -304,7 +304,7 @@ router.post('/end/:callId', protect, async (req, res) => {
       GroupCall.findOneAndUpdate(
         { _id: call._id, status: 'active' },
         { $set: buildEndedCallFields(call) },
-        { new: true, runValidators: true }
+        { returnDocument: 'after', runValidators: true }
       )
     ).maxTimeMS(CALL_QUERY_MAX_TIME_MS);
 

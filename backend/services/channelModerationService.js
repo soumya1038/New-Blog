@@ -496,7 +496,7 @@ const withdrawChannelCase = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!updated) {
       throw moderationError(409, 'Moderation case changed', 'VERSION_CONFLICT');
@@ -566,7 +566,7 @@ const removePostForModeration = async ({
       },
       $inc: { version: 1 },
     },
-    { new: true, session, runValidators: true }
+    { returnDocument: 'after', session, runValidators: true }
   );
   if (!updated) throw moderationError(409, 'Post changed during enforcement', 'POST_VERSION_CONFLICT');
   await MessageRevision.create([{
@@ -608,7 +608,7 @@ const restrictChannelForModeration = async ({
       $set: { status: 'archived' },
       $inc: { version: 1 },
     },
-    { new: true, session }
+    { returnDocument: 'after', session }
   );
   if (!channel) {
     throw moderationError(409, 'Channel is no longer restrictable', 'CHANNEL_NOT_ENFORCEABLE');
@@ -620,7 +620,7 @@ const restrictChannelForModeration = async ({
       status: 'active',
     },
     { $set: { status: 'archived' } },
-    { new: true, session }
+    { returnDocument: 'after', session }
   );
   if (!conversation) {
     throw moderationError(409, 'Channel state changed during enforcement', 'CHANNEL_STATE_MISMATCH');
@@ -796,7 +796,7 @@ const reviewChannelModerationCase = async ({
           },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!updated) throw moderationError(409, 'Moderation case changed', 'VERSION_CONFLICT');
       await recordModerationAction({
@@ -890,7 +890,7 @@ const submitCopyrightCounterNotice = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!updated) throw moderationError(409, 'Copyright case changed', 'VERSION_CONFLICT');
     await recordModerationAction({
@@ -1010,7 +1010,7 @@ const restorePostForAppeal = async ({
       },
       $inc: { version: 1 },
     },
-    { new: true, session }
+    { returnDocument: 'after', session }
   );
   if (!restored) {
     throw moderationError(409, 'Post changed during restoration', 'POST_RESTORE_CONFLICT');
@@ -1064,7 +1064,7 @@ const restoreChannelForAppeal = async ({ action, session }) => {
       $set: { status: 'active' },
       $inc: { version: 1 },
     },
-    { new: true, session }
+    { returnDocument: 'after', session }
   );
   if (!channel) {
     throw moderationError(409, 'Channel cannot be safely restored', 'CHANNEL_RESTORE_CONFLICT');
@@ -1076,7 +1076,7 @@ const restoreChannelForAppeal = async ({ action, session }) => {
       status: 'archived',
     },
     { $set: { status: 'active' } },
-    { new: true, session }
+    { returnDocument: 'after', session }
   );
   if (!conversation) {
     throw moderationError(409, 'Channel state changed during restoration', 'CHANNEL_RESTORE_CONFLICT');
@@ -1234,7 +1234,7 @@ const reviewChannelModerationAppeal = async ({
           },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!updated) throw moderationError(409, 'Moderation appeal changed', 'VERSION_CONFLICT');
       await recordModerationAction({
@@ -1313,7 +1313,7 @@ const setChannelModerationLegalHold = async ({
           },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       moderationCase = updated;
     } else {
@@ -1336,7 +1336,7 @@ const setChannelModerationLegalHold = async ({
           $set: { legalHold: enabled },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
     }
     await recordModerationAction({

@@ -137,7 +137,7 @@ const prepareMediaCopies = async ({ userId, receiverId = null, groupId = null, t
       const scope = { _id: destination._id, owner, status: 'pending_upload', 'forwardCopy.key': key, message: null };
       const claimed = await ChatMediaAsset.findOneAndUpdate({ ...scope, $or: [
         { 'forwardCopy.claimUntil': null }, { 'forwardCopy.claimUntil': { $lte: now } },
-      ] }, { $set: { 'forwardCopy.claimUntil': claimUntil } }, { ...MAJORITY, new: true })
+      ] }, { $set: { 'forwardCopy.claimUntil': claimUntil } }, { ...MAJORITY, returnDocument: 'after' })
         .select('+forwardCopy +storageKey').lean();
       if (!claimed) continue;
       const { asset: source } = await loadForwardableMediaSource({ sourceMessageId: claimed.forwardCopy.sourceMessage, userId: owner });

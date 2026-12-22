@@ -327,7 +327,7 @@ const transitionToTerminal = async ({
       },
       $inc: { version: 1 },
     },
-    { new: true, session }
+    { returnDocument: 'after', session }
   ).select(
     '+initiatedByDeviceHash +acceptedByDeviceHash +endedBy +endedByDeviceHash +deletedBy'
   );
@@ -636,7 +636,7 @@ const acceptDirectCall = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select(
       '+initiatedByDeviceHash +acceptedByDeviceHash +endedBy +endedByDeviceHash +deletedBy'
     );
@@ -830,7 +830,7 @@ const setConnectedDirectCall = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select(
       '+initiatedByDeviceHash +acceptedByDeviceHash +endedBy +endedByDeviceHash +deletedBy'
     );
@@ -918,7 +918,7 @@ const beginDirectCallReconnect = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select(
       '+initiatedByDeviceHash +acceptedByDeviceHash +endedBy +endedByDeviceHash +deletedBy'
     );

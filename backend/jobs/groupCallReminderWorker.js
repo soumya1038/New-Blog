@@ -65,7 +65,7 @@ const claimNextVoiceChatReminder = async (now = new Date()) => {
       $inc: { reminderAttempts: 1 },
     },
     {
-      new: true,
+      returnDocument: 'after',
       sort: { reminderNextAttemptAt: 1, _id: 1 },
     }
   ).select('+reminderClaimToken');

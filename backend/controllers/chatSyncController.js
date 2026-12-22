@@ -157,7 +157,7 @@ exports.registerChatDevice = async (req, res) => {
     const now = new Date();
     const metadata = { platform, displayName, lastActiveAt: now };
     const existing = await DeviceSession.findOneAndUpdate(
-      { ...identity, revokedAt: null }, { $set: metadata }, { new: true }
+      { ...identity, revokedAt: null }, { $set: metadata }, { returnDocument: 'after' }
     ).select(DEVICE_PROJECTION).lean().maxTimeMS(SYNC_QUERY_MAX_TIME_MS);
     if (existing) return res.json({ device: existing });
 
@@ -165,7 +165,7 @@ exports.registerChatDevice = async (req, res) => {
     const registered = await DeviceSession.findOneAndUpdate(
       identity,
       { $setOnInsert: { ...identity, ...metadata, createdAt: now, updatedAt: now } },
-      { new: true, upsert: true, setDefaultsOnInsert: true, timestamps: false }
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true, timestamps: false }
     ).select(`${DEVICE_PROJECTION} revokedAt`).lean().maxTimeMS(SYNC_QUERY_MAX_TIME_MS)
       .catch(error => {
         if (error.code !== 11000) throw error;
@@ -208,7 +208,7 @@ exports.acknowledgeSyncCursor = async (req, res) => {
     const device = await DeviceSession.findOneAndUpdate(
       activeDevice,
       { $max: { syncCursor: cursor }, $set: { lastActiveAt: new Date() } },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('syncCursor lastActiveAt').maxTimeMS(SYNC_QUERY_MAX_TIME_MS);
     if (!device) return deviceUnavailable(res);
     await completeSyncCatchup({
@@ -254,7 +254,7 @@ exports.updateConversationReadCursor = async (req, res) => {
         $setOnInsert: { conversation: conversationId, user: req.user._id, topicKey: '' },
         $max: { deliveredSequence: sequence, readSequence: sequence },
       },
-      { new: true, upsert: true, setDefaultsOnInsert: true }
+      { returnDocument: 'after', upsert: true, setDefaultsOnInsert: true }
     ).select('conversation deliveredSequence readSequence updatedAt');
     return res.json({ cursor });
   } catch (error) {

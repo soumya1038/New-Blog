@@ -187,7 +187,7 @@ exports.updateTemplatePreset = async (req, res) => {
     const preset = await TemplatePreset.findOneAndUpdate(
       { _id: req.params.id, owner: req.user._id },
       Object.keys(updates).length ? { $set: updates } : { $set: { updatedAt: new Date() } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).maxTimeMS(TEMPLATE_PRESET_QUERY_MAX_TIME_MS);
 
     if (!preset) {
@@ -249,7 +249,7 @@ exports.toggleTemplatePresetShare = async (req, res) => {
     const updated = await TemplatePreset.findOneAndUpdate(
       { _id: req.params.id, owner: req.user._id },
       { $set: { visibility: requested || (preset.visibility === 'public' ? 'private' : 'public') } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).maxTimeMS(TEMPLATE_PRESET_QUERY_MAX_TIME_MS);
 
     if (!updated) {

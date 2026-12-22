@@ -465,7 +465,7 @@ const editChannelTextPost = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session, runValidators: true }
+      { returnDocument: 'after', session, runValidators: true }
     ).select('+channelAuthorDisplay');
     if (!updated) {
       throw postError(409, 'Channel post changed on another device', 'CHANNEL_POST_VERSION_CONFLICT');
@@ -538,7 +538,7 @@ const deleteChannelPost = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session, runValidators: true }
+      { returnDocument: 'after', session, runValidators: true }
     ).select('+channelAuthorDisplay');
     if (!updated) {
       throw postError(409, 'Channel post changed on another device', 'CHANNEL_POST_VERSION_CONFLICT');

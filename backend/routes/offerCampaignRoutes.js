@@ -56,7 +56,7 @@ router.post('/admin/events', adminAuth, handle(async req => {
   const id = createHash('sha256').update(req.user._id + '/' + requestId).digest('hex').slice(0, 24);
   const event = await Campaign.findOneAndUpdate({ _id: id },
     { $setOnInsert: { terms, billable: enabled(), changedBy: req.user._id, createdAt: new Date(), updatedAt: new Date() } },
-    { upsert: true, new: true, timestamps: false }).lean().maxTimeMS(5000);
+    { upsert: true, returnDocument: 'after', timestamps: false }).lean().maxTimeMS(5000);
   if (event.revision !== 1 || event.billable !== enabled() || !require('node:util').isDeepStrictEqual(event.terms, terms)) stale();
   return { event: summary(event) };
 }, 201));
@@ -73,7 +73,7 @@ router.put('/admin/events/:id', adminAuth, handle(async req => {
   }, {
     $push: { history: { revision: current.revision, terms: current.terms, changedBy: current.changedBy, changedAt: current.updatedAt } },
     $set: { ...changes, changedBy: req.user._id }, $inc: { revision: 1 },
-  }, { new: true }).lean().maxTimeMS(5000);
+  }, { returnDocument: 'after' }).lean().maxTimeMS(5000);
   if (!event) stale();
   return { event: summary(event) };
 }));
@@ -141,7 +141,7 @@ router.post('/participation', sellerAuth, handle(async req => transaction(async 
   if (!mongoose.isObjectIdOrHexString(eventId) || !mongoose.isObjectIdOrHexString(approval) ||
       typeof offerId !== 'string' || !Number.isSafeInteger(revision) || typeof accept !== 'boolean') stale();
   const event = await Campaign.findOneAndUpdate({ _id: eventId, revision, ...open() },
-    { $inc: { decisions: 1 } }, { session, new: true, timestamps: false }).lean();
+    { $inc: { decisions: 1 } }, { session, returnDocument: 'after', timestamps: false }).lean();
   if (!event || (accept && (Boolean(event.billable) !== (req.body.billable === true) ||
       (event.billable && !enabled())))) stale();
   if (event.billable) await require('../services/offerCampaignPricing').serializeChanges(sellerId, session);

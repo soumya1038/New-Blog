@@ -30,7 +30,10 @@ function launch(script, env) {
   children.add(child);
   child.done = once(child, 'exit');
   let log = '';
-  const collect = data => { log = (log + data).slice(-16000); };
+  const collect = data => {
+    log = (log + data).slice(-16000);
+    if (/\[MONGOOSE\].*option for .* is deprecated/.test(log)) child.deprecatedQuery = true;
+  };
   child.stdout.on('data', collect);
   child.stderr.on('data', collect);
   child.lines = () => log;
@@ -42,6 +45,7 @@ async function stop(child) {
   if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
   await child.done;
   children.delete(child);
+  assert.ok(!child.deprecatedQuery, 'Mongoose emitted a deprecated query option warning');
 }
 
 async function until(label, check, deadline = 40000) {
@@ -198,6 +202,7 @@ async function rehearse(uri, { jobs, restart }) {
       return state.status === 200 && state.data.alerts.length === 0;
     };
     await until('separate worker ready', ready);
+    assert.equal((await check('/ready', 200)).checks.recovery, 'ready');
     await until('reconciliation ready', healthy);
     const state = await request(operations, admin);
     assert.match(state.headers.get('cache-control'), /no-store/);

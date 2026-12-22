@@ -449,7 +449,7 @@ const updateBotStreamingDraft = async ({
           },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       )
         .select('+textEncrypted +audienceUser +developerKeyHash +contentHash');
       if (!draft) {
@@ -603,7 +603,7 @@ const finalizeBotStreamingDraft = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     )
       .select('+textEncrypted +audienceUser +developerKeyHash +contentHash');
     if (!finalized) {
@@ -722,7 +722,7 @@ const cancelBotStreamingDraft = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     )
       .select('+textEncrypted +audienceUser +developerKeyHash +contentHash');
     if (!draft) {

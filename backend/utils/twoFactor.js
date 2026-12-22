@@ -261,7 +261,7 @@ const verifyActionToken = async ({ userId, action, token, methods = [] }) => {
   const challenge = await TwoFactorChallenge.findOneAndUpdate(
     query,
     { $set: { consumedAt: new Date() } },
-    { new: true }
+    { returnDocument: 'after' }
   );
 
   if (!challenge) return false;

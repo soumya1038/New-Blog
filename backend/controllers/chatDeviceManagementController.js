@@ -51,7 +51,7 @@ exports.revokeChatDevice = async (req, res) => {
         revokedAt: new Date(), revokeReason: 'account_owner', pushProvider: 'none',
         pushTokenEncrypted: null, pushTokenHash: null, pushEnabledAt: null, pushFailureCount: 0,
       },
-    }, { new: true, writeConcern: { w: 'majority' } })
+    }, { returnDocument: 'after', writeConcern: { w: 'majority' } })
       .select({ deviceIdHash: 1, _id: 0 }).lean().maxTimeMS(maxTimeMs);
     if (revoked) {
       try {

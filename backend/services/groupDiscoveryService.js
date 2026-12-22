@@ -278,7 +278,7 @@ const updateDiscoverySettings = async ({
           },
           $inc: { discoveryVersion: 1 },
         },
-        { new: true, session, maxTimeMS: maxTimeMs }
+        { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
       );
       const updatedGroup = await Group.findOneAndUpdate(
         {
@@ -290,7 +290,7 @@ const updateDiscoverySettings = async ({
           $set: projection,
           $inc: { discoveryVersion: 1 },
         },
-        { new: true, session, maxTimeMS: maxTimeMs }
+        { returnDocument: 'after', session, maxTimeMS: maxTimeMs }
       );
       if (!updatedConversation || !updatedGroup) {
         throw clientError(409, 'Discovery settings changed; refresh and retry', 'VERSION_CONFLICT');

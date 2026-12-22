@@ -268,7 +268,7 @@ const linkChannelDiscussionGroup = async ({
             },
             $inc: { version: 1 },
           },
-          { new: true, session }
+          { returnDocument: 'after', session }
         );
         if (!reactivated) {
           throw discussionError(
@@ -362,7 +362,7 @@ const unlinkChannelDiscussionGroup = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!unlinked) {
       throw discussionError(
@@ -541,7 +541,7 @@ const createChannelDiscussionComment = async ({
         $inc: { commentCount: 1, version: 1 },
         $set: { lastCommentAt: now },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!thread) {
       throw discussionError(409, 'Discussion comment limit reached', 'DISCUSSION_COMMENT_LIMIT');
@@ -673,7 +673,7 @@ const editChannelDiscussionComment = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select('+encryptedContent');
     if (!updated) {
       throw discussionError(
@@ -759,7 +759,7 @@ const deleteChannelDiscussionComment = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select('+encryptedContent');
     if (!updated) {
       throw discussionError(
@@ -826,7 +826,7 @@ const removeUserChannelDiscussionData = async ({ userId }) => {
             },
             $inc: { version: 1 },
           },
-          { new: true, session }
+          { returnDocument: 'after', session }
         ).select('+encryptedContent');
         if (!updated) {
           throw discussionError(

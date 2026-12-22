@@ -161,7 +161,7 @@ router.post('/:token', ...verify, handle(async (req, res) => {
       update = evidence.issues.length ? { $set: { ...evidence, checkedAt: at }, $inc: { revision: 1 } } : closeFinding(at);
       outcome = evidence.issues.length ? 'mismatch' : 'resolved';
     }
-    const changed = await Report.findByIdAndUpdate(report, update, { session, new: true }).lean();
+    const changed = await Report.findByIdAndUpdate(report, update, { session, returnDocument: 'after' }).lean();
     await Review.create([{ actor, requestId, action, outcome, report, revision,
       issues: evidence.issues, amounts: evidence.amounts, at }], { session });
     return { finding: summary(changed, actor) };

@@ -60,7 +60,7 @@ const refreshExpiredSuspension = async (user) => {
   const refreshedUser = await User.findOneAndUpdate(
     { _id: user._id, suspendedUntil: { $lte: new Date() } },
     { $set: { suspendedUntil: null, isActive: true } },
-    { new: true }
+    { returnDocument: 'after' }
   )
     .select('-password')
     .maxTimeMS(AUTH_USER_QUERY_MAX_TIME_MS);

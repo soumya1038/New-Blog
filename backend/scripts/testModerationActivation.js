@@ -33,6 +33,42 @@ test('roles keep host writes and destructive actions off protected collections',
   assert.ok(actions(runtime, 'products').includes('UPDATE'));
 });
 
+test('offers grants allow only record operations and previews are read only', () => {
+  const { runtime, registrar } = atlasRoles('test_db', 'test');
+  const actionsFor = (role, collection) => role.actions.filter(({ resources }) =>
+    resources.some(r => r.collection === collection)).map(row => row.action).sort();
+  for (const name of ['couponholds', 'financialevents', 'offercampaigns', 'offercampaignconsents',
+    'offercampaignsellerrevisions', 'offerreconciliations', 'offerreviewevents', 'adPreviewCampaigns', 'adPreviewSellers']) {
+    const expected = name.startsWith('adPreview') ? ['FIND'] : ['FIND', 'INSERT'];
+    if (!name.startsWith('adPreview') && name !== 'offerreviewevents') expected.push('UPDATE');
+    if (name === 'couponholds') expected.push('REMOVE');
+    assert.deepEqual(actionsFor(runtime, name), expected.sort(), name);
+    assert.deepEqual(actionsFor(registrar, name), []);
+  }
+});
+
+test('moderation storage reports the failed check without logging database errors or user data', async t => {
+  const mongoose = require('mongoose');
+  const service = require('../services/moderationStorage');
+  const { client, db } = mongoose.connection;
+  t.after(() => { Object.assign(mongoose.connection, { client, db }); });
+  const logs = t.mock.method(console, 'warn', () => {});
+  for (const stage of ['primary', 'runtime', 'indexes']) {
+    mongoose.connection.client = {};
+    mongoose.connection.db = {
+      databaseName: 'test_db',
+      admin: () => ({ command: async () => ({ setName: 'mock', isWritablePrimary: stage !== 'primary' }) }),
+      command: async () => ({ authInfo: { authenticatedUsers: [{}], authenticatedUserPrivileges:
+        stage === 'runtime' ? [] : service.privileges('test_db', 'runtime') } }),
+      collection: () => ({ listIndexes: () => { throw Object.assign(Error('private'), { code: 8000 }); } }),
+    };
+    await assert.rejects(service.requireStorage(), { statusCode: 503 });
+    assert.deepEqual(logs.mock.calls.at(-1).arguments, [
+      '[moderation] Storage check failed', { stage, code: stage === 'indexes' ? 8000 : 0 },
+    ]);
+  }
+});
+
 test('activation retries use matching roles and a time-limited setup identity, and refuse broader grants', () => {
   const roles = atlasRoles('test_db', 'test');
   const accounts = Object.fromEntries(

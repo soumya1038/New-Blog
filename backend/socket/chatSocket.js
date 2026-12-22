@@ -1375,7 +1375,7 @@ module.exports = (io, onlineUsers = new Map(), presenceStore = null) => {
         const message = await Message.findOneAndUpdate(
           { _id: messageId, receiver: userId },
           { $set: { read: true, delivered: true, readAt: new Date() } },
-          { new: true }
+          { returnDocument: 'after' }
         )
           .select('sender readAt')
           .lean()
@@ -2555,7 +2555,7 @@ module.exports = (io, onlineUsers = new Map(), presenceStore = null) => {
             GroupCall.findOneAndUpdate(
               { _id: call._id, status: 'active' },
               { $set: buildEndedGroupCallFields(call) },
-              { new: true, runValidators: true }
+              { returnDocument: 'after', runValidators: true }
             )
           ).maxTimeMS(CALL_QUERY_MAX_TIME_MS);
 

@@ -272,7 +272,7 @@ const resolveTarget = async ({
           },
           $set: { lastMessageAt: new Date() },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       firstTopicSequence = topic
         ? topic.lastSequence - mediaCount + 1

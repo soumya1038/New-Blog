@@ -330,7 +330,7 @@ const withdrawDirectCallReport = async ({
       $set: { status: 'withdrawn', decidedAt: now },
       $inc: { version: 1 },
     },
-    { new: true }
+    { returnDocument: 'after' }
   ).select('+reporter +reportedUser +detailsEncrypted +reviewer +resolutionEncrypted');
   if (!report) {
     throw safetyError(409, 'Report state changed or is unavailable', 'REPORT_VERSION_CONFLICT');
@@ -409,7 +409,7 @@ const decideDirectCallReport = async ({
       },
       $inc: { version: 1 },
     },
-    { new: true }
+    { returnDocument: 'after' }
   ).select('+reporter +reportedUser +detailsEncrypted +reviewer +resolutionEncrypted');
   if (!report) {
     throw safetyError(409, 'Report state changed or is unavailable', 'REPORT_VERSION_CONFLICT');

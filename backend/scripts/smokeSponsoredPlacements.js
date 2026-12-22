@@ -59,6 +59,12 @@ async function exercise(db, base) {
   };
   const before = await organic();
   assert.deepEqual(await cards('search', 'mug'), []);
+  const pageReads = [];
+  const track = event => { if (event.commandName === 'find') pageReads.push(event.command.find); };
+  db.client.on('commandStarted', track);
+  try { assert.deepEqual(await cards('product', viewed), []); }
+  finally { db.client.off('commandStarted', track); }
+  assert.deepEqual(pageReads, ['adPreviewCampaigns'], 'an empty product page should need only one read');
   await campaigns.updateMany({}, { $set: { status: 'active' } });
   const placements = ['category_browse', 'pdp_banner', 'pdp_related'];
   for (const row of records) {
@@ -84,7 +90,14 @@ async function exercise(db, base) {
   assert.equal((await cards('search', 'mug'))[0].slug, 'item-2');
   console.log('PASS sponsored winner changed with bid while both organic pages stayed identical');
   const pdp = await get('/item-1');
-  const product = await cards('product', viewed);
+  pageReads.length = 0;
+  db.client.on('commandStarted', track);
+  let product;
+  try { product = await cards('product', viewed); }
+  finally { db.client.off('commandStarted', track); }
+  assert.equal(pageReads.filter(name => name === 'adPreviewCampaigns').length, 1);
+  assert.equal(pageReads.filter(name => name === 'users').length, 1);
+  console.log('PASS both product auctions share one snapshot and one eligibility scan');
   assert.equal(product[0].placement, 'pdp_banner');
   assert.equal(product[0].slug, 'item-2');
   assert.equal(product.length, 4);
@@ -127,12 +140,12 @@ async function exercise(db, base) {
     let sessions = 0;
     db.client.withSession = async () => { sessions++; throw Error('test outage'); };
     // The first snapshot is already in flight until the next microtask.
-    const burst = Array.from({ length: 70 }, () => storefrontCards(db, context));
-    const other = Array.from({ length: 64 }, () => storefrontCards(db, { ...context, query: 'cup' }));
+    const burst = Array.from({ length: 102 }, () => storefrontCards(db, context));
+    const other = Array.from({ length: 96 }, () => storefrontCards(db, { ...context, query: 'cup' }));
     const overflow = quotePreview(db, context, []);
     const results = await Promise.all(burst);
     assert.equal(results.filter(r => r.status === 'busy').length, 5);
-    assert.equal(results.filter(r => r.status === 'unavailable').length, 65);
+    assert.equal(results.filter(r => r.status === 'unavailable').length, 97);
     assert.ok((await Promise.all(other)).every(r => r.status === 'unavailable'));
     assert.equal((await overflow).status, 'busy');
     assert.equal(sessions, 2);
@@ -166,7 +179,7 @@ async function exercise(db, base) {
   let changes = 0;
   const count = event => { if (writes.has(event.commandName)) changes++; };
   db.client.on('commandStarted', count);
-  for (const clients of [1, 4, 12, 24, 48, 80, 1]) {
+  for (const clients of [1, 4, 12, 24, 48, 80, 120, 1]) {
     const times = [], start = performance.now(), cpu = process.cpuUsage();
     let empty = 0;
     await Promise.all(Array.from({ length: clients }, async () => {

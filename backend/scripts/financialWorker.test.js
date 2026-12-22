@@ -36,6 +36,29 @@ test('only the selected process starts each recovery lane', async t => {
   assert.deepEqual(recovery.activeLanes(), []);
 });
 
+test('a denied recovery query changes readiness until the same lane succeeds', async t => {
+  const before = process.env.FINANCIAL_RECOVERY_ENABLED;
+  process.env.FINANCIAL_RECOVERY_ENABLED = 'true';
+  t.after(async () => { await recovery.stop(); process.env.FINANCIAL_RECOVERY_ENABLED = before; });
+  let denied = true;
+  const query = { lean() { return this; }, async maxTimeMS() {
+    if (denied) throw Object.assign(Error('private details'), { code: 8000 });
+    return null;
+  } };
+  t.mock.method(require('../models/FinancialEvent'), 'findOneAndUpdate', () => query);
+  const logs = t.mock.method(console, 'error', () => {});
+  const ticks = [];
+  t.mock.method(global, 'setTimeout', fn => { ticks.push(fn); return { unref() { return this; } }; });
+  recovery.start('worker');
+  assert.equal(recovery.status(), 'checking');
+  await ticks.shift()();
+  assert.equal(recovery.status(), 'unavailable');
+  assert.deepEqual(logs.mock.calls[0].arguments[1], { lane: 'fulfillment', code: 8000 });
+  denied = false;
+  await ticks.shift()();
+  assert.equal(recovery.status(), 'ready');
+});
+
 test('a producer-only API refuses local fallback without Redis', async () => {
   await assert.rejects(queues.enqueueMarketplaceJob('fulfill-order', { orderId: 'never-run' }), /requires Redis/);
   assert.equal(queues.getBackgroundQueueStatus().ready, false);

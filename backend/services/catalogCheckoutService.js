@@ -520,7 +520,7 @@ const reconcileSandboxEarning = async (checkout) => {
   const filter = { _id: checkout._id, ...earningFilter(earning.sellerId), 'sandboxPayment.capturedPaymentId': capturedPaymentId };
   const reversalPath = 'sandboxPayment.earning.reversedAt';
   const reversed = await CatalogCheckout.findOneAndUpdate({ ...filter, [reversalPath]: { $exists: false } },
-    { $set: { [reversalPath]: new Date() } }, { new: true }).lean().maxTimeMS(QUERY_TIMEOUT_MS);
+    { $set: { [reversalPath]: new Date() } }, { returnDocument: 'after' }).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   return earningView(reversed || await CatalogCheckout.findOne(filter).lean().maxTimeMS(QUERY_TIMEOUT_MS));
 };
 

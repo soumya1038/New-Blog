@@ -168,7 +168,7 @@ const createRecordingOutboxEvent = async ({
   },
   {
     upsert: true,
-    new: true,
+    returnDocument: 'after',
     setDefaultsOnInsert: true,
     session,
   }
@@ -315,7 +315,7 @@ const requestGroupCallRecording = async ({
           $set: { recordingStatus: 'consent_pending' },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!updatedRoom) {
         throw recordingError(
@@ -449,7 +449,7 @@ const respondToGroupCallRecordingConsent = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select('+user +participant');
     if (!updatedConsent) {
       throw recordingError(
@@ -976,7 +976,7 @@ const expirePendingRecordingConsents = async ({
           },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!recording) return false;
       await GroupCallRecordingConsent.updateMany(

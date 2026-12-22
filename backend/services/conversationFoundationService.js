@@ -24,7 +24,7 @@ const membershipUpsert = ({ conversationId, userId, role = 'member' }) => ({
 
 const upsertMembership = async ({ session, ...member }) => {
   const { filter, update, ...options } = membershipUpsert(member);
-  return ConversationMember.findOneAndUpdate(filter, update, { ...options, new: true, session });
+  return ConversationMember.findOneAndUpdate(filter, update, { ...options, returnDocument: 'after', session });
 };
 
 const ensureDirectConversation = async ({ leftUserId, rightUserId, session = null, repairMemberships = true }) => {
@@ -48,7 +48,7 @@ const ensureDirectConversation = async ({ leftUserId, rightUserId, session = nul
         createdBy: left,
       },
     },
-    { new: true, upsert: true, session, setDefaultsOnInsert: true }
+    { returnDocument: 'after', upsert: true, session, setDefaultsOnInsert: true }
   );
 
   await upsertMembership({ conversationId: conversation._id, userId: left, session });
@@ -72,7 +72,7 @@ const ensureSavedConversation = async ({ userId, session = null }) => {
         title: 'Saved Messages',
       },
     },
-    { new: true, upsert: true, session, setDefaultsOnInsert: true }
+    { returnDocument: 'after', upsert: true, session, setDefaultsOnInsert: true }
   );
 
   if (conversation.type !== 'saved' || conversation.status !== 'active' || String(conversation.createdBy) !== String(ownerId)) {
@@ -123,7 +123,7 @@ const ensureGroupConversation = async ({
         settings: group.settings || {},
       },
     },
-    { new: true, upsert: true, session, setDefaultsOnInsert: true }
+    { returnDocument: 'after', upsert: true, session, setDefaultsOnInsert: true }
   );
 
   const adminIds = new Set((group.admins || []).map(String));
@@ -162,7 +162,7 @@ const allocateConversationSequence = async ({ conversationId, session = null }) 
   const conversation = await Conversation.findOneAndUpdate(
     { _id: toObjectId(conversationId, 'conversation'), status: 'active' },
     { $inc: { lastSequence: 1 } },
-    { new: true, session }
+    { returnDocument: 'after', session }
   ).select('lastSequence');
 
   if (!conversation) {

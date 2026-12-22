@@ -326,7 +326,7 @@ const activateSubscription = async ({
       },
     },
     {
-      new: true,
+      returnDocument: 'after',
       upsert: true,
       session,
       setDefaultsOnInsert: true,
@@ -560,7 +560,7 @@ const updateChannelAccess = async ({
           },
           $inc: { discoveryVersion: 1 },
         },
-        { new: true, session, runValidators: true }
+        { returnDocument: 'after', session, runValidators: true }
       );
       const channel = await Channel.findOneAndUpdate(
         {
@@ -572,7 +572,7 @@ const updateChannelAccess = async ({
           $set: { accessMode: desiredMode },
           $inc: { version: 1 },
         },
-        { new: true, session, runValidators: true }
+        { returnDocument: 'after', session, runValidators: true }
       );
       if (!conversation || !channel) {
         throw accessError(
@@ -864,7 +864,7 @@ const revokeChannelInvite = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!invite) {
       throw accessError(
@@ -917,7 +917,7 @@ const claimInviteUse = async ({ invite, session }) => {
       $inc: { useCount: 1, version: 1 },
       $set: { lastUsedAt: new Date() },
     },
-    { new: true, session }
+    { returnDocument: 'after', session }
   );
   if (!claimed) {
     throw accessError(409, 'Channel invite is no longer available', 'INVITE_UNAVAILABLE');
@@ -1132,7 +1132,7 @@ const decideChannelJoinRequest = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select('+encryptedMessage +encryptedDecisionReason');
     if (!updated) {
       throw accessError(
@@ -1176,7 +1176,7 @@ const cancelOwnChannelJoinRequest = async ({
       },
       $inc: { version: 1 },
     },
-    { new: true }
+    { returnDocument: 'after' }
   );
   if (!request) {
     throw accessError(

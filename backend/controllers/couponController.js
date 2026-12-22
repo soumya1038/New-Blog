@@ -321,7 +321,7 @@ exports.toggleCoupon = async (req, res) => {
     }
     const updated = await changeCoupon(coupon, session => Coupon.findOneAndUpdate(
       { _id: coupon._id, createdBy: req.user._id, isActive: coupon.isActive },
-      { $set: { isActive: !coupon.isActive } }, { session, new: true }).maxTimeMS(COUPON_QUERY_MAX_TIME_MS));
+      { $set: { isActive: !coupon.isActive } }, { session, returnDocument: 'after' }).maxTimeMS(COUPON_QUERY_MAX_TIME_MS));
     if (!updated) return res.status(409).json({ success: false, message: 'Coupon changed. Refresh and try again.' });
     res.json({ success: true, coupon: serializeCouponWithStatus(updated) });
   } catch (error) {

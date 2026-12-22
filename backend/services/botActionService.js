@@ -281,7 +281,7 @@ const sendBotTextMessage = async ({
         : await ConversationTopic.findOneAndUpdate(topicQuery, {
           $inc: { lastSequence: 1, messageCount: 1 },
           $set: { lastMessageAt: new Date() },
-        }, { new: true, session });
+        }, { returnDocument: 'after', session });
       if (!topic) {
         throw botError(
           403,

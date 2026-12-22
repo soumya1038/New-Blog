@@ -45,7 +45,7 @@ exports.putConversationPreference = async (req, res) => {
     if (folderKeys) set.folderKeys = folderKeys;
     if (!Object.keys(set).length) return res.status(400).json({ message: 'No organization change supplied' });
     let preference;
-    if (existing) preference = await ChatConversationPreference.findOneAndUpdate({ user: req.user._id, conversation: req.params.conversationId, version: existing.version }, { $set: set, $inc: { version: 1 } }, { new: true }).lean().maxTimeMS(queryMaxMs);
+    if (existing) preference = await ChatConversationPreference.findOneAndUpdate({ user: req.user._id, conversation: req.params.conversationId, version: existing.version }, { $set: set, $inc: { version: 1 } }, { returnDocument: 'after' }).lean().maxTimeMS(queryMaxMs);
     else {
       try { preference = (await ChatConversationPreference.create({ user: req.user._id, conversation: req.params.conversationId, ...set })).toObject(); }
       catch (error) { if (error.code === 11000) return res.status(409).json({ message: 'Conversation organization changed on another device' }); throw error; }
@@ -79,7 +79,7 @@ exports.updateFolder = async (req, res) => {
     const title = String(req.body.title || '').trim();
     const expectedVersion = Number(req.body.expectedVersion);
     if (!title || title.length > 40 || !Number.isInteger(expectedVersion) || expectedVersion < 1) return res.status(400).json({ message: 'Folder title or version is invalid' });
-    const folder = await ChatFolder.findOneAndUpdate({ owner: req.user._id, key, version: expectedVersion }, { $set: { title }, $inc: { version: 1 } }, { new: true }).lean().maxTimeMS(queryMaxMs);
+    const folder = await ChatFolder.findOneAndUpdate({ owner: req.user._id, key, version: expectedVersion }, { $set: { title }, $inc: { version: 1 } }, { returnDocument: 'after' }).lean().maxTimeMS(queryMaxMs);
     if (!folder) return res.status(409).json({ message: 'Folder changed on another device' });
     return res.json({ folder });
   } catch (error) { return fail(res, error); }

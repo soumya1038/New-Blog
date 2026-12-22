@@ -534,7 +534,7 @@ const updateBot = async ({
     const updated = await BotAccount.findOneAndUpdate(
       { _id: bot._id, version },
       { $set: set, $inc: { version: 1 } },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!updated) {
       throw botError(409, 'Bot version changed', 'BOT_VERSION_CONFLICT');
@@ -707,7 +707,7 @@ const putBotTeamMember = async ({
           },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!member) {
         throw botError(409, 'Team membership version changed', 'BOT_TEAM_VERSION_CONFLICT');
@@ -762,7 +762,7 @@ const removeBotTeamMember = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!updated) {
       throw botError(409, 'Team membership version changed', 'BOT_TEAM_VERSION_CONFLICT');
@@ -1002,7 +1002,7 @@ const revokeBotToken = async ({
           revokeReason: normalizeReason(reason) || 'Revoked',
         },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     );
     if (!updated) throw botError(409, 'Bot token changed', 'BOT_TOKEN_CONFLICT');
     await writeAudit({

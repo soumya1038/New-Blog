@@ -238,7 +238,7 @@ const run = async () => {
     const currentClaim = await ChatOutboxEvent.findByIdAndUpdate(
       staleClaim._id,
       { $inc: { attempts: 1 } },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('+payload');
     await assert.rejects(() => publishClaimedEvent(staleClaim), /claim was lost/);
     assert.equal(await SyncEvent.countDocuments({ sourceOutboxEvent: staleClaim._id }), 0);
@@ -257,7 +257,7 @@ const run = async () => {
         'payload.audienceUserIds': [user, legacyRecipient],
       },
       $inc: { attempts: 1 },
-    }, { new: true }).select('+payload');
+    }, { returnDocument: 'after' }).select('+payload');
     assert.equal(await publishClaimedEvent(partial), 2);
     assert.deepEqual((await SyncEvent.find({
       sourceOutboxEvent: staleClaim._id, user,

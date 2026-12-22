@@ -608,7 +608,7 @@ const answerBotInlineQuery = async ({
           answeredAt: new Date(),
         },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     )
       .select('+actorUser +resultsEncrypted +resultSetHash');
     if (!answered) {
@@ -965,7 +965,7 @@ const selectBotInlineResult = async ({
             $inc: { lastSequence: 1, messageCount: 1 },
             $set: { lastMessageAt: new Date() },
           },
-          { new: true, session }
+          { returnDocument: 'after', session }
         );
         topicSequence = topic.lastSequence;
       }

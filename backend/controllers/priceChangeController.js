@@ -192,7 +192,7 @@ exports.cancelSellerPriceChangeRequest = async (req, res) => {
         status: 'pending',
       },
       { $set: { status: 'cancelled' } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
 
     if (!request) {
@@ -287,7 +287,7 @@ exports.approvePriceChangeRequest = async (req, res) => {
         price: request.oldPrice,
       },
       { $set: { price: request.requestedPrice, isFree: false } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
 
     if (!updatedProduct) {
@@ -308,7 +308,7 @@ exports.approvePriceChangeRequest = async (req, res) => {
           adminNote: String(req.body.adminNote || '').trim().slice(0, 1000),
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
 
     if (!updatedRequest) {
@@ -341,7 +341,7 @@ exports.rejectPriceChangeRequest = async (req, res) => {
           adminNote: String(req.body.adminNote || '').trim().slice(0, 1000),
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     ).maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
     if (!request) {
       return res.status(404).json({ success: false, message: 'Pending request not found.' });

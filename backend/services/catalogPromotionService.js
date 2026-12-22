@@ -45,7 +45,7 @@ const writeRecord = async (id, revision, changes, session) => {
     }
   }
   const next = await CatalogRegionalPromotion.findOneAndUpdate({ _id: id, revision }, { $set: changes, $inc: { revision: 1 } },
-    { new: true, runValidators: true, session }).lean().maxTimeMS(QUERY_TIMEOUT_MS);
+    { returnDocument: 'after', runValidators: true, session }).lean().maxTimeMS(QUERY_TIMEOUT_MS);
   if (!next) stale();
   return recordView(next);
 };

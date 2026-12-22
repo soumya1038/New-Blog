@@ -153,7 +153,7 @@ const setBotCommands = async ({
           },
           $inc: { version: 1 },
         },
-        { new: true, session }
+        { returnDocument: 'after', session }
       );
       if (!commandSet) {
         throw botError(409, 'Command set version changed', 'BOT_COMMAND_VERSION_CONFLICT');

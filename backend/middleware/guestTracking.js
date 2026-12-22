@@ -99,7 +99,7 @@ const trackGuestActivity = async (req, res, next) => {
         updateData,
         { 
           upsert: true, 
-          new: true,
+          returnDocument: 'after',
           setDefaultsOnInsert: true,
           runValidators: false
         }

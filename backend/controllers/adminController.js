@@ -598,7 +598,7 @@ exports.suspendUser = async (req, res) => {
     const updatedUser = await User.findOneAndUpdate(
       { _id: user._id, role: { $ne: 'admin' } },
       update,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     )
       .select('_id username email isActive suspendedUntil')
       .maxTimeMS(ADMIN_QUERY_MAX_TIME_MS);
@@ -677,7 +677,7 @@ exports.makeAdmin = async (req, res) => {
         ],
       },
       { $set: { role: 'admin' } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     )
       .select('_id username role')
       .maxTimeMS(ADMIN_QUERY_MAX_TIME_MS);
@@ -739,7 +739,7 @@ exports.makeCoAdmin = async (req, res) => {
         ],
       },
       { $set: { role: 'coAdmin' } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     )
       .select('_id username role')
       .maxTimeMS(ADMIN_QUERY_MAX_TIME_MS);
@@ -781,7 +781,7 @@ exports.removeCoAdmin = async (req, res) => {
     const updatedUser = await User.findOneAndUpdate(
       { _id: user._id, role: 'coAdmin' },
       { $set: { role: 'user' } },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     )
       .select('_id username role')
       .maxTimeMS(ADMIN_QUERY_MAX_TIME_MS);
@@ -886,7 +886,7 @@ exports.toggleVerification = async (req, res) => {
           verifiedAt: nextVerified ? new Date() : null,
         },
       },
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     )
       .select('_id isVerified')
       .maxTimeMS(ADMIN_QUERY_MAX_TIME_MS);

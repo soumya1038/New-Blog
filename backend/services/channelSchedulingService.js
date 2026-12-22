@@ -290,7 +290,7 @@ const cancelScheduledChannelPost = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true, session }
+      { returnDocument: 'after', session }
     ).select('+encryptedContent');
     if (!canceled) {
       throw schedulingError(409, 'Scheduled post changed or is already dispatching', 'SCHEDULED_POST_VERSION_CONFLICT');
@@ -322,7 +322,7 @@ const claimDueScheduledPost = async now => ScheduledChannelPost.findOneAndUpdate
     },
   },
   {
-    new: true,
+    returnDocument: 'after',
     sort: { scheduledAt: 1, _id: 1 },
   }
 ).select('+encryptedContent');
@@ -363,7 +363,7 @@ const dispatchOneScheduledChannelPost = async ({ now = new Date(), io = null } =
         },
         $inc: { version: 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     ).select('+encryptedContent');
     if (!published) {
       throw schedulingError(409, 'Scheduled publish claim was lost', 'SCHEDULE_CLAIM_LOST');

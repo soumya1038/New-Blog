@@ -133,7 +133,7 @@ const claimNextRecordingOperation = async (now = new Date()) => {
         $inc: { operationAttempts: 1 },
       },
       {
-        new: true,
+        returnDocument: 'after',
         sort: { operationNextAttemptAt: 1, _id: 1 },
       }
     ).select(
@@ -675,7 +675,7 @@ const failRecordingOperation = async ({
         },
         $inc: { version: 1 },
       },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!updated) {
       throw workerError(

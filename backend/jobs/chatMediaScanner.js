@@ -72,7 +72,7 @@ const claimNextAsset = () => ChatMediaAsset.findOneAndUpdate(
     { $or: [{ 'scan.claimedAt': null }, { 'scan.claimedAt': { $lte: new Date(Date.now() - claimMs) } }] },
   ] },
   { $set: { 'scan.claimedAt': new Date() }, $inc: { 'scan.attempts': 1 } },
-  { new: true, sort: { createdAt: 1 } }
+  { returnDocument: 'after', sort: { createdAt: 1 } }
 ).select('+storageKey +providerMetadata.resourceType +providerMetadata.deliveryType +providerMetadata.format +scan.claimedAt +scan.attempts');
 
 const processNextChatMediaAsset = async () => {
