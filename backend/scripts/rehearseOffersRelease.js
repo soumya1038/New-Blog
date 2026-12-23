@@ -128,6 +128,11 @@ async function rehearse(uri, { jobs, restart }) {
     }
     const { Report } = require('../models/OfferReconciliation');
     await Report.createIndexes();
+    const messages = db.collection('messages');
+    for (const { key, options } of require('../utils/messageRetentionIndexes').messageRetentionIndexes) {
+      await messages.createIndex(key, options);
+    }
+    await messages.createIndex({ createdAt: 1 }, { expireAfterSeconds: 2592000 });
     console.log('PASS unprovisioned worker refused startup before consuming jobs');
 
     const users = db.collection('users');
@@ -146,6 +151,13 @@ async function rehearse(uri, { jobs, restart }) {
     });
     const first = await check('/ready', 503);
     assert.equal(first.checks.fulfillment, 'unavailable');
+    await until('TTL conflict detected', async () =>
+      (await request('/ready/operations')).data.checks.messageRetention === 'ttl-conflict');
+    const blocked = await request('/ready/operations');
+    assert.equal(blocked.status, 503);
+    assert.match(blocked.headers.get('cache-control'), /no-store/);
+    await check('/health', 200);
+    console.log('PASS cleanup conflict isolated from API health');
     await check(operations, 401);
     await check(operations, 403, seller);
     await check('/api/coupons/hold', 401, null, 'POST');
@@ -203,6 +215,7 @@ async function rehearse(uri, { jobs, restart }) {
     };
     await until('separate worker ready', ready);
     assert.equal((await check('/ready', 200)).checks.recovery, 'ready');
+    assert.equal((await check('/ready/operations', 503)).checks.messageRetention, 'ttl-conflict');
     await until('reconciliation ready', healthy);
     const state = await request(operations, admin);
     assert.match(state.headers.get('cache-control'), /no-store/);
@@ -259,12 +272,20 @@ async function rehearse(uri, { jobs, restart }) {
     // transport alone cannot recover the missing six-hour scheduler.
     await until('missing schedule alert', async () =>
       (await request(operations, admin)).data.alerts?.includes('order_schedule_unhealthy'));
+    await until('missing schedule on operations probe', async () =>
+      (await request('/ready/operations')).data.checks.orderScheduler === 'unavailable');
     await stop(api);
+    // Keep the fixture until shutdown so crossing the hourly cleanup tick
+    // cannot accidentally clear the conflict before the assertions above.
+    await messages.dropIndex('createdAt_1');
     launch('server.js', env);
     await until('API restart', async () => {
       try { return await healthy() && await ready(); } catch { return false; }
     });
     console.log('PASS Redis outage, missing scheduler alert and API restart recovery');
+    await until('operations recovery', async () => (await request('/ready/operations')).status === 200);
+    assert.deepEqual((await check('/ready/operations', 200)).checks,
+      { orderScheduler: 'ready', messageRetention: 'ready' });
     const recovered = await check(ads + 'campaigns', 200, pilotToken);
     assert.equal(recovered.result.items[0].revision, 2);
     assert.equal(await db.collection('adSimHistory').countDocuments(), 2);

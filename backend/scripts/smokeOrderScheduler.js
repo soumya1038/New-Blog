@@ -5,7 +5,7 @@ const { createRequire } = require('node:module');
 const { resolve } = require('node:path');
 const { Queue } = require('bullmq');
 const { withRedis } = require('./financialTestRedis');
-const { configureSchedule } = require('../jobs/autoCompleteOrders');
+const { configureSchedule, inspectSchedule } = require('../jobs/autoCompleteOrders');
 
 const name = 'auto-complete-orders';
 const id = 'auto-complete-orders-recurring';
@@ -69,6 +69,17 @@ async function main() {
       await configureSchedule(b);
       assert.equal(await verify(b), next);
       console.log('PASS concurrent startup, one delayed job and stable UTC boundaries');
+      assert.equal(await inspectSchedule(a), true);
+      await b.pause();
+      assert.equal(await inspectSchedule(a), false);
+      await b.resume();
+      assert.equal(await inspectSchedule(a), true);
+      // Fault injection on this disposable Redis only. Keep scheduler metadata.
+      const jobId = `repeat:${id}:${next}`;
+      assert.equal(await client.zrem(a.toKey('delayed'), jobId), 1);
+      assert.equal((await b.getJobScheduler(id)).next, next);
+      assert.equal(await inspectSchedule(a), false);
+      console.log('PASS paused queue and lost delayed job fail the operations check');
     } finally {
       await Promise.all([a.close(), b.close()]);
     }

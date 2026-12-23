@@ -20,7 +20,8 @@ const findRetentionIndex = (indexes, { key, options }) => indexes.find(index => 
 
 const assertNoMessageTtlIndexes = indexes => {
   if (indexes.some(index => Object.hasOwn(index, 'expireAfterSeconds'))) {
-    throw new Error('Message TTL index bypasses retention policy. Remove it through the approved database change procedure.');
+    throw Object.assign(new Error('Message TTL index bypasses retention policy. Remove it through the approved database change procedure.'),
+      { code: 'MESSAGE_TTL_CONFLICT' });
   }
 };
 
@@ -28,7 +29,8 @@ const assertMessageRetentionIndexes = indexes => {
   assertNoMessageTtlIndexes(indexes);
   const missing = messageRetentionIndexes.filter(index => !findRetentionIndex(indexes, index));
   if (missing.length) {
-    throw new Error(`Message retention index prerequisites are missing: ${missing.map(index => index.options.name).join(', ')}`);
+    throw Object.assign(new Error(`Message retention index prerequisites are missing: ${missing.map(index => index.options.name).join(', ')}`),
+      { code: 'MESSAGE_RETENTION_INDEX_MISSING' });
   }
 };
 

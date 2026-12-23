@@ -87,6 +87,7 @@ const chatSocket = require('./socket/chatSocket');
 const { cleanupOldNotifications } = require('./controllers/socialController');
 const cleanupExpiredStatuses = require('./utils/statusCleanup');
 const cleanupExpiredMessages = require('./jobs/cleanupExpiredMessages');
+const operationsMonitor = require('./jobs/operationsMonitor');
 const { startChatMediaScanner } = require('./jobs/chatMediaScanner');
 const { startChatMediaCleanup } = require('./jobs/cleanupChatMediaAssets');
 const publishScheduledContent = require('./jobs/publishScheduledContent');
@@ -508,6 +509,13 @@ app.get('/health', (req, res) => {
   });
 });
 
+app.get('/ready/operations', (req, res) => {
+  const { ready, checks } = operationsMonitor.snapshot();
+  res.set('Cache-Control', 'no-store').status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'not-ready', checks,
+  });
+});
+
 app.get('/ready', async (req, res) => {
   const metrics = getMetrics();
   const queue = getBackgroundQueueStatus();
@@ -526,6 +534,7 @@ app.get('/ready', async (req, res) => {
       database: metrics.database,
       queue: queue.ready ? 'ready' : queue.redisStatus,
       realtime: realtime.status,
+      ...operationsMonitor.snapshot().checks,
       ...(recovery && { recovery }),
       ...(fulfillment && { fulfillment: fulfillment.ready ? 'ready' : 'unavailable' }),
       ...(apie !== 'disabled' && { apie }),
@@ -739,6 +748,7 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
       console.log('✅ Status auto-cleanup scheduled');
       
       // Start Cloudinary cleanup cron job
+      operationsMonitor.start(require('./jobs/autoCompleteOrders').scheduleHealthy);
       const retentionCleanupScheduled = cleanupExpiredMessages();
       startChatMediaScanner();
       startChatMediaCleanup();

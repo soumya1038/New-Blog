@@ -191,11 +191,23 @@ const startWorker = () => {
 const expectedSchedule = row => row?.key === SCHEDULE_ID && row.name === 'run' &&
   row.pattern === SCHEDULE_PATTERN && row.tz === 'UTC';
 
+async function inspectSchedule(queue) {
+  const entries = await queue.getJobSchedulers(0, 1);
+  if (entries.length !== 1 || !expectedSchedule(entries[0])) return false;
+  const { next } = entries[0];
+  const now = Date.now();
+  if (!Number.isSafeInteger(next) || next % SIX_HOURS_MS !== 0 ||
+      next < now - 60000 || next > now + SIX_HOURS_MS) return false;
+  if (await queue.isPaused()) return false;
+  // Scheduler metadata can survive loss of the actual delayed job.
+  const job = await queue.getJob(`repeat:${SCHEDULE_ID}:${next}`);
+  return Boolean(job && job.name === 'run' && job.repeatJobKey === SCHEDULE_ID &&
+    await job.getState() === 'delayed');
+}
+
 async function scheduleHealthy() {
   if (!autoCompleteQueue || !worker?.isRunning() || worker.isPaused()) return false;
-  const entries = await autoCompleteQueue.getJobSchedulers(0, 1);
-  return entries.length === 1 && expectedSchedule(entries[0]) &&
-    Number.isSafeInteger(entries[0].next) && entries[0].next >= Date.now() - 60000;
+  return inspectSchedule(autoCompleteQueue);
 }
 
 const configureSchedule = async queue => {
@@ -245,4 +257,4 @@ const triggerNow = async () => {
   return autoCompleteQueue.add('run-now', {}, { jobId: `manual-${Date.now()}` });
 };
 
-module.exports = { scheduleJob, triggerNow, configureSchedule, scheduleHealthy };
+module.exports = { scheduleJob, triggerNow, configureSchedule, scheduleHealthy, inspectSchedule };

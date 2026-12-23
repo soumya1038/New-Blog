@@ -27,6 +27,7 @@ const {
 const { parsePositiveInt } = require('../utils/cacheStore');
 const { availableCleanupLease, tombstoneMediaDue, cleanupTombstoneMedia, deleteRetentionMediaAsset } = require('../services/messageMediaCleanupService');
 const { assertMessageRetentionIndexes } = require('../utils/messageRetentionIndexes');
+const { recordCleanup } = require('./operationsMonitor');
 const { deleteCloudinaryPublicIdAcrossResourceTypes } = require('../utils/cloudinaryCleanup');
 const { logError, logWarn } = require('../utils/safeErrorLog');
 
@@ -338,15 +339,18 @@ const runCleanup = async () => {
           if (await cleanupClaimedMessage(candidate, now, cutoff, staleLockCutoff)) cleaned += 1;
         } catch (error) {
           failed += 1;
-          logError(`[message-cleanup] Failed for message ${candidate._id}:`, error);
+          logError('[message-cleanup] Failed to clean a claimed message:', error);
         }
       }
 
       if (candidates.length < MESSAGE_CLEANUP_BATCH_LIMIT) break;
     }
 
+    recordCleanup(failed ? 'failed' : 'ok');
     return { skipped: false, cleaned, failed };
   } catch (error) {
+    recordCleanup(error?.code === 'MESSAGE_TTL_CONFLICT' ? 'ttl' :
+      error?.code === 'MESSAGE_RETENTION_INDEX_MISSING' ? 'indexes' : 'failed');
     logError('[message-cleanup] Retention cleanup failed:', error);
     return { skipped: false, cleaned, failed: failed + 1 };
   } finally {
@@ -355,7 +359,10 @@ const runCleanup = async () => {
 };
 
 const cleanupExpiredMessages = () => {
-  if (!retentionCleanupEnabled()) return false;
+  if (!retentionCleanupEnabled()) {
+    recordCleanup('disabled');
+    return false;
+  }
   runCleanup().catch((error) => logError('[message-cleanup] Startup cleanup failed:', error));
   cron.schedule('17 * * * *', () => {
     runCleanup().catch((error) => logError('[message-cleanup] Scheduled cleanup failed:', error));
