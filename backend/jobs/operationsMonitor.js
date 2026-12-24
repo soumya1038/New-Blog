@@ -1,6 +1,7 @@
 // Process-local observations only. Public probes must never issue database
 // commands, create schedules, trigger cleanup or expose exception messages.
 const { performance } = require('node:perf_hooks');
+const { createOperationsAlerts } = require('./operationsAlerts');
 
 const interval = 30000;
 const retentionGrace = 75 * 60000; // hourly at :17, plus 15 minutes
@@ -31,7 +32,7 @@ function coverage(sample, now = Date.now()) {
 
 function createMonitor(now = () => performance.now(), report = (checks, ready) => {
   (ready ? console.info : console.warn)('[operations-monitor]', JSON.stringify(checks));
-}) {
+}, observe = createOperationsAlerts()) {
   let scheduler, retention, pending, previous, timer;
   let database, search, cleanupAt;
   const status = (sample, maxAge) => {
@@ -57,6 +58,7 @@ function createMonitor(now = () => performance.now(), report = (checks, ready) =
   }
   function notify() {
     const { ready, checks } = snapshot();
+    observe(checks, now());
     const key = JSON.stringify(checks);
     if (previous !== key && (ready || Object.values(checks).some(s => !['pending', 'ready'].includes(s)))) {
       previous = key;
@@ -89,13 +91,15 @@ function createMonitor(now = () => performance.now(), report = (checks, ready) =
   function watch(read, save, successDelay, retryDelay) {
     async function check() {
       const at = now();
-      let delay = successDelay;
+      let delay = retryDelay;
       try {
         const data = await read();
+        // Recheck overdue coverage soon after wake, without queueing reads
+        // during a database outage or waiting for the full polling interval.
+        delay = typeof successDelay === 'function' ? successDelay(data) : successDelay;
         save({ state: 'ready', at, data });
       } catch {
         save({ state: 'unavailable', at });
-        delay = retryDelay;
       }
       notify();
       setTimeout(check, delay).unref();
@@ -108,7 +112,7 @@ function createMonitor(now = () => performance.now(), report = (checks, ready) =
     database = search = { at: now(), state: 'pending' };
     watch(readCheckpoints, sample => {
       database = { ...sample, data: sample.data || database.data };
-    }, interval, 10000);
+    }, data => coverage(data).orderCompletion === 'overdue' ? 5000 : interval, 10000);
     watch(require('../utils/searchIndexBootstrap').ensureSearchIndexes, sample => {
       if (sample.state !== search.state) {
         const log = sample.state === 'ready' ? console.info : console.warn;

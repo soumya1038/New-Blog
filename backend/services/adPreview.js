@@ -50,7 +50,15 @@ function campaignBid(c, context, now) {
   return bids.get(term(context.query));
 }
 
-async function select(db, requests, session, signal, cards) {
+async function readCampaigns(db, placements, now, session, signal) {
+  signal.throwIfAborted();
+  return db.collection('adPreviewCampaigns').find({
+    placement: placements.length > 1 ? { $in: placements } : placements[0],
+    status: 'active', startsAt: { $lte: now }, endsAt: { $gt: now },
+  }, { session, signal, maxTimeMS: 200, batchSize: LIMIT + 1 }).limit(LIMIT + 1).toArray();
+}
+
+async function select(db, requests, session, signal, cards, inventory) {
   // Same normalized search in this snapshot needs one candidate scan. Keep
   // enough competitors for the largest requested slot count. Nothing survives
   // the snapshot. Each request still receives its own auction and quotes.
@@ -81,7 +89,7 @@ async function select(db, requests, session, signal, cards) {
     }
     return requests.map(ctx => results.get(ctx.placement).shift());
   }
-  const now = new Date();
+  const now = inventory?.now ?? new Date();
   const read = (name, filter, projection) => {
     signal.throwIfAborted();
     return db.collection(name)
@@ -89,10 +97,7 @@ async function select(db, requests, session, signal, cards) {
   };
   const byId = async (name, ids, fields, filter = {}) => index(await read(name, { ...filter, _id: { $in: ids } }, fields));
   const visible = { ...active, qcValidUntil: { $gt: now } };
-  const campaigns = await read('adPreviewCampaigns', {
-    placement: combined ? { $in: placements } : context.placement,
-    status: 'active', startsAt: { $lte: now }, endsAt: { $gt: now },
-  });
+  const campaigns = inventory?.campaigns ?? await readCampaigns(db, placements, now, session, signal);
   if (campaigns.length > LIMIT) return overflow();
 
   const entries = [];
@@ -285,8 +290,32 @@ function approved(product, flag, offer, listing) {
     terms?.sellingPricePaise === offer.sellingPricePaise && Math.round(live.price * 100) === offer.sellingPricePaise;
 }
 
-// Only combine searches already waiting BEFORE the next snapshot opens. No
-// joining an in-flight read or reusing a previous auction's bids or scores.
+// Split the fresh campaign scan by page before ranking. A truncated union
+// cannot price a placement, so re-read each group in the same snapshot.
+async function runBatch(db, batch, session, signal) {
+  const groups = new Map();
+  for (const request of batch) {
+    const ctx = request.context;
+    const key = ctx.productId ? 'product:' + ctx.productId : ctx.placement + ':' + (ctx.category || '');
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(request);
+  }
+  const now = new Date();
+  const placements = [...new Set(batch.map(r => r.context.placement))];
+  const rows = groups.size > 1 ? await readCampaigns(db, placements, now, session, signal) : null;
+  for (const group of groups.values()) {
+    const pending = group.filter(r => !r.done);
+    if (!pending.length) continue;
+    const contexts = pending.map(r => r.context);
+    const inventory = rows && rows.length <= LIMIT ? {
+      now, campaigns: rows.filter(row => contexts.some(ctx => row.placement === ctx.placement)),
+    } : null;
+    const results = await select(db, contexts, session, signal, pending[0].cards, inventory);
+    pending.forEach((request, i) => request.finish(results[i]));
+  }
+}
+
+// Only combine requests already waiting BEFORE the next snapshot opens.
 async function drain(db, queue) {
   while (queue.length) {
     const batch = [queue.shift()];
@@ -296,8 +325,8 @@ async function drain(db, queue) {
     for (let i = 0; i < queue.length;) {
       const next = queue[i];
       const samePlacement = next.context.placement === first.context.placement;
-      if (next.cards === first.cards && (samePlacement || (first.cards && first.context.productId)) &&
-          next.context.productId === first.context.productId && next.context.category === first.context.category) {
+      if (next.cards === first.cards && (first.cards || (samePlacement &&
+          next.context.productId === first.context.productId && next.context.category === first.context.category))) {
         batch.push(queue.splice(i, 1)[0]);
       } else i++;
     }
@@ -306,9 +335,8 @@ async function drain(db, queue) {
       if (batch.every(item => item.done)) controller.abort();
     };
     try {
-      const results = await db.client.withSession({ snapshot: true }, session =>
-        select(db, batch.map(r => r.context), session, controller.signal, batch[0].cards));
-      batch.forEach((request, i) => request.finish(results[i]));
+      await db.client.withSession({ snapshot: true }, session =>
+        runBatch(db, batch, session, controller.signal));
     } catch (err) {
       const status = err.code === 50 || err.name === 'MongoOperationTimeoutError' ? 'timeout' : 'unavailable';
       for (const request of batch) request.finish({ status });
@@ -378,8 +406,8 @@ async function enqueue(db, context, organic, cards) {
   else {
     const pending = [request];
     waiting.set(db.client, pending);
-    // Both PDP requests are submitted synchronously by the same router.
-    if (cards && context.productId) queueMicrotask(() => void drain(db, pending));
+    // Coalesce anonymous pages received in one event-loop turn. No cache.
+    if (cards) setImmediate(() => void drain(db, pending));
     else void drain(db, pending);
   }
   return promise;

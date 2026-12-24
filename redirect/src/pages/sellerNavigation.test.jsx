@@ -41,6 +41,7 @@ const until = async condition => {
 };
 
 beforeEach(() => {
+  sessionStorage.clear();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('indexedDB', new IDBFactory());
   vi.stubGlobal('matchMedia', vi.fn(query => ({
@@ -51,6 +52,7 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = vi.fn();
   api.get.mockImplementation(async url => {
     if (url === '/catalog-pilot/availability') throw new Error('Pilot disabled');
+    if (url === '/coupons/regions') return { data: { regions: [] } };
     return { data: url === '/seller/store/shop'
       ? { seller: shop, products: [], settings: { storeName: 'My shop' } } : {} };
   });
@@ -100,6 +102,42 @@ it('keeps a production advertising deep link on the upcoming screen without call
   expect(document.body.textContent).toContain('Coming soon');
   expect(document.body.textContent).not.toContain('Simulation only');
   expect(api.request).not.toHaveBeenCalled();
+});
+
+it('defaults to Performance and ignores another seller’s shortcut', async () => {
+  sessionStorage.setItem('lekhon.seller.mobile-shortcut.someone-else', 'pricing');
+  await mount('/seller/dashboard');
+  expect(find('.sd-mobile-tabs a:nth-child(4)').textContent).toBe('Performance');
+  await click(find('button[aria-label="More seller sections"]'));
+  await click(find('dialog a[href*="section=settings"]'));
+  expect(find('.sd-mobile-tabs a:nth-child(4)').textContent).toBe('Settings');
+  expect(sessionStorage.getItem('lekhon.seller.mobile-shortcut.owner')).toBe('settings');
+});
+
+it('keeps the last More destination beside Listings, including after Back and direct links', async () => {
+  await mount('/seller/dashboard?section=coupons');
+  const tabs = () => [...document.querySelectorAll('.sd-mobile-tab')].map(tab => tab.textContent);
+  const choose = async id => {
+    await click(find('button[aria-label="More seller sections"]'));
+    await click(find('dialog a[href*="section=' + id + '"]'));
+    expect(find('dialog[open]')).toBeNull();
+    expect(find('.sd-mobile-tab[aria-current="page"]').href).toContain('section=' + id);
+  };
+  expect(tabs()).toEqual(['Home', 'Orders', 'Listings', 'Pricing & Offers', 'More']);
+  await click(find('.sd-mobile-tab[href="/seller/dashboard"]'));
+  expect(tabs()[3]).toBe('Pricing & Offers');
+  await click(find('.sd-mobile-tab[href*="pricing"]'));
+  await choose('settings');
+  expect(tabs()[3]).toBe('Settings');
+  await act(async () => router.navigate(-1));
+  expect(tabs()[3]).toBe('Pricing & Offers');
+  await choose('performance');
+  expect(tabs()).toEqual(['Home', 'Orders', 'Listings', 'Performance', 'More']);
+  await choose('pricing');
+  await click(find('button[aria-label="More seller sections"]'));
+  expect(find('dialog a[href="/seller/earnings"]')).toBeTruthy();
+  await act(async () => find('dialog').dispatchEvent(new Event('cancel', { cancelable: true })));
+  expect(tabs()[3]).toBe('Pricing & Offers');
 });
 
 it('opens seller advertising, keeps Performance upcoming and Add listing on Listings', async () => {

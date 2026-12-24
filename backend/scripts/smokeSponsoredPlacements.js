@@ -101,6 +101,17 @@ async function exercise(db, base) {
   assert.equal(product[0].placement, 'pdp_banner');
   assert.equal(product[0].slug, 'item-2');
   assert.equal(product.length, 4);
+  const { storefrontCards } = require('../services/adPreview');
+  const combined = await Promise.all([
+    { placement: 'search', query: 'Mug', slots: 3 },
+    { placement: 'category_browse', category: 'Kitchen', slots: 3 },
+    { placement: 'category_browse', category: 'unmatched', slots: 3 },
+    { placement: 'pdp_banner', productId: String(viewed), slots: 1 },
+    { placement: 'pdp_related', productId: String(viewed), slots: 4 },
+  ].map(ctx => storefrontCards(db, ctx)));
+  assert.deepEqual(combined.slice(0, 3).map(row => row.sponsored), [search, category, []]);
+  assert.deepEqual(combined[3].sponsored, product.slice(0, 1));
+  assert.ok(combined[4].sponsored.length && combined[4].sponsored.every(row => row.placement === 'pdp_related'));
   assert.ok(product.slice(1).every(c => c.placement === 'pdp_related'));
   assert.equal(new Set(product.map(c => c.slug)).size, product.length);
   assert.ok(product.every(c => !['item-1', 'item-6'].includes(c.slug)));
@@ -138,11 +149,20 @@ async function exercise(db, base) {
     const { storefrontCards, quotePreview } = require('../services/adPreview');
     const context = { placement: 'search', query: 'mug', slots: 3 };
     let sessions = 0;
-    db.client.withSession = async () => { sessions++; throw Error('test outage'); };
-    // The first snapshot is already in flight until the next microtask.
-    const burst = Array.from({ length: 102 }, () => storefrontCards(db, context));
+    const started = Promise.withResolvers(), resume = Promise.withResolvers();
+    db.client.withSession = async () => {
+      sessions++;
+      started.resolve();
+      await resume.promise;
+      throw Error('test outage');
+    };
+    // Hold the first snapshot open. Later calls cannot share that snapshot.
+    const first = storefrontCards(db, context);
+    await started.promise;
+    const burst = [first, ...Array.from({ length: 101 }, () => storefrontCards(db, context))];
     const other = Array.from({ length: 96 }, () => storefrontCards(db, { ...context, query: 'cup' }));
     const overflow = quotePreview(db, context, []);
+    resume.resolve();
     const results = await Promise.all(burst);
     assert.equal(results.filter(r => r.status === 'busy').length, 5);
     assert.equal(results.filter(r => r.status === 'unavailable').length, 97);

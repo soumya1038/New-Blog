@@ -158,7 +158,16 @@ async function recoverMissingRun(queue) {
   }
   const now = Date.now();
   const slot = boundary(now);
-  if (entries.length !== 1 || !expectedSchedule(entries[0]) || entries[0].next !== slot.getTime() + SIX_HOURS_MS) return;
+  if (entries.length !== 1 || !expectedSchedule(entries[0])) return;
+  const { next } = entries[0];
+  if (next !== slot.getTime() + SIX_HOURS_MS) {
+    // Allow BullMQ a minute to promote a delayed tick after sleep. A valid
+    // stuck tick can coexist with a deduplicated catch-up, never a rewrite.
+    if (!Number.isSafeInteger(next) || next <= 0 || next % SIX_HOURS_MS || next > now - 60000) return;
+    const job = await queue.getJob(`repeat:${SCHEDULE_ID}:${next}`);
+    if (!job || job.name !== 'run' || job.repeatJobKey !== SCHEDULE_ID ||
+        await job.getState() !== 'delayed') return;
+  }
   const state = await Report.findById(cursor).select('coveredThrough leaseUntil')
     .readConcern('majority').lean().maxTimeMS(3000);
   if (state?.coveredThrough >= slot || state?.leaseUntil > new Date(now)) return;

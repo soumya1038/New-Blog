@@ -63,7 +63,6 @@ const MOBILE_PRIMARY_TABS = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'orders', label: 'Orders', icon: ShoppingBag },
   { id: 'listings', label: 'Listings', icon: Package },
-  { id: 'performance', label: 'Performance', icon: Award, upcoming: true },
 ];
 
 const MOBILE_OVERFLOW_SECTIONS = sellerSections.filter(
@@ -120,7 +119,29 @@ export default function SellerDashboardLayout({
   const store = identity?.userId === userId ? identity : null;
   const storeName = (savedStoreName ?? store?.storeName) || user?.name || user?.username || 'My Store';
   const storePath = user?.username ? `/store/${encodeURIComponent(user.username)}` : null;
-  const isOverflowActive = MOBILE_OVERFLOW_SECTIONS.some((s) => s.id === normalizedSection);
+  const currentShortcut = MOBILE_OVERFLOW_SECTIONS.find(s => s.id === normalizedSection);
+  const shortcutKey = userId && 'lekhon.seller.mobile-shortcut.' + userId;
+  const [lastShortcut, setLastShortcut] = useState(() => {
+    try {
+      return shortcutKey && { key: shortcutKey, id: sessionStorage.getItem(shortcutKey) };
+    } catch {
+      return null;
+    }
+  });
+  const shortcut = currentShortcut || MOBILE_OVERFLOW_SECTIONS.find(s =>
+    lastShortcut?.key === shortcutKey && s.id === lastShortcut?.id
+  ) || MOBILE_OVERFLOW_SECTIONS.find(s => s.id === 'performance');
+
+  useEffect(() => {
+    if (isDesktop || !currentShortcut) return;
+    setLastShortcut({ key: shortcutKey, id: currentShortcut.id });
+    // Payouts has its own route and remounts the layout.
+    try {
+      if (shortcutKey) sessionStorage.setItem(shortcutKey, currentShortcut.id);
+    } catch {
+      // Keep the shortcut in memory when browser storage is blocked.
+    }
+  }, [currentShortcut, shortcutKey, isDesktop]);
 
   useEffect(() => {
     if (!userId || !user?.isSeller || (section !== 'payouts' && !sectionLabel)) return undefined;
@@ -358,7 +379,7 @@ export default function SellerDashboardLayout({
         </div>
       </div>
       <nav className="sd-mobile-tabs" aria-label="Mobile seller navigation">
-        {MOBILE_PRIMARY_TABS.map(({ id, label, icon: Icon, upcoming }) => {
+        {[...MOBILE_PRIMARY_TABS, shortcut].map(({ id, label, icon: Icon, upcoming }) => {
           const isCurrent = normalizedSection === id;
           return (
             <Link
@@ -375,7 +396,7 @@ export default function SellerDashboardLayout({
         })}
         <button
           type="button"
-          className={`sd-mobile-tab${moreOpen || isOverflowActive ? ' sd-mobile-tab--active' : ''}`}
+          className={`sd-mobile-tab${moreOpen ? ' sd-mobile-tab--active' : ''}`}
           aria-expanded={moreOpen}
           aria-label="More seller sections"
           onClick={() => setMoreOpen((v) => !v)}
@@ -410,7 +431,7 @@ export default function SellerDashboardLayout({
               </button>
             </div>
             <div className="space-y-1">
-              {MOBILE_OVERFLOW_SECTIONS.map(({ id, label, icon: Icon, upcoming }) => (
+              {MOBILE_OVERFLOW_SECTIONS.filter(s => s.id !== shortcut.id).map(({ id, label, icon: Icon, upcoming }) => (
                 <Link
                   key={id}
                   to={sellerDashboardPath(id)}

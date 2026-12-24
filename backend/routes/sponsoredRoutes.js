@@ -50,7 +50,9 @@ router.post('/:surface', async (req, res) => {
       sponsored.push(card);
     }
   }
-  res.set('Server-Timing', 'auction;dur=' + Math.ceil(performance.now() - start));
+  const durationMs = Math.ceil(performance.now() - start);
+  if (durationMs > 250) observe(surface, 'over_budget');
+  res.set('Server-Timing', 'auction;dur=' + durationMs);
   res.json({ ...flags, sponsored });
 });
 module.exports = router;

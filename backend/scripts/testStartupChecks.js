@@ -4,6 +4,45 @@ const { schemaOptions } = require('../utils/mongoStartup');
 const { ensureSearchIndexes } = require('../utils/searchIndexBootstrap');
 const { coverage } = require('../jobs/operationsMonitor');
 const { boundary, interval } = require('../jobs/orderCompletion');
+const { createOperationsAlerts, recordCompletionDelay } = require('../jobs/operationsAlerts');
+
+test('configured alert forwarding sends only bounded metadata and collector failures are contained', t => {
+  const sentry = require('../utils/sentry');
+  t.mock.method(sentry, 'isSentryEnabled', () => true);
+  const calls = [];
+  t.mock.method(sentry, 'captureException', (error, context) => {
+    calls.push(context);
+    throw Error('collector offline');
+  });
+  const watch = createOperationsAlerts();
+  watch({ searchIndexes: 'private failure details' }, 0);
+  watch({ searchIndexes: 'unavailable' }, 185000);
+  watch({ searchIndexes: 'ready' }, 190000);
+  assert.deepEqual(calls, [
+    { level: 'warning', tags: { check: 'searchIndexes', event: 'unhealthy' }, extras: { seconds: 185 } },
+    { level: 'info', tags: { check: 'searchIndexes', event: 'recovered' }, extras: { seconds: 190 } },
+  ]);
+});
+
+test('operations alerts separate sustained incidents from recovered late scans and redact data', () => {
+  const events = [];
+  const send = (...args) => events.push(args);
+  const watch = createOperationsAlerts(send);
+  const sample = (state, ms) => watch({ orderScheduler: state, secret: 'private' }, ms);
+  sample('pending', 0);
+  sample('ready', 179999);
+  sample('unavailable', 180000);
+  sample('private exception', 360000);
+  sample('unavailable', 390000);
+  sample('ready', 410000);
+  sample('ready', 420000);
+  recordCompletionDelay(new Date(0), new Date(179999), send);
+  recordCompletionDelay(new Date(0), new Date(770968), send);
+  assert.deepEqual(events, [
+    ['orderScheduler', 'unhealthy', 180000], ['orderScheduler', 'recovered', 230000],
+    ['orderCompletion', 'late_run', 770968],
+  ]);
+});
 
 test('provisioned schema mode is explicit and unknown modes fail closed', () => {
   assert.deepEqual(schemaOptions({}), {});

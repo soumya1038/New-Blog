@@ -84,7 +84,30 @@ test('missed work, retries, transaction aborts, holds and notification recovery'
           assert.equal((await queue.getJobSchedulers()).length, 1);
           assert.equal(await queue.getDelayedCount(), 1);
           assert.equal(await queue.getWaitingCount(), 1);
+          // Simulate a cold worker waking with an old delayed registration.
+          // Reuse the disposable queue and actual MongoDB lease checks.
+          const [entry] = await queue.getJobSchedulers();
+          const next = boundary(Date.now()).getTime() - 21600000;
+          const wakeups = [];
+          const delayed = {
+            isPaused: async () => false,
+            getJobSchedulers: async () => [{ ...entry, next }],
+            getJob: async id => {
+              assert.equal(id, 'repeat:' + entry.key + ':' + next);
+              return { name: 'run', repeatJobKey: entry.key, getState: async () => 'delayed' };
+            },
+            add: async (name, data, opts) => wakeups.push([name, opts.jobId]),
+          };
+          await recoverMissingRun({ ...delayed, isPaused: async () => true });
+          await recoverMissingRun({ ...delayed, getJob: async () => null });
+          await recoverMissingRun({ ...delayed, getJobSchedulers: async () => [{ ...entry, next: next + 1 }] });
+          assert.equal(wakeups.length, 0);
+          await recoverMissingRun(delayed);
+          assert.equal(wakeups[0][0], 'recover');
+          assert.match(wakeups[0][1], /^recover-\d+$/);
           await runDue({ notify });
+          await recoverMissingRun(delayed);
+          assert.equal(wakeups.length, 1);
           assert.equal((await get(one)).status, 'available');
           await recoverMissingRun(queue);
           assert.equal(await queue.getWaitingCount(), 1);

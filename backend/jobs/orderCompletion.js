@@ -5,6 +5,7 @@ const Earning = require('../models/SellerEarning');
 const { verifiedNetPaise } = require('../utils/sellerPricing');
 const { Report, completionOrders } = require('../services/offerReconciliation');
 const { enqueueEmailJob } = require('./queueService');
+const { recordCompletionDelay } = require('./operationsAlerts');
 
 const interval = 6 * 3600000;
 const cursor = 'cursor:order-completion';
@@ -140,9 +141,12 @@ async function runDue({ notify = enqueueEmailJob } = {}) {
       }
     }
     if (blocked) throw Error('Order completion requires financial review');
+    const finished = new Date();
     await fence(owner, { $unset: { runOwner: 1, leaseUntil: 1 },
-      $set: { flagged: 0, ...(backlog ? {} : { coveredThrough: slot, lastCompletedAt: new Date() }) } });
-    console.info('[autoComplete] Scan finished', { completed, released, backlog, slot: slot.toISOString() });
+      $set: { flagged: 0, ...(backlog ? {} : { coveredThrough: slot, lastCompletedAt: finished }) } });
+    if (!backlog) recordCompletionDelay(slot, finished);
+    console.info('[autoComplete] Scan finished', { completed, released, backlog, slot: slot.toISOString(),
+      elapsedMs: finished - now, delayMs: finished - slot });
     return { completed, released, backlog };
   } catch (error) {
     await fence(owner, { $unset: { runOwner: 1, leaseUntil: 1 }, $set: { flagged: blocked || 1 } })

@@ -558,6 +558,13 @@ html.dark .sd-topbar-store-icon,
   position: relative;
 }
 
+.sd-mobile-tab span {
+  max-width: 100%;
+  line-height: 1.12;
+  text-align: center;
+  text-wrap: balance;
+}
+
 .sd-mobile-tab[aria-current='page'],
 .sd-mobile-tab--active {
   color: var(--sd-text-primary);
