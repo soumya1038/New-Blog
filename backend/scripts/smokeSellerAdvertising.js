@@ -61,6 +61,17 @@ async function exercise(db, base) {
   const create = { requestId: 'launch', terms };
   const post = (changes, status) => call(owner, '/campaigns', { ...create, terms: { ...terms, ...changes } }, status);
   const sellers = db.collection('adPreviewSellers');
+  const applications = db.collection('sellerapplications');
+  await applications.updateOne({ userId: owner }, { $unset: { attemptNumber: '' } });
+  await sellers.updateOne({ _id: owner }, { $unset: { attemptNumber: '' } });
+  const legacy = await account();
+  assert.equal(legacy.checks.application, true);
+  assert.equal(legacy.checks.eligible, false);
+  assert.equal(legacy.availablePaise, null);
+  assert.deepEqual((await call(owner, '/offers')).items, []);
+  await post({}, 403);
+  await applications.replaceOne({ userId: owner }, a.sellerapplications);
+  await sellers.replaceOne({ _id: owner }, a.adPreviewSellers);
   for (const patch of [{ attemptNumber: 2 }, { validUntil: new Date(0) }, { paused: true },
     { kycVerified: false }, { gstVerified: 'true' }, { trustScore: 0 }]) {
     await sellers.updateOne({ _id: owner }, { $set: patch });

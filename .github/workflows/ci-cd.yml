@@ -144,12 +144,6 @@ jobs:
       - name: Install backend dependencies
         run: npm ci
 
-      - name: Run Redis-backed queue smoke
-        env:
-          QUEUE_ENABLED: "true"
-          QUEUE_JOB_ATTEMPTS: "1"
-        run: npm run smoke:queue-redis
-
       - name: Run local chat release guards
         run: |
           npm run smoke:chat-foundation
@@ -184,6 +178,26 @@ jobs:
           timeout 10 docker exec lekhon-ci-mongo mongosh --host 127.0.0.1 --quiet --eval \
             'assert.commandWorked(rs.initiate({_id: "lekhon_ci_rs", members: [{_id: 0, host: "localhost:27017"}]}))'
           wait_for_mongo 'if (!db.hello().isWritablePrimary) quit(1)'
+
+      - name: Run Redis-backed queue smoke
+        env:
+          QUEUE_ENABLED: "true"
+          QUEUE_JOB_ATTEMPTS: "1"
+        run: npm run smoke:queue-redis
+
+      - name: Verify seller pricing, approved inventory and advertising with isolated replicas
+        timeout-minutes: 3
+        env:
+          OFFER_CAMPAIGNS_ENABLED: "false"
+          RAZORPAYX_AUTO_PAYOUTS: "false"
+        run: |
+          unset MONGODB_URI REDIS_URL RATE_LIMIT_REDIS_URL
+          docker cp lekhon-ci-mongo:/usr/bin/mongod "$RUNNER_TEMP/mongod"
+          export CATALOG_APIE_TEST_MONGOD="$RUNNER_TEMP/mongod"
+          export MODERATION_TEST_MONGOD="$RUNNER_TEMP/mongod"
+          node --test --test-concurrency=1 scripts/testModerationActivation.js scripts/testOperationsIndexes.js scripts/testSellerPricing.js
+          node scripts/smokeModeration.js
+          node scripts/smokeSellerAdvertising.js
 
       - name: Verify ordered acceptance and replay on MongoDB
         run: |

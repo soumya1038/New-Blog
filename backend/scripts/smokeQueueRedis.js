@@ -1,5 +1,3 @@
-require('dotenv').config();
-
 const assert = require('assert');
 const mongoose = require('mongoose');
 const IORedis = require('ioredis');
@@ -77,32 +75,25 @@ const waitForDeadLetter = async (deadLetterQueue, sourceJobId, timeoutMs = DEFAU
   throw new Error(`Timed out waiting for dead-letter copy of ${sourceJobId}`);
 };
 
-const obliterateQueue = async (name) => {
-  const connection = createRedisConnection();
-  const queue = new Queue(name, { connection });
-  try {
-    await queue.obliterate({ force: true });
-  } catch (error) {
-    if (!String(error?.message || '').includes('does not exist')) throw error;
-  } finally {
-    await queue.close();
-    connection.disconnect();
-  }
-};
-
 const main = async () => {
-  requireEnv('REDIS_URL');
-  requireEnv('MONGODB_URI');
-
-  await Promise.all([
-    obliterateQueue(EMAIL_QUEUE_NAME),
-    obliterateQueue(EMAIL_DLQ_NAME),
-    obliterateQueue(INDEXING_QUEUE_NAME),
-  ]);
+  const redis = new URL(requireEnv('REDIS_URL'));
+  const mongo = new URL(requireEnv('MONGODB_URI'));
+  if (process.env.NODE_ENV !== 'test' || redis.protocol !== 'redis:' || redis.hostname !== '127.0.0.1' ||
+      mongo.protocol !== 'mongodb:' || mongo.hostname !== '127.0.0.1' || mongo.pathname !== '/lekhon_ci') {
+    throw Error('Queue smoke requires disposable loopback Redis and lekhon_ci MongoDB.');
+  }
 
   await mongoose.connect(process.env.MONGODB_URI, {
-    serverSelectionTimeoutMS: 10000,
+    serverSelectionTimeoutMS: 10000, autoIndex: false, autoCreate: false,
   });
+  // Production workers only inspect indexes. Provision the two test indexes
+  // before scheduling verification instead of racing model initialization.
+  const { searchDefinition, ensureSearchIndexes } = require('../utils/searchIndexBootstrap');
+  for (const model of [require('../models/Blog'), require('../models/Article')]) {
+    const [fields, { name, weights, default_language }] = searchDefinition(model);
+    await model.collection.createIndex(fields, { name, weights, default_language });
+  }
+  await ensureSearchIndexes();
 
   const indexingEventsConnection = createRedisConnection();
   const emailEventsConnection = createRedisConnection();

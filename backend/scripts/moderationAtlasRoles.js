@@ -35,15 +35,27 @@ const releaseGrants = {
   adPreviewSellers: ['find'],
 };
 
-function hostGrants(db) {
+// Explicit opt-in for the development simulator. No verification writes,
+// read access to history or ability to mutate analytics and balances.
+const simulationGrants = {
+  adPreviewCampaigns: record,
+  adSimHistory: ['insert'],
+  adSimImpressions: ['find'],
+  adSimClicks: ['find'],
+  adSimLedger: ['find'],
+  adSimOrders: ['find'],
+};
+
+function hostGrants(db, { developmentSimulation = false } = {}) {
+  const grants = developmentSimulation === true ? { ...releaseGrants, ...simulationGrants } : releaseGrants;
   const collections = hostCollections();
   if (!['products', 'users', 'orders', 'notifications'].every((name) => collections.includes(name))) {
     throw new Error('Incomplete application model list.');
   }
   return [
-    ...[...new Set([...collections, ...Object.keys(releaseGrants)])].map((collection) => ({
+    ...[...new Set([...collections, ...Object.keys(grants)])].map((collection) => ({
       resource: { db, collection },
-      actions: releaseGrants[collection] ??
+      actions: grants[collection] ??
           ['find', 'insert', 'update', 'remove', 'createCollection', 'listIndexes', 'createIndex'],
     })),
     { resource: { db, collection: 'counters' }, actions: ['find', 'insert', 'update'] },
@@ -52,13 +64,13 @@ function hostGrants(db) {
   ];
 }
 
-function atlasRoles(db, prefix) {
+function atlasRoles(db, prefix, options) {
   if (!/^[A-Za-z0-9_-]+$/.test(db) || !/^[A-Za-z0-9_-]{1,38}$/.test(prefix))
     throw new Error('Invalid role namespace.');
   return Object.fromEntries(
     ['setup', 'runtime', 'registrar'].map((kind) => {
       const grants = storage.privileges(db, kind);
-      if (kind === 'runtime') grants.push(...hostGrants(db));
+      if (kind === 'runtime') grants.push(...hostGrants(db, options));
       const byAction = new Map();
       for (const { resource, actions } of grants) {
         for (const action of actions) {

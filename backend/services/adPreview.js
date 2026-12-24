@@ -209,9 +209,11 @@ const evidenceFields = { kycVerified: 1, gstVerified: 1, trustScore: 1, applicat
 function sellerChecks(user, app, seller, now) {
   const account = user?.isActive === true && user.isSeller === true && !user.isGuest &&
     (user.suspendedUntil == null || (user.suspendedUntil instanceof Date && user.suspendedUntil <= now));
-  const application = app?.status === 'approved' && same(app.userId, user?._id) &&
-    Number.isSafeInteger(app.attemptNumber) && app.attemptNumber > 0;
-  const current = application && same(seller?._id, user._id) && same(app._id, seller.applicationId) &&
+  // A legacy approval still describes the store. Never assume an attempt
+  // number when matching separate, time-limited advertising evidence.
+  const application = app?.status === 'approved' && same(app.userId, user?._id);
+  const current = application && Number.isSafeInteger(app.attemptNumber) && app.attemptNumber > 0 &&
+    same(seller?._id, user._id) && same(app._id, seller.applicationId) &&
     seller.attemptNumber === app.attemptNumber && seller.validUntil instanceof Date && seller.validUntil > now;
   const kyc = current && seller.kycVerified === true;
   const gst = current && seller.gstVerified === true;

@@ -176,7 +176,7 @@ async function isolated(t) {
     mongoose.connect(uri(user), { autoIndex: false, autoCreate: false, serverSelectionTimeoutMS: 12000 });
   await connect('bootstrap');
   const { atlasRoles } = require('./moderationAtlasRoles');
-  const rolePlans = atlasRoles('moderation_test', 'test');
+  const rolePlans = atlasRoles('moderation_test', 'test', { developmentSimulation: true });
   const adminDb = mongoose.connection.client.db('admin');
   const hostModels = [
     User,
@@ -190,6 +190,7 @@ async function isolated(t) {
     require('../models/Order'),
     require('../models/Coupon'),
     require('../models/CouponHold'),
+    require('../models/PriceChangeRequest'),
     require('../models/SellerEarning'),
     require('../models/Payout'),
     require('../models/OrderReturn'),
@@ -202,6 +203,13 @@ async function isolated(t) {
   await require('../models/Order').createIndexes();
   await require('../models/Coupon').createIndexes();
   await require('../models/CouponHold').createIndexes();
+  await require('../models/PriceChangeRequest').createIndexes();
+  const applicationId = id();
+  await require('./provisionOperationsIndexes').provisionSimulation(mongoose.connection.db, true);
+  await mongoose.connection.db.collection('adPreviewSellers').insertOne({
+    _id: seller, applicationId, attemptNumber: 1, kycVerified: true, gstVerified: true,
+    validUntil: new Date(Date.now() + 3600000), paused: false, trustScore: 85, availablePaise: 10000,
+  });
   await require('../models/SellerEarning').createIndexes();
   await require('../models/FinancialEvent').createIndexes();
   for (const model of Object.values(require('../models/OfferReconciliation'))) await model.createIndexes();
@@ -244,6 +252,8 @@ async function isolated(t) {
     }))
   );
   await require('../models/SellerApplication').collection.insertOne({
+    _id: applicationId,
+    attemptNumber: 1,
     userId: seller,
     status: 'approved',
     payoutMethod: { type: 'upi', upiId: 'sample' },
@@ -445,6 +455,7 @@ test(
     const order = await checkout.check(variantLive, 'Rose', address, null);
     const payment = require('../controllers/paymentController');
     http.app.use('/api/coupons', require('../routes/couponRoutes'));
+    await require('./sellerWorkflowFixture')({ http, seller, admin, junior, product: variantLive });
     http.app.post('/api/test-payment', require('../middleware/auth').protect, (req, res) => {
       req.headers['idempotency-key'] = req.body.key;
       return payment.createPaymentOrder(req, res);

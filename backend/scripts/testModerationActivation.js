@@ -47,6 +47,21 @@ test('offers grants allow only record operations and previews are read only', ()
   }
 });
 
+test('only development simulation opts into campaign management and analytics', () => {
+  const roles = atlasRoles('moderation_test', 'test', { developmentSimulation: true });
+  const actions = (role, name) => role.actions.filter(a => a.resources.some(r => r.collection === name))
+    .map(a => a.action).sort();
+  const expected = {
+    adPreviewCampaigns: ['FIND', 'INSERT', 'UPDATE'], adPreviewSellers: ['FIND'], adSimHistory: ['INSERT'],
+    adSimLedger: ['FIND'], adSimClicks: ['FIND'], adSimOrders: ['FIND'], adSimImpressions: ['FIND'],
+  };
+  for (const [name, verbs] of Object.entries(expected)) {
+    assert.deepEqual(actions(roles.runtime, name), verbs);
+    assert.deepEqual(actions(roles.registrar, name), []);
+  }
+  assert.deepEqual(actions(atlasRoles('moderation_test', 'test').runtime, 'adSimLedger'), []);
+});
+
 test('moderation storage reports the failed check without logging database errors or user data', async t => {
   const mongoose = require('mongoose');
   const service = require('../services/moderationStorage');
