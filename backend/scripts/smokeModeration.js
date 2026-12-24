@@ -489,6 +489,11 @@ test(
     assert.equal((await http.call(admin, 'coupons/admin/events', event, 201)).event._id, created.event._id);
     await http.call(admin, 'coupons/admin/events', { ...event, value: 3000 }, 409);
     const offers = await http.call(seller, 'coupons/invitations');
+    assert.equal(offers.productPage, 1);
+    assert.equal(offers.billingEnabled, false);
+    await http.call(seller, 'coupons/invitations?page=0', undefined, 400);
+    assert.equal((await http.call(seller, 'coupons/invitations?productPage=2')).offers.length, 0);
+    assert.equal((await http.call(seller, 'coupons/invitations?page=2')).events.length, 0);
     const choice = offers.offers.find(row => row.variantId === 'Rose');
     assert.ok(choice);
     const join = { eventId: created.event._id, revision: 1, offerId: choice.offerId, approval: choice.approval, accept: true };

@@ -1,6 +1,7 @@
 const Coupon = require('../models/Coupon');
 const Product = require('../models/Product');
 const mongoose = require('mongoose');
+const { exactAmount } = require('../utils/sellerAmount');
 const {
   normalizeCouponCode,
   serializeCouponWithStatus,
@@ -38,12 +39,13 @@ const sendCouponServerError = (res, error) => {
 
 const parseMoney = (value, fallback = null) => {
   if (value === undefined || value === null || value === '') return fallback;
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : null;
+  const parsed = exactAmount(value);
+  return Number.isFinite(parsed) ? parsed : null;
 };
 
 const parsePositiveInteger = (value, fallback = null) => {
   if (value === undefined || value === null || value === '') return fallback;
+  if (!['number', 'string'].includes(typeof value) || !/^\d+$/.test(String(value))) return null;
   const parsed = Number(value);
   return Number.isInteger(parsed) && parsed > 0 && parsed <= MAX_COUPON_USAGE_LIMIT ? parsed : null;
 };
@@ -69,8 +71,10 @@ exports.createCoupon = async (req, res) => {
 
     if ((category !== undefined && (typeof category !== 'string' || !category.trim() || category.length > 120)) ||
         !Array.isArray(states) || states.length > deliveryStates.length || states.some(state => !deliveryStates.includes(state)) ||
-        (applicableProducts != null && !Array.isArray(applicableProducts)) ||
-        (applicableTypes != null && !Array.isArray(applicableTypes))) {
+        (applicableProducts != null && (!Array.isArray(applicableProducts) ||
+          applicableProducts.some(id => !mongoose.isObjectIdOrHexString(id)))) ||
+        (applicableTypes != null && (!Array.isArray(applicableTypes) ||
+          applicableTypes.some(type => !VALID_PRODUCT_TYPES.has(type))))) {
       return res.status(400).json({ success: false, message: 'Choose valid coupon products, category and regions.' });
     }
     if (budgetCapPaise != null && (!Number.isSafeInteger(budgetCapPaise) || budgetCapPaise <= 0)) {
@@ -106,9 +110,6 @@ exports.createCoupon = async (req, res) => {
     }
 
     const cleanApplicableTypes = uniqueStrings(applicableTypes);
-    if (cleanApplicableTypes.some(type => !VALID_PRODUCT_TYPES.has(type))) {
-      return res.status(400).json({ success: false, message: 'Invalid applicable product type.' });
-    }
 
     const parsedDiscountValue = discountType === 'free_shipping' ? 0 : parseMoney(discountValue);
     if (
@@ -130,7 +131,7 @@ exports.createCoupon = async (req, res) => {
     }
     const parsedUsageLimit = parsePositiveInteger(usageLimit);
     const parsedPerUserLimit = parsePositiveInteger(perUserLimit, 1);
-    if (usageLimit && !parsedUsageLimit) {
+    if (usageLimit != null && usageLimit !== '' && !parsedUsageLimit) {
       return res.status(400).json({ success: false, message: 'Invalid usage limit.' });
     }
     if (!parsedPerUserLimit || (parsedUsageLimit && parsedPerUserLimit > parsedUsageLimit)) {
@@ -309,6 +310,12 @@ exports.toggleCoupon = async (req, res) => {
       .maxTimeMS(COUPON_QUERY_MAX_TIME_MS);
     if (!coupon) return res.status(404).json({ success: false, message: 'Coupon not found.' });
 
+    // Older clients omit the body. New clients send the intended state so a retry is safe.
+    const desired = req.body?.isActive === undefined ? !coupon.isActive : req.body.isActive;
+    if (typeof desired !== 'boolean') {
+      return res.status(400).json({ success: false, message: 'Invalid coupon state.' });
+    }
+    if (desired === coupon.isActive) return res.json({ success: true, coupon: serializeCouponWithStatus(coupon) });
     if (!coupon.isActive) {
       const effectiveStatus = getCouponEffectiveStatus({ ...coupon.toObject(), isActive: true });
       if (!effectiveStatus.canActivate || ['expired', 'used_up'].includes(effectiveStatus.status)) {
@@ -321,7 +328,7 @@ exports.toggleCoupon = async (req, res) => {
     }
     const updated = await changeCoupon(coupon, session => Coupon.findOneAndUpdate(
       { _id: coupon._id, createdBy: req.user._id, isActive: coupon.isActive },
-      { $set: { isActive: !coupon.isActive } }, { session, returnDocument: 'after' }).maxTimeMS(COUPON_QUERY_MAX_TIME_MS));
+      { $set: { isActive: desired } }, { session, returnDocument: 'after' }).maxTimeMS(COUPON_QUERY_MAX_TIME_MS));
     if (!updated) return res.status(409).json({ success: false, message: 'Coupon changed. Refresh and try again.' });
     res.json({ success: true, coupon: serializeCouponWithStatus(updated) });
   } catch (error) {

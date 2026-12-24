@@ -171,10 +171,16 @@ export default function SellerAdvertising({ sellerId }) {
                   <tbody>{matches.map(row => {
                     const active = row.status === 'active';
                     const ended = row.phase === 'ended';
+                    const shortfall = !ended && eligible && row.lowestBidPaise > 0 &&
+                      (!Number.isSafeInteger(account.availablePaise) || account.availablePaise < row.lowestBidPaise);
                     return <tr key={row.id}>
                       <td><strong>{label(row)}</strong><small>{placements[row.placement]} · {row.campaignType}</small>
                         <small>{row.scope.length} {row.scope.length === 1 ? 'offer' : 'offers'} · {row.pacing} pacing</small></td>
-                      <td><span className={'ads-phase ads-' + row.phase}>{phases[row.phase]}</span></td>
+                      <td><span className={'ads-phase ads-' + row.phase}>{phases[row.phase]}</span>
+                        {shortfall && <small>Simulated balance below the lowest bid of {money(row.lowestBidPaise)}. No bids can run.</small>}
+                        {!ended && row.remainingPaise < row.lowestBidPaise &&
+                          <small>Today's budget has too little left for a bid.</small>}
+                      </td>
                       <td><strong>{money(row.dailyBudgetPaise)}</strong><small>{money(row.remainingPaise)} left today</small></td>
                       <td>{date(row.startsAt)}<small>to {date(row.endsAt)}</small></td>
                       <td><div className="ads-actions">

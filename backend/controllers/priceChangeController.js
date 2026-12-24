@@ -11,12 +11,9 @@ const sendPriceChangeServerError = (res, error) => {
 const PRICE_CHANGE_QUERY_MAX_TIME_MS = Math.max(100, Number(process.env.PRICE_CHANGE_QUERY_MAX_TIME_MS) || 5000);
 const PRICE_CHANGE_STATUSES = new Set(['pending', 'approved', 'rejected', 'cancelled', 'expired']);
 
-const toMoney = (value) => {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? Math.round(parsed * 100) / 100 : NaN;
-};
+const { exactAmount: toMoney } = require('../utils/sellerAmount');
 
-const boundedLimit = (value, fallback, max) => Math.min(max, Math.max(1, Number(value) || fallback));
+const boundedLimit = (value, fallback, max) => Math.min(max, Math.max(1, Math.trunc(Number(value)) || fallback));
 
 const parseStatusFilter = (value, fallback) => {
   const status = String(value || fallback || 'all').trim().toLowerCase();
@@ -90,13 +87,13 @@ exports.createPriceChangeRequest = async (req, res) => {
 
     const product = await Product.findOne({ _id: productId, sellerId: req.user._id })
       .maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
-    if (!product || product.status === 'archived') {
+    if (!product || product.status !== 'active') {
       return res.status(404).json({ success: false, message: 'Product not found.' });
     }
 
     if (product.qcManaged) return res.status(409).json({success:false,message:'Submit price changes through product verification.'});
-    const currentPrice = toMoney(product.price || 0);
-    if (nextPrice <= currentPrice) {
+    const currentPrice = toMoney(product.price);
+    if (!Number.isFinite(currentPrice) || nextPrice <= currentPrice) {
       return res.status(400).json({
         success: false,
         message: 'Only price increases need approval. You can lower or keep the price from edit product.',
@@ -164,17 +161,29 @@ exports.getSellerPriceChangeRequests = async (req, res) => {
     if (statusFilter.error) {
       return res.status(400).json({ success: false, message: statusFilter.error });
     }
+    const page = boundedLimit(req.query.page, 1, 1000);
+    const size = boundedLimit(limit, 50, 100);
+    const now = new Date();
     const query = { sellerId: req.user._id };
-    if (statusFilter.status !== 'all') query.status = statusFilter.status;
+    if (statusFilter.status === 'expired') {
+      query.$or = [{ status: 'expired' }, { status: 'pending', expiresAt: { $lte: now } }];
+    } else if (statusFilter.status !== 'all') {
+      query.status = statusFilter.status;
+      if (query.status === 'pending') query.expiresAt = { $gt: now };
+    }
 
     const requests = await PriceChangeRequest.find(query)
       .populate({ path: 'productId', select: 'title slug thumbnail price status', options: { maxTimeMS: PRICE_CHANGE_QUERY_MAX_TIME_MS } })
       .populate({ path: 'reviewedBy', select: 'name username', options: { maxTimeMS: PRICE_CHANGE_QUERY_MAX_TIME_MS } })
-      .sort({ createdAt: -1 })
-      .limit(boundedLimit(limit, 50, 100))
+      .sort({ createdAt: -1, _id: -1 })
+      .skip((page - 1) * size).limit(size + 1).lean()
       .maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
 
-    res.json({ success: true, requests });
+    for (const row of requests) {
+      if (row.status === 'pending' && row.expiresAt <= now) row.status = 'expired';
+    }
+    res.json({ success: true, requests: requests.slice(0, size),
+      pagination: { page, limit: size, hasMore: requests.length > size && page < 1000 } });
   } catch (error) {
     return sendPriceChangeServerError(res, error);
   }
@@ -189,7 +198,7 @@ exports.cancelSellerPriceChangeRequest = async (req, res) => {
       {
         _id: req.params.id,
         sellerId: req.user._id,
-        status: 'pending',
+        status: 'pending', expiresAt: { $gt: new Date() },
       },
       { $set: { status: 'cancelled' } },
       { returnDocument: 'after', runValidators: true }
@@ -238,90 +247,45 @@ exports.approvePriceChangeRequest = async (req, res) => {
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ success: false, message: 'Invalid request id.' });
     }
-    const request = await PriceChangeRequest.findOne({ _id: req.params.id, status: 'pending' })
-      .maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
-    if (!request) {
-      return res.status(404).json({ success: false, message: 'Pending request not found.' });
-    }
+    const result = await mongoose.connection.transaction(async session => {
+      const pending = { _id: req.params.id, status: 'pending' };
+      const request = await PriceChangeRequest.findOne(pending).session(session)
+        .maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
+      if (!request) return { status: 404, message: 'Pending request not found.' };
+      const now = new Date();
+      if (!request.expiresAt || request.expiresAt <= now) {
+        await PriceChangeRequest.updateOne(pending, { $set: {
+          status: 'expired', reviewedBy: req.user._id, reviewedAt: now,
+          adminNote: 'Request expired before review.',
+        } }, { session }).maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
+        return { status: 409, message: 'This price-change token has expired.' };
+      }
+      if (!(toMoney(request.requestedPrice) > toMoney(request.oldPrice))) {
+        return { status: 409, message: 'Invalid price increase. Create a new request.' };
+      }
+      const product = await Product.findOneAndUpdate({
+        _id: request.productId, sellerId: request.sellerId, status: 'active',
+        qcManaged: { $ne: true }, price: request.oldPrice, currency: request.currency,
+      }, { $set: { price: request.requestedPrice, isFree: false } },
+      { session, returnDocument: 'after', runValidators: true }).maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
+      if (!product) return { status: 409, message: 'Listing changed. Review it and create a new request.' };
 
-    if (request.expiresAt && request.expiresAt <= new Date()) {
-      await PriceChangeRequest.findOneAndUpdate(
-        { _id: request._id, status: 'pending' },
-        {
-          $set: {
-            status: 'expired',
-            reviewedBy: req.user._id,
-            reviewedAt: new Date(),
-            adminNote: 'Request expired before review.',
-          },
-        },
-        { runValidators: true }
+      const appliedAt = new Date();
+      const approved = await PriceChangeRequest.findOneAndUpdate(
+        { ...pending, expiresAt: { $gt: appliedAt } },
+        { $set: { status: 'approved', reviewedBy: req.user._id, reviewedAt: appliedAt, appliedAt,
+          adminNote: String(req.body?.adminNote || '').trim().slice(0, 1000) } },
+        { session, returnDocument: 'after', runValidators: true }
       ).maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
-      return res.status(409).json({ success: false, message: 'This price-change token has expired.' });
-    }
-
-    const product = await Product.findOne({
-      _id: request.productId,
-      sellerId: request.sellerId,
-      status: { $ne: 'archived' },
-    }).maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
-
-    if (!product) {
-      return res.status(404).json({ success: false, message: 'Product is no longer available.' });
-    }
-
-    const currentPrice = toMoney(product.price || 0);
-    if (currentPrice !== toMoney(request.oldPrice)) {
-      return res.status(409).json({
-        success: false,
-        message: 'Product price changed after this token was created. Ask the seller to create a new token.',
-      });
-    }
-
-    const updatedProduct = await Product.findOneAndUpdate(
-      {
-        _id: request.productId,
-        sellerId: request.sellerId,
-        qcManaged: { $ne: true },
-        status: { $ne: 'archived' },
-        price: request.oldPrice,
-      },
-      { $set: { price: request.requestedPrice, isFree: false } },
-      { returnDocument: 'after', runValidators: true }
-    ).maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
-
-    if (!updatedProduct) {
-      return res.status(409).json({
-        success: false,
-        message: 'Product price changed after this token was created. Ask the seller to create a new token.',
-      });
-    }
-
-    const updatedRequest = await PriceChangeRequest.findOneAndUpdate(
-      { _id: request._id, status: 'pending' },
-      {
-        $set: {
-          status: 'approved',
-          reviewedBy: req.user._id,
-          reviewedAt: new Date(),
-          appliedAt: new Date(),
-          adminNote: String(req.body.adminNote || '').trim().slice(0, 1000),
-        },
-      },
-      { returnDocument: 'after', runValidators: true }
-    ).maxTimeMS(PRICE_CHANGE_QUERY_MAX_TIME_MS);
-
-    if (!updatedRequest) {
-      return res.status(409).json({ success: false, message: 'Pending request not found.' });
-    }
-
-    res.json({
-      success: true,
-      message: 'Price change approved and applied.',
-      request: await formatRequest(updatedRequest, { includeSellerEmail: true }),
-      product: updatedProduct,
-    });
+      // Returning a conflict here would commit the price without its approval.
+      if (!approved) throw Object.assign(Error('Price request changed.'), { approvalConflict: true });
+      return { product, approved };
+    }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' }, maxCommitTimeMS: 5000 });
+    if (result.status) return res.status(result.status).json({ success: false, message: result.message });
+    res.json({ success: true, message: 'Price change approved and applied.',
+      request: await formatRequest(result.approved, { includeSellerEmail: true }), product: result.product });
   } catch (error) {
+    if (error.approvalConflict) return res.status(409).json({ success: false, message: 'Price request changed or expired.' });
     return sendPriceChangeServerError(res, error);
   }
 };

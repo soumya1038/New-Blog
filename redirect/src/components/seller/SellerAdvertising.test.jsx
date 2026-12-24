@@ -99,6 +99,17 @@ it('creates a paused manual campaign from exact offers and reads server metrics'
   expect(document.activeElement.tagName).toBe('H1');
 });
 
+it('explains an active simulation that cannot bid and still allows a pause', async () => {
+  account.availablePaise = 0;
+  rows = [{ id: 'c1', status: 'active', phase: 'active', revision: 1, scope: [offer], lowestBidPaise: 125,
+    startsAt: asOf, endsAt: asOf, dailyBudgetPaise: 1000, remainingPaise: 50 }];
+  await mount();
+  expect(text()).toContain('lowest bid of ₹1.25');
+  expect(text()).toContain('too little left');
+  await click('Pause');
+  expect(config.data).toEqual({ revision: 1, status: 'paused' });
+});
+
 it('sends revisions and offers a separate irreversible end confirmation', async () => {
   rows = [{ id: 'c1', name: 'Test', status: 'paused', phase: 'paused', revision: 5, scope: [offer],
     startsAt: asOf, endsAt: asOf, dailyBudgetPaise: 1000, remainingPaise: 1000 }];

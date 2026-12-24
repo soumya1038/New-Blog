@@ -14,6 +14,10 @@ export default function SellerPricingOffersSection({
   setCouponForm,
   couponCodeRef,
   creatingCoupon,
+  updatingCoupon,
+  moreListings,
+  moreCoupons,
+  moreRequests,
   pickerDisabled,
   onCreateCoupon,
   onToggleCoupon,
@@ -21,6 +25,7 @@ export default function SellerPricingOffersSection({
   onOpenProductPicker,
   onCancelPriceRequest,
 }) {
+  const [regionsReady, setRegionsReady] = React.useState(false);
   const getCouponStatusKey = (coupon) => {
     if (coupon.effectiveStatus) return coupon.effectiveStatus;
     const now = new Date();
@@ -136,7 +141,8 @@ export default function SellerPricingOffersSection({
                 <input
                   id="sd-coupon-3"
                   type="number"
-                  min="1"
+                  min="0.01"
+                  step="0.01"
                   placeholder={couponForm.discountType === 'percentage' ? '15' : '150'}
                   disabled={couponForm.discountType === 'free_shipping'}
                   value={couponForm.discountType === 'free_shipping' ? 0 : couponForm.discountValue}
@@ -155,6 +161,7 @@ export default function SellerPricingOffersSection({
                 <input
                   id="sd-coupon-4"
                   type="number"
+                  step="0.01"
                   min="0"
                   placeholder="Optional"
                   value={couponForm.minOrderValue}
@@ -207,10 +214,11 @@ export default function SellerPricingOffersSection({
                 />
               </div>
             </div>
-            <CouponScope products={products} form={couponForm} update={setCouponForm} />
+            <CouponScope products={products} form={couponForm} update={setCouponForm} onReady={setRegionsReady} />
+            {['products', 'category'].includes(couponForm.target) && moreListings}
             <button
               type="button"
-              disabled={creatingCoupon}
+              disabled={creatingCoupon || !regionsReady}
               onClick={onCreateCoupon}
               className="sd-btn-primary"
             >
@@ -301,7 +309,7 @@ export default function SellerPricingOffersSection({
                             className="px-4 py-3 text-xs sd-tabular"
                             style={{ color: 'var(--sd-text-secondary)' }}
                           >
-                            {new Date(cp.validUntil).toLocaleDateString('en-IN')}
+                            {new Date(cp.validUntil).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}
                           </td>
                           <td className="px-4 py-3">
                             <SellerStatusPill status={statusKey} label={cp.statusLabel} />
@@ -310,7 +318,8 @@ export default function SellerPricingOffersSection({
                             <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => onToggleCoupon(cp._id)}
+                                disabled={Boolean(updatingCoupon) || (!cp.isActive && cp.canActivate === false)}
+                                onClick={() => onToggleCoupon(cp._id, !cp.isActive)}
                                 className="sd-icon-btn"
                                 aria-label={cp.isActive ? `Pause ${cp.code}` : `Activate ${cp.code}`}
                                 title={cp.isActive ? 'Pause coupon' : 'Activate coupon'}
@@ -324,6 +333,7 @@ export default function SellerPricingOffersSection({
                               <button
                                 type="button"
                                 onClick={() => onDeleteCoupon(cp._id)}
+                                disabled={updatingCoupon === cp._id}
                                 className="sd-icon-btn"
                                 aria-label={`Delete ${cp.code}`}
                                 title="Delete coupon"
@@ -340,6 +350,7 @@ export default function SellerPricingOffersSection({
               </div>
             </>
           )}
+          {moreCoupons}
         </div>
       )}
 
@@ -459,6 +470,7 @@ export default function SellerPricingOffersSection({
               </div>
             </>
           )}
+          {moreRequests}
         </div>
       )}
     </div>

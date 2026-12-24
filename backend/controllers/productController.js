@@ -1602,7 +1602,7 @@ exports.getSellerProducts = async (req, res) => {
 
     const [products, total] = await Promise.all([
       Product.find(query).select('+qcDraft')
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .skip((parsedPage - 1) * parsedLimit)
         .limit(parsedLimit),
       Product.countDocuments(query),

@@ -78,9 +78,18 @@ router.put('/admin/events/:id', adminAuth, handle(async req => {
   return { event: summary(event) };
 }));
 
-async function sellerOffers(sellerId, session = null, approval) {
+const pageSize = 100;
+function readPage(value = '1') {
+  if (typeof value !== 'string' || !/^[1-9]\d{0,2}$/.test(value)) fail(400, 'Invalid invitation page.');
+  return Number(value);
+}
+
+async function sellerOffers(sellerId, session = null, approval, page = 1) {
   const products = await Product.find({ sellerId, qcManaged: true, status: 'active', ...(approval && { qcApproval: approval }) })
-    .select('title qcApproval').sort({ _id: -1 }).limit(100).session(session).lean().maxTimeMS(5000);
+    .select('title qcApproval').sort({ _id: -1 }).skip((page - 1) * pageSize)
+    .limit(pageSize + 1).session(session).lean().maxTimeMS(5000);
+  const moreProducts = products.length > pageSize && page < 999;
+  products.splice(pageSize);
   const flags = await ModerationFlag.find({ sellerId, outcome: 'approve', _id: { $in: products.map(p => p.qcApproval) } })
     .select('productId snapshot.identities.variants').session(session).lean().maxTimeMS(5000);
   const productMap = new Map(products.map(p => [String(p._id), p]));
@@ -95,18 +104,26 @@ async function sellerOffers(sellerId, session = null, approval) {
   const offers = await CatalogOffer.find({ sellerId, _id: { $in: rows.map(row => row.offerId) } })
     .select('sellingPricePaise floorPricePaise').session(session).lean().maxTimeMS(5000);
   const byId = new Map(offers.map(o => [String(o._id), o]));
-  return rows.flatMap(row => {
+  const items = rows.flatMap(row => {
     const offer = byId.get(String(row.offerId));
     return Number.isSafeInteger(offer?.floorPricePaise) ? [{ ...row, price: offer.sellingPricePaise, floor: offer.floorPricePaise }] : [];
   });
+  return { items, moreProducts };
 }
 
 router.get('/invitations', sellerAuth, handle(async req => {
-  const events = await Campaign.find(open()).select('terms revision billable').sort({ 'terms.endsAt': 1 }).limit(100).lean();
-  const offers = await sellerOffers(req.user._id);
-  const accepted = await Consent.find({ sellerId: req.user._id, accepted: true, eventId: { $in: events.map(e => e._id) } })
+  const page = readPage(req.query.page);
+  const productPage = readPage(req.query.productPage);
+  const events = await Campaign.find(open()).select('terms revision billable').sort({ 'terms.endsAt': 1, _id: 1 })
+    .skip((page - 1) * pageSize).limit(pageSize + 1).lean().maxTimeMS(5000);
+  const moreEvents = events.length > pageSize && page < 999;
+  events.splice(pageSize);
+  const { items: offers, moreProducts } = await sellerOffers(req.user._id, null, null, productPage);
+  const accepted = await Consent.find({ sellerId: req.user._id, accepted: true, eventId: { $in: events.map(e => e._id) },
+    offerId: { $in: offers.map(o => o.offerId) } })
     .select('eventId revision offerId approval').lean().maxTimeMS(5000);
-  return { events, offers, billingEnabled: enabled(), accepted: accepted.filter(a => events.some(e => e._id.equals(a.eventId) && e.revision === a.revision)) };
+  return { events, offers, page, productPage, moreEvents, moreProducts, billingEnabled: enabled(),
+    accepted: accepted.filter(a => events.some(e => e._id.equals(a.eventId) && e.revision === a.revision)) };
 }));
 
 // Single-unit estimate for this event alone, before coupons and buyer-specific
@@ -130,7 +147,7 @@ router.post('/participation/quote', sellerAuth, handle(async req => {
   if (!mongoose.isObjectIdOrHexString(eventId) || !mongoose.isObjectIdOrHexString(approval) ||
       !Number.isSafeInteger(revision) || typeof offerId !== 'string') stale();
   const event = await Campaign.findOne({ _id: eventId, revision, ...open() }).select('terms').lean().maxTimeMS(5000);
-  const offer = (await sellerOffers(req.user._id, null, approval)).find(row => row.offerId === offerId);
+  const offer = (await sellerOffers(req.user._id, null, approval)).items.find(row => row.offerId === offerId);
   if (!event || !offer) stale();
   return { estimate: estimate(offer, event.terms) };
 }));
@@ -146,7 +163,7 @@ router.post('/participation', sellerAuth, handle(async req => transaction(async 
       (event.billable && !enabled())))) stale();
   if (event.billable) await require('../services/offerCampaignPricing').serializeChanges(sellerId, session);
   const terms = event.terms;
-  const offer = (await sellerOffers(sellerId, session, approval)).find(row => row.offerId === offerId);
+  const offer = (await sellerOffers(sellerId, session, approval)).items.find(row => row.offerId === offerId);
   if (!offer) stale();
   if (accept && !estimate(offer, terms).eligible) fail(409, 'This Offer cannot meet the campaign minimum or fees.');
   if (!accept && terms.startsAt <= new Date()) fail(409, 'Participation is locked until the event ends.');

@@ -10,6 +10,12 @@ const { analytics } = require('../services/adClickSimulation');
 router.use((req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   if (!['test', 'development'].includes(process.env.NODE_ENV)) return res.sendStatus(404);
+  // Limit hosted previews even if another Render service uses development mode.
+  // Origin is only a browser guard. The authenticated seller still owns every operation.
+  const host = process.env.RENDER_EXTERNAL_HOSTNAME;
+  const origin = req.get('Origin');
+  if (host && (host !== 'blog-backend-06c5.onrender.com' ||
+      (origin && origin !== 'https://lekhon-development.netlify.app'))) return res.sendStatus(404);
   next();
 }, advertisingSellerAuth);
 

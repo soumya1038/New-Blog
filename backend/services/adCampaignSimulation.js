@@ -4,6 +4,7 @@ const { createHash } = require('node:crypto');
 const { ObjectId } = require('mongoose').mongo;
 const { normalizeSearchTerm } = require('../utils/productSearchRank');
 const { validId, validBid } = require('./adAuction');
+const { simulationIndexes } = require('../utils/simulationIndexes');
 const { isolated, eligibleScope, budgetDay, remaining } = require('./adPreview');
 
 function requireThat(ok, status = 400, code = 'invalid_request') {
@@ -42,15 +43,9 @@ async function managementTransaction(db, run) {
 async function setup(db) {
   requireThat(isolated(db), 403, 'simulation_disabled');
   const indexes = [
-    ['adPreviewCampaigns', { placement: 1, status: 1, endsAt: 1 }],
-    ['adPreviewCampaigns', { sellerId: 1, _id: 1 }],
-    ['adSimHistory', { campaignId: 1, revision: 1 }, { unique: true }],
-    ['adSimLedger', { sellerId: 1, campaignId: 1, day: 1 }],
-    ['adSimImpressions', { 'slots.campaignId': 1 }],
+    ...simulationIndexes(),
     ['adSimActors', { expiresAt: 1 }, { expireAfterSeconds: 0 }],
-    ['adSimClicks', { campaignId: 1, outcome: 1, createdAt: -1 }],
     ['adSimClicks', { sellerId: 1, outcome: 1 }],
-    ['adSimOrders', { campaignId: 1, clickedAt: -1 }],
     ['adSimFlags', { status: 1, createdAt: 1 }],
   ];
   for (const [key, spec, options] of indexes) await db.collection(key).createIndex(spec, options);
@@ -107,7 +102,10 @@ function terms(input) {
 function publicCampaign(c, now) {
   const { _id, revision, status, startsAt, endsAt, placement, campaignType, dailyBudgetPaise,
     scope, defaultBidPaise, keywords } = c;
+  const lowestBidPaise = campaignType === 'automatic' ? defaultBidPaise :
+    Math.min(...(keywords || []).map(row => row.bidPaise));
   return { id: _id, name: c.name, revision, status, startsAt, endsAt, placement, campaignType, dailyBudgetPaise,
+    lowestBidPaise: validBid(lowestBidPaise) ? lowestBidPaise : null,
     phase: status === 'ended' || endsAt <= now ? 'ended' : c.reviewHold ? 'review' :
       status === 'paused' ? 'paused' : startsAt > now ? 'scheduled' : 'active',
     scope, defaultBidPaise, keywords, pacing: c.pacing || 'standard',
@@ -146,7 +144,10 @@ async function saveCampaign(db, sellerId, input, id) {
       requireThat(now >= next.budgetUntil || next.dailyBudgetPaise >= next.spentPaise, 409, 'below_spend');
     }
     if (create) await collection.insertOne(next, { session });
-    else await collection.replaceOne({ _id: campaignId, sellerId, revision: prior.revision }, next, { session });
+    else {
+      const saved = await collection.replaceOne({ _id: campaignId, sellerId, revision: prior.revision }, next, { session });
+      requireThat(saved.matchedCount === 1, 409, 'revision_conflict');
+    }
     await db.collection('adSimHistory').insertOne({
       campaignId, sellerId, revision: next.revision, at: now, snapshot: publicCampaign(next, now),
     }, { session });

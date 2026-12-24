@@ -9,6 +9,7 @@ import api from '../services/api';
 import AddProduct from './AddProduct';
 import { loadProductWorkingCopy, getProductWorkingCopyId } from './AddProduct/useProductWorkingCopy';
 import SellerDashboard from './SellerDashboard';
+import { simulationSite } from '../utils/simulationSite';
 import StorePage from './StorePage';
 import SellerStoreNavbar from '../components/SellerStoreNavbar';
 import MobileAppNav from '../components/MobileAppNav';
@@ -16,7 +17,7 @@ import MobileAppNav from '../components/MobileAppNav';
 vi.mock('../context/AuthContext', async () => ({ AuthContext: (await import('react')).createContext(null) }));
 vi.mock('../context/ThemeContext', () => ({ useTheme: () => ({ isDark: false, toggleTheme: vi.fn() }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: text => text, i18n: { language: 'en' } }) }));
-vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), request: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), request: vi.fn() } }));
 vi.mock('../components/seller/LivingDotfield', () => ({ default: () => null }));
 vi.mock('./AddProduct/components/ListingPreviewStage', () => ({
   default: ({ activeType }) => <div data-type={activeType} />,
@@ -95,6 +96,69 @@ async function editListing(title = 'Design service') {
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
+
+it('limits hosted simulation to the exact development site and development API', () => {
+  const site = 'https://lekhon-development.netlify.app';
+  const api = 'https://blog-backend-06c5.onrender.com';
+  expect(simulationSite('production', site, api)).toBe(true);
+  expect(simulationSite('production', site, '')).toBe(false);
+  expect(simulationSite('production', site + '.other.example', api)).toBe(false);
+  expect(simulationSite('production', site, api + '.other.example')).toBe(false);
+  expect(simulationSite('development', 'https://other.example', api)).toBe(false);
+});
+
+it('retries regions, pages coupons without duplicates and sends an explicit pause', async () => {
+  const row = { _id: 'one', code: 'FIRST', isActive: true, validUntil: '2030-01-01', discountType: 'flat' };
+  let regionAttempts = 0;
+  api.get.mockImplementation(async url => {
+    if (url === '/coupons/regions') {
+      if (!regionAttempts++) throw Error();
+      return { data: { regions: ['Kerala'] } };
+    }
+    if (!url.startsWith('/coupons/seller')) return { data: {} };
+    const second = url.endsWith('&page=2');
+    return { data: { coupons: second ? [row, { ...row, _id: 'two', code: 'SECOND' }] : [row],
+      pagination: { page: second ? 2 : 1, hasMore: !second } } };
+  });
+  api.patch.mockResolvedValueOnce({ data: { coupon: { ...row, isActive: false } } });
+  await mount('/seller/dashboard?section=coupons');
+  expect(button('Create coupon').disabled).toBe(true);
+  await click(button('Retry regions'));
+  expect(button('Create coupon').disabled).toBe(false);
+  await click(button('Load more coupons'));
+  expect(document.querySelectorAll('[aria-label="Pause FIRST"]')).toHaveLength(1);
+  expect(find('[aria-label="Pause SECOND"]')).toBeTruthy();
+  await click(find('[aria-label="Pause FIRST"]'));
+  expect(api.patch).toHaveBeenCalledWith('/coupons/one/toggle', { isActive: false });
+  expect(find('[aria-label="Activate FIRST"]')).toBeTruthy();
+});
+
+it('pages invitations and retries the backend estimate before accepting planning terms', async () => {
+  const event = { _id: 'event', revision: 3, billable: false, terms: { name: 'Sale', states: [],
+    startsAt: '2098-01-01', endsAt: '2099-01-01', minimumBasisPoints: 100, commissionBasisPoints: 200, value: 100 } };
+  api.get.mockImplementation(async url => ({ data: url.startsWith('/coupons/invitations') ? {
+    events: [event], accepted: [], billingEnabled: false, moreProducts: !url.includes('productPage=2'),
+    offers: url.includes('productPage=2') ? [{ offerId: 'offer', approval: 'qc', variantId: 'A',
+      title: 'Second page', price: 15000, floor: 9000 }] : [],
+  } : {} }));
+  api.post.mockRejectedValueOnce(Error()).mockResolvedValueOnce({ data: { estimate: {
+    eligible: true, merchandisePaise: 14900, commissionPaise: 2, netPaise: 13525,
+  } } }).mockResolvedValueOnce({ data: {} });
+  await mount('/seller/dashboard?section=pricing&filter=campaigns');
+  await click(button('Next products'));
+  const select = find('.offer-workspace select');
+  await act(async () => {
+    select.value = 'offer';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(button('Accept terms and join').disabled).toBe(true);
+  await click(button('Retry estimate'));
+  expect(document.body.textContent).toContain('₹135.25');
+  await click(button('Accept terms and join'));
+  expect(api.post).toHaveBeenLastCalledWith('/coupons/participation', {
+    eventId: 'event', revision: 3, billable: false, approval: 'qc', offerId: 'offer', accept: true,
+  });
+});
 
 it('keeps a production advertising deep link on the upcoming screen without calling the simulator', async () => {
   vi.stubEnv('NODE_ENV', 'production');

@@ -3,6 +3,7 @@
 const { isDeepStrictEqual } = require('node:util');
 const { MongoClient } = require('mongoose').mongo;
 const { fulfillmentKeys } = require('../utils/mongoStartup');
+const { simulationIndexes } = require('../utils/simulationIndexes');
 const { searchDefinition, matchesSearchIndex } = require('../utils/searchIndexBootstrap');
 const { messageRetentionIndexes, assertNoMessageTtlIndexes } = require('../utils/messageRetentionIndexes');
 
@@ -22,10 +23,10 @@ function definitions() {
   return entries;
 }
 
-async function plan(db) {
+async function plan(db, entries) {
   const loaded = new Map();
   const result = [];
-  for (const [collection, key, options = {}] of definitions()) {
+  for (const [collection, key, options = {}] of entries) {
     if (!loaded.has(collection)) {
       try {
         const indexes = await db.collection(collection).listIndexes({ maxTimeMS: 5000 }).toArray();
@@ -54,8 +55,8 @@ async function plan(db) {
   return result;
 }
 
-async function provision(db, apply = false) {
-  const inventory = await plan(db);
+async function provisionSet(db, apply, entries) {
+  const inventory = await plan(db, entries);
   if (!apply) return inventory;
   if (inventory.some(row => row.status === 'unverified')) throw Error('INDEX_UNVERIFIED');
   if (inventory.some(row => row.status === 'conflict')) throw Error('INDEX_CONFLICT');
@@ -64,8 +65,11 @@ async function provision(db, apply = false) {
       ...options, maxTimeMS: 60000, writeConcern: { w: 'majority' },
     });
   }
-  return plan(db);
+  return plan(db, entries);
 }
+
+const provision = (db, apply = false) => provisionSet(db, apply, definitions());
+const provisionSimulation = (db, apply = false) => provisionSet(db, apply, simulationIndexes());
 
 async function main() {
   const args = process.argv.slice(2);
@@ -89,4 +93,4 @@ if (require.main === module) main().catch(error => {
   console.error('[operations-indexes]', reason);
   process.exitCode = 1;
 });
-module.exports = { provision };
+module.exports = { provision, provisionSimulation };

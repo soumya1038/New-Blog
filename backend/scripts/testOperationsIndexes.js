@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { MongoClient } = require('mongoose').mongo;
 const { withReplica } = require('./runRazorpayTestReplica');
-const { provision } = require('./provisionOperationsIndexes');
+const { provision, provisionSimulation } = require('./provisionOperationsIndexes');
 
 test('insufficient inspection rights cannot authorize partial provisioning', async () => {
   const db = { collection: name => ({
@@ -15,6 +15,7 @@ test('insufficient inspection rights cannot authorize partial provisioning', asy
   const inventory = await provision(db);
   assert.equal(inventory.filter(row => row.status === 'unverified').length, 2);
   await assert.rejects(provision(db, true), /INDEX_UNVERIFIED/);
+  await assert.rejects(provisionSimulation(db, true), /INDEX_UNVERIFIED/);
 });
 
 test('inventory, conflict refusal, additive repair and repeat provisioning on a private replica', async () => {
@@ -47,6 +48,13 @@ test('inventory, conflict refusal, additive repair and repeat provisioning on a 
       assert.deepEqual(await provision(db, true), applied);
       assert.deepEqual(ddl, []);
       assert.equal(await orders.countDocuments(), 1);
+      const sim = await provisionSimulation(db, true);
+      assert.equal(sim.length, 7);
+      assert.ok(sim.every(row => row.status === 'ready' && !row.options.expireAfterSeconds));
+      assert.deepEqual(ddl, Array(5).fill('createIndexes'));
+      ddl.length = 0;
+      assert.deepEqual(await provisionSimulation(db, true), sim);
+      assert.deepEqual(ddl, []);
       await db.collection('messages').createIndex({ createdAt: 1 }, { expireAfterSeconds: 60 });
       ddl.length = 0;
       await assert.rejects(provision(db, true), { code: 'MESSAGE_TTL_CONFLICT' });

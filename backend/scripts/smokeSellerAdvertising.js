@@ -32,6 +32,18 @@ async function exercise(db, base) {
     return data.result;
   };
   const account = () => call(owner, '/account');
+  const priorHost = process.env.RENDER_EXTERNAL_HOSTNAME;
+  try {
+    process.env.RENDER_EXTERNAL_HOSTNAME = 'other.onrender.com';
+    await call(owner, '/account', null, 404);
+    process.env.RENDER_EXTERNAL_HOSTNAME = 'blog-backend-06c5.onrender.com';
+    const fromSite = origin => fetch(base + '/account', { headers: { origin, authorization: 'Bearer ' + auth(owner) } });
+    assert.equal((await fromSite('https://other.netlify.app')).status, 404);
+    assert.equal((await fromSite('https://lekhon-development.netlify.app')).status, 200);
+  } finally {
+    if (priorHost === undefined) delete process.env.RENDER_EXTERNAL_HOSTNAME;
+    else process.env.RENDER_EXTERNAL_HOSTNAME = priorHost;
+  }
   await call(null, '/account', null, 401);
   await call(buyer, '/account', null, 403);
   for (const path of ['/clicks', '/impressions', '/fund', '/verify']) await call(owner, path, {}, 404);
@@ -68,6 +80,7 @@ async function exercise(db, base) {
   console.log('PASS authentication, protected evidence, exact scopes, budgets and manual targeting');
   const copies = await Promise.all(Array.from({ length: 8 }, () => post({})));
   const [created] = copies;
+  assert.equal(created.lowestBidPaise, 125);
   assert.ok(copies.every(row => row.id === created.id && row.phase === 'paused'));
   const path = '/campaigns/' + created.id;
   assert.equal((await call(other, '/campaigns')).items.length, 0);
@@ -84,6 +97,7 @@ async function exercise(db, base) {
   const automatic = { ...terms, keywords: undefined, defaultBidPaise: 250, campaignType: 'automatic',
     placement: 'category_browse', dailyBudgetPaise: 1500 };
   const changed = await edit({ revision: 2, status: 'active', terms: automatic });
+  assert.equal(changed.lowestBidPaise, 250);
   assert.equal(changed.remainingPaise, 1500);
   assert.equal(changed.keywords, undefined);
   assert.equal(changed.revision, 3);

@@ -29,15 +29,23 @@ export function Regions({ options, selected, onChange }) {
   );
 }
 
-export function CouponScope({ products, form, update }) {
+export function CouponScope({ products, form, update, onReady }) {
   const [regions, setRegions] = useState([]);
   const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    api.get('/coupons/regions', { signal: controller.signal }).then(({ data }) => setRegions(data.regions))
+    setFailed(false);
+    onReady?.(false);
+    api.get('/coupons/regions', { signal: controller.signal }).then(({ data }) => {
+      if (controller.signal.aborted) return;
+      if (!Array.isArray(data.regions) || !data.regions.length) throw Error();
+      setRegions(data.regions);
+      onReady?.(true);
+    })
       .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, []);
+  }, [attempt, onReady]);
   const set = patch => update(old => ({ ...old, ...patch }));
   const active = products.filter(p => p.status === 'active');
   const categories = [...new Set(active.map(p => p.category?.[0]).filter(Boolean))].sort();
@@ -77,7 +85,9 @@ export function CouponScope({ products, form, update }) {
         })} />{p.title}
       </label>)}
     </fieldset>}
-    {failed ? <p role="alert">Regions unavailable. This code applies across India unless you reload and choose regions.</p> :
+    {failed ? <p role="alert">Check delivery regions before creating the coupon.{' '}
+      <button type="button" className="sd-btn-secondary" onClick={() => retry(n => n + 1)}>Retry regions</button></p> :
+      !regions.length ? <p role="status">Loading delivery regions…</p> :
       <Regions options={regions} selected={form.states || []} onChange={states => set({ states })} />}
   </div>;
 }
@@ -137,6 +147,7 @@ function Invitation({ event, data, save, busy }) {
   const t = event.terms;
   const locked = accepted && Date.parse(t.startsAt) <= Date.now();
   const [preview, setPreview] = useState(null);
+  const [attempt, retry] = useState(0);
   const approval = offer?.approval;
   useEffect(() => {
     if (!approval) return;
@@ -144,17 +155,17 @@ function Invitation({ event, data, save, busy }) {
     api.post('/coupons/participation/quote', {
       eventId: event._id, revision: event.revision, offerId: id, approval,
     }, { signal: controller.signal }).then(({ data }) => {
-      if (!controller.signal.aborted) setPreview({ id, approval, ...data.estimate });
+      if (!controller.signal.aborted) setPreview({ ...data.estimate, id, approval, revision: event.revision });
     }).catch(() => {
-      if (!controller.signal.aborted) setPreview({ id, approval, error: true });
+      if (!controller.signal.aborted) setPreview({ id, approval, revision: event.revision, error: true });
     });
     return () => controller.abort();
-  }, [event._id, event.revision, id, approval]);
+  }, [event._id, event.revision, id, approval, attempt]);
   if (!data.offers.length) return <p>Publish an approved physical product with a floor price to join.</p>;
-  const estimate = preview?.id === id && preview.approval === approval ? preview : null;
+  const estimate = preview?.id === id && preview.approval === approval && preview.revision === event.revision ? preview : null;
   const eligible = estimate?.eligible;
   return <div className="space-y-3">
-    <label>Approved product · {joined.length} joined
+    <label>Approved product · {joined.length} joined on this page
       <select className="sd-input" value={id} onChange={e => { setPreview(null); select(e.target.value); }}>
         <option value="">Choose a product and variant</option>
         {data.offers.map(o => <option key={o.offerId} value={o.offerId}>
@@ -163,10 +174,12 @@ function Invitation({ event, data, save, busy }) {
       </select>
     </label>
     {offer && <>
-      <p role="status">{!estimate ? 'Checking this offer…' : estimate.error ? 'Cannot check this offer. Reselect the product to try again.' :
+      <p role="status">{!estimate ? 'Checking this offer…' : estimate.error ? 'Cannot check this offer.' :
         eligible ? 'For one unit without coupons, the merchandise price would be ' + money(estimate.merchandisePaise) +
           '. The event fee would be ' + money(estimate.commissionPaise) + ' per unit. Estimated earnings after fees are ' +
           money(estimate.netPaise) + '.' : 'This offer cannot cover the minimum discount and fees.'}</p>
+      {estimate?.error && <button type="button" className="sd-btn-secondary"
+        onClick={() => { setPreview(null); retry(n => n + 1); }}>Retry estimate</button>}
       <p>You fund both discounts. You can withdraw before the campaign starts.</p>
       <button type="button" className={accepted ? 'sd-btn-secondary' : 'sd-btn-primary'}
         disabled={busy || locked || (!accepted && (!eligible || (event.billable && !data.billingEnabled)))} onClick={() => save({
@@ -185,14 +198,38 @@ export default function OfferCampaigns({ admin = false }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [refresh, reload] = useState(0);
+  const [page, setPage] = useState(1);
+  const [productPage, setProductPage] = useState(1);
+  const [loading, setLoading] = useState(true);
   const top = useRef(null);
   useEffect(() => {
     const controller = new AbortController();
-    api.get(path, { signal: controller.signal }).then(res => {
+    const url = admin || (page === 1 && productPage === 1) ? path : path + '?page=' + page + '&productPage=' + productPage;
+    setLoading(true);
+    api.get(url, { signal: controller.signal }).then(res => {
       if (!controller.signal.aborted) setData(res.data);
-    }).catch(() => { if (!controller.signal.aborted) setError('Could not load campaigns.'); });
+    }).catch(() => { if (!controller.signal.aborted) setError('Could not load campaigns.'); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [path, refresh]);
+  }, [path, refresh, admin, page, productPage]);
+
+  function pagination(label, current, change, hasMore) {
+    if (admin || !data || (!hasMore && current === 1)) return null;
+    function go(value) {
+      setError('');
+      setNotice('');
+      setData(null);
+      change(value);
+      if (change === setPage) setProductPage(1);
+    }
+    return <nav aria-label={label} className="flex flex-wrap items-center gap-2">
+      <button type="button" className="sd-btn-secondary" disabled={busy || loading || current === 1}
+        onClick={() => go(current - 1)}>Previous {label}</button>
+      <span>Page {current}</span>
+      <button type="button" className="sd-btn-secondary" disabled={busy || loading || !hasMore}
+        onClick={() => go(current + 1)}>Next {label}</button>
+    </nav>;
+  }
 
   async function save(values, eventId) {
     if (busy) return;
@@ -222,7 +259,9 @@ export default function OfferCampaigns({ admin = false }) {
       setError(''); setEditor(null); reload(n => n + 1);
     }}>Reload</button></div>}
     {notice && <p role="status">{notice}</p>}
-    {!data && !error && <p>Loading campaigns…</p>}
+    {loading && <p role="status">Loading campaigns…</p>}
+    {pagination('invitations', page, setPage, data?.moreEvents)}
+    {pagination('products', productPage, setProductPage, data?.moreProducts)}
     {editor && <CampaignForm event={editor._id ? editor : null} regions={data.regions} billable={editor._id ? !!editor.billable : !!data.billingEnabled}
       cancel={() => setEditor(null)} submit={values => save(values, editor._id)} busy={busy} />}
     {data && data.events.length === 0 && !editor && <div className="sd-card p-5">{admin ? 'No campaigns yet.' : 'No open invitations.'}</div>}
@@ -241,7 +280,7 @@ export default function OfferCampaigns({ admin = false }) {
           ? data.billingEnabled ? 'Fees apply at checkout for eligible purchases. Prices and coupons lock during the campaign.' : 'Billable terms · pricing paused'
           : 'Planning only · no checkout discounts or fees'}</p>
         <p>{t.states.join(', ') || 'All eligible destinations in India'}</p>
-        {!admin && !ended && <Invitation event={event} data={data} save={save} busy={busy} />}
+        {!admin && !ended && <Invitation event={event} data={data} save={save} busy={busy || loading || Boolean(error)} />}
         {admin && !ended && !editor && <div className="flex flex-wrap items-center gap-2">
           {ending === event._id ? <>
             <span>End this campaign for everyone?</span>

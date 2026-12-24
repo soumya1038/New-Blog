@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { simulationSite } from '../utils/simulationSite';
 import { Link, useLocation } from 'react-router-dom';
 import {
   Bell,
@@ -32,7 +33,7 @@ export const sellerSections = [
   { id: 'listings', label: 'Listings', icon: Package },
   { id: 'orders', label: 'Orders', icon: ShoppingBag },
   { id: 'pricing', label: 'Pricing & Offers', icon: Tag },
-  { id: 'advertising', label: 'Advertising', icon: Megaphone, upcoming: process.env.NODE_ENV === 'production' },
+  { id: 'advertising', label: 'Advertising', icon: Megaphone, upcoming: !simulationSite() },
   { id: 'performance', label: 'Performance', icon: Award, upcoming: true },
   { id: 'payouts', label: 'Payouts', icon: Wallet, link: '/seller/earnings' },
   { id: 'settings', label: 'Settings', icon: Settings },

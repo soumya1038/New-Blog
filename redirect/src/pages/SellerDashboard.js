@@ -3,6 +3,8 @@ import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-do
 import { RefreshCw, Search, X } from 'lucide-react';
 import { AuthContext } from '../context/AuthContext';
 import api from '../services/api';
+import { simulationSite } from '../utils/simulationSite';
+import { sellerPages, useSellerPages } from './sellerPages';
 import { useCatalogPilotAvailability } from '../components/CatalogPilotLink';
 import SellerDashboardLayout, { normalizeSellerSection } from '../components/SellerDashboardLayout';
 import SellerRevenueTrend from '../components/SellerRevenueTrend';
@@ -27,12 +29,13 @@ const SellerDashboard = () => {
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState([]);
   const [creatingCoupon, setCreatingCoupon] = useState(false);
+  const [updatingCoupon, setUpdatingCoupon] = useState('');
   const [shipping, setShipping] = useState(false);
   const [searchParams, setSearchParams] = useSearchParams();
 
   const rawSection = searchParams.get('section');
   const section = normalizeSellerSection(rawSection);
-  const showAdvertising = section === 'advertising' && process.env.NODE_ENV !== 'production';
+  const showAdvertising = section === 'advertising' && simulationSite();
   const filterParam = searchParams.get('filter') || '';
   const queryParam = searchParams.get('q') || '';
 
@@ -162,15 +165,20 @@ const SellerDashboard = () => {
     navigate(location.pathname + location.search, { replace: true, state: null });
   }, [location, navigate, flashNotice]);
 
+  const { first, more, pages, pending: loadingPage } = useSellerPages(sequence, flashNotice);
+  const loadMore = (key, label, setRows) => pages[key] && (
+    <button type="button" className="sd-btn-secondary" disabled={Boolean(loadingPage) || refreshing}
+      onClick={() => more(key, setRows)}>{loadingPage === key ? 'Loading…' : 'Load more ' + label}</button>
+  );
   const loadAll = useCallback(async ({ silent = false, retry = null } = {}) => {
     const current = ++sequence.current;
     if (silent || retry) setRefreshing(true);
     const requests = [
       ['Sales', '/seller/dashboard/stats', (data) => setStats(data.stats)],
-      ['Listings', '/marketplace/seller/products?limit=50', (data) => setProducts(data.products || [])],
+      ['Listings', sellerPages.products, first('products', setProducts)],
       ['Orders', sellerOrdersPath, (data) => setOrders(data.orders || [])],
-      ['Coupons', '/coupons/seller?limit=100', (data) => setCoupons(data.coupons || [])],
-      ['Price changes', '/price-changes/seller?limit=50', (data) => setPriceRequests(data.requests || [])],
+      ['Coupons', sellerPages.coupons, first('coupons', setCoupons)],
+      ['Price changes', sellerPages.requests, first('requests', setPriceRequests)],
       [
         'Settings',
         '/seller/store/settings',
@@ -193,7 +201,7 @@ const SellerDashboard = () => {
     setFailed((prev) => [...prev.filter((key) => !pending.some(([name]) => key === name)), ...errors]);
     setLoading(false);
     setRefreshing(false);
-  }, []);
+  }, [first]);
 
   useEffect(() => {
     if (!authLoading && isSeller) loadAll();
@@ -328,14 +336,19 @@ const SellerDashboard = () => {
       flashNotice('error', 'Choose what the coupon applies to.');
       return;
     }
+    if (couponForm.budget && !/^\d+(\.\d{1,2})?$/.test(couponForm.budget)) {
+      flashNotice('error', 'Enter a budget with up to two decimal places.');
+      return;
+    }
     if (creatingCoupon) return;
     setCreatingCoupon(true);
     try {
       const { budget, category, target, ...terms } = couponForm;
+      const [whole, fraction = ''] = (budget || '').split('.');
       const { data } = await api.post('/coupons', {
         ...terms, category: target === 'category' ? category : undefined,
         maxDiscountCap: terms.discountType === 'percentage' ? terms.maxDiscountCap : undefined,
-        budgetCapPaise: budget ? Math.round(Number(budget) * 100) : undefined,
+        budgetCapPaise: budget ? Number(whole + fraction.padEnd(2, '0')) : undefined,
         validFrom: terms.validFrom ? new Date(terms.validFrom + 'T00:00:00+05:30').toISOString() : undefined,
         validUntil: new Date(terms.validUntil + 'T23:59:59.999+05:30').toISOString(),
       });
@@ -357,12 +370,16 @@ const SellerDashboard = () => {
     }
   };
 
-  const toggleCoupon = async (id) => {
+  const toggleCoupon = async (id, isActive) => {
+    if (updatingCoupon) return;
+    setUpdatingCoupon(id);
     try {
-      const { data } = await api.patch(`/coupons/${id}/toggle`);
+      const { data } = await api.patch(`/coupons/${id}/toggle`, { isActive });
       setCoupons((prev) => prev.map((cp) => (cp._id === id ? data.coupon : cp)));
     } catch (e) {
       flashNotice('error', e.response?.data?.message || 'Unable to update coupon.');
+    } finally {
+      setUpdatingCoupon('');
     }
   };
 
@@ -400,6 +417,10 @@ const SellerDashboard = () => {
     const reason = priceRequestForm.reason.trim();
 
     if (!product) return;
+    if (!/^\d+(\.\d{1,2})?$/.test(priceRequestForm.requestedPrice)) {
+      flashNotice('error', 'Enter a price with up to two decimal places.');
+      return;
+    }
     if (!Number.isFinite(requestedPrice) || requestedPrice <= currentPrice) {
       flashNotice('error', 'Requested price must be higher than the current price.');
       return;
@@ -647,6 +668,10 @@ const SellerDashboard = () => {
                 creatingCoupon={creatingCoupon}
                 onCreateCoupon={createCoupon}
                 onToggleCoupon={toggleCoupon}
+                updatingCoupon={updatingCoupon}
+                moreCoupons={loadMore('coupons', 'coupons', setCoupons)}
+                moreRequests={loadMore('requests', 'price requests', setPriceRequests)}
+                moreListings={loadMore('products', 'listings', setProducts)}
                 onDeleteCoupon={requestDeleteCoupon}
                 pickerDisabled={failed.includes('Listings')}
                 onOpenProductPicker={() => {
@@ -919,6 +944,7 @@ const SellerDashboard = () => {
                   </button>
                 ))
               )}
+              {loadMore('products', 'listings', setProducts)}
             </div>
           </div>
         </SellerDialog>
@@ -965,7 +991,8 @@ const SellerDashboard = () => {
                 <input
                   id="sd-action-4"
                   type="number"
-                  min={Number(priceRequestModal.product.price || 0) + 1}
+                  min={(Number(priceRequestModal.product.price || 0) + 0.01).toFixed(2)}
+                  step="0.01"
                   value={priceRequestForm.requestedPrice}
                   onChange={(e) => setPriceRequestForm((f) => ({ ...f, requestedPrice: e.target.value }))}
                   className="sd-input sd-tabular"
@@ -1057,4 +1084,7 @@ const SellerDashboard = () => {
   );
 };
 
-export default SellerDashboard;
+export default function SellerWorkspace() {
+  const { user } = useContext(AuthContext);
+  return <SellerDashboard key={user?._id || user?.id || 'guest'} />;
+}
