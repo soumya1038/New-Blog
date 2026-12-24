@@ -9,6 +9,9 @@ const schema = new Schema({
   reviewer: Schema.Types.ObjectId, escalated: Boolean, revision: Number,
   alertedAt: Date,
   amounts: [comparison],
+  // Only the singleton order completion cursor uses these fields.
+  runOwner: String, leaseUntil: Date, coveredThrough: Date,
+  noticeOrders: { type: [Schema.Types.ObjectId], default: undefined },
 }, { versionKey: false });
 schema.index({ open: 1, scope: 1, checkedAt: 1 });
 schema.index({ open: 1, _id: 1 });

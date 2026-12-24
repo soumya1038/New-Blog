@@ -74,7 +74,7 @@ const { errorHandler } = require('./middleware/errorHandler');
 const { systemMonitor, getMetrics } = require('./middleware/monitoring');
 const { startDatabaseMonitor } = require('./utils/dbMonitor');
 const { initializeCacheStore } = require('./utils/cacheStore');
-const { ensureSearchIndexes } = require('./utils/searchIndexBootstrap');
+const { schemaOptions, verifyFulfillmentIndexes } = require('./utils/mongoStartup');
 const { initSentry, attachSentryErrorHandler } = require('./utils/sentry');
 const {
   startChatOperationalExporter,
@@ -510,9 +510,9 @@ app.get('/health', (req, res) => {
 });
 
 app.get('/ready/operations', (req, res) => {
-  const { ready, checks } = operationsMonitor.snapshot();
+  const { ready, checks, lastSuccessAt } = operationsMonitor.snapshot();
   res.set('Cache-Control', 'no-store').status(ready ? 200 : 503).json({
-    status: ready ? 'ready' : 'not-ready', checks,
+    status: ready ? 'ready' : 'not-ready', checks, lastSuccessAt,
   });
 });
 
@@ -659,6 +659,7 @@ app.set('io', io);
 
 // MongoDB connection
 const mongoConnectionOptions = {
+  ...schemaOptions(),
   maxPoolSize: toPositiveInt(process.env.MONGODB_MAX_POOL_SIZE, 80),
   minPoolSize: toNonNegativeInt(process.env.MONGODB_MIN_POOL_SIZE, 0),
   maxIdleTimeMS: toPositiveInt(process.env.MONGODB_MAX_IDLE_TIME_MS, 60 * 1000),
@@ -678,11 +679,7 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
     console.log(`✅ Realtime infrastructure initialized (${realtime.mode})`);
 
     if (!isSyntheticSocketLoadWorker) {
-    try {
-      await ensureSearchIndexes();
-    } catch (indexError) {
-      console.warn('[search] Failed to ensure text indexes:', indexError?.message || indexError);
-    }
+    if (mongoConnectionOptions.autoIndex === false) await verifyFulfillmentIndexes();
 
     try {
       await initializeBackgroundQueues({ startWorkers: process.env.QUEUE_START_WORKERS_IN_API !== 'false' });

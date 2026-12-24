@@ -785,11 +785,15 @@ const enqueueEmailJob = async (jobName, payload = {}, options = {}) => {
   }
 
   if (!queueEnabled || !emailQueue) {
+    if (jobName === 'buyer-order-auto-completed' && process.env.REDIS_URL) {
+      throw Error('Completion notification queue offline');
+    }
     const queued = runFallbackEmailJob(jobName, payload, options);
     return { mode: 'fallback', queued, deduped: !queued };
   }
 
-  const fulfillmentNotice = jobName === 'buyer-order-confirmed' || jobName === 'seller-new-order';
+  const fulfillmentNotice = jobName === 'buyer-order-confirmed' || jobName === 'seller-new-order' ||
+    jobName === 'buyer-order-auto-completed';
   if (fulfillmentNotice && connection?.status !== 'ready') throw Error('Notification queue offline');
   const pending = emailQueue.add(jobName, payload, {
     jobId: options.jobId,

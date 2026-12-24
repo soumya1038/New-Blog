@@ -70,6 +70,7 @@ function configuration(uri, port) {
   const MONGODB_URI = uri.replace('/?', '/offers_stage?');
   return { SystemRoot, PATH, TEMP, TMP, TMPDIR, MONGODB_URI, REDIS_URL,
     NODE_ENV: 'development', BACKEND_BIND_HOST: '127.0.0.1', PORT: String(port),
+    MONGODB_SCHEMA_MODE: 'provisioned',
     GROQ_API_KEY: secret(), JWT_SECRET: secret(), JWT_EXPIRE: '10m', ENCRYPTION_KEY: secret(), API_KEY_HASH_SECRET: secret(),
     VERIFICATION_CODE_PEPPER: secret(), TWO_FACTOR_SECRET: secret(), TEMPORARY_STATE_SECRET: secret(),
     CONTENT_VIEW_HASH_SECRET: secret(), RAZORPAY_WEBHOOK_SECRET: secret(),
@@ -98,7 +99,7 @@ function preflight(env) {
   console.log('PASS offline production configuration checks and rejected unsafe profiles');
 }
 
-async function rehearse(uri, { jobs, restart }) {
+async function rehearse(uri, { jobs, client, restart }) {
   const port = await freePort();
   const env = configuration(uri, port);
   preflight(env);
@@ -123,7 +124,7 @@ async function rehearse(uri, { jobs, restart }) {
     assert.match(rejected.lines(), /Failed to start: MongoServerError .*offers_stage\.idempotencykeys code=26/i,
       'Expected missing idempotency collection at index preflight');
     await stop(rejected);
-    for (const model of ['IdempotencyKey', 'Shipment', 'SellerEarning', 'FinancialEvent']) {
+    for (const model of ['IdempotencyKey', 'Shipment', 'SellerEarning', 'FinancialEvent', 'Blog', 'Article', 'Order']) {
       await require('../models/' + model).createIndexes();
     }
     const { Report } = require('../models/OfferReconciliation');
@@ -268,12 +269,18 @@ async function rehearse(uri, { jobs, restart }) {
       await until('Redis outage', async () => (await request('/ready')).status === 503);
       await check('/health', 200);
     });
-    // This Redis has persistence deliberately disabled. Recovering the
-    // transport alone cannot recover the missing six-hour scheduler.
-    await until('missing schedule alert', async () =>
-      (await request(operations, admin)).data.alerts?.includes('order_schedule_unhealthy'));
-    await until('missing schedule on operations probe', async () =>
-      (await request('/ready/operations')).data.checks.orderScheduler === 'unavailable');
+    // Redis has no persistence in this fixture. Require an actual replacement
+    // schedule on the new server without restarting the API to register it.
+    const { Queue } = require('bullmq');
+    assert.equal(client.options.host, '127.0.0.1');
+    assert.equal(client.options.port, Number(new URL(env.REDIS_URL).port));
+    const orders = new Queue('auto-complete-orders', { connection: client });
+    try {
+      await until('automatic scheduler recovery', () =>
+        require('../jobs/autoCompleteOrders').inspectSchedule(orders), 90000);
+      await until('operations probe after Redis replacement', async () =>
+        (await request('/ready/operations')).data.checks.orderScheduler === 'ready');
+    } finally { await orders.close(); }
     await stop(api);
     // Keep the fixture until shutdown so crossing the hourly cleanup tick
     // cannot accidentally clear the conflict before the assertions above.
@@ -282,10 +289,14 @@ async function rehearse(uri, { jobs, restart }) {
     await until('API restart', async () => {
       try { return await healthy() && await ready(); } catch { return false; }
     });
-    console.log('PASS Redis outage, missing scheduler alert and API restart recovery');
+    console.log('PASS Redis outage, automatic schedule recreation and API restart recovery');
     await until('operations recovery', async () => (await request('/ready/operations')).status === 200);
-    assert.deepEqual((await check('/ready/operations', 200)).checks,
-      { orderScheduler: 'ready', messageRetention: 'ready' });
+    const resumed = await check('/ready/operations', 200);
+    assert.deepEqual(resumed.checks, { orderScheduler: 'ready', messageRetention: 'ready',
+      orderCompletion: 'ready', reconciliation: 'ready', searchIndexes: 'ready' });
+    for (const key of ['orderCompletion', 'messageRetention', 'oldestReconciliation']) {
+      assert.ok(Number.isFinite(Date.parse(resumed.lastSuccessAt[key])));
+    }
     const recovered = await check(ads + 'campaigns', 200, pilotToken);
     assert.equal(recovered.result.items[0].revision, 2);
     assert.equal(await db.collection('adSimHistory').countDocuments(), 2);

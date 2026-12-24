@@ -329,4 +329,15 @@ async function recheck(report, session) {
   return finding.result();
 }
 
-module.exports = { runPage, Report, scopes: Object.keys(checks), recheck, closeFinding, findingCollector };
+// Use the same receipt, claim and refund checks inside the release transaction.
+async function completionOrders(keys, session) {
+  const orders = await Order.find({ _id: { $in: keys } })
+    .select(checks.order.fields + ' fullRefundProcessingId orderNumber shipping.shippedAt')
+    .session(session).lean().maxTimeMS(timeout);
+  const blocked = new Set();
+  await checkOrders(orders, session, order => blocked.add(String(order._id)));
+  return new Map(orders.filter(order => !blocked.has(String(order._id)))
+    .map(order => [String(order._id), order]));
+}
+
+module.exports = { runPage, Report, scopes: Object.keys(checks), recheck, closeFinding, findingCollector, completionOrders };

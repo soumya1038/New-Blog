@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { createRequire } = require('node:module');
 const { resolve } = require('node:path');
-const { Queue } = require('bullmq');
+const { Queue, Worker } = require('bullmq');
 const { withRedis } = require('./financialTestRedis');
 const { configureSchedule, inspectSchedule } = require('../jobs/autoCompleteOrders');
 
@@ -59,6 +59,35 @@ async function main() {
   process.env.FINANCIAL_SPLIT_WORKER = '1';
   process.env.OFFER_CAMPAIGNS_ENABLED = 'false';
   process.env.RAZORPAYX_AUTO_PAYOUTS = 'false';
+  await withRedis(require('../jobs/queueService'), async ({ client }) => {
+    const connection = client.duplicate({ maxRetriesPerRequest: null });
+    const first = new Queue(name, { connection });
+    const second = new Queue(name, { connection });
+    const clock = Date.now;
+    const due = Math.floor(clock() / interval) * interval - interval;
+    const workers = [], processed = [];
+    try {
+      Date.now = () => due - 60000;
+      await configureSchedule(first);
+      Date.now = clock;
+      await Promise.all([configureSchedule(first), configureSchedule(second)]);
+      assert.equal((await first.getJobScheduler(id)).next, due, 'startup replaced overdue work');
+      for (let n = 0; n < 2; n++) {
+        workers.push(new Worker(name, async job => { processed.push(job.id); }, { connection }));
+      }
+      const deadline = clock() + 10000;
+      while (!processed.length && clock() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
+      await Promise.all(workers.map(worker => worker.pause()));
+      assert.deepEqual(processed, [`repeat:${id}:${due}`]);
+      assert.equal(await inspectSchedule(second), true);
+      console.log('PASS two restarts retain and process one overdue tick, then schedule a future run');
+    } finally {
+      Date.now = clock;
+      await Promise.all(workers.map(worker => worker.close()));
+      await Promise.all([first.close(), second.close()]);
+      connection.disconnect();
+    }
+  });
   await withRedis(require('../jobs/queueService'), async ({ client }) => {
     const a = new Queue(name, { connection: client });
     const b = new Queue(name, { connection: client });

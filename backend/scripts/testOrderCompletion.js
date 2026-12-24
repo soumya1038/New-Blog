@@ -1,0 +1,140 @@
+// Only a freshly spawned loopback replica and Redis. No hosted configuration.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const mongoose = require('mongoose');
+const { Queue } = require('bullmq');
+const { withReplica } = require('./runRazorpayTestReplica');
+const { withRedis } = require('./financialTestRedis');
+const { runDue, cursor, boundary } = require('../jobs/orderCompletion');
+const { recoverMissingRun } = require('../jobs/autoCompleteOrders');
+const { spawn } = require('node:child_process');
+const { once } = require('node:events');
+const { Report } = require('../models/OfferReconciliation');
+const Earning = require('../models/SellerEarning');
+const Order = require('../models/Order');
+const id = () => new mongoose.Types.ObjectId();
+
+test('missed work, retries, transaction aborts, holds and notification recovery', async t => {
+  assert.equal(process.env.NODE_ENV, 'test');
+  process.env.FINANCIAL_SPLIT_WORKER = '1';
+  process.env.OFFER_CAMPAIGNS_ENABLED = 'false';
+  process.env.RAZORPAYX_AUTO_PAYOUTS = 'false';
+  await withReplica(async uri => {
+    await mongoose.connect(uri, { dbName: 'order_completion_test', autoCreate: false, autoIndex: false });
+    try {
+      for (const model of [Report, Order, Earning]) await model.createIndexes();
+      const db = mongoose.connection.db;
+      const order = Order.collection, earnings = Earning.collection;
+      const past = new Date(Date.now() - 14 * 86400000);
+      const future = new Date(Date.now() + 86400000);
+      const seed = async (changes = {}, extra = {}) => {
+        const _id = id(), sellerId = id();
+        await order.insertOne({ _id, orderNumber: String(_id), buyerId: id(), status: 'shipped', shipping: { shippedAt: past },
+          total: 100, currency: 'INR', platformFee: 0, shippingFee: 0, settlementVersion: 1,
+          payment: { paidAt: past, razorpayPaymentId: 'pay_test' },
+          items: [{ _id: id(), sellerId, subtotal: 100, chargedMinor: 10000, couponDiscountMinor: 0, eventDiscountMinor: 0 }],
+          sellerPricing: [{ sellerId: String(sellerId), grossMinor: 10000, platformMinor: 300,
+            gatewayMinor: 200, platformRate: 300, gatewayRate: 200 }], ...changes });
+        await earnings.insertOne({ orderId: _id, sellerId, holdUntil: past, currency: 'INR',
+          status: 'pending', grossAmount: 100, platformFee: 3, gatewayFee: 2, netAmount: 95, ...extra });
+        return _id;
+      };
+      const get = orderId => earnings.findOne({ orderId });
+      const notices = [];
+      const notify = async (_, data, opts) => {
+        assert.equal(opts.jobId, 'buyer-order-auto-completed-' + data.orderId);
+        notices.push(data.orderId);
+      };
+      const first = await seed();
+      const later = await seed({}, { holdUntil: future });
+      const held = await seed({ status: 'delivered' }, { returnRefundHolds: 1 });
+      const update = Earning.updateMany;
+      Earning.updateMany = () => { throw Error('interrupted ledger write'); };
+      try {
+        await assert.rejects(runDue({ notify }), /interrupted ledger/);
+      } finally { Earning.updateMany = update; }
+      assert.equal((await order.findOne({ _id: first })).status, 'shipped');
+      assert.equal((await get(first)).status, 'pending');
+      assert.equal((await Report.findById(cursor)).coveredThrough, undefined);
+      assert.equal(notices.length, 0);
+      await assert.rejects(runDue({ notify: async () => { throw Error('dispatch offline'); } }), /offline/);
+      assert.equal((await order.findOne({ _id: first })).status, 'completed');
+      assert.equal((await get(first)).status, 'available');
+      const release = (await get(first)).availableAt;
+      assert.equal((await Report.findById(cursor)).noticeOrders.length, 2);
+      const race = await Promise.all(Array.from({ length: 8 }, () => runDue({ notify })));
+      assert.equal(race.filter(x => !x.skipped).length, 1);
+      assert.equal(new Set(notices).size, 2);
+      assert.equal(notices.length, 2);
+      assert.deepEqual((await get(first)).availableAt, release);
+      assert.equal((await get(later)).status, 'pending');
+      assert.equal((await get(held)).status, 'pending');
+      const state = await Report.findById(cursor);
+      assert.deepEqual(state.coveredThrough, boundary(Date.now()));
+      assert.equal(state.noticeOrders.length, 0);
+      const one = await seed();
+      await Report.updateOne({ _id: cursor }, { coveredThrough: past, runOwner: 'lost', leaseUntil: future });
+      assert.equal((await runDue({ notify })).skipped, true);
+      await Report.updateOne({ _id: cursor }, { leaseUntil: past });
+      await withRedis(require('../jobs/queueService'), async ({ client }) => {
+        const queue = new Queue('auto-complete-orders', { connection: client });
+        try {
+          assert.equal((await queue.getJobSchedulers()).length, 0);
+          await Promise.all([recoverMissingRun(queue), recoverMissingRun(queue)]);
+          assert.equal((await queue.getJobSchedulers()).length, 1);
+          assert.equal(await queue.getDelayedCount(), 1);
+          assert.equal(await queue.getWaitingCount(), 1);
+          await runDue({ notify });
+          assert.equal((await get(one)).status, 'available');
+          await recoverMissingRun(queue);
+          assert.equal(await queue.getWaitingCount(), 1);
+        } finally { await queue.close(); }
+      });
+      // Kill a separate process after the commit, before delivery. No provider
+      // or queue connection is passed into this child.
+      const interrupted = await seed();
+      await Report.updateOne({ _id: cursor }, { coveredThrough: past });
+      const child = spawn(process.execPath, ['-e', `
+        const mongoose = require('mongoose');
+        (async () => {
+          await mongoose.connect(process.argv[1], { dbName: 'order_completion_test', autoCreate: false, autoIndex: false });
+          await require('./jobs/orderCompletion').runDue({ notify: () => process.exit(74) });
+          process.exit(1);
+        })().catch(() => process.exit(2));
+      `, uri], { cwd: require('node:path').resolve(__dirname, '..'), windowsHide: true,
+        env: { SystemRoot: process.env.SystemRoot, NODE_ENV: 'test', OFFER_CAMPAIGNS_ENABLED: 'false',
+          RAZORPAYX_AUTO_PAYOUTS: 'false' }, timeout: 60000, stdio: 'ignore' });
+      assert.equal((await once(child, 'exit'))[0], 74);
+      const committed = await get(interrupted);
+      assert.equal(committed.status, 'available');
+      assert.equal((await runDue({ notify })).skipped, true);
+      await Report.updateOne({ _id: cursor }, { leaseUntil: past });
+      await runDue({ notify });
+      assert.deepEqual((await get(interrupted)).availableAt, committed.availableAt);
+      assert.equal(notices.filter(key => key === String(interrupted)).length, 1);
+      await Report.updateOne({ _id: cursor }, { coveredThrough: past });
+      for (let i = 0; i < 105; i++) await seed();
+      const start = performance.now();
+      const batch = await runDue({ notify });
+      assert.equal(batch.completed, 100);
+      assert.equal(batch.released, 100);
+      assert.equal(batch.backlog, true);
+      assert.deepEqual((await Report.findById(cursor)).coveredThrough, past);
+      const tail = await runDue({ notify });
+      assert.equal(tail.completed, 5);
+      assert.equal(tail.released, 5);
+      assert.equal(tail.backlog, false);
+      assert.equal(batch.released + tail.released, 105);
+      assert.equal(new Set(notices).size, notices.length);
+      console.log('PASS 105 orders across two bounded runs in ms', Math.round(performance.now() - start));
+      await Report.updateOne({ _id: cursor }, { coveredThrough: past });
+      const bad = [await seed({ payment: {} }), await seed({ status: 'cancelled' }),
+        await seed({}, { netAmount: 190 }), await seed({ total: 101 }), await seed({ fullRefundProcessingId: 'busy' })];
+      await assert.rejects(runDue({ notify }), /financial review/);
+      for (const key of bad) assert.equal((await get(key)).status, 'pending');
+      assert.deepEqual((await Report.findById(cursor)).coveredThrough, past);
+      assert.equal(await db.collection('payouts').countDocuments(), 0);
+      assert.equal(await db.collection('adSimLedger').countDocuments(), 0);
+    } finally { await mongoose.disconnect(); }
+  }, { compactCache: true });
+});

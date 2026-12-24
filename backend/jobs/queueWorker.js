@@ -12,20 +12,7 @@ initSentry();
 
 let shuttingDown = false;
 
-// The schema owner provisions these keys before the first worker starts.
-// Do not race migrations or consume work with missing uniqueness guarantees.
-async function verifyFulfillmentIndexes() {
-  for (const [model, key] of [
-    [require('../models/IdempotencyKey'), { key: 1 }],
-    [require('../models/Shipment'), { orderId: 1, sellerId: 1, provider: 1 }],
-    [require('../models/SellerEarning'), { orderId: 1, sellerId: 1 }],
-  ]) {
-    const indexes = await model.collection.indexes({ maxTimeMS: 10000 });
-    const matches = indexes.some(index => index.unique && !index.sparse && !index.partialFilterExpression &&
-      JSON.stringify(index.key) === JSON.stringify(key));
-    if (!matches) throw Error('Missing required unique index for ' + model.modelName);
-  }
-}
+const { verifyFulfillmentIndexes } = require('../utils/mongoStartup');
 
 const gracefulShutdown = async (signal) => {
   if (shuttingDown) return;
