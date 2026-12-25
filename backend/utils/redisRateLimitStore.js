@@ -74,6 +74,16 @@ const createRedisRateLimitStore = ({ prefix, windowMs }) => {
   };
 };
 
+// Call only after request handlers have drained. A shared Redis socket can
+// otherwise keep an isolated HTTP test process alive after its server closes.
+const closeRedisRateLimitStore = async () => {
+  const current = client;
+  if (!current) return;
+  client = null;
+  if (current.isOpen) await current.close();
+};
+
 module.exports = {
   createRedisRateLimitStore,
+  closeRedisRateLimitStore,
 };
