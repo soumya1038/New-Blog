@@ -176,7 +176,7 @@ jobs:
 
           wait_for_mongo 'if (db.runCommand({ ping: 1 }).ok !== 1) quit(1)'
           timeout 10 docker exec lekhon-ci-mongo mongosh --host 127.0.0.1 --quiet --eval \
-            'assert.commandWorked(rs.initiate({_id: "lekhon_ci_rs", members: [{_id: 0, host: "localhost:27017"}]}))'
+            'if (rs.initiate({_id: "lekhon_ci_rs", members: [{_id: 0, host: "localhost:27017"}]}).ok !== 1) quit(1)'
           wait_for_mongo 'if (!db.hello().isWritablePrimary) quit(1)'
 
       - name: Run Redis-backed queue smoke
