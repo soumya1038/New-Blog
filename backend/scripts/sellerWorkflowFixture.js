@@ -16,6 +16,13 @@ module.exports = async function sellerWorkflow({ http, seller, admin, junior, pr
   app.use('/api/seller/advertising', require('../routes/sellerAdvertisingRoutes'));
   app.use('/api/sponsored', require('../routes/sponsoredRoutes'));
 
+  const owned = await call(seller, 'marketplace/seller/products/' + product.id);
+  assert.deepEqual(owned.product.searchKeywords, ['journal']);
+  const marketplace = await call(null, 'marketplace');
+  const published = marketplace.products.find(row => row._id === product.id);
+  assert.ok(published);
+  assert.equal(Object.hasOwn(published, 'searchKeywords'), false);
+
   const pricePath = 'price-changes/seller';
   const proposal = { productId: product.id, requestedPrice: '250.25', reason: 'Material costs' };
   await call(seller, pricePath, proposal, 409);

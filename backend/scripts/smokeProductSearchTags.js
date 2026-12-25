@@ -20,7 +20,19 @@ const call = async (handler, request) => {
   return response;
 };
 
-test('manual Search Tags round-trip through the listing handlers and stay private', async ({ mock }) => {
+test('physical publication fails closed without moderation storage', async ({ mock }) => {
+  mock.method(require('../services/moderationListing'), 'enabled', () => true);
+  const result = await call(createProduct, {
+    user: { _id: new mongoose.Types.ObjectId() },
+    body: { type: 'physical', title: 'Bananas', price: 100, status: 'active', searchKeywords: ['fruit'] },
+  });
+  assert.equal(result.statusCode, 503);
+});
+
+test('manual Search Tags round-trip through legacy listing handlers and stay private', async ({ mock }) => {
+  // This in-memory double implements Product writes only. The QC path runs
+  // separately in smokeModeration against an authenticated replica.
+  mock.method(require('../services/moderationListing'), 'enabled', () => false);
   const sellerId = new mongoose.Types.ObjectId();
   let stored;
   const writes = [];

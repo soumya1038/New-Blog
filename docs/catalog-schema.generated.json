@@ -273,7 +273,6 @@
           },
           {
             "unique": true,
-            "background": true,
             "_autoIndex": false
           }
         ]
@@ -452,7 +451,6 @@
           },
           {
             "unique": true,
-            "background": true,
             "_autoIndex": false
           }
         ],
@@ -462,8 +460,7 @@
             "key": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ]
       ]
@@ -598,7 +595,6 @@
           },
           {
             "unique": true,
-            "background": true,
             "_autoIndex": false
           }
         ],
@@ -609,8 +605,7 @@
             "variantId": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ],
         [
@@ -625,8 +620,7 @@
               "sellerSkuKey": {
                 "$type": "string"
               }
-            },
-            "background": true
+            }
           }
         ]
       ]
@@ -689,8 +683,7 @@
             "offerId": 1
           },
           {
-            "name": "catalog_apie_reclaim_legacy_offer",
-            "background": true
+            "name": "catalog_apie_reclaim_legacy_offer"
           }
         ],
         [
@@ -698,8 +691,7 @@
             "productId": 1
           },
           {
-            "name": "catalog_apie_reclaim_legacy_product",
-            "background": true
+            "name": "catalog_apie_reclaim_legacy_product"
           }
         ]
       ]
@@ -826,7 +818,6 @@
                 "enum": [
                   "domestic_only",
                   "includes_cross_border",
-                  null,
                   null
                 ]
               },
@@ -868,6 +859,45 @@
                   "bsonType": [
                     "string",
                     "null"
+                  ],
+                  "enum": [
+                    "Andaman And Nicobar Islands",
+                    "Andhra Pradesh",
+                    "Arunachal Pradesh",
+                    "Assam",
+                    "Bihar",
+                    "Chandigarh",
+                    "Chhattisgarh",
+                    "Delhi",
+                    "Goa",
+                    "Gujarat",
+                    "Haryana",
+                    "Himachal Pradesh",
+                    "Jammu And Kashmir",
+                    "Jharkhand",
+                    "Karnataka",
+                    "Kerala",
+                    "Ladakh",
+                    "Lakshadweep",
+                    "Madhya Pradesh",
+                    "Maharashtra",
+                    "Manipur",
+                    "Meghalaya",
+                    "Mizoram",
+                    "Nagaland",
+                    "Odisha",
+                    "Puducherry",
+                    "Punjab",
+                    "Rajasthan",
+                    "Sikkim",
+                    "Tamil Nadu",
+                    "Telangana",
+                    "The Dadra And Nagar Haveli And Daman And Diu",
+                    "Tripura",
+                    "Uttar Pradesh",
+                    "Uttarakhand",
+                    "West Bengal",
+                    null
                   ]
                 }
               }
@@ -893,7 +923,6 @@
                 "enum": [
                   "domestic_only",
                   "includes_cross_border",
-                  null,
                   null
                 ]
               },
@@ -935,6 +964,45 @@
                   "bsonType": [
                     "string",
                     "null"
+                  ],
+                  "enum": [
+                    "Andaman And Nicobar Islands",
+                    "Andhra Pradesh",
+                    "Arunachal Pradesh",
+                    "Assam",
+                    "Bihar",
+                    "Chandigarh",
+                    "Chhattisgarh",
+                    "Delhi",
+                    "Goa",
+                    "Gujarat",
+                    "Haryana",
+                    "Himachal Pradesh",
+                    "Jammu And Kashmir",
+                    "Jharkhand",
+                    "Karnataka",
+                    "Kerala",
+                    "Ladakh",
+                    "Lakshadweep",
+                    "Madhya Pradesh",
+                    "Maharashtra",
+                    "Manipur",
+                    "Meghalaya",
+                    "Mizoram",
+                    "Nagaland",
+                    "Odisha",
+                    "Puducherry",
+                    "Punjab",
+                    "Rajasthan",
+                    "Sikkim",
+                    "Tamil Nadu",
+                    "Telangana",
+                    "The Dadra And Nagar Haveli And Daman And Diu",
+                    "Tripura",
+                    "Uttar Pradesh",
+                    "Uttarakhand",
+                    "West Bengal",
+                    null
                   ]
                 }
               },
@@ -960,7 +1028,6 @@
                 "enum": [
                   "single",
                   "bundle",
-                  null,
                   null
                 ]
               },
@@ -1075,7 +1142,6 @@
           },
           {
             "unique": true,
-            "background": true,
             "_autoIndex": false
           }
         ],
@@ -1085,8 +1151,7 @@
             "version": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ]
       ]
@@ -1333,7 +1398,6 @@
                 "enum": [
                   "domestic_only",
                   "includes_cross_border",
-                  null,
                   null
                 ]
               },
@@ -1375,6 +1439,45 @@
                   "bsonType": [
                     "string",
                     "null"
+                  ],
+                  "enum": [
+                    "Andaman And Nicobar Islands",
+                    "Andhra Pradesh",
+                    "Arunachal Pradesh",
+                    "Assam",
+                    "Bihar",
+                    "Chandigarh",
+                    "Chhattisgarh",
+                    "Delhi",
+                    "Goa",
+                    "Gujarat",
+                    "Haryana",
+                    "Himachal Pradesh",
+                    "Jammu And Kashmir",
+                    "Jharkhand",
+                    "Karnataka",
+                    "Kerala",
+                    "Ladakh",
+                    "Lakshadweep",
+                    "Madhya Pradesh",
+                    "Maharashtra",
+                    "Manipur",
+                    "Meghalaya",
+                    "Mizoram",
+                    "Nagaland",
+                    "Odisha",
+                    "Puducherry",
+                    "Punjab",
+                    "Rajasthan",
+                    "Sikkim",
+                    "Tamil Nadu",
+                    "Telangana",
+                    "The Dadra And Nagar Haveli And Daman And Diu",
+                    "Tripura",
+                    "Uttar Pradesh",
+                    "Uttarakhand",
+                    "West Bengal",
+                    null
                   ]
                 }
               }
@@ -1394,7 +1497,6 @@
                 "enum": [
                   "single",
                   "bundle",
-                  null,
                   null
                 ]
               },
@@ -1612,8 +1714,7 @@
             "clientRequestId": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ],
         [
@@ -1621,9 +1722,7 @@
             "sellerId": 1,
             "_id": -1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
@@ -1637,8 +1736,7 @@
               "apieSchemaId": {
                 "$type": "objectId"
               }
-            },
-            "background": true
+            }
           }
         ],
         [
@@ -1646,17 +1744,14 @@
             "status": 1,
             "_id": -1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
             "productId": 1
           },
           {
-            "name": "catalog_apie_reclaim_product",
-            "background": true
+            "name": "catalog_apie_reclaim_product"
           }
         ],
         [
@@ -1664,8 +1759,7 @@
             "offerId": 1
           },
           {
-            "name": "catalog_apie_reclaim_draft_offer",
-            "background": true
+            "name": "catalog_apie_reclaim_draft_offer"
           }
         ],
         [
@@ -1673,8 +1767,7 @@
             "variantOfferIds": 1
           },
           {
-            "name": "catalog_apie_reclaim_variant_offers",
-            "background": true
+            "name": "catalog_apie_reclaim_variant_offers"
           }
         ],
         [
@@ -1689,8 +1782,7 @@
               "apieSchemaId": {
                 "$type": "objectId"
               }
-            },
-            "background": true
+            }
           }
         ],
         [
@@ -1705,8 +1797,7 @@
               "apieSchemaId": {
                 "$type": "objectId"
               }
-            },
-            "background": true
+            }
           }
         ]
       ]
@@ -2429,7 +2520,6 @@
                 "enum": [
                   "domestic_only",
                   "includes_cross_border",
-                  null,
                   null
                 ]
               },
@@ -2471,6 +2561,45 @@
                   "bsonType": [
                     "string",
                     "null"
+                  ],
+                  "enum": [
+                    "Andaman And Nicobar Islands",
+                    "Andhra Pradesh",
+                    "Arunachal Pradesh",
+                    "Assam",
+                    "Bihar",
+                    "Chandigarh",
+                    "Chhattisgarh",
+                    "Delhi",
+                    "Goa",
+                    "Gujarat",
+                    "Haryana",
+                    "Himachal Pradesh",
+                    "Jammu And Kashmir",
+                    "Jharkhand",
+                    "Karnataka",
+                    "Kerala",
+                    "Ladakh",
+                    "Lakshadweep",
+                    "Madhya Pradesh",
+                    "Maharashtra",
+                    "Manipur",
+                    "Meghalaya",
+                    "Mizoram",
+                    "Nagaland",
+                    "Odisha",
+                    "Puducherry",
+                    "Punjab",
+                    "Rajasthan",
+                    "Sikkim",
+                    "Tamil Nadu",
+                    "Telangana",
+                    "The Dadra And Nagar Haveli And Daman And Diu",
+                    "Tripura",
+                    "Uttar Pradesh",
+                    "Uttarakhand",
+                    "West Bengal",
+                    null
                   ]
                 }
               }
@@ -2502,7 +2631,6 @@
                 "enum": [
                   "domestic_only",
                   "includes_cross_border",
-                  null,
                   null
                 ]
               },
@@ -2544,6 +2672,45 @@
                   "bsonType": [
                     "string",
                     "null"
+                  ],
+                  "enum": [
+                    "Andaman And Nicobar Islands",
+                    "Andhra Pradesh",
+                    "Arunachal Pradesh",
+                    "Assam",
+                    "Bihar",
+                    "Chandigarh",
+                    "Chhattisgarh",
+                    "Delhi",
+                    "Goa",
+                    "Gujarat",
+                    "Haryana",
+                    "Himachal Pradesh",
+                    "Jammu And Kashmir",
+                    "Jharkhand",
+                    "Karnataka",
+                    "Kerala",
+                    "Ladakh",
+                    "Lakshadweep",
+                    "Madhya Pradesh",
+                    "Maharashtra",
+                    "Manipur",
+                    "Meghalaya",
+                    "Mizoram",
+                    "Nagaland",
+                    "Odisha",
+                    "Puducherry",
+                    "Punjab",
+                    "Rajasthan",
+                    "Sikkim",
+                    "Tamil Nadu",
+                    "Telangana",
+                    "The Dadra And Nagar Haveli And Daman And Diu",
+                    "Tripura",
+                    "Uttar Pradesh",
+                    "Uttarakhand",
+                    "West Bengal",
+                    null
                   ]
                 }
               },
@@ -2575,7 +2742,6 @@
                 "enum": [
                   "single",
                   "bundle",
-                  null,
                   null
                 ]
               },
@@ -3301,7 +3467,6 @@
                           "enum": [
                             "domestic_only",
                             "includes_cross_border",
-                            null,
                             null
                           ]
                         },
@@ -3343,6 +3508,45 @@
                             "bsonType": [
                               "string",
                               "null"
+                            ],
+                            "enum": [
+                              "Andaman And Nicobar Islands",
+                              "Andhra Pradesh",
+                              "Arunachal Pradesh",
+                              "Assam",
+                              "Bihar",
+                              "Chandigarh",
+                              "Chhattisgarh",
+                              "Delhi",
+                              "Goa",
+                              "Gujarat",
+                              "Haryana",
+                              "Himachal Pradesh",
+                              "Jammu And Kashmir",
+                              "Jharkhand",
+                              "Karnataka",
+                              "Kerala",
+                              "Ladakh",
+                              "Lakshadweep",
+                              "Madhya Pradesh",
+                              "Maharashtra",
+                              "Manipur",
+                              "Meghalaya",
+                              "Mizoram",
+                              "Nagaland",
+                              "Odisha",
+                              "Puducherry",
+                              "Punjab",
+                              "Rajasthan",
+                              "Sikkim",
+                              "Tamil Nadu",
+                              "Telangana",
+                              "The Dadra And Nagar Haveli And Daman And Diu",
+                              "Tripura",
+                              "Uttar Pradesh",
+                              "Uttarakhand",
+                              "West Bengal",
+                              null
                             ]
                           }
                         }
@@ -3362,7 +3566,6 @@
                           "enum": [
                             "single",
                             "bundle",
-                            null,
                             null
                           ]
                         },
@@ -3640,6 +3843,10 @@
                         "bsonType": [
                           "string",
                           "null"
+                        ],
+                        "enum": [
+                          "IN",
+                          null
                         ]
                       }
                     },
@@ -3680,7 +3887,6 @@
                           "enum": [
                             "single",
                             "bundle",
-                            null,
                             null
                           ]
                         },
@@ -3821,7 +4027,6 @@
           },
           {
             "unique": true,
-            "background": true,
             "_autoIndex": false
           }
         ],
@@ -3831,17 +4036,14 @@
             "subjectId": 1,
             "createdAt": 1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
             "variantOffers.offerId": 1
           },
           {
-            "name": "catalog_apie_reclaim_audited_offer",
-            "background": true
+            "name": "catalog_apie_reclaim_audited_offer"
           }
         ]
       ]
@@ -3916,8 +4118,7 @@
             "uploadKey": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ]
       ]
@@ -4584,7 +4785,6 @@
                     "enum": [
                       "domestic_only",
                       "includes_cross_border",
-                      null,
                       null
                     ]
                   },
@@ -4626,6 +4826,45 @@
                       "bsonType": [
                         "string",
                         "null"
+                      ],
+                      "enum": [
+                        "Andaman And Nicobar Islands",
+                        "Andhra Pradesh",
+                        "Arunachal Pradesh",
+                        "Assam",
+                        "Bihar",
+                        "Chandigarh",
+                        "Chhattisgarh",
+                        "Delhi",
+                        "Goa",
+                        "Gujarat",
+                        "Haryana",
+                        "Himachal Pradesh",
+                        "Jammu And Kashmir",
+                        "Jharkhand",
+                        "Karnataka",
+                        "Kerala",
+                        "Ladakh",
+                        "Lakshadweep",
+                        "Madhya Pradesh",
+                        "Maharashtra",
+                        "Manipur",
+                        "Meghalaya",
+                        "Mizoram",
+                        "Nagaland",
+                        "Odisha",
+                        "Puducherry",
+                        "Punjab",
+                        "Rajasthan",
+                        "Sikkim",
+                        "Tamil Nadu",
+                        "Telangana",
+                        "The Dadra And Nagar Haveli And Daman And Diu",
+                        "Tripura",
+                        "Uttar Pradesh",
+                        "Uttarakhand",
+                        "West Bengal",
+                        null
                       ]
                     }
                   }
@@ -4645,7 +4884,6 @@
                     "enum": [
                       "single",
                       "bundle",
-                      null,
                       null
                     ]
                   },
@@ -4923,6 +5161,10 @@
                   "bsonType": [
                     "string",
                     "null"
+                  ],
+                  "enum": [
+                    "IN",
+                    null
                   ]
                 }
               },
@@ -4963,7 +5205,6 @@
                     "enum": [
                       "single",
                       "bundle",
-                      null,
                       null
                     ]
                   },
@@ -5131,8 +5372,7 @@
             "kind": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ]
       ]
@@ -5196,6 +5436,45 @@
                   "bsonType": [
                     "string",
                     "null"
+                  ],
+                  "enum": [
+                    "Andaman And Nicobar Islands",
+                    "Andhra Pradesh",
+                    "Arunachal Pradesh",
+                    "Assam",
+                    "Bihar",
+                    "Chandigarh",
+                    "Chhattisgarh",
+                    "Delhi",
+                    "Goa",
+                    "Gujarat",
+                    "Haryana",
+                    "Himachal Pradesh",
+                    "Jammu And Kashmir",
+                    "Jharkhand",
+                    "Karnataka",
+                    "Kerala",
+                    "Ladakh",
+                    "Lakshadweep",
+                    "Madhya Pradesh",
+                    "Maharashtra",
+                    "Manipur",
+                    "Meghalaya",
+                    "Mizoram",
+                    "Nagaland",
+                    "Odisha",
+                    "Puducherry",
+                    "Punjab",
+                    "Rajasthan",
+                    "Sikkim",
+                    "Tamil Nadu",
+                    "Telangana",
+                    "The Dadra And Nagar Haveli And Daman And Diu",
+                    "Tripura",
+                    "Uttar Pradesh",
+                    "Uttarakhand",
+                    "West Bengal",
+                    null
                   ]
                 }
               },
@@ -5622,8 +5901,7 @@
             "requestId": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ],
         [
@@ -5635,8 +5913,7 @@
             "unique": true,
             "partialFilterExpression": {
               "status": "reserved"
-            },
-            "background": true
+            }
           }
         ],
         [
@@ -5644,17 +5921,14 @@
             "status": 1,
             "expiresAt": 1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
             "offerId": 1
           },
           {
-            "name": "catalog_apie_reclaim_checkout",
-            "background": true
+            "name": "catalog_apie_reclaim_checkout"
           }
         ],
         [
@@ -5667,8 +5941,7 @@
             "name": "catalog_apie_checkout_expiry",
             "partialFilterExpression": {
               "commerceSource": "apie"
-            },
-            "background": true
+            }
           }
         ],
         [
@@ -5681,8 +5954,7 @@
               "sandboxPayment.orderId": {
                 "$type": "string"
               }
-            },
-            "background": true
+            }
           }
         ],
         [
@@ -5696,8 +5968,7 @@
               "sandboxPayment.earning.postedAt": {
                 "$type": "date"
               }
-            },
-            "background": true
+            }
           }
         ]
       ]
@@ -5774,8 +6045,7 @@
             "offerId": 1
           },
           {
-            "name": "catalog_apie_reclaim_cart",
-            "background": true
+            "name": "catalog_apie_reclaim_cart"
           }
         ],
         [
@@ -5789,8 +6059,7 @@
               "apieBuyerId": {
                 "$type": "objectId"
               }
-            },
-            "background": true
+            }
           }
         ]
       ]
@@ -5865,9 +6134,7 @@
             "analysisId": 1,
             "_id": 1
           },
-          {
-            "background": true
-          }
+          {}
         ]
       ]
     },
@@ -5963,9 +6230,7 @@
             "completedAt": 1,
             "_id": 1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
@@ -5973,9 +6238,7 @@
             "kind": 1,
             "validUntil": -1
           },
-          {
-            "background": true
-          }
+          {}
         ]
       ]
     },
@@ -6034,9 +6297,7 @@
             "dueAt": 1,
             "_id": 1
           },
-          {
-            "background": true
-          }
+          {}
         ]
       ]
     },
@@ -6106,9 +6367,7 @@
             "draftId": 1,
             "_id": 1
           },
-          {
-            "background": true
-          }
+          {}
         ]
       ]
     },
@@ -6163,8 +6422,7 @@
             "version": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ]
       ]
@@ -6319,9 +6577,7 @@
             "categoryKey": 1,
             "_id": -1
           },
-          {
-            "background": true
-          }
+          {}
         ]
       ]
     },
@@ -6440,9 +6696,7 @@
             "revision": 1,
             "_id": 1
           },
-          {
-            "background": true
-          }
+          {}
         ]
       ]
     },
@@ -6509,8 +6763,7 @@
             "draftRevision": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ]
       ]
@@ -6576,8 +6829,7 @@
             "requestId": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ]
       ]
@@ -6658,9 +6910,7 @@
             "contract": 1,
             "_id": -1
           },
-          {
-            "background": true
-          }
+          {}
         ]
       ]
     },
@@ -6794,8 +7044,7 @@
             "publicOfferId": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ],
         [
@@ -6804,17 +7053,13 @@
             "productId": 1,
             "variantId": 1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
             "planHash": 1
           },
-          {
-            "background": true
-          }
+          {}
         ]
       ]
     },
@@ -7022,8 +7267,7 @@
             "appealOf": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ],
         [
@@ -7032,9 +7276,7 @@
             "status": 1,
             "slaDeadline": 1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
@@ -7042,9 +7284,7 @@
             "alerted": 1,
             "slaDeadline": 1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
@@ -7053,44 +7293,34 @@
             "slaDeadline": 1,
             "sellerId": 1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
             "status": 1,
             "_id": -1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
             "assignedTo": 1,
             "updatedAt": -1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
             "sellerId": 1,
             "createdAt": -1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
             "title": "text"
           },
-          {
-            "background": true
-          }
+          {}
         ]
       ]
     },
@@ -7169,8 +7399,7 @@
             "requestKey": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ]
       ]
@@ -7257,7 +7486,6 @@
           },
           {
             "unique": true,
-            "background": true,
             "_autoIndex": false
           }
         ],
@@ -7266,18 +7494,14 @@
             "productId": 1,
             "createdAt": -1
           },
-          {
-            "background": true
-          }
+          {}
         ],
         [
           {
             "flagId": 1,
             "createdAt": -1
           },
-          {
-            "background": true
-          }
+          {}
         ]
       ]
     },
@@ -7359,8 +7583,7 @@
             "evidenceHash": 1
           },
           {
-            "unique": true,
-            "background": true
+            "unique": true
           }
         ]
       ]
@@ -7469,10 +7692,7 @@
         ],
         "properties": {
           "_id": {
-            "bsonType": [
-              "string",
-              "null"
-            ]
+            "bsonType": "string"
           },
           "hours": {},
           "samplePercent": {
@@ -7561,9 +7781,7 @@
             "reviewer": 1,
             "agrees": 1
           },
-          {
-            "background": true
-          }
+          {}
         ]
       ]
     }

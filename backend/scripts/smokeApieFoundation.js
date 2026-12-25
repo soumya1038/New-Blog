@@ -283,7 +283,11 @@ test('generated roles keep claims, compilations and evidence append-only or read
   assert.deepEqual(actions('catalogApieRuntime', models.CatalogSchemaHead), ['listIndexes', 'find']);
   assert.deepEqual(actions('catalogApieRuntime', models.CatalogSchemaFence), ['listIndexes', 'find', 'update']);
   assert.deepEqual(actions('catalogApieRuntime', models.CatalogSchemaAuditEvent), ['listIndexes', 'find']);
-  assert.deepEqual(actions('catalogApieRuntime', models.CatalogCheckout), ['listIndexes']);
+  // The isolated checkout rehearsal can reserve and release, but only a cart
+  // selection may be removed. Approval evidence remains read-only.
+  assert.deepEqual(actions('catalogApieRuntime', models.CatalogCheckout), ['listIndexes', 'find', 'insert', 'update']);
+  assert.deepEqual(actions('catalogApieRuntime', models.CatalogCartSelection), ['listIndexes', 'find', 'insert', 'update', 'remove']);
+  assert.deepEqual(actions('catalogApieRuntime', models.CatalogEvidenceReference), ['listIndexes', 'find']);
   assert.deepEqual(actions('catalogApieRuntime', models.CatalogListing), ['listIndexes', 'find', 'insert']);
   assert.deepEqual(actions('catalogApieRuntime', models.CatalogQcDecision), ['listIndexes', 'find', 'insert']);
   assert.deepEqual(actions('catalogPilotRuntime', models.CatalogEvidenceReference), ['find', 'listIndexes']);
