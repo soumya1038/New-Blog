@@ -253,7 +253,12 @@ jobs:
           done
 
           curl -fsS "http://127.0.0.1:${PORT}/health" | tee /tmp/health.json
-          curl -fsS "http://127.0.0.1:${PORT}/ready" | tee /tmp/ready.json
+          # Liveness precedes the first financial recovery poll. Retry transient
+          # HTTP failures within a deadline and require both recovery lanes.
+          curl -fsS --max-time 5 --retry 12 --retry-delay 2 --retry-max-time 40 \
+            "http://127.0.0.1:${PORT}/ready" -o /tmp/ready.json
+          cat /tmp/ready.json
+          node -e 'const r = require("/tmp/ready.json"); if (r.status !== "ready" || r.checks?.recovery !== "ready") process.exit(1)'
           admin_status=$(curl -sS -o /tmp/admin-health.json -w '%{http_code}' "http://127.0.0.1:${PORT}/api/admin/health")
           test "$admin_status" = "401" -o "$admin_status" = "403"
 
