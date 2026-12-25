@@ -143,6 +143,8 @@ const run = async () => {
   const invoke = async (handler, request, expectedStatus = 200) => {
     const response = {
       statusCode: 200,
+      headers: {},
+      set(name, value) { this.headers[name.toLowerCase()] = value; return this; },
       status(code) { this.statusCode = code; return this; },
       json(body) { return body; },
     };
@@ -152,6 +154,7 @@ const run = async () => {
       ...request,
     }, response);
     assert.equal(response.statusCode, expectedStatus);
+    if (handler === getChatSync) assert.equal(response.headers['cache-control'], 'no-store');
     return body;
   };
   const readPage = (cursor = 0, limit = 100) => invoke(getChatSync, { query: { cursor, limit } });
