@@ -112,7 +112,7 @@ const ProductTagOverlay = ({ products = [], externalLinks = [], content = null, 
             event.stopPropagation();
             setOpen(value => !value);
           }}
-          className={`${firstImage ? 'absolute bottom-0 right-0' : ''} inline-flex min-w-max flex-nowrap items-center gap-1 whitespace-nowrap rounded-md border-2 border-white bg-white px-2 py-1 text-[11px] font-bold leading-none text-gray-900 shadow-lg`}
+          className={`${firstImage ? 'absolute bottom-0 right-0' : ''} sd-product-tag-btn inline-flex min-w-max flex-nowrap items-center gap-1 whitespace-nowrap rounded-md border-2 border-white bg-white px-2 py-1 text-[11px] font-bold leading-none text-gray-900 shadow-lg`}
           aria-expanded={open}
         >
           <span className="whitespace-nowrap">
@@ -124,7 +124,7 @@ const ProductTagOverlay = ({ products = [], externalLinks = [], content = null, 
 
       {open && (
         <div
-          className="absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-32px)] overflow-hidden rounded-lg border border-gray-200 bg-white text-gray-900 shadow-2xl dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
+          className="sd-product-tag-popup absolute right-0 top-full mt-2 w-72 max-w-[calc(100vw-32px)] overflow-hidden rounded-lg border border-gray-200 bg-white text-gray-900 shadow-2xl dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100"
           onClick={(event) => event.stopPropagation()}
         >
           <div className="max-h-80 overflow-y-auto p-2">
@@ -134,17 +134,17 @@ const ProductTagOverlay = ({ products = [], externalLinks = [], content = null, 
                 <Link
                   key={product._id || product.slug}
                   to={`/marketplace/${product.slug || product._id}`}
-                  className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-gray-100 dark:hover:bg-gray-800"
+                  className="sd-product-tag-item flex items-center gap-3 rounded-md px-2 py-2 hover:bg-gray-100 dark:hover:bg-gray-800"
                 >
                   <img
                     src={safeProductImage}
                     alt={product.title}
-                    className="h-11 w-11 rounded-md object-cover bg-gray-100 dark:bg-gray-800"
+                    className="sd-product-tag-thumb h-11 w-11 rounded-md object-cover bg-gray-100 dark:bg-gray-800"
                     referrerPolicy="no-referrer"
                   />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">{product.title}</span>
-                    <span className="block truncate text-xs text-gray-500 dark:text-gray-400">{compactPrice(product)}</span>
+                    <span className="sd-product-tag-title block truncate text-sm font-semibold">{product.title}</span>
+                    <span className="sd-product-tag-meta block truncate text-xs text-gray-500 dark:text-gray-400">{compactPrice(product)}</span>
                   </span>
                 </Link>
               );
@@ -156,20 +156,20 @@ const ProductTagOverlay = ({ products = [], externalLinks = [], content = null, 
                 href={link.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center gap-3 rounded-md px-2 py-2 hover:bg-gray-100 dark:hover:bg-gray-800"
+                className="sd-product-tag-item flex items-center gap-3 rounded-md px-2 py-2 hover:bg-gray-100 dark:hover:bg-gray-800"
               >
                 {link.thumbnail ? (
-                  <img src={link.thumbnail} alt={link.title} className="h-11 w-11 rounded-md object-cover bg-gray-100 dark:bg-gray-800" referrerPolicy="no-referrer" />
+                  <img src={link.thumbnail} alt={link.title} className="sd-product-tag-thumb h-11 w-11 rounded-md object-cover bg-gray-100 dark:bg-gray-800" referrerPolicy="no-referrer" />
                 ) : (
-                  <span className="flex h-11 w-11 items-center justify-center rounded-md bg-gray-100 text-gray-500 dark:bg-gray-800">
+                  <span className="sd-product-tag-thumb sd-product-tag-fallback flex h-11 w-11 items-center justify-center rounded-md bg-gray-100 text-gray-500 dark:bg-gray-800">
                     <FaExternalLinkAlt />
                   </span>
                 )}
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-semibold">{link.title}</span>
-                  <span className="block truncate text-xs text-gray-500 dark:text-gray-400">{link.priceLabel || link.platform || 'External'}</span>
+                  <span className="sd-product-tag-title block truncate text-sm font-semibold">{link.title}</span>
+                  <span className="sd-product-tag-meta block truncate text-xs text-gray-500 dark:text-gray-400">{link.priceLabel || link.platform || 'External'}</span>
                 </span>
-                <FaExternalLinkAlt size={12} className="text-gray-400" />
+                <FaExternalLinkAlt size={12} className="sd-product-tag-meta text-gray-400" />
               </a>
             ))}
           </div>

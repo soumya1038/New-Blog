@@ -1,4 +1,5 @@
 const axios = require('axios');
+const { createScanHandler, writingModel } = require('../services/writingScan');
 const groq = require('../utils/openai');
 const { logError, logWarn } = require('../utils/safeErrorLog');
 
@@ -16,9 +17,7 @@ const AI_INPUT_LIMITS = {
   productContext: 2500
 };
 
-const ALLOWED_BLOG_TONES = new Set(['professional', 'casual', 'friendly', 'formal']);
 const ALLOWED_BIO_STYLES = new Set(['professional', 'casual', 'creative']);
-const ALLOWED_LENGTHS = new Set(['10-50', '50-100', '100-110', 'short', 'medium', 'long', 'article']);
 const ALLOWED_IMPROVEMENTS = new Set(['grammar', 'clarity', 'professional', 'engaging', 'concise']);
 const ALLOWED_ENHANCEMENTS = new Set(['grammar', 'formal', 'casual', 'shorter', 'longer', 'polite']);
 
@@ -347,217 +346,7 @@ const hasProductAiData = (target, data = {}) => {
   return false;
 };
 
-// Generate blog content from title and tags
-exports.generateBlog = async (req, res) => {
-  try {
-    const {
-      title: rawTitle,
-      tags: rawTags = '',
-      category: rawCategory = 'General',
-      existingContent: rawExistingContent = '',
-      tone: rawTone = 'professional',
-      length: rawLength = 'medium',
-      isShortMode = false,
-      isArticleMode = false
-    } = req.body;
-
-    const title = getBoundedText(res, rawTitle, 'Title', AI_INPUT_LIMITS.title, { required: true });
-    if (title === null) return;
-
-    const tags = getBoundedText(res, rawTags, 'Tags', AI_INPUT_LIMITS.mediumField);
-    if (tags === null) return;
-
-    const category = getBoundedText(res, rawCategory, 'Category', AI_INPUT_LIMITS.shortField);
-    if (category === null) return;
-
-    const existingContent = getBoundedText(res, rawExistingContent, 'Existing content', AI_INPUT_LIMITS.promptContent);
-    if (existingContent === null) return;
-
-    const tone = pickAllowed(rawTone, ALLOWED_BLOG_TONES, 'professional');
-    const length = pickAllowed(rawLength, ALLOWED_LENGTHS, 'medium');
-
-    const lengthMap = {
-      '10-50': '10-50 words',
-      '50-100': '50-100 words',
-      '100-110': '100-110 words',
-      short: '300-500 words',
-      medium: '500-800 words',
-      long: '800-1200 words',
-      article: '1000-1500 words'
-    };
-
-    const isShortLength = ['10-50', '50-100', '100-110'].includes(length) || isShortMode;
-    const tagsText = tags ? ` Focus on these topics: ${tags}.` : '';
-    const categoryText = category ? ` Category: ${category}.` : '';
-    
-    let userPrompt;
-    let systemContent;
-
-    if (isArticleMode) {
-      systemContent = `You are a professional article writer specializing in formal, well-researched content. Write in third person, maintain objectivity, use academic tone, and structure content with clear sections.`;
-      
-      if (existingContent && existingContent.trim()) {
-        userPrompt = `Enhance this article about "${title}".${categoryText}${tagsText} Target: ${lengthMap.article}.
-
-Existing:
-${existingContent}
-
-Improve by:
-- Adding formal structure (Introduction, Analysis, Conclusion)
-- Using third-person perspective
-- Including factual analysis
-- Maintaining objective tone
-- Adding depth and research-backed insights
-- Using proper markdown formatting
-
-Write ONLY the content, NO title.`;
-      } else {
-        userPrompt = `Write a professional, formal article: "${title}".${categoryText}${tagsText} Length: ${lengthMap.article}.
-
-Requirements:
-- Write in third person (avoid "I", "we", "you")
-- Maintain formal, objective tone
-- Structure: Introduction → Body (with subheadings) → Conclusion
-- Include factual analysis and insights
-- Use markdown formatting (headers, lists, emphasis)
-- Focus on informing and educating
-
-Write ONLY content, NO title.`;
-      }
-    } else {
-      systemContent = `You are a creative human writer, not an AI. Write naturally as if you're having a conversation with a friend. Use contractions (I'm, you're, it's), vary sentence length, include personal touches, and avoid corporate jargon. Write in ${tone} tone but keep it authentic and relatable.`;
-      
-      if (existingContent && existingContent.trim()) {
-        if (isShortLength) {
-          userPrompt = `Improve this short content about "${title}".${categoryText}${tagsText} Target: ${lengthMap[length] || '50-100 words'}.
-
-Existing:
-${existingContent}
-
-Make it:
-- Sound like a real person wrote it
-- Punchy and memorable
-- Use short, impactful sentences
-- Remove any robotic or formal language
-- Keep the human voice and personality
-- Make every word count`;
-        } else {
-          userPrompt = `Enhance this blog about "${title}".${categoryText}${tagsText} Target: ${lengthMap[length] || lengthMap.medium}.
-
-Existing:
-${existingContent}
-
-Improve by:
-- Making it sound more human and conversational
-- Adding personality and relatable examples
-- Using varied sentence structure (mix short and long)
-- Including transitions like "So", "Well", "Now"
-- Adding occasional rhetorical questions
-- Using markdown formatting naturally
-- Keeping the authentic voice`;
-        }
-      } else {
-        if (isShortLength) {
-          userPrompt = `Write a short, impactful post: "${title}".${categoryText}${tagsText} Length: ${lengthMap[length] || '50-100 words'}.
-
-Write like a real person:
-- Use contractions (I'm, you're, it's)
-- Short, punchy sentences
-- Conversational and relatable
-- Hook readers from the first word
-- No corporate speak or jargon
-- Sound authentic, not AI-generated
-
-Write ONLY the content, NO title.`;
-        } else {
-          userPrompt = `Write a blog: "${title}".${categoryText}${tagsText} Length: ${lengthMap[length] || lengthMap.medium}.
-
-Write naturally like a human:
-- Use contractions and conversational language
-- Mix short punchy sentences with longer flowing ones
-- Include personal touches and relatable examples
-- Use transitions (So, Well, Now, Here's the thing)
-- Add occasional rhetorical questions
-- Include emotions and personality
-- Use active voice, avoid passive
-- Add specific details and vivid descriptions
-- Structure with clear headers (markdown)
-- Sound authentic, not robotic
-
-Write ONLY content, NO title.`;
-        }
-      }
-    }
-
-    const maxTokens = isShortLength ? 300 : (isArticleMode ? 2500 : 2000);
-
-    const completion = await groq.chat.completions.create({
-      model: 'llama-3.3-70b-versatile',
-      messages: [
-        {
-          role: 'system',
-          content: systemContent
-        },
-        {
-          role: 'user',
-          content: userPrompt
-        }
-      ],
-      temperature: 0.7,
-      max_tokens: maxTokens
-    });
-
-    let content = completion.choices[0].message.content.trim();
-    
-    if (isShortLength) {
-      const words = content.split(/\s+/);
-      const targetWords = {
-        '10-50': 50,
-        '50-100': 100,
-        '100-110': 110
-      };
-      const maxWords = targetWords[length] || 100;
-      
-      if (words.length > maxWords) {
-        content = words.slice(0, maxWords).join(' ');
-        const lastPunctuation = Math.max(
-          content.lastIndexOf('.'),
-          content.lastIndexOf('!'),
-          content.lastIndexOf('?')
-        );
-        if (lastPunctuation > content.length * 0.7) {
-          content = content.substring(0, lastPunctuation + 1);
-        }
-      }
-    }
-    
-    const metaCompletion = await groq.chat.completions.create({
-      model: 'llama-3.3-70b-versatile',
-      messages: [
-        {
-          role: 'system',
-          content: 'You are an SEO expert. Write compelling meta descriptions under 160 characters.'
-        },
-        {
-          role: 'user',
-          content: `Write a meta description for: "${title}"\n\nContent preview: ${content.substring(0, 200)}`
-        }
-      ],
-      temperature: 0.5,
-      max_tokens: 100
-    });
-    
-    const metaDescription = metaCompletion.choices[0].message.content.trim().replace(/^["']|["']$/g, '').substring(0, 160);
-
-    res.json({
-      success: true,
-      content,
-      metaDescription
-    });
-  } catch (error) {
-    return handleAiProviderError(res, error, 'AI generation failed. Please try again later.');
-  }
-};
+exports.scanWriting = createScanHandler(groq);
 
 exports.generateBio = async (req, res) => {
   try {
@@ -1030,7 +819,7 @@ exports.generateTags = async (req, res) => {
     const count = clampInt(rawCount, 5, 1, 12);
 
     const completion = await groq.chat.completions.create({
-      model: 'llama-3.3-70b-versatile',
+      model: writingModel,
       messages: [
         {
           role: 'system',
@@ -1055,14 +844,16 @@ Return tags as comma-separated list:`
         }
       ],
       temperature: 0.5,
-      max_tokens: 100
+      max_tokens: 700
     });
 
     const tags = completion.choices[0].message.content
       .trim()
       .split(',')
       .map(t => t.trim())
-      .filter(t => t);
+      .filter(t => t && t.length <= 60 && !/[<>\r\n]/.test(t))
+      .slice(0, count);
+    if (!tags.length) return res.status(502).json({ message: 'No tags returned. Try again later.' });
 
     res.json({ success: true, tags: tags.join(', ') });
   } catch (error) {

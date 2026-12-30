@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { ExternalLink, MapPin, Store, X } from 'lucide-react';
 import { FaExternalLinkAlt, FaMapMarkerAlt, FaTimes } from 'react-icons/fa';
 import { MdStorefront } from 'react-icons/md';
 import { getSafeImageUrl } from '../utils/safeMediaUrls';
@@ -33,7 +34,9 @@ const ProductTagPlacementEditor = ({
   externalProductLinks = [],
   placements = [],
   setPlacements,
+  variant = 'default',
 }) => {
+  const isSeller = variant === 'seller';
   const imageSources = useMemo(
     () => normalizeImageSources({ coverImage, galleryImages }),
     [coverImage, galleryImages]
@@ -106,7 +109,7 @@ const ProductTagPlacementEditor = ({
 
   if (!imageSources.length) {
     return (
-      <div className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] p-4 text-sm text-[var(--text-secondary)]">
+      <div className={isSeller ? 'sd-create-card text-sm text-[var(--text-secondary)]' : 'rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] p-4 text-sm text-[var(--text-secondary)]'}>
         Add a cover image before placing tagged products.
       </div>
     );
@@ -142,11 +145,11 @@ const ProductTagPlacementEditor = ({
   };
 
   return (
-    <section className="rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] p-4 space-y-4">
+    <section className={isSeller ? 'sd-create-card space-y-4' : 'rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] p-4 space-y-4'}>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <p className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-            <FaMapMarkerAlt className="text-[var(--brand-primary)]" />
+          <p className={isSeller ? 'sd-create-card__title' : 'flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]'}>
+            {isSeller ? <MapPin size={14} strokeWidth={1.8} style={{ color: 'var(--sd-brand-primary)' }} /> : <FaMapMarkerAlt className="text-[var(--brand-primary)]" />}
             Product placement
           </p>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
@@ -157,9 +160,9 @@ const ProductTagPlacementEditor = ({
           <button
             type="button"
             onClick={clearPlacement}
-            className="inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--border-default)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-red-500"
+            className={isSeller ? 'sd-home-btn-secondary sd-home-btn-xs' : 'inline-flex items-center justify-center gap-2 rounded-lg border border-[var(--border-default)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:text-red-500'}
           >
-            <FaTimes size={11} /> Clear selected
+            {isSeller ? <X size={12} strokeWidth={1.9} /> : <FaTimes size={11} />} Clear selected
           </button>
         )}
       </div>
@@ -182,18 +185,23 @@ const ProductTagPlacementEditor = ({
             {activeImagePlacements.map((placement) => {
               const product = productOptions.find(option => option.key === placement.productKey);
               if (!product) return null;
+              const isPinActive = placement.productKey === activeProduct?.key;
               return (
                 <span
                   key={placement.productKey}
-                  className={`absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-[10px] font-black shadow-lg ${
-                    placement.productKey === activeProduct?.key
-                      ? 'bg-[var(--brand-primary)] text-white'
-                      : 'bg-[var(--surface-card)] text-[var(--brand-primary)]'
-                  }`}
+                  className={isSeller
+                    ? `sd-create-placement-pin${isPinActive ? ' is-active' : ''}`
+                    : `absolute flex h-7 w-7 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 border-white text-[10px] font-black shadow-lg ${
+                      isPinActive
+                        ? 'bg-[var(--brand-primary)] text-white'
+                        : 'bg-[var(--surface-card)] text-[var(--brand-primary)]'
+                    }`}
                   style={{ left: `${placement.x}%`, top: `${placement.y}%` }}
                   title={product.title}
                 >
-                  {product.source === 'external' ? <FaExternalLinkAlt size={10} /> : <MdStorefront size={13} />}
+                  {product.source === 'external'
+                    ? (isSeller ? <ExternalLink size={12} strokeWidth={1.85} /> : <FaExternalLinkAlt size={10} />)
+                    : (isSeller ? <Store size={13} strokeWidth={1.85} /> : <MdStorefront size={13} />)}
                 </span>
               );
             })}
@@ -206,7 +214,9 @@ const ProductTagPlacementEditor = ({
                 type="button"
                 onClick={() => setActiveImageIndex(index)}
                 className={`h-16 w-24 shrink-0 overflow-hidden rounded-lg border ${
-                  activeImageIndex === index ? 'border-[var(--brand-primary)] ring-2 ring-[var(--brand-primary)]/20' : 'border-[var(--border-default)]'
+                  activeImageIndex === index
+                    ? (isSeller ? 'border-[var(--sd-brand-primary)] ring-2 ring-[var(--sd-brand-primary)]/30' : 'border-[var(--brand-primary)] ring-2 ring-[var(--brand-primary)]/20')
+                    : 'border-[var(--border-default)]'
                 }`}
                 aria-label={`Select image ${index + 1}`}
               >
@@ -219,6 +229,7 @@ const ProductTagPlacementEditor = ({
         <div className="space-y-2">
           {productOptions.map((product) => {
             const placement = (placements || []).find(item => item.productKey === product.key);
+            const active = activeProductKey === product.key;
             return (
               <button
                 key={product.key}
@@ -227,17 +238,21 @@ const ProductTagPlacementEditor = ({
                   setActiveProductKey(product.key);
                   if (placement) setActiveImageIndex(placement.imageIndex || 0);
                 }}
-                className={`flex w-full items-center gap-3 rounded-xl border p-2 text-left transition ${
-                  activeProductKey === product.key
-                    ? 'border-[var(--brand-primary)] bg-[var(--tag-bg)]'
-                    : 'border-[var(--border-default)] hover:bg-[var(--surface-elevated)]'
-                }`}
+                className={isSeller
+                  ? `flex w-full items-center gap-3 rounded-xl border p-2 text-left transition ${active ? 'sd-create-product-chip' : 'sd-create-product-row'}`
+                  : `flex w-full items-center gap-3 rounded-xl border p-2 text-left transition ${
+                    active
+                      ? 'border-[var(--brand-primary)] bg-[var(--tag-bg)]'
+                      : 'border-[var(--border-default)] hover:bg-[var(--surface-elevated)]'
+                  }`}
               >
                 {product.image ? (
-                  <img src={product.image} alt="" className="h-10 w-10 rounded-lg object-cover bg-[var(--surface-elevated)]" referrerPolicy="no-referrer" />
+                  <img src={product.image} alt="" className={isSeller ? 'sd-create-product-thumb' : 'h-10 w-10 rounded-lg object-cover bg-[var(--surface-elevated)]'} referrerPolicy="no-referrer" />
                 ) : (
-                  <span className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--surface-elevated)] text-[var(--text-muted)]">
-                    {product.source === 'external' ? <FaExternalLinkAlt /> : <MdStorefront />}
+                  <span className={isSeller ? 'sd-create-product-thumb' : 'flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--surface-elevated)] text-[var(--text-muted)]'}>
+                    {product.source === 'external'
+                      ? (isSeller ? <ExternalLink size={14} strokeWidth={1.8} /> : <FaExternalLinkAlt />)
+                      : (isSeller ? <Store size={14} strokeWidth={1.8} /> : <MdStorefront />)}
                   </span>
                 )}
                 <span className="min-w-0 flex-1">

@@ -1,3 +1,4 @@
+import { getMarketplaceAlertPath, notificationTarget } from '../utils/notificationTarget';
 import React, { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -8,12 +9,6 @@ import soundManager from '../utils/soundManager';
 import { getSafeImageUrl } from '../utils/safeMediaUrls';
 
 const getSenderAvatar = (sender) => getSafeImageUrl(sender?.profileImage) || 'https://via.placeholder.com/30';
-
-const getStockAlertPath = ({ type, productSlug, productVariantId }) => {
-  if (type !== 'back_in_stock' || !productSlug) return '';
-  const variant = productVariantId ? `?variant=${encodeURIComponent(productVariantId)}` : '';
-  return `/marketplace/${encodeURIComponent(productSlug)}${variant}`;
-};
 
 const Notifications = () => {
   const { t } = useTranslation();
@@ -100,30 +95,9 @@ const Notifications = () => {
   const handleNotificationClick = async (notification, e) => {
     if (e.target.closest('a')) return;
 
-    const stockAlertPath = getStockAlertPath(notification);
-    if (stockAlertPath) {
-      if (!notification.isRead) void markAsRead(notification._id);
-      navigate(stockAlertPath);
-      return;
-    }
-    
-    try {
-      await api.delete(`/social/notifications/${notification._id}`);
-      setNotifications(notifications.filter(n => n._id !== notification._id));
-      window.dispatchEvent(new CustomEvent('newNotification'));
-    } catch (error) {
-      console.error('Error deleting notification:', error);
-    }
-    
-    if (notification.type === 'message') {
-      navigate('/chat', { state: { selectedUser: notification.sender } });
-    } else if (notification.type === 'like' || notification.type === 'comment') {
-      if (notification.blog) {
-        navigate(`/blog/${notification.blog}`);
-      }
-    } else if (notification.type === 'follow') {
-      navigate(`/user/${notification.sender._id}`);
-    }
+    if (!notification.isRead) void markAsRead(notification._id);
+    const target = notificationTarget(notification);
+    if (target) navigate(target.path, { state: target.state });
   };
 
   return (
@@ -195,7 +169,7 @@ const Notifications = () => {
                   />
                   <div className="flex-1 min-w-0 pr-4">
                     <p className="text-sm text-[var(--text-primary)]">
-                      {notification.type === 'moderation' ? <Link className="underline underline-offset-4" to={notification.moderationPath || '/seller/verification'} onClick={()=>void markAsRead(notification._id)}>{notification.message}</Link> : notification.type?.startsWith('seller_') || notification.type === 'back_in_stock' ? (
+                      {notification.type === 'moderation' ? <Link className="underline underline-offset-4" to={notificationTarget(notification)?.path || '/notifications'} onClick={()=>void markAsRead(notification._id)}>{notification.message}</Link> : notification.type?.startsWith('seller_') || notification.type === 'back_in_stock' ? (
                         notification.message
                       ) : (
                         <>
@@ -211,8 +185,8 @@ const Notifications = () => {
                         </>
                       )}
                     </p>
-                    {getStockAlertPath(notification) && (
-                      <Link to={getStockAlertPath(notification)} onClick={() => {
+                    {getMarketplaceAlertPath(notification) && (
+                      <Link to={getMarketplaceAlertPath(notification)} onClick={() => {
                         if (!notification.isRead) void markAsRead(notification._id);
                       }} className="text-xs font-semibold text-[var(--brand-primary)] underline">
                         {t('View product')}

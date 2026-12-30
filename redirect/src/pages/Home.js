@@ -1,23 +1,24 @@
 import React, { useState, useEffect, useContext, useRef, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
+import { Search, X } from 'lucide-react';
 import api from '../services/api';
-import { FaSearch, FaTimes } from 'react-icons/fa';
 import { AuthContext } from '../context/AuthContext';
-import { BlogCardSkeleton } from '../components/SkeletonLoader';
 import soundNotification from '../utils/soundNotifications';
 import ArticleCard from '../components/ArticleCard';
 import BlogCard from '../components/BlogCard';
 import ShortPreviewCard from '../components/ShortPreviewCard';
 import SectionHeader from '../components/SectionHeader';
 import ModernProductTour from '../components/ModernProductTour';
-import ShortBlogs from '../components/ShortBlogs';
 import ScrollToTop from '../components/ScrollToTop';
 import Avatar from '../components/Avatar';
 import StatusViewer from '../components/StatusViewer';
+import LivingDotfield from '../components/seller/LivingDotfield';
 import { useDebounce } from '../hooks/useDebounce';
 import { apiCache } from '../utils/apiCache';
 import { readSessionJson, writeSessionJson } from '../utils/sessionBackedStorage';
+import '../components/SellerDashboardLayout.css';
+import './Home.css';
 
 const STORY_SEEN_STORAGE_PREFIX = 'lekhon_story_seen_v1';
 const CONTENT_FILTERS = ['all', 'articles', 'blogs', 'shorts'];
@@ -55,10 +56,20 @@ const getLatestStatusAt = (statuses = []) => {
     .toString();
 };
 
-const HomeSectionSkeletonGrid = ({ count = 6 }) => (
-  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 300px), 1fr))', gap: '20px' }}>
+const HomeSectionSkeletonGrid = ({ count = 6, compact = false }) => (
+  <div className={compact ? 'sd-home-shorts-grid' : 'sd-home-grid'}>
     {Array.from({ length: count }).map((_, index) => (
-      <BlogCardSkeleton key={`home-section-skeleton-${index}`} />
+      <div key={`home-section-skeleton-${index}`} className="sd-home-skeleton-card" aria-hidden="true">
+        <div className="flex items-center justify-between pl-8">
+          <div className="sd-skeleton h-3 w-20" />
+          <div className="sd-skeleton h-5 w-16 rounded-full" />
+        </div>
+        <div className="sd-skeleton h-40 w-full rounded-[10px]" />
+        <div className="sd-skeleton h-5 w-4/5" />
+        <div className="sd-skeleton h-3.5 w-full" />
+        <div className="sd-skeleton h-3.5 w-3/4" />
+        <div className="sd-skeleton h-12 w-full rounded-[10px]" />
+      </div>
     ))}
   </div>
 );
@@ -78,6 +89,7 @@ const Home = () => {
   const [showShortBlogs, setShowShortBlogs] = useState(true);
   const [clickTimer, setClickTimer] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
+  const lastFilterRef = useRef(getRequestedContentFilter(location));
   const debouncedSearch = useDebounce(searchTerm, 500);
   const [selectedTags, setSelectedTags] = useState([]);
   const [showAllTags, setShowAllTags] = useState(false);
@@ -115,6 +127,7 @@ const Home = () => {
 
   useEffect(() => {
     const requestedFilter = getRequestedContentFilter(location);
+    lastFilterRef.current = requestedFilter;
     setContentFilter((current) => (current === requestedFilter ? current : requestedFilter));
   }, [location.state?.contentFilter, location.search]);
 
@@ -244,8 +257,8 @@ const Home = () => {
     };
 
     const loadSection = async ({ key, cacheKey, endpoint, responseKey, apply }) => {
-      const cached = apiCache.getStale(cacheKey, { staleTtl: HOME_CONTENT_STALE_TTL });
-      const hasFreshCache = apiCache.isFresh(cacheKey, { ttl: HOME_CONTENT_CACHE_TTL });
+      const cached = user?._id ? null : apiCache.getStale(cacheKey, { staleTtl: HOME_CONTENT_STALE_TTL });
+      const hasFreshCache = !user?._id && apiCache.isFresh(cacheKey, { ttl: HOME_CONTENT_CACHE_TTL });
 
       if (cached) {
         apply(Array.isArray(cached) ? cached : []);
@@ -257,11 +270,12 @@ const Home = () => {
       updateSectionState(setContentRefreshing, key, Boolean(cached && !hasFreshCache));
 
       try {
-        const nextItems = await apiCache.fetch(cacheKey, async () => {
+        const request = async () => {
           const { data } = await api.get(endpoint);
           const items = data?.[responseKey];
           return Array.isArray(items) ? items : [];
-        }, {
+        };
+        const nextItems = user?._id ? await request() : await apiCache.fetch(cacheKey, request, {
           ttl: HOME_CONTENT_CACHE_TTL,
           force: Boolean(cached && !hasFreshCache),
         });
@@ -280,12 +294,12 @@ const Home = () => {
       }
     };
 
-    sections.forEach(loadSection);
+    sections.forEach(section => { section.apply([]); loadSection(section); });
 
     return () => {
       isMounted = false;
     };
-  }, []);
+  }, [user?._id]);
 
   const handleLike = async (e, blogId) => {
     e?.preventDefault();
@@ -574,10 +588,11 @@ const Home = () => {
   const filteredBlogs = useMemo(() => {
     let allContent = [];
     
-    if (contentFilter === 'all' || contentFilter === 'blogs') {
+    const effectiveFilter = contentFilter || 'all';
+    if (effectiveFilter === 'all' || effectiveFilter === 'blogs') {
       allContent = [...allContent, ...blogs.map(b => ({ ...b, type: 'blog' }))];
     }
-    if (contentFilter === 'all' || contentFilter === 'articles') {
+    if (effectiveFilter === 'all' || effectiveFilter === 'articles') {
       allContent = [...allContent, ...articles.map(a => ({ ...a, type: 'article' }))];
     }
     
@@ -624,47 +639,74 @@ const Home = () => {
     }
   };
 
+  const effectiveContentFilter = contentFilter || 'all';
+  const isSearchActive = searchTerm.trim().length > 0;
+
+  const handleContentFilterChange = (nextFilter) => {
+    lastFilterRef.current = nextFilter;
+    setContentFilter(nextFilter);
+  };
+
+  const handleSearchChange = (e) => {
+    const nextValue = e.target.value;
+    const hadQuery = searchTerm.trim().length > 0;
+    const hasQuery = nextValue.trim().length > 0;
+
+    if (!hadQuery && hasQuery && contentFilter !== null) {
+      lastFilterRef.current = contentFilter;
+      setContentFilter(null);
+    } else if (hadQuery && !hasQuery && contentFilter === null) {
+      setContentFilter(lastFilterRef.current || 'all');
+    }
+
+    setSearchTerm(nextValue);
+  };
+
+  const handleClearSearch = () => {
+    if (contentFilter === null) {
+      setContentFilter(lastFilterRef.current || 'all');
+    }
+    setSearchTerm('');
+  };
+
   const filteredArticles = filteredBlogs.filter(item => item.type === 'article');
   const filteredBlogItems = filteredBlogs.filter(item => item.type === 'blog');
   const isAnyContentLoading = Object.values(contentLoading).some(Boolean);
   const hasAnyContent = blogs.length > 0 || articles.length > 0 || shortBlogs.length > 0;
   const hasBlockingError = !isAnyContentLoading && !hasAnyContent && Object.values(contentErrors).some(Boolean);
   const activeContentLoading =
-    contentFilter === 'all'
+    effectiveContentFilter === 'all'
       ? isAnyContentLoading
-      : Boolean(contentLoading[contentFilter]);
+      : Boolean(contentLoading[effectiveContentFilter]);
   const hasVisibleContent =
     filteredArticles.length > 0 ||
     filteredBlogItems.length > 0 ||
-    ((contentFilter === 'all' || contentFilter === 'shorts') && shortBlogs.length > 0);
+    ((effectiveContentFilter === 'all' || effectiveContentFilter === 'shorts') && shortBlogs.length > 0);
   const showEmptyContent = !activeContentLoading && !hasVisibleContent;
 
   if (hasBlockingError) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-red-50 via-orange-50 to-yellow-50 dark:from-gray-900 dark:via-gray-800 dark:to-gray-900 flex items-center justify-center px-4 py-8 relative">
-        <div className="absolute inset-0 opacity-20 dark:opacity-10">
-          <div className="absolute top-20 left-20 w-72 h-72 bg-red-300 dark:bg-red-900 rounded-full mix-blend-multiply dark:mix-blend-soft-light filter blur-3xl animate-blob"></div>
-          <div className="absolute bottom-20 right-20 w-72 h-72 bg-orange-300 dark:bg-orange-900 rounded-full mix-blend-multiply dark:mix-blend-soft-light filter blur-3xl animate-blob animation-delay-2000"></div>
-        </div>
-        <div className="text-center max-w-2xl relative z-10">
-          <div className="relative">
-            <div className="absolute inset-0 bg-gradient-to-r from-red-400 to-orange-500 blur-3xl opacity-20 rounded-full"></div>
-            <img 
-              src="/image/failed_to_load.png" 
-              alt="Failed to Load" 
-              className="w-72 h-72 mx-auto mb-6 object-contain relative z-10 drop-shadow-2xl"
+      <div className="sd-theme lekhon-home-workspace">
+        <LivingDotfield isDark={isDark} />
+        <div className="lekhon-home-shell flex min-h-[calc(100vh-56px)] items-center justify-center">
+          <div className="sd-home-state-card max-w-lg w-full">
+            <img
+              src="/image/failed_to_load.png"
+              alt="Failed to Load"
+              className="w-48 h-48 mx-auto object-contain"
             />
+            <h1 className="sd-home-title">Failed to Load Content</h1>
+            <p className="sd-home-subtitle">
+              {t('Unable to connect to the server. Please check your connection.')}
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="sd-btn-primary sd-btn-pill-compact mt-2"
+            >
+              {t('Retry')}
+            </button>
           </div>
-          <h1 className="text-4xl font-bold text-gray-800 mb-3">Failed to Load Content</h1>
-          <p className="text-gray-600 mb-6 text-lg">
-            {t('Unable to connect to the server. Please check your connection.')}
-          </p>
-          <button
-            onClick={() => window.location.reload()}
-            className="bg-gradient-to-r from-blue-600 to-purple-600 text-white px-8 py-3 rounded-full font-semibold hover:shadow-xl hover:scale-105 transition-all duration-300"
-          >
-            {t('Retry')}
-          </button>
         </div>
       </div>
     );
@@ -672,70 +714,105 @@ const Home = () => {
 
   return (
     <>
-      {showTour && <ModernProductTour onComplete={() => setShowTour(false)} />}
-      <ScrollToTop />
-      
-      <div className="lekhon-discover-page" style={{ minHeight:'100vh', background:'var(--background-primary)', paddingTop:'80px', paddingBottom:'60px' }}>
-        <div className="lekhon-discover-shell" style={{ maxWidth:'1400px', margin:'0 auto', padding:'0 clamp(12px, 4vw, 24px)' }}>
-          {/* Search Bar */}
-          <div className="lekhon-discover-search" style={{ marginBottom:'clamp(28px, 5vw, 40px)', maxWidth:'600px' }}>
-            <div style={{ position:'relative' }}>
-              <FaSearch style={{ position:'absolute', left:'16px', top:'50%', transform:'translateY(-50%)', color:'var(--text-muted)', fontSize:'18px' }} />
-              <input
-                type="text"
-                placeholder={t('Search articles, blogs, shorts...')}
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                style={{
-                  width:'100%', padding:'14px 48px 14px 48px', background:'var(--surface-card)',
-                  border:'1px solid var(--border-default)', borderRadius:'8px', color:'var(--text-primary)',
-                  fontSize:'15px', outline:'none', transition:'border-color 200ms'
-                }}
-                onFocus={(e) => e.target.style.borderColor = 'var(--art-accent)'}
-                onBlur={(e) => e.target.style.borderColor = 'var(--border-default)'}
-              />
-              {searchTerm && (
-                <button onClick={() => setSearchTerm('')} style={{ position:'absolute', right:'16px', top:'50%', transform:'translateY(-50%)', background:'none', border:'none', color:'var(--text-muted)', cursor:'pointer' }}>
-                  <FaTimes size={16} />
-                </button>
-              )}
-            </div>
-          </div>
+      {showTour && <ModernProductTour variant="seller" onComplete={() => setShowTour(false)} />}
+      <ScrollToTop variant="seller" />
 
-          {/* Filter Buttons */}
-          <div className="lekhon-discover-tabs" style={{ display:'flex', gap:'12px', marginBottom:'clamp(30px, 5vw, 48px)', flexWrap:'wrap' }}>
-            {['all', 'articles', 'blogs', 'shorts'].map(filter => (
-              <button
-                key={filter}
-                onClick={() => setContentFilter(filter)}
-                style={{
-                  fontFamily:'var(--font-primary)', fontSize:'12px', fontWeight:700, letterSpacing:'0.05em',
-                  textTransform:'uppercase', padding:'10px 20px', borderRadius:'6px',
-                  background: contentFilter === filter ? 'var(--art-accent)' : 'var(--surface-card)',
-                  color: contentFilter === filter ? '#1c1812' : 'var(--text-secondary)',
-                  border:'none', cursor:'pointer', transition:'all 200ms'
-                }}
+      <div className="sd-theme lekhon-home-workspace">
+        <LivingDotfield isDark={isDark} />
+        <main className="lekhon-home-shell">
+          {/* Page Header */}
+          <header className="sd-home-header">
+            <div className="min-w-0">
+              <h1 className="sd-home-title">{t('Ideas worth reading.')}</h1>
+              <p className="sd-home-subtitle">
+                {t('Sharp articles, honest blogs, and quick shorts — fresh from the Lekhon community.')}
+              </p>
+            </div>
+          </header>
+
+          {/* Filter Radio Group & Search Pill */}
+          <div className="sd-home-controls-wrap">
+            <div className="sd-home-controls">
+              <div
+                className="sd-connected-group"
+                role="radiogroup"
+                aria-label={t('Filter content')}
               >
-                {t(filter.charAt(0).toUpperCase() + filter.slice(1))}
-              </button>
-            ))}
+                {CONTENT_FILTERS.map((filter) => (
+                  <label key={filter} className="sd-connected-btn">
+                    <input
+                      type="radio"
+                      name="home-content-filter"
+                      value={filter}
+                      checked={contentFilter === filter}
+                      onChange={() => handleContentFilterChange(filter)}
+                    />
+                    <span>{t(filter.charAt(0).toUpperCase() + filter.slice(1))}</span>
+                  </label>
+                ))}
+              </div>
+
+              <div className="sd-search-pill" data-active={isSearchActive ? 'true' : 'false'}>
+                <Search size={15} strokeWidth={1.75} style={{ color: isSearchActive ? 'var(--sd-brand-primary)' : 'var(--sd-text-muted)', flexShrink: 0 }} aria-hidden="true" />
+                <input
+                  type="text"
+                  role="searchbox"
+                  inputMode="search"
+                  enterKeyHint="search"
+                  placeholder={t('Search articles, blogs, shorts...')}
+                  aria-label={t('Search articles, blogs, shorts...')}
+                  value={searchTerm}
+                  onChange={handleSearchChange}
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={handleClearSearch}
+                    className="sd-home-search-clear"
+                    aria-label={t('Clear search')}
+                  >
+                    <X size={14} strokeWidth={1.75} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {selectedTags.length > 0 && (
+              <div className="sd-home-active-tags" aria-label={t('Active tag filters')}>
+                {selectedTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => removeTag(tag)}
+                    className="sd-chip sd-chip--active"
+                    aria-label={`Remove tag ${tag}`}
+                  >
+                    <span>#{tag}</span>
+                    <X size={12} strokeWidth={2} aria-hidden="true" />
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setSelectedTags([])}
+                  className="sd-btn-ghost"
+                  style={{ minHeight: 28, padding: '0 8px', fontSize: '0.75rem' }}
+                >
+                  {t('Clear')}
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Stories Tray */}
           {user && storyEntries.length > 0 && (
-            <section style={{ marginBottom: 'clamp(28px, 5vw, 42px)' }}>
-              <SectionHeader type="short" label="Stories" badge={storyEntries.length > 1 ? `${storyEntries.length - 1} active` : 'Create'} />
-              <div
-                style={{
-                  display: 'flex',
-                  gap: 'clamp(8px, 2.8vw, 14px)',
-                  overflowX: 'auto',
-                  paddingBottom: '10px',
-                  WebkitOverflowScrolling: 'touch',
-                  scrollSnapType: 'x proximity',
-                  touchAction: 'pan-x',
-                }}
-              >
+            <section className="sd-home-section">
+              <SectionHeader
+                variant="seller"
+                type="story"
+                label="Stories"
+                badge={storyEntries.length > 1 ? `${storyEntries.length - 1} active` : 'Create'}
+              />
+              <div className="sd-home-stories-track">
                 {storyEntries.map((entry) => {
                   const seen = isStorySeen(entry);
                   const hasActive = Boolean(entry.hasActiveStatus);
@@ -744,44 +821,26 @@ const Home = () => {
                   const isHidden = Boolean(entry.isHidden);
                   const isSavingPreference = storyPreferenceSavingUserId === entry.userId;
                   const ringColor = !hasActive
-                    ? 'var(--border-default)'
+                    ? 'var(--sd-border-strong)'
                     : isHidden
-                      ? 'var(--border-subtle)'
+                      ? 'var(--sd-border)'
                       : isMuted
-                      ? 'var(--text-muted)'
-                      : seen
-                      ? 'var(--border-subtle)'
-                      : 'var(--brand-primary)';
+                        ? 'var(--sd-text-muted)'
+                        : seen
+                          ? 'var(--sd-border-strong)'
+                          : 'var(--sd-brand-primary)';
 
                   return (
-                    <div
-                      key={entry.userId}
-                      style={{
-                        minWidth: 'clamp(68px, 18vw, 90px)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        gap: '6px',
-                        flexShrink: 0,
-                        scrollSnapAlign: 'start',
-                      }}
-                    >
+                    <div key={entry.userId} className="sd-home-story-item">
                       <button
                         type="button"
                         onClick={() => openStoryForEntry(entry)}
                         disabled={isLoading || isHidden}
+                        className="sd-home-story-ring"
                         style={{
-                          width: 'clamp(58px, 15vw, 74px)',
-                          height: 'clamp(58px, 15vw, 74px)',
-                          borderRadius: '999px',
                           border: `2px ${hasActive ? 'solid' : 'dashed'} ${ringColor}`,
-                          background: 'var(--surface-card)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
                           cursor: isLoading ? 'wait' : isHidden ? 'not-allowed' : 'pointer',
                           opacity: isLoading ? 0.7 : isHidden ? 0.45 : isMuted ? 0.72 : 1,
-                          transition: 'all 180ms ease',
                         }}
                         title={
                           isHidden
@@ -794,48 +853,27 @@ const Home = () => {
                         <Avatar
                           user={entry}
                           size={isCompactViewport ? 'sm' : 'md'}
-                          className={isCompactViewport ? '!w-10 !h-10' : '!w-14 !h-14'}
+                          className={isCompactViewport ? '!w-11 !h-11' : '!w-14 !h-14'}
                         />
                       </button>
 
                       <button
                         type="button"
                         onClick={() => navigate(entry.isSelf ? '/profile' : `/user/${entry.userId}`)}
-                        style={{
-                          maxWidth: 'clamp(64px, 18vw, 90px)',
-                          border: 'none',
-                          background: 'transparent',
-                          padding: 0,
-                          margin: 0,
-                          cursor: 'pointer',
-                          color: 'var(--text-secondary)',
-                          fontSize: 'clamp(11px, 2.8vw, 12px)',
-                          lineHeight: 1.2,
-                          whiteSpace: 'nowrap',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                        }}
+                        className="sd-home-story-name"
                         title={entry.isSelf ? t('Go to profile') : t('Open profile')}
                       >
                         {entry.username}{isHidden ? ' (Hidden)' : isMuted ? ' (Muted)' : ''}
                       </button>
 
                       {!entry.isSelf && (
-                        <div style={{ display: 'flex', gap: '4px', marginTop: '2px' }}>
+                        <div className="flex gap-1">
                           <button
                             type="button"
                             disabled={isSavingPreference}
                             onClick={() => updateStoryPreference(entry, isMuted ? 'unmute' : 'mute')}
-                            style={{
-                              border: '1px solid var(--border-default)',
-                              background: 'var(--surface-card)',
-                              color: 'var(--text-secondary)',
-                              borderRadius: '999px',
-                              padding: '2px 6px',
-                              fontSize: '10px',
-                              cursor: isSavingPreference ? 'wait' : 'pointer',
-                              opacity: isSavingPreference ? 0.7 : 1,
-                            }}
+                            className="sd-story-action-pill"
+                            style={{ cursor: isSavingPreference ? 'wait' : 'pointer', opacity: isSavingPreference ? 0.7 : 1 }}
                             title={isMuted ? 'Unmute stories' : 'Mute stories'}
                           >
                             {isMuted ? 'Unmute' : 'Mute'}
@@ -844,16 +882,8 @@ const Home = () => {
                             type="button"
                             disabled={isSavingPreference}
                             onClick={() => updateStoryPreference(entry, isHidden ? 'unhide' : 'hide')}
-                            style={{
-                              border: '1px solid var(--border-default)',
-                              background: 'var(--surface-card)',
-                              color: 'var(--text-secondary)',
-                              borderRadius: '999px',
-                              padding: '2px 6px',
-                              fontSize: '10px',
-                              cursor: isSavingPreference ? 'wait' : 'pointer',
-                              opacity: isSavingPreference ? 0.7 : 1,
-                            }}
+                            className="sd-story-action-pill"
+                            style={{ cursor: isSavingPreference ? 'wait' : 'pointer', opacity: isSavingPreference ? 0.7 : 1 }}
                             title={isHidden ? 'Unhide stories' : 'Hide stories'}
                           >
                             {isHidden ? 'Unhide' : 'Hide'}
@@ -869,51 +899,77 @@ const Home = () => {
 
           {/* Content Sections */}
           {showEmptyContent ? (
-            <div style={{ textAlign:'center', padding:'80px 20px', color:'var(--text-muted)' }}>
-              <p style={{ fontSize:'18px' }}>{t('No content found matching your search.')}</p>
+            <div className="sd-home-state-card">
+              <div className="sd-home-state-icon">
+                <Search size={18} strokeWidth={1.75} aria-hidden="true" />
+              </div>
+              <h2 className="sd-home-section-title">{t('No content found')}</h2>
+              <p className="sd-home-subtitle">{t('No content found matching your search.')}</p>
+              {(searchTerm || selectedTags.length > 0 || effectiveContentFilter !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchTerm('');
+                    setSelectedTags([]);
+                    lastFilterRef.current = 'all';
+                    setContentFilter('all');
+                  }}
+                  className="sd-btn-secondary sd-btn-pill-compact mt-1"
+                >
+                  {t('Clear filters')}
+                </button>
+              )}
             </div>
           ) : (
             <>
-              {(contentFilter === 'all' || contentFilter === 'articles') && (filteredArticles.length > 0 || contentLoading.articles || contentRefreshing.articles) && (
-                <section style={{ marginBottom:'60px' }}>
-                  <SectionHeader type="article" label="Articles" badge="Premium" />
+              {(effectiveContentFilter === 'all' || effectiveContentFilter === 'articles') && (filteredArticles.length > 0 || contentLoading.articles || contentRefreshing.articles) && (
+                <section className="sd-home-section">
+                  <SectionHeader variant="seller" type="article" label="Articles" badge="Premium" />
                   {contentLoading.articles && filteredArticles.length === 0 ? (
                     <HomeSectionSkeletonGrid count={isCompactViewport ? 2 : 6} />
                   ) : (
-                    <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(min(100%, 300px), 1fr))', gap:'20px' }}>
-                      {filteredArticles.map((article,i) => (
-                        <ArticleCard key={article._id} article={article} index={i}
-                          onLike={(id,likes) => setArticles(p => p.map(a=>a._id===id?{...a,likes}:a))}
-                          onTagClick={tag => setSelectedTags(prev=>prev.includes(tag)?prev.filter(t=>t!==tag):[...prev,tag])} />
+                    <div className="sd-home-grid">
+                      {filteredArticles.map((article, i) => (
+                        <ArticleCard
+                          key={article._id}
+                          article={article}
+                          index={i}
+                          onLike={(id, likes) => setArticles((p) => p.map((a) => (a._id === id ? { ...a, likes } : a)))}
+                          onTagClick={(tag) => setSelectedTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]))}
+                        />
                       ))}
                     </div>
                   )}
                 </section>
               )}
-              {(contentFilter === 'all' || contentFilter === 'blogs') && (filteredBlogItems.length > 0 || contentLoading.blogs || contentRefreshing.blogs) && (
-                <section style={{ marginBottom:'60px' }}>
-                  <SectionHeader type="blog" label="Blogs" badge="Community" />
+              {(effectiveContentFilter === 'all' || effectiveContentFilter === 'blogs') && (filteredBlogItems.length > 0 || contentLoading.blogs || contentRefreshing.blogs) && (
+                <section className="sd-home-section">
+                  <SectionHeader variant="seller" type="blog" label="Blogs" badge="Community" />
                   {contentLoading.blogs && filteredBlogItems.length === 0 ? (
                     <HomeSectionSkeletonGrid count={isCompactViewport ? 2 : 6} />
                   ) : (
-                    <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(min(100%, 300px), 1fr))', gap:'20px' }}>
-                      {filteredBlogItems.map((blog,i) => (
-                        <BlogCard key={blog._id} blog={blog} index={i}
-                          onLike={(id,likes) => setBlogs(p => p.map(b=>b._id===id?{...b,likes}:b))}
-                          onTagClick={tag => setSelectedTags(prev=>prev.includes(tag)?prev.filter(t=>t!==tag):[...prev,tag])} />
+                    <div className="sd-home-grid">
+                      {filteredBlogItems.map((blog, i) => (
+                        <BlogCard
+                          key={blog._id}
+                          blog={blog}
+                          index={i}
+                          onLike={(id, likes) => setBlogs((p) => p.map((b) => (b._id === id ? { ...b, likes } : b)))}
+                          onTagClick={(tag) => setSelectedTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]))}
+                        />
                       ))}
                     </div>
                   )}
                 </section>
               )}
-              {(contentFilter === 'all' || contentFilter === 'shorts') && (shortBlogs.length > 0 || contentLoading.shorts || contentRefreshing.shorts) && (
-                <section style={{ marginBottom:'60px' }}>
-                  <SectionHeader type="short" label="Shorts" badge="Trending" />
+              {(effectiveContentFilter === 'all' || effectiveContentFilter === 'shorts') && (shortBlogs.length > 0 || contentLoading.shorts || contentRefreshing.shorts) && (
+                <section className="sd-home-section">
+                  <SectionHeader variant="seller" type="short" label="Shorts" badge="Trending" />
                   {contentLoading.shorts && shortBlogs.length === 0 ? (
-                    <HomeSectionSkeletonGrid count={isCompactViewport ? 2 : 6} />
+                    <HomeSectionSkeletonGrid count={isCompactViewport ? 2 : 6} compact />
                   ) : (
-                    <div style={{ display:'grid', gridTemplateColumns:'repeat(auto-fill, minmax(min(100%, 280px), 1fr))', gap:'16px' }}>
-                      {shortBlogs.slice(0,6).map((short,i) => (
+                    <div className="sd-home-shorts-grid">
+                      {shortBlogs.slice(0, 6).map((short, i) => (
                         <ShortPreviewCard key={short._id} short={short} index={i} />
                       ))}
                     </div>
@@ -922,11 +978,12 @@ const Home = () => {
               )}
             </>
           )}
-        </div>
+        </main>
       </div>
 
       {storyViewerState.open && storyViewerState.statuses.length > 0 && (
         <StatusViewer
+          variant="seller"
           statuses={storyViewerState.statuses}
           initialIndex={storyViewerState.initialIndex}
           userName={storyViewerState.userName}

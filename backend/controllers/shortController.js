@@ -1,3 +1,5 @@
+const { loadHidden, filterRecommendations } = require('../services/readingPreferences');
+const { getEditorFields } = require('../utils/editorFields');
 const Short = require('../models/Short');
 const Comment = require('../models/Comment');
 const Notification = require('../models/Notification');
@@ -52,46 +54,26 @@ const invalidateShortCache = async () => {
 // Create short
 exports.createShort = async (req, res) => {
   try {
-    const { title, content, tags, isDraft, category, coverImage, cloudinaryPublicId, metaDescription, isScheduled, scheduledPublishDate, videoUrls } = req.body;
+    const { title, content, tags, isDraft, category, coverImage, cloudinaryPublicId, metaDescription, isScheduled, scheduledPublishDate } = req.body;
 
     if (!title || !content) {
       return res.status(400).json({ success: false, message: 'Title and content required' });
     }
 
     // Validate scheduled date
-    if (isScheduled && scheduledPublishDate) {
+    if (isScheduled) {
       const scheduleDate = new Date(scheduledPublishDate);
-      if (scheduleDate <= new Date()) {
+      if (!Number.isFinite(scheduleDate.getTime()) || scheduleDate <= new Date()) {
         return res.status(400).json({ success: false, message: 'Scheduled date must be in the future' });
       }
     }
 
     const tagArray = tags ? tags.split(',').map(tag => tag.trim()).filter(tag => tag) : [];
-    const videoUrlsArray = videoUrls ? (Array.isArray(videoUrls) ? videoUrls : JSON.parse(videoUrls)).filter(url => url.trim()) : [];
+    const editorFields = getEditorFields(req.body);
+    if (editorFields.error) return res.status(400).json({ success: false, message: editorFields.error });
     const coverPublicIdResult = normalizeAllowedPublicId(cloudinaryPublicId, req.user._id);
     if (coverPublicIdResult.error) {
       return res.status(400).json({ success: false, message: 'Invalid image ownership' });
-    }
-
-    // If publishing, delete existing draft with same title
-    if (!isDraft && !isScheduled) {
-      const existingDraft = await Short.findOne({ 
-        title, 
-        author: req.user._id, 
-        isDraft: true
-      });
-      
-      if (existingDraft) {
-        if (existingDraft.cloudinaryPublicId) {
-          const cloudinary = require('../utils/cloudinary');
-          try {
-            await cloudinary.uploader.destroy(existingDraft.cloudinaryPublicId);
-          } catch (err) {
-            logError('Cloudinary delete error:', err);
-          }
-        }
-        await Short.findByIdAndDelete(existingDraft._id);
-      }
     }
 
     const short = await Short.create({
@@ -102,7 +84,7 @@ exports.createShort = async (req, res) => {
       category: category || 'General',
       coverImage: coverImage || null,
       cloudinaryPublicId: coverPublicIdResult.publicId || null,
-      videoUrls: videoUrlsArray,
+      ...editorFields,
       metaDescription: metaDescription || null,
       isDraft: isScheduled ? true : (isDraft || false),
       isScheduled: isScheduled || false,
@@ -142,8 +124,14 @@ exports.getShorts = async (req, res) => {
     const limit = parseBoundedPositiveInt(req.query.limit, SHORT_LIST_DEFAULT_LIMIT, SHORT_LIST_MAX_LIMIT);
     const page = parseBoundedPositiveInt(req.query.page, 1, SHORT_LIST_MAX_PAGE);
     const skip = (page - 1) * limit;
+    const personalized = Boolean(req.user?._id && !author && draft === undefined);
     const filter = {};
-    const canUseListCache = draft !== 'true';
+    const canUseListCache = draft !== 'true' && !personalized;
+    if (personalized) {
+      res.set('Cache-Control', 'private, no-store');
+      const hidden = await loadHidden(req.user._id);
+      if (hidden.length) Object.assign(filter, filterRecommendations(hidden, 'short'));
+    }
     const viewerId = String(req.user?._id || 'anon');
     if (author && !mongoose.Types.ObjectId.isValid(author)) {
       return res.status(400).json({ success: false, message: 'Invalid author id' });
@@ -339,18 +327,19 @@ exports.updateShort = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Not authorized' });
     }
 
-    const { title, content, tags, isDraft, category, coverImage, cloudinaryPublicId, metaDescription, isScheduled, scheduledPublishDate, videoUrls } = req.body;
+    const { title, content, tags, isDraft, category, coverImage, cloudinaryPublicId, metaDescription, isScheduled, scheduledPublishDate } = req.body;
     
     // Validate scheduled date
-    if (isScheduled && scheduledPublishDate) {
+    if (isScheduled) {
       const scheduleDate = new Date(scheduledPublishDate);
-      if (scheduleDate <= new Date()) {
+      if (!Number.isFinite(scheduleDate.getTime()) || scheduleDate <= new Date()) {
         return res.status(400).json({ success: false, message: 'Scheduled date must be in the future' });
       }
     }
     
     const tagArray = tags ? tags.split(',').map(tag => tag.trim()).filter(tag => tag) : short.tags;
-    const videoUrlsArray = videoUrls !== undefined ? (Array.isArray(videoUrls) ? videoUrls : JSON.parse(videoUrls)).filter(url => url.trim()) : short.videoUrls;
+    const editorFields = getEditorFields(req.body, short);
+    if (editorFields.error) return res.status(400).json({ success: false, message: editorFields.error });
     const coverPublicIdResult = cloudinaryPublicId !== undefined
       ? normalizeAllowedPublicId(cloudinaryPublicId, req.user._id, [short.cloudinaryPublicId])
       : { publicId: short.cloudinaryPublicId };
@@ -362,42 +351,30 @@ exports.updateShort = async (req, res) => {
     const publishingFromDraft =
       (short.isDraft || short.isScheduled) && isDraft === false && !isScheduled;
 
-    // If changing from draft/scheduled to published, delete other drafts with same title
-    if (publishingFromDraft) {
-      const otherDraft = await Short.findOne({ 
-        title: title || short.title, 
-        author: req.user._id, 
-        isDraft: true,
-        _id: { $ne: short._id }
-      });
-      
-      if (otherDraft) {
-        if (otherDraft.cloudinaryPublicId) {
-          const cloudinary = require('../utils/cloudinary');
-          try {
-            await cloudinary.uploader.destroy(otherDraft.cloudinaryPublicId);
-          } catch (err) {
-            logError('Cloudinary delete error:', err);
-          }
-        }
-        await Short.findByIdAndDelete(otherDraft._id);
-      }
-    }
-
     short.title = title || short.title;
     short.content = content || short.content;
     short.tags = tagArray;
     short.category = category || short.category;
     short.coverImage = coverImage !== undefined ? coverImage : short.coverImage;
     short.cloudinaryPublicId = coverPublicIdResult.publicId || null;
-    short.videoUrls = videoUrlsArray;
+    Object.assign(short, editorFields);
     short.metaDescription = metaDescription !== undefined ? metaDescription : short.metaDescription;
     short.isDraft = isScheduled ? true : (isDraft !== undefined ? isDraft : short.isDraft);
     short.isScheduled = isScheduled !== undefined ? isScheduled : short.isScheduled;
-    short.scheduledPublishDate = isScheduled ? scheduledPublishDate : null;
+    if (isScheduled !== undefined) short.scheduledPublishDate = isScheduled ? scheduledPublishDate : null;
     short.updatedAt = Date.now();
 
-    await short.save();
+    if (req.body.draftOnly === true) {
+      short.$where = { isDraft: true, isScheduled: false };
+    }
+    try {
+      await short.save();
+    } catch (error) {
+      if (error.name === 'DocumentNotFoundError' || error.name === 'VersionError') {
+        return res.status(409).json({ message: 'The post changed. Reload before saving again.' });
+      }
+      throw error;
+    }
     await invalidateShortCache();
 
     if (publishingFromDraft && req.user?.email) {

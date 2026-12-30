@@ -1,4 +1,4 @@
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useContext, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   FaBoxOpen,
@@ -16,8 +16,26 @@ import {
   FaUserCircle,
   FaWallet,
 } from 'react-icons/fa';
+import {
+  Store,
+  User as UserIcon,
+} from 'lucide-react';
 import { AuthContext } from '../context/AuthContext';
 import { isRegisteredUser, isSellerUser, requestLoginRequired } from '../utils/authRequired';
+import { getSafeImageUrl } from '../utils/safeMediaUrls';
+import { HomeIcon } from './icons/HomeIcon';
+import { MessageSquareIcon } from './icons/MessageSquareIcon';
+import { PlusIcon } from './icons/PlusIcon';
+import './SellerDashboardLayout.css';
+import '../pages/Home.css';
+
+const HOME_OUTLINE_ICON_MAP = {
+  '/home': HomeIcon,
+  '/marketplace': Store,
+  '/create': PlusIcon,
+  '/chat': MessageSquareIcon,
+  '/profile': UserIcon,
+};
 
 const tabs = [
   {
@@ -82,7 +100,7 @@ const dispatchContentAction = (action) => {
 };
 
 const buildContentTabs = (pathname) => {
-  if (!pathMatches(pathname, ['/blog', '/article'])) return [];
+  if (!pathMatches(pathname, ['/article'])) return [];
 
   return [
     {
@@ -213,7 +231,7 @@ const buildMarketplaceTabs = (user) => {
   ];
 };
 
-const MobileAppNav = () => {
+const MobileAppNav = ({ homeShell = false }) => {
   const { user } = useContext(AuthContext);
   const location = useLocation();
   const pathname = (location.pathname || '/').replace(/\/+$/, '') || '/';
@@ -228,6 +246,15 @@ const MobileAppNav = () => {
     commentCount: null,
     liked: false,
   });
+  const [profileImageError, setProfileImageError] = useState(false);
+  const homeIconRef = useRef(null);
+  const plusIconRef = useRef(null);
+  const chatIconRef = useRef(null);
+  const profileImageUrl = hasRegisteredUser ? getSafeImageUrl(user?.profileImage) : '';
+
+  useEffect(() => {
+    setProfileImageError(false);
+  }, [profileImageUrl]);
 
   useEffect(() => {
     if (!isContentMode) {
@@ -252,15 +279,61 @@ const MobileAppNav = () => {
     return () => window.removeEventListener('lekhon:content-stats', handleStatsUpdate);
   }, [isContentMode, pathname]);
 
+  const useHomeShellStyle = homeShell && !isContentMode && marketplaceTabs.length === 0;
+
+  const renderTabIcon = (tab, Icon) => {
+    if (useHomeShellStyle && tab.to === '/profile' && profileImageUrl && !profileImageError) {
+      return (
+        <img
+          src={profileImageUrl}
+          alt=""
+          referrerPolicy="no-referrer"
+          onError={() => setProfileImageError(true)}
+          className="sd-home-bottom-avatar"
+        />
+      );
+    }
+
+    if (useHomeShellStyle && tab.to === '/home') {
+      return <HomeIcon ref={homeIconRef} size={19} strokeWidth={1.75} />;
+    }
+
+    if (useHomeShellStyle && tab.to === '/create') {
+      return <PlusIcon ref={plusIconRef} size={20} strokeWidth={2} />;
+    }
+
+    if (useHomeShellStyle && tab.to === '/chat') {
+      return <MessageSquareIcon ref={chatIconRef} size={19} strokeWidth={1.75} />;
+    }
+
+    const iconProps = useHomeShellStyle && HOME_OUTLINE_ICON_MAP[tab.to] ? { size: 19, strokeWidth: 1.75 } : {};
+    return <Icon {...iconProps} />;
+  };
+
   return (
     <nav
-      className={`mobile-app-bottom-nav${pathname.startsWith('/store/') ? ' sd-theme sd-store-tabs' : ''}${isMarketplaceContext && !isContentMode ? ' mobile-app-bottom-nav--marketplace-mode' : ''}${isContentMode ? ' mobile-app-bottom-nav--content-mode' : ''}`}
+      className={`mobile-app-bottom-nav${useHomeShellStyle ? ' sd-theme sd-home-bottom-tabs' : ''}${pathname.startsWith('/store/') ? ' sd-theme sd-store-tabs' : ''}${isMarketplaceContext && !isContentMode ? ' mobile-app-bottom-nav--marketplace-mode' : ''}${isContentMode ? ' mobile-app-bottom-nav--content-mode' : ''}`}
       aria-label={isContentMode ? 'Content mobile actions' : isMarketplaceContext ? 'Marketplace mobile navigation' : 'Primary mobile app navigation'}
     >
       <div className="mobile-app-bottom-nav__main">
         {primaryTabs.map((tab) => {
-          const Icon = tab.icon;
+          const Icon = (useHomeShellStyle && HOME_OUTLINE_ICON_MAP[tab.to]) || tab.icon;
           const isActive = tab.matches ? pathMatches(pathname, tab.matches) : false;
+          const animatedIconRef = useHomeShellStyle
+            ? tab.to === '/home'
+              ? homeIconRef
+              : tab.to === '/create'
+              ? plusIconRef
+              : tab.to === '/chat'
+              ? chatIconRef
+              : null
+            : null;
+          const hoverHandlers = animatedIconRef
+            ? {
+                onMouseEnter: () => animatedIconRef.current?.startAnimation?.(),
+                onMouseLeave: () => animatedIconRef.current?.stopAnimation?.(),
+              }
+            : {};
           const metric =
             isContentMode && tab.key === 'like'
               ? compactCount(contentStats.likeCount)
@@ -307,13 +380,14 @@ const MobileAppNav = () => {
                 type="button"
                 aria-label={tab.ariaLabel}
                 className={`mobile-app-bottom-nav__item${tab.primary ? ' is-primary' : ''}`}
+                {...hoverHandlers}
                 onClick={() => requestLoginRequired({
                   message: tab.authMessage,
                   redirectTo: tab.to,
                 })}
               >
                 <span className="mobile-app-bottom-nav__icon" aria-hidden="true">
-                  <Icon />
+                  {renderTabIcon(tab, Icon)}
                 </span>
                 <span className="mobile-app-bottom-nav__label">{tab.label}</span>
               </button>
@@ -327,9 +401,10 @@ const MobileAppNav = () => {
               aria-label={tab.ariaLabel}
               aria-current={isActive ? 'page' : undefined}
               className={`mobile-app-bottom-nav__item${isActive ? ' is-active' : ''}${tab.primary ? ' is-primary' : ''}`}
+              {...hoverHandlers}
             >
               <span className="mobile-app-bottom-nav__icon" aria-hidden="true">
-                <Icon />
+                {renderTabIcon(tab, Icon)}
               </span>
               <span className="mobile-app-bottom-nav__label">{tab.label}</span>
             </Link>

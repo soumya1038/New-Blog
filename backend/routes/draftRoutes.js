@@ -55,6 +55,58 @@ router.get('/summary', protect, async (req, res) => {
   }
 });
 
+// Bounded editor pages. Keep private content scoped to the writer, including for admins.
+const { encodeCursor, decodeCursor, buildDescendingCursorFilter } = require('../utils/cursorPagination');
+router.get('/editor', protect, async (req, res) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const limit = parseBoundedInt(req.query.limit, DRAFT_LIST_DEFAULT_LIMIT, DRAFT_LIST_MAX_LIMIT);
+    const cursor = req.query.cursor && decodeCursor(req.query.cursor);
+    const { q = '', filter = 'all' } = req.query;
+    if ((req.query.cursor && !cursor) || typeof q !== 'string' || q.length > 160 ||
+        !['all', 'drafts', 'scheduled', 'blogs', 'shorts', 'articles'].includes(filter)) {
+      return res.status(400).json({ message: 'Invalid draft filters.' });
+    }
+    const base = getFreshDraftFilter({ author: req.user._id, isDraft: true });
+    const search = q.trim() && new RegExp(q.trim().replace(/[.*+?^$(){}|[\]\\]/g, '\\$&'), 'i');
+    const results = await Promise.all([Blog, Short, Article].map(async Model => {
+      const kind = Model.modelName.toLowerCase() + 's';
+      const where = [{ ...base }];
+      if (cursor) where.push(buildDescendingCursorFilter(cursor, 'updatedAt'));
+      if (filter === 'scheduled' || filter === 'drafts') where.push({ isScheduled: filter === 'scheduled' });
+      if (search) where.push({ $or: ['title','content','tags','subheading','subcategory'].map(key => ({ [key]: search })) });
+      const include = ['all','scheduled','drafts',kind].includes(filter);
+      const [rows, summary] = await Promise.all([
+        include ? Model.find({ $and: where }).select('title content tags updatedAt wordCount isScheduled scheduledPublishDate subheading subcategory')
+          .sort({ updatedAt: -1, _id: -1 }).limit(limit + 1).maxTimeMS(DRAFT_QUERY_MAX_TIME_MS).lean() : [],
+        cursor ? [] : Model.aggregate([
+          { $match: base },
+          { $group: { _id: null, count: { $sum: 1 }, words: { $sum: '$wordCount' },
+            scheduled: { $sum: { $cond: ['$isScheduled', 1, 0] } } } }
+        ]).option({ maxTimeMS: DRAFT_QUERY_MAX_TIME_MS })
+      ]);
+      return { kind, summary: summary[0], rows: rows.map(row => ({ ...row,
+        content: (row.content || '').slice(0, 300), isArticle: Model === Article, isShortBlog: Model === Short })) };
+    }));
+    const items = results.flatMap(result => result.rows).sort((a,b) =>
+      b.updatedAt - a.updatedAt || String(b._id).localeCompare(String(a._id)));
+    const drafts = items.slice(0,limit);
+    const tail = drafts.at(-1);
+    const nextCursor = items.length > limit ? encodeCursor({ createdAt: tail.updatedAt, id: tail._id }) : null;
+    const stats = { all: 0, scheduled: 0, totalWords: 0 };
+    for (const { kind, summary } of results) {
+      stats[kind] = summary?.count || 0;
+      stats.all += stats[kind];
+      stats.scheduled += summary?.scheduled || 0;
+      stats.totalWords += summary?.words || 0;
+    }
+    stats.drafts = stats.all - stats.scheduled;
+    res.json({ success: true, drafts, nextCursor, ...(cursor ? {} : { stats }) });
+  } catch (error) {
+    return sendDraftServerError(res, error);
+  }
+});
+
 // Get all drafts (blogs + shorts + articles combined)
 router.get('/', protect, async (req, res) => {
   try {

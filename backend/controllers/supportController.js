@@ -497,4 +497,51 @@ exports.updateAdminSupportRequest = async (req, res) => {
   }
 };
 
+const blogReasons = {
+  report: ['Spam or fraud', 'Threats or harassment', 'Child safety', 'Hate or abuse', 'Copyright or privacy', 'Misinformation', 'Other'],
+  feedback: ['Correction', 'Reading experience', 'Suggestion', 'Other'],
+};
 
+exports.blogRequest = async (req, res) => {
+  try {
+    const { kind, reason, detail, requestId } = req.body || {};
+    if (req.user.isGuest) return res.sendStatus(403);
+    if (!['report', 'feedback'].includes(kind) || !blogReasons[kind].includes(reason) ||
+        typeof detail !== 'string' || detail.trim().length < 20 || detail.length > 2000 || detail.includes('\0') ||
+        typeof requestId !== 'string' || !/^[a-f0-9-]{36}$/i.test(requestId)) {
+      return res.status(400).json({ message: 'Choose a reason and give 20–2,000 characters of detail.' });
+    }
+    const blog = await require('../services/readingPreferences').publicBlog(req.params.id, req.user);
+    if (!blog) return res.status(404).json({ message: 'Post unavailable.' });
+    if (kind === 'report' && String(blog.author._id) === String(req.user._id)) {
+      return res.status(403).json({ message: 'You cannot report your own post.' });
+    }
+    const email = cleanText(req.user.email, 254);
+    if (!EMAIL_PATTERN.test(email)) return res.status(400).json({ message: 'Add a contact email to your account first.' });
+    const type = kind === 'report' ? 'report' : 'support';
+    const sourcePath = '/blog/' + blog._id;
+    const subject = cleanText((kind === 'report' ? 'Blog report — ' : 'Blog feedback — ') + blog.title, 160);
+    // Stable, account-bound ID makes a lost response safe to retry.
+    const id = crypto.createHash('sha256').update([req.user._id, blog._id, kind, requestId].join('/')).digest('hex').slice(0, 24);
+    const ticket = new SupportRequest({
+      _id: id, referenceNumber: buildReferenceNumber(), type, category: reason,
+      email, subject, description: detail.trim(), reference: sourcePath, sourcePath,
+      blogId: blog._id, reportedAuthorId: blog.author._id, userId: req.user._id,
+      username: req.user.username, priority: getPriority(type, reason)
+    });
+    try {
+      await ticket.save();
+    } catch (error) {
+      if (error.code !== 11000) throw error;
+      const existing = await SupportRequest.findOne({ _id: id, userId: req.user._id, blogId: blog._id }).lean();
+      if (!existing) throw error;
+      if (existing.category !== reason || existing.description !== detail.trim()) {
+        return res.status(409).json({ message: 'This request was already submitted with different details.' });
+      }
+      return res.json({ referenceNumber: existing.referenceNumber });
+    }
+    return res.status(201).json({ referenceNumber: ticket.referenceNumber });
+  } catch (error) {
+    return sendSupportServerError(res, error);
+  }
+};

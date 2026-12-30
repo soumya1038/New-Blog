@@ -1,6 +1,7 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FaLock, FaTimes } from 'react-icons/fa';
+import { Lock, X } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { storeRedirectAfterLogin } from '../utils/authRedirects';
 
@@ -12,6 +13,7 @@ const UnauthorizedModal = ({
   onClose,
   message = 'You need to be logged in to access this feature',
   redirectTo = '',
+  variant = 'default',
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -29,6 +31,57 @@ const UnauthorizedModal = ({
     onClose();
     navigate('/register', { state: { from: fromPath } });
   };
+
+  if (variant === 'seller') {
+    return (
+      <div
+        className="sd-theme sd-home-modal-backdrop"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) onClose();
+        }}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('Authentication Required')}
+          className="sd-home-modal-card text-center"
+        >
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('Close')}
+            className="sd-icon-btn absolute top-3 right-3"
+          >
+            <X size={17} strokeWidth={1.75} />
+          </button>
+
+          <div className="sd-home-modal-icon-badge mx-auto mb-4">
+            <Lock size={20} strokeWidth={1.75} aria-hidden="true" />
+          </div>
+
+          <h2 className="sd-display text-xl font-bold mb-2" style={{ color: 'var(--sd-text-primary)' }}>
+            {t('Authentication Required')}
+          </h2>
+
+          <p className="text-sm mb-6 leading-relaxed" style={{ color: 'var(--sd-text-secondary)' }}>
+            {t(message)}
+          </p>
+
+          <div className="flex flex-col gap-2.5">
+            <button type="button" onClick={handleLogin} className="sd-btn-primary w-full" style={{ borderRadius: 999 }}>
+              {t('Login')}
+            </button>
+            <button type="button" onClick={handleRegister} className="sd-btn-secondary w-full" style={{ borderRadius: 999 }}>
+              {t('Create Account')}
+            </button>
+            <button type="button" onClick={onClose} className="sd-btn-ghost mx-auto">
+              {t('Maybe Later')}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-fadeIn">
@@ -62,32 +115,14 @@ const UnauthorizedModal = ({
             {t(message)}
           </p>
 
-          <div className="flex flex-col gap-3">
-            <button
-              onClick={handleLogin}
-              className="w-full text-white py-3 rounded-lg font-semibold transition-all duration-300 hover:opacity-90"
-              style={{ background: 'linear-gradient(135deg, var(--brand-primary), var(--brand-primary-hover))' }}
-            >
+          <div className="flex flex-col gap-2">
+            <button type="button" onClick={handleLogin} className="sd-home-btn-primary w-full">
               {t('Login')}
             </button>
-
-            <button
-              onClick={handleRegister}
-              className="w-full py-3 rounded-lg font-semibold transition-all duration-300 border"
-              style={{
-                background: 'var(--surface-elevated)',
-                color: 'var(--text-primary)',
-                borderColor: 'var(--border-default)'
-              }}
-            >
+            <button type="button" onClick={handleRegister} className="sd-home-btn-secondary w-full">
               {t('Create Account')}
             </button>
-
-            <button
-              onClick={onClose}
-              className="py-2 text-sm transition-colors"
-              style={{ color: 'var(--text-muted)' }}
-            >
+            <button type="button" onClick={onClose} className="sd-home-btn-ghost mx-auto">
               {t('Maybe Later')}
             </button>
           </div>

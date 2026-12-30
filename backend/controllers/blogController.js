@@ -1,3 +1,5 @@
+const { loadHidden, filterRecommendations } = require('../services/readingPreferences');
+const { getEditorFields } = require('../utils/editorFields');
 const Blog = require('../models/Blog');
 const Article = require('../models/Article');
 const Short = require('../models/Short');
@@ -271,8 +273,7 @@ exports.createBlog = async (req, res) => {
       metaDescription,
       slug,
       isScheduled,
-      scheduledPublishDate,
-      videoUrls
+      scheduledPublishDate
     } = req.body;
     const productLinks = normalizeProductLinks(req.body);
 
@@ -281,15 +282,16 @@ exports.createBlog = async (req, res) => {
     }
 
     // Validate scheduled date
-    if (isScheduled && scheduledPublishDate) {
+    if (isScheduled) {
       const scheduleDate = new Date(scheduledPublishDate);
-      if (scheduleDate <= new Date()) {
+      if (!Number.isFinite(scheduleDate.getTime()) || scheduleDate <= new Date()) {
         return res.status(400).json({ success: false, message: 'Scheduled date must be in the future' });
       }
     }
 
     const tagArray = tags ? tags.split(',').map(tag => tag.trim()).filter(tag => tag) : [];
-    const videoUrlsArray = videoUrls ? (Array.isArray(videoUrls) ? videoUrls : JSON.parse(videoUrls)).filter(url => url.trim()) : [];
+    const editorFields = getEditorFields(req.body);
+    if (editorFields.error) return res.status(400).json({ success: false, message: editorFields.error });
     const galleryImagesArray = normalizeStringArray(galleryImages);
     const galleryImagePublicIdsArray = normalizeStringArray(galleryImagePublicIds);
     const coverPublicIdResult = normalizeAllowedPublicId(cloudinaryPublicId, req.user._id);
@@ -297,29 +299,6 @@ exports.createBlog = async (req, res) => {
 
     if (coverPublicIdResult.error || galleryPublicIdsResult.error) {
       return res.status(400).json({ success: false, message: 'Invalid image ownership' });
-    }
-
-    // If publishing (not draft and not scheduled), delete any existing draft with same title
-    if (!isDraft && !isScheduled) {
-      const existingDraft = await Blog.findOne({ 
-        title, 
-        author: req.user._id, 
-        isDraft: true
-      });
-      
-      if (existingDraft) {
-        // Delete draft's image from Cloudinary if exists
-        if (existingDraft.cloudinaryPublicId) {
-          const cloudinary = require('../utils/cloudinary');
-          try {
-            await cloudinary.uploader.destroy(existingDraft.cloudinaryPublicId);
-          } catch (err) {
-            logError('Cloudinary delete error:', err);
-          }
-        }
-        await deleteCloudinaryPublicIds(existingDraft.galleryImagePublicIds);
-        await Blog.findByIdAndDelete(existingDraft._id);
-      }
     }
 
     const generatedSlug = await generateUniqueSlug({
@@ -338,7 +317,7 @@ exports.createBlog = async (req, res) => {
       cloudinaryPublicId: coverPublicIdResult.publicId || null,
       galleryImages: galleryImagesArray,
       galleryImagePublicIds: galleryPublicIdsResult.publicIds,
-      videoUrls: videoUrlsArray,
+      ...editorFields,
       metaDescription: metaDescription || null,
       slug: generatedSlug,
       slugHistory: [],
@@ -387,8 +366,14 @@ exports.getBlogs = async (req, res) => {
     const { author, tag, draft, cursor } = req.query;
     const useCursor = shouldUseCursorPagination(req.query);
     const limit = parseLimit(req.query.limit);
+    const personalized = Boolean(req.user?._id && !author && draft === undefined);
     const filter = {};
-    const canUseListCache = draft !== 'true';
+    const canUseListCache = draft !== 'true' && !personalized;
+    if (personalized) {
+      res.set('Cache-Control', 'private, no-store');
+      const hidden = await loadHidden(req.user._id);
+      if (hidden.length) Object.assign(filter, filterRecommendations(hidden, 'blog'));
+    }
     const viewerId = String(req.user?._id || 'anon');
     if (author && !mongoose.Types.ObjectId.isValid(author)) {
       return res.status(400).json({ success: false, message: 'Invalid author id' });
@@ -628,6 +613,8 @@ exports.getBlog = async (req, res) => {
 
 exports.getRelatedBlogContent = async (req, res) => {
   try {
+    res.set('Cache-Control', 'private, no-store');
+    const hidden = await loadHidden(req.user?._id);
     const limit = Math.max(4, Math.min(Number(req.query.limit) || 10, 16));
     const resolved = await resolveDocumentByIdOrSlug(Blog, req.params.id);
     const blog = resolved.doc;
@@ -648,15 +635,15 @@ exports.getRelatedBlogContent = async (req, res) => {
     const differentAuthorFilter = currentAuthorId ? { author: { $ne: currentAuthorId } } : {};
 
     const [articles, blogs, shorts] = await Promise.all([
-      Article.find({ isDraft: false, isScheduled: false, ...differentAuthorFilter, ...categoryFilter })
+      Article.find(filterRecommendations(hidden, 'article', { isDraft: false, isScheduled: false, ...differentAuthorFilter, ...categoryFilter }))
         .populate('author', 'fullName username profileImage isGuest role isVerified')
         .sort({ views: -1, createdAt: -1 })
         .limit(limit * 2),
-      Blog.find({ _id: { $ne: blog._id }, isDraft: false, isScheduled: false, ...differentAuthorFilter, ...categoryFilter })
+      Blog.find(filterRecommendations(hidden, 'blog', { _id: { $ne: blog._id }, isDraft: false, isScheduled: false, ...differentAuthorFilter, ...categoryFilter }))
         .populate('author', 'fullName username profileImage isGuest role isVerified')
         .sort({ views: -1, createdAt: -1 })
         .limit(limit * 2),
-      Short.find({ isDraft: false, isScheduled: false, ...differentAuthorFilter, ...categoryFilter })
+      Short.find(filterRecommendations(hidden, 'short', { isDraft: false, isScheduled: false, ...differentAuthorFilter, ...categoryFilter }))
         .populate('author', 'fullName username profileImage isGuest role isVerified')
         .sort({ views: -1, createdAt: -1 })
         .limit(limit * 2),
@@ -683,15 +670,15 @@ exports.getRelatedBlogContent = async (req, res) => {
     if (ranked.length < limit) {
       const fallbackLimit = (limit - ranked.length) * 2;
       const [fallbackArticles, fallbackBlogs, fallbackShorts] = await Promise.all([
-        Article.find({ isDraft: false, isScheduled: false, ...differentAuthorFilter })
+        Article.find(filterRecommendations(hidden, 'article', { isDraft: false, isScheduled: false, ...differentAuthorFilter }))
           .populate('author', 'fullName username profileImage isGuest role isVerified')
           .sort({ views: -1, createdAt: -1 })
           .limit(fallbackLimit),
-        Blog.find({ _id: { $ne: blog._id }, isDraft: false, isScheduled: false, ...differentAuthorFilter })
+        Blog.find(filterRecommendations(hidden, 'blog', { _id: { $ne: blog._id }, isDraft: false, isScheduled: false, ...differentAuthorFilter }))
           .populate('author', 'fullName username profileImage isGuest role isVerified')
           .sort({ views: -1, createdAt: -1 })
           .limit(fallbackLimit),
-        Short.find({ isDraft: false, isScheduled: false, ...differentAuthorFilter })
+        Short.find(filterRecommendations(hidden, 'short', { isDraft: false, isScheduled: false, ...differentAuthorFilter }))
           .populate('author', 'fullName username profileImage isGuest role isVerified')
           .sort({ views: -1, createdAt: -1 })
           .limit(fallbackLimit),
@@ -730,6 +717,8 @@ exports.getRelatedBlogContent = async (req, res) => {
 
 exports.getAuthorBlogContent = async (req, res) => {
   try {
+    res.set('Cache-Control', 'private, no-store');
+    const hidden = await loadHidden(req.user?._id);
     const limit = Math.max(4, Math.min(Number(req.query.limit) || 10, 16));
     const resolved = await resolveDocumentByIdOrSlug(Blog, req.params.id);
     const blog = resolved.doc;
@@ -749,15 +738,15 @@ exports.getAuthorBlogContent = async (req, res) => {
       .filter(Boolean));
 
     const [articles, blogs, shorts] = await Promise.all([
-      Article.find({ author: authorId, isDraft: false, isScheduled: false })
+      Article.find(filterRecommendations(hidden, 'article', { author: authorId, isDraft: false, isScheduled: false }))
         .populate('author', 'fullName username profileImage isGuest role isVerified')
         .sort({ views: -1, createdAt: -1 })
         .limit(limit * 2),
-      Blog.find({ _id: { $ne: blog._id }, author: authorId, isDraft: false, isScheduled: false })
+      Blog.find(filterRecommendations(hidden, 'blog', { _id: { $ne: blog._id }, author: authorId, isDraft: false, isScheduled: false }))
         .populate('author', 'fullName username profileImage isGuest role isVerified')
         .sort({ views: -1, createdAt: -1 })
         .limit(limit * 2),
-      Short.find({ author: authorId, isDraft: false, isScheduled: false })
+      Short.find(filterRecommendations(hidden, 'short', { author: authorId, isDraft: false, isScheduled: false }))
         .populate('author', 'fullName username profileImage isGuest role isVerified')
         .sort({ views: -1, createdAt: -1 })
         .limit(limit * 2),
@@ -819,23 +808,23 @@ exports.updateBlog = async (req, res) => {
       metaDescription,
       slug,
       isScheduled,
-      scheduledPublishDate,
-      videoUrls
+      scheduledPublishDate
     } = req.body;
     const hasProductLinkInput = ['linkedProduct', 'linkedProducts', 'externalProductLinks', 'isPromoPost']
       .some(key => Object.prototype.hasOwnProperty.call(req.body, key));
     const productLinks = hasProductLinkInput ? normalizeProductLinks(req.body) : null;
     
     // Validate scheduled date
-    if (isScheduled && scheduledPublishDate) {
+    if (isScheduled) {
       const scheduleDate = new Date(scheduledPublishDate);
-      if (scheduleDate <= new Date()) {
+      if (!Number.isFinite(scheduleDate.getTime()) || scheduleDate <= new Date()) {
         return res.status(400).json({ success: false, message: 'Scheduled date must be in the future' });
       }
     }
     
     const tagArray = tags ? tags.split(',').map(tag => tag.trim()).filter(tag => tag) : blog.tags;
-    const videoUrlsArray = videoUrls !== undefined ? (Array.isArray(videoUrls) ? videoUrls : JSON.parse(videoUrls)).filter(url => url.trim()) : blog.videoUrls;
+    const editorFields = getEditorFields(req.body, blog);
+    if (editorFields.error) return res.status(400).json({ success: false, message: editorFields.error });
     const galleryImagesArray = galleryImages !== undefined ? normalizeStringArray(galleryImages) : blog.galleryImages;
     const galleryImagePublicIdsArray = galleryImagePublicIds !== undefined
       ? normalizeStringArray(galleryImagePublicIds)
@@ -854,29 +843,6 @@ exports.updateBlog = async (req, res) => {
     const publishingFromDraft =
       (blog.isDraft || blog.isScheduled) && isDraft === false && !isScheduled;
 
-    // If changing from draft/scheduled to published, delete any other draft with same title
-    if (publishingFromDraft) {
-      const otherDraft = await Blog.findOne({ 
-        title: title || blog.title, 
-        author: req.user._id, 
-        isDraft: true,
-        _id: { $ne: blog._id }
-      });
-      
-      if (otherDraft) {
-        if (otherDraft.cloudinaryPublicId) {
-          const cloudinary = require('../utils/cloudinary');
-          try {
-            await cloudinary.uploader.destroy(otherDraft.cloudinaryPublicId);
-          } catch (err) {
-            logError('Cloudinary delete error:', err);
-          }
-        }
-        await deleteCloudinaryPublicIds(otherDraft.galleryImagePublicIds);
-        await Blog.findByIdAndDelete(otherDraft._id);
-      }
-    }
-
     blog.title = title || blog.title;
     blog.content = content || blog.content;
     blog.tags = tagArray;
@@ -885,7 +851,7 @@ exports.updateBlog = async (req, res) => {
     blog.cloudinaryPublicId = coverPublicIdResult.publicId || null;
     blog.galleryImages = galleryImagesArray;
     blog.galleryImagePublicIds = galleryPublicIdsResult.publicIds;
-    blog.videoUrls = videoUrlsArray;
+    Object.assign(blog, editorFields);
     blog.metaDescription = metaDescription !== undefined ? metaDescription : blog.metaDescription;
     if (productLinks) {
       blog.linkedProduct = productLinks.linkedProduct;
@@ -907,10 +873,20 @@ exports.updateBlog = async (req, res) => {
 
     blog.isDraft = isScheduled ? true : (isDraft !== undefined ? isDraft : blog.isDraft);
     blog.isScheduled = isScheduled !== undefined ? isScheduled : blog.isScheduled;
-    blog.scheduledPublishDate = isScheduled ? scheduledPublishDate : null;
+    if (isScheduled !== undefined) blog.scheduledPublishDate = isScheduled ? scheduledPublishDate : null;
     blog.updatedAt = Date.now();
 
-    await blog.save();
+    if (req.body.draftOnly === true) {
+      blog.$where = { isDraft: true, isScheduled: false };
+    }
+    try {
+      await blog.save();
+    } catch (error) {
+      if (error.name === 'DocumentNotFoundError' || error.name === 'VersionError') {
+        return res.status(409).json({ message: 'The post changed. Reload before saving again.' });
+      }
+      throw error;
+    }
     await invalidateBlogPublishCache();
     triggerSearchIndexRefresh('blog:update');
 

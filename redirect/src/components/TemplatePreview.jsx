@@ -60,8 +60,10 @@ const TemplatePreview = ({
   onClose,
   selectedTemplateId = CUSTOM_ARTICLE_TEMPLATE_ID,
   customTemplate,
-  onApplyTemplate
+  onApplyTemplate,
+  variant = 'default',
 }) => {
+  const isSeller = variant === 'seller';
   const previewTemplates = CUSTOM_STUDIO_PREVIEW_TEMPLATES;
   const [currentTemplateIndex, setCurrentTemplateIndex] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -562,14 +564,14 @@ const TemplatePreview = ({
   };
 
   return (
-    <div className={`fixed inset-0 z-[9999] bg-slate-950/95 ${isFullscreen ? '' : 'p-3 sm:p-5'}`}>
+    <div className={`fixed inset-0 z-[9999] ${isSeller ? 'sd-theme sd-create-template-backdrop' : 'bg-slate-950/95'} ${isFullscreen ? '' : 'p-3 sm:p-5'}`}>
       {!isFullscreen && (
-        <div className="absolute top-0 left-0 right-0 z-20 border-b border-slate-700 bg-slate-900/95 backdrop-blur-md">
+        <div className={`absolute top-0 left-0 right-0 z-20 ${isSeller ? 'sd-create-template-bar' : 'border-b border-slate-700 bg-slate-900/95 backdrop-blur-md'}`}>
           <div className="mx-auto flex max-w-[1400px] flex-col gap-2 px-3 py-2 sm:flex-row sm:items-center sm:gap-2 sm:px-4 sm:py-3">
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[10px] font-semibold uppercase tracking-[0.12em] text-cyan-300 sm:text-xs">Template Preview Studio</p>
-              <h3 className="truncate text-sm font-semibold text-slate-100 sm:text-lg">{currentTemplate.name}</h3>
-              <p className="hidden truncate text-xs text-slate-400 md:block">{currentTemplate.description}</p>
+              <p className={`truncate text-[10px] font-semibold uppercase tracking-[0.12em] sm:text-xs ${isSeller ? '' : 'text-cyan-300'}`} style={isSeller ? { color: 'var(--sd-brand-primary)' } : undefined}>Template Preview Studio</p>
+              <h3 className={`truncate text-sm font-semibold sm:text-lg ${isSeller ? 'sd-display' : 'text-slate-100'}`} style={isSeller ? { color: 'var(--sd-text-primary)' } : undefined}>{currentTemplate.name}</h3>
+              <p className={`hidden truncate text-xs md:block ${isSeller ? '' : 'text-slate-400'}`} style={isSeller ? { color: 'var(--sd-text-secondary)' } : undefined}>{currentTemplate.description}</p>
             </div>
 
             <div
@@ -835,14 +837,14 @@ const TemplatePreview = ({
       )}
 
       {showCustomSaveModal && (
-        <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/70 px-4">
-          <div className="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
-            <h4 className="text-lg font-semibold text-slate-100">Save Custom Template Name</h4>
-            <p className="mt-1 text-sm text-slate-400">
+        <div className={isSeller ? 'sd-home-modal-backdrop' : 'absolute inset-0 z-40 flex items-center justify-center bg-slate-950/70 px-4'} style={isSeller ? { position: 'absolute', zIndex: 40 } : undefined}>
+          <div className={isSeller ? 'sd-home-modal-card w-full' : 'w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl'} style={isSeller ? { maxWidth: '26rem' } : undefined}>
+            <h4 className={isSeller ? 'sd-display text-lg font-bold' : 'text-lg font-semibold text-slate-100'} style={isSeller ? { color: 'var(--sd-text-primary)' } : undefined}>Save Custom Template Name</h4>
+            <p className={isSeller ? 'mt-1 text-sm' : 'mt-1 text-sm text-slate-400'} style={isSeller ? { color: 'var(--sd-text-secondary)' } : undefined}>
               Save this template name for reuse. If the name already exists, it will be updated.
             </p>
 
-            <label className="mt-4 block text-sm text-slate-300">
+            <label className={isSeller ? 'mt-4 block sd-create-label !flex-col !items-stretch' : 'mt-4 block text-sm text-slate-300'}>
               Template Name
               <input
                 autoFocus
@@ -850,7 +852,7 @@ const TemplatePreview = ({
                 placeholder="Enter template name"
                 value={customTemplateNameInput}
                 onChange={(event) => setCustomTemplateNameInput(event.target.value)}
-                className="mt-2 w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-slate-100"
+                className={isSeller ? 'mt-1.5 sd-create-input' : 'mt-2 w-full rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-slate-100'}
               />
             </label>
 
@@ -870,7 +872,7 @@ const TemplatePreview = ({
               <button
                 type="button"
                 onClick={handleCancelCustomTemplateSave}
-                className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-700"
+                className={isSeller ? 'sd-home-btn-secondary' : 'rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm font-semibold text-slate-100 transition hover:bg-slate-700'}
               >
                 Cancel
               </button>
@@ -878,11 +880,13 @@ const TemplatePreview = ({
                 type="button"
                 onClick={handleSaveCustomTemplateName}
                 disabled={!customTemplateNameCanSave}
-                className={`rounded-lg px-3 py-2 text-sm font-semibold transition ${
-                  customTemplateNameCanSave
-                    ? 'bg-emerald-600 text-white hover:bg-emerald-500'
-                    : 'cursor-not-allowed bg-emerald-900/40 text-emerald-200/60'
-                }`}
+                className={isSeller
+                  ? 'sd-home-btn-primary'
+                  : `rounded-lg px-3 py-2 text-sm font-semibold transition ${
+                    customTemplateNameCanSave
+                      ? 'bg-emerald-600 text-white hover:bg-emerald-500'
+                      : 'cursor-not-allowed bg-emerald-900/40 text-emerald-200/60'
+                  }`}
               >
                 {customTemplateNameExists ? 'Update' : 'Save'}
               </button>

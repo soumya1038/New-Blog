@@ -76,6 +76,9 @@ const deleteUploadedImage = async (req, res) => {
       return res.status(403).json({ success: false, message: 'Not authorized to delete this image' });
     }
 
+    if (req.query.unusedOnly === 'true' && await userOwnsReferencedPublicId(userId, publicId)) {
+      return res.json({ success: true, retained: true });
+    }
     await cloudinary.uploader.destroy(publicId);
     return res.json({ success: true, message: 'Image deleted successfully' });
   } catch (error) {
@@ -209,6 +212,20 @@ router.delete('/delete-image', protect, deleteUploadedImage);
 router.delete('/delete-image/:publicId', protect, deleteUploadedImage);
 
 router.post('/', protect, trackActivity, createBlog);
+const preferences = require('../services/readingPreferences');
+const { createRedisBackedRateLimiter, getUserOrIpRateLimitKey } = require('../utils/rateLimiterFactory');
+const preferenceLimit = createRedisBackedRateLimiter({
+  windowMs: 60000, max: 30, prefix: 'reading-preferences', keyGenerator: getUserOrIpRateLimitKey,
+  message: 'Please wait before changing recommendations again.'
+});
+const readerAction = handler => (req, res) => {
+  if (req.user.isGuest) return res.status(403).json({ message: 'Sign in to manage recommendations.' });
+  return handler(req, res).catch(error => sendSafeServerError(res, '[readingPreferences] failed:', error, 'Unable to update recommendations.'));
+};
+router.get('/preferences', protect, readerAction(preferences.read));
+router.put('/:id/preferences', protect, preferenceLimit, readerAction(preferences.hide));
+router.delete('/preferences/:entry', protect, preferenceLimit, readerAction(preferences.undo));
+router.get('/subcategories', (_req, res) => res.json(require('../utils/editorFields').subcategories));
 router.get('/', optionalAuth, getBlogs);
 router.get('/short/all', getShortBlogs);
 router.get('/:id/related', optionalAuth, getRelatedBlogContent);

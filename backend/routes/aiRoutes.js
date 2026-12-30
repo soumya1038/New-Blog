@@ -1,6 +1,6 @@
 const express = require('express');
 const {
-  generateBlog,
+  scanWriting,
   generateBio,
   improveContent,
   generateTitles,
@@ -33,7 +33,7 @@ const aiRequestLimiter = createRedisBackedRateLimiter({
   }),
 });
 
-router.post('/generate-blog', protect, aiRequestLimiter, generateBlog);
+router.post('/scan', protect, aiRequestLimiter, scanWriting);
 router.post('/generate-bio', protect, aiRequestLimiter, generateBio);
 router.post('/generate-description', protect, aiRequestLimiter, generateDescription);
 router.post('/improve-content', protect, aiRequestLimiter, improveContent);

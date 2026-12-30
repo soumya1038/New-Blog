@@ -5,6 +5,8 @@ const articleSchema = new mongoose.Schema({
   content: { type: String, required: true },
   author: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   tags: [{ type: String }],
+  subheading: { type: String, trim: true, maxlength: 140, default: '' },
+  subcategory: { type: String, maxlength: 80, default: '' },
   category: { type: String, default: 'General' },
   coverImage: { type: String },
   cloudinaryPublicId: { type: String },
@@ -74,6 +76,7 @@ articleSchema.pre('save', function() {
 articleSchema.index({ slugHistory: 1 });
 articleSchema.index({ createdAt: -1, _id: -1 });
 articleSchema.index({ isDraft: 1, createdAt: -1 });
+articleSchema.index({ author: 1, updatedAt: -1, _id: -1 }, { partialFilterExpression: { isDraft: true } });
 articleSchema.index({ isScheduled: 1, isDraft: 1, scheduledPublishDate: 1 });
 articleSchema.index(
   {

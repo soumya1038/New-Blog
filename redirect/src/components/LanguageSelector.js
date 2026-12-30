@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FaGlobe } from 'react-icons/fa';
+import { Globe } from 'lucide-react';
 
-const LanguageSelector = () => {
+const LanguageSelector = ({ variant = 'default' }) => {
   const { i18n } = useTranslation();
   const [showDropdown, setShowDropdown] = useState(false);
 
@@ -33,6 +34,71 @@ const LanguageSelector = () => {
     i18n.changeLanguage(code);
     setShowDropdown(false);
   };
+
+  useEffect(() => {
+    if (!showDropdown) return undefined;
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') setShowDropdown(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [showDropdown]);
+
+  if (variant === 'seller') {
+    return (
+      <div className="relative">
+        <button
+          type="button"
+          onClick={() => setShowDropdown(!showDropdown)}
+          aria-expanded={showDropdown}
+          aria-haspopup="listbox"
+          aria-label={`Language: ${currentLanguage.name}`}
+          title={currentLanguage.name}
+          className="sd-icon-btn"
+          style={{ width: 'auto', padding: '0 10px', gap: 6, fontSize: '0.8125rem' }}
+        >
+          <Globe size={16} strokeWidth={1.75} aria-hidden="true" />
+          <span className="hidden xl:inline">{currentLanguage.code.toUpperCase()}</span>
+        </button>
+
+        {showDropdown && (
+          <>
+            <div
+              className="fixed inset-0 z-40"
+              onClick={() => setShowDropdown(false)}
+            />
+            <div
+              role="listbox"
+              aria-label="Select language"
+              className="sd-home-lang-menu"
+            >
+              {languages.map((lang) => {
+                const isSelected = i18n.language === lang.code;
+                return (
+                  <button
+                    key={lang.code}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    onClick={() => changeLanguage(lang.code)}
+                    className="sd-dropdown-item"
+                    style={isSelected ? {
+                      background: 'color-mix(in srgb, var(--sd-brand-primary) 16%, var(--sd-bg-surface-2))',
+                      color: 'var(--sd-text-primary)',
+                      fontWeight: 600,
+                    } : undefined}
+                  >
+                    <span>{lang.flag}</span>
+                    <span>{lang.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="relative">

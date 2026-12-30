@@ -1,0 +1,36 @@
+.editorial-dialog.sd-home-modal-card {
+  position: fixed;
+  max-width: 32rem;
+  width: min(32rem, calc(100vw - 2rem));
+  max-height: 85dvh;
+  margin: auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--sd-text-primary);
+  background: var(--sd-bg-surface);
+  border: 1px solid var(--sd-border);
+  padding: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.editorial-dialog::backdrop { background: rgb(15 16 8 / 55%); }
+.editorial-dialog :is(label, p, fieldset) { display: block; margin-block: .8rem; font-size: .9rem; }
+.editorial-dialog :is(select, textarea, input[type="text"]) {
+  display: block;
+  width: 100%;
+  padding: .6rem;
+  margin-top: .35rem;
+  background: var(--sd-bg-surface);
+  color: inherit;
+  border: 1px solid var(--sd-border-strong);
+  border-radius: .6rem;
+}
+.editorial-dialog .editorial-choice {
+  padding: .7rem;
+  border: 1px solid var(--sd-border);
+  border-radius: .65rem;
+  cursor: pointer;
+}
+.editorial-dialog .editorial-choice:has(:checked) { border-color: var(--sd-brand-primary); }
+.editorial-dialog .editorial-actions { display: flex; justify-content: end; gap: .5rem; flex-wrap: wrap; margin-top: 1rem; }
+.editorial-dialog :focus-visible { outline: 2px solid var(--sd-brand-primary); outline-offset: 2px; }
+.editorial-dialog button { min-height: 40px; }

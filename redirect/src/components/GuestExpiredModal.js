@@ -1,14 +1,60 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { TbBrandAmongUs } from 'react-icons/tb';
+import { Clock } from 'lucide-react';
 
-const GuestExpiredModal = ({ onClose }) => {
+const GuestExpiredModal = ({ onClose, variant = 'default' }) => {
   const navigate = useNavigate();
 
   const handleLogin = () => {
     onClose();
     navigate('/login');
   };
+
+  if (variant === 'seller') {
+    return (
+      <div className="sd-theme sd-home-modal-backdrop">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Guest Session Expired"
+          className="sd-home-modal-card text-center"
+        >
+          <div className="sd-home-modal-icon-badge sd-home-modal-icon-badge--warn mx-auto mb-4">
+            <Clock size={20} strokeWidth={1.75} aria-hidden="true" />
+          </div>
+          <h2 className="sd-display text-xl font-bold mb-3" style={{ color: 'var(--sd-text-primary)' }}>
+            Guest Session Expired
+          </h2>
+
+          <div className="sd-home-modal-notice sd-home-modal-notice--danger text-left mb-5">
+            <p className="text-sm m-0 mb-1" style={{ color: 'var(--sd-text-primary)' }}>
+              Your 12-hour guest session has ended.
+            </p>
+            <p className="text-xs m-0" style={{ color: 'var(--sd-danger)' }}>
+              All your data has been permanently deleted as per guest policy.
+            </p>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <button type="button" onClick={handleLogin} className="sd-home-btn-primary w-full">
+              Login or Register
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                navigate('/');
+              }}
+              className="sd-home-btn-secondary w-full"
+            >
+              Continue as Guest
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 theme-modal-overlay flex items-center justify-center z-50 p-4">

@@ -8,6 +8,19 @@ import { BiDotsVerticalRounded } from 'react-icons/bi';
 import { MdDelete, MdEdit } from 'react-icons/md';
 import { GoVerified } from 'react-icons/go';
 import { TbBrandAmongUs } from 'react-icons/tb';
+import {
+  BadgeCheck,
+  ChevronDown,
+  ChevronUp,
+  Heart,
+  MoreVertical,
+  Pencil,
+  Pin,
+  ThumbsDown,
+  ThumbsUp,
+  Trash2,
+  UserRound,
+} from 'lucide-react';
 import { AuthContext } from '../context/AuthContext';
 import Avatar from './Avatar';
 
@@ -106,7 +119,9 @@ const EnhancedComment = ({
   showAuthorBadge = false,
   depth = 0,
   maxDepth = MAX_VISUAL_DEPTH,
+  variant = 'default',
 }) => {
+  const isSeller = variant === 'seller';
   const { user } = useContext(AuthContext);
   const [showReplyInput, setShowReplyInput] = useState(false);
   const [replyText, setReplyText] = useState('');
@@ -179,7 +194,9 @@ const EnhancedComment = ({
         <div className="nb-comment-body">
           <div className="nb-comment-main">
             {comment.isPinned && (
-              <BsPinAngleFill className="nb-comment-pin" aria-label="Pinned comment" />
+              isSeller
+                ? <Pin size={12} strokeWidth={1.9} fill="currentColor" className="nb-comment-pin" aria-label="Pinned comment" />
+                : <BsPinAngleFill className="nb-comment-pin" aria-label="Pinned comment" />
             )}
 
             <div className="nb-comment-header">
@@ -189,10 +206,12 @@ const EnhancedComment = ({
                   <span className="nb-comment-author-badge">Author</span>
                 )}
                 {(author?.isGuest || author?.role === 'guest') ? (
-                  <TbBrandAmongUs className="text-purple-500" size={14} title="Guest User" />
+                  isSeller
+                    ? <UserRound size={13} strokeWidth={1.9} aria-hidden="true" title="Guest User" />
+                    : <TbBrandAmongUs className="text-purple-500" size={14} title="Guest User" />
                 ) : author?.isVerified ? (
                   <span className="nb-comment-verified" title="Verified">
-                    <GoVerified size={9} />
+                    {isSeller ? <BadgeCheck size={11} strokeWidth={2} aria-hidden="true" /> : <GoVerified size={9} />}
                   </span>
                 ) : null}
               </Link>
@@ -231,7 +250,9 @@ const EnhancedComment = ({
                 className={`nb-comment-action ${isLiked ? 'nb-comment-action--active' : ''}`}
                 aria-label="Like comment"
               >
-                {isLiked ? <AiFillLike /> : <AiOutlineLike />}
+                {isSeller
+                  ? <ThumbsUp size={13} strokeWidth={1.9} fill={isLiked ? 'currentColor' : 'none'} aria-hidden="true" />
+                  : (isLiked ? <AiFillLike /> : <AiOutlineLike />)}
                 {comment.likes?.length > 0 && <span>{comment.likes.length}</span>}
               </button>
 
@@ -241,7 +262,9 @@ const EnhancedComment = ({
                 className={`nb-comment-action ${isDisliked ? 'nb-comment-action--active' : ''}`}
                 aria-label="Dislike comment"
               >
-                <AiOutlineDislike />
+                {isSeller
+                  ? <ThumbsDown size={13} strokeWidth={1.9} fill={isDisliked ? 'currentColor' : 'none'} aria-hidden="true" />
+                  : <AiOutlineDislike />}
                 {comment.dislikes?.length > 0 && <span>{comment.dislikes.length}</span>}
               </button>
 
@@ -255,10 +278,10 @@ const EnhancedComment = ({
                   {comment.isHearted ? (
                     <span className="nb-comment-heart-mark">
                       <Avatar user={postOwner} size="xs" />
-                      <FiHeart />
+                      {isSeller ? <Heart size={12} strokeWidth={2} fill="currentColor" aria-hidden="true" /> : <FiHeart />}
                     </span>
                   ) : (
-                    <FiHeart />
+                    isSeller ? <Heart size={13} strokeWidth={1.9} aria-hidden="true" /> : <FiHeart />
                   )}
                 </button>
               )}
@@ -279,7 +302,7 @@ const EnhancedComment = ({
                     className="nb-comment-menu-button"
                     aria-label="Comment actions"
                   >
-                    <BiDotsVerticalRounded />
+                    {isSeller ? <MoreVertical size={15} strokeWidth={1.9} aria-hidden="true" /> : <BiDotsVerticalRounded />}
                   </button>
                   {showMenu && (
                     <div className="nb-comment-menu-popover">
@@ -291,7 +314,9 @@ const EnhancedComment = ({
                             setShowMenu(false);
                           }}
                         >
-                          {comment.isPinned ? <BsPinAngleFill /> : <BsPinAngle />}
+                          {isSeller
+                            ? <Pin size={13} strokeWidth={1.9} fill={comment.isPinned ? 'currentColor' : 'none'} aria-hidden="true" />
+                            : (comment.isPinned ? <BsPinAngleFill /> : <BsPinAngle />)}
                           {comment.isPinned ? 'Unpin' : 'Pin'}
                         </button>
                       )}
@@ -303,7 +328,7 @@ const EnhancedComment = ({
                             setShowMenu(false);
                           }}
                         >
-                          <MdEdit />
+                          {isSeller ? <Pencil size={13} strokeWidth={1.9} aria-hidden="true" /> : <MdEdit />}
                           Edit
                         </button>
                       )}
@@ -317,7 +342,7 @@ const EnhancedComment = ({
                           disabled={deletingComment === comment._id}
                           className="nb-comment-danger-button"
                         >
-                          <MdDelete />
+                          {isSeller ? <Trash2 size={13} strokeWidth={1.9} aria-hidden="true" /> : <MdDelete />}
                           {deletingComment === comment._id
                             ? (canEditOwnComment ? 'Deleting...' : 'Removing...')
                             : (canEditOwnComment ? 'Delete' : 'Remove')}
@@ -373,7 +398,9 @@ const EnhancedComment = ({
               className="nb-comment-toggle"
               disabled={repliesLoading}
             >
-              {repliesVisible ? <HiArrowUp /> : <HiArrowDown />}
+              {isSeller
+                ? (repliesVisible ? <ChevronUp size={13} strokeWidth={1.9} aria-hidden="true" /> : <ChevronDown size={13} strokeWidth={1.9} aria-hidden="true" />)
+                : (repliesVisible ? <HiArrowUp /> : <HiArrowDown />)}
               {repliesLoading
                 ? 'Loading replies...'
                 : `${replyCount} ${replyCount === 1 ? 'reply' : 'replies'}`}
@@ -417,6 +444,7 @@ const EnhancedComment = ({
                         showAuthorBadge={showAuthorBadge}
                         depth={nextDepth}
                         maxDepth={maxDepth}
+                        variant={variant}
                       />
                     </div>
                   ))}
@@ -427,7 +455,7 @@ const EnhancedComment = ({
                       className="nb-comment-toggle"
                       disabled={repliesLoading}
                     >
-                      <HiArrowUp />
+                      {isSeller ? <ChevronUp size={13} strokeWidth={1.9} aria-hidden="true" /> : <HiArrowUp />}
                       Hide replies
                     </button>
                   </div>

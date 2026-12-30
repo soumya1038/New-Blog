@@ -1,3 +1,5 @@
+import PostVideos from '../components/PostVideos';
+import BlogFeedback from '../components/BlogFeedback';
 import React, { useState, useEffect, useContext, useMemo, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -7,13 +9,43 @@ import { AuthContext } from '../context/AuthContext';
 import api from '../services/api';
 import socketService from '../services/socket';
 import SafeMarkdown from '../components/SafeMarkdown';
-import { FaHeart, FaComment, FaClock, FaEdit, FaTrash, FaArrowLeft, FaShare, FaRetweet, FaTimes, FaFacebook, FaLinkedin, FaWhatsapp, FaEnvelope, FaLink, FaUserPlus, FaUserCheck, FaChevronDown, FaChevronUp, FaEye, FaLock, FaExternalLinkAlt, FaRegBookmark, FaRegCommentDots, FaFeatherAlt } from 'react-icons/fa';
-import { FaXTwitter } from 'react-icons/fa6';
-import { GoVerified } from 'react-icons/go';
-import { BiMenuAltRight } from 'react-icons/bi';
-import { TbBrandAmongUs, TbBrandBlogger } from 'react-icons/tb';
-import { MdOutlineSwitchAccessShortcutAdd } from 'react-icons/md';
-import { RxVideo } from 'react-icons/rx';
+import {
+  ArrowRight,
+  AtSign,
+  BadgeCheck,
+  BookOpen,
+  Bookmark,
+  Briefcase,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Feather,
+  FileText,
+  Flag,
+  Globe,
+  Heart,
+  Link2,
+  ListFilter,
+  Lock,
+  Mail,
+  MessageCircle,
+  MessageSquarePlus,
+  MoreVertical,
+  Pencil,
+  Repeat2,
+  Share2,
+  Trash2,
+  UserCheck,
+  UserPlus,
+  UserRound,
+  UserX,
+  Video,
+  X,
+  Zap,
+} from 'lucide-react';
 import { BlogDetailSkeleton } from '../components/SkeletonLoader';
 import soundNotification from '../utils/soundNotifications';
 import { BarLoader, ScaleLoader } from 'react-spinners';
@@ -23,7 +55,12 @@ import AudioControls from '../components/AudioControls';
 import ScrollToTop from '../components/ScrollToTop';
 import EnhancedComment from '../components/EnhancedComment';
 import StatusViewer from '../components/StatusViewer';
+import LivingDotfield from '../components/seller/LivingDotfield';
+import ChevronLeftIcon from '../components/icons/ChevronLeftIcon';
 import SEOHead from '../components/SEOHead';
+import '../components/SellerDashboardLayout.css';
+import './Home.css';
+import './BlogDetail.css';
 import { bumpReplyCount, removeCommentFromReplyMap, updateCommentsById, updateReplyMapById } from '../utils/commentTree';
 import TwoFactorVerificationModal from '../components/TwoFactorVerificationModal';
 import SensitiveActionAuthModal from '../components/SensitiveActionAuthModal';
@@ -46,6 +83,7 @@ import {
   SAFE_EMBED_REFERRER_POLICY,
   getSafeHttpUrl,
   getSafeDirectVideoUrl,
+  getSafeImageUrl,
   getSafeVideoRenderInfo,
 } from '../utils/safeMediaUrls';
 
@@ -224,9 +262,9 @@ const getRelatedTypeLabel = (type) => {
 };
 
 const getRelatedTypeIcon = (type) => {
-  if (type === 'article') return FaFeatherAlt;
-  if (type === 'short') return MdOutlineSwitchAccessShortcutAdd;
-  return TbBrandBlogger;
+  if (type === 'article') return Feather;
+  if (type === 'short') return Zap;
+  return BookOpen;
 };
 
 const getRelatedTypeClass = (type) => {
@@ -274,9 +312,9 @@ const RelatedContentCard = ({ item, variant = 'split', mobileVariant = '' }) => 
         <strong>{item.title || 'Untitled content'}</strong>
         <small>{getRelatedExcerpt(item)}</small>
         <span className="article-related-stats">
-          <span><FaEye /> {compactCount(item.views || 0)}</span>
-          <span><FaHeart /> {compactCount(item.likeCount || item.likes?.length || 0)}</span>
-          <span><FaRegCommentDots /> {compactCount(item.commentCount || 0)}</span>
+          <span><Eye size={13} strokeWidth={1.8} aria-hidden="true" /> {compactCount(item.views || 0)}</span>
+          <span><Heart size={13} strokeWidth={1.8} aria-hidden="true" /> {compactCount(item.likeCount || item.likes?.length || 0)}</span>
+          <span><MessageCircle size={13} strokeWidth={1.8} aria-hidden="true" /> {compactCount(item.commentCount || 0)}</span>
         </span>
         <span className="article-related-footer">
           <span className="article-related-author-mini">
@@ -287,7 +325,7 @@ const RelatedContentCard = ({ item, variant = 'split', mobileVariant = '' }) => 
             </span>
           </span>
           <span className="article-related-heart">
-            <FaHeart /> {compactCount(item.likeCount || item.likes?.length || 0)}
+            <Heart size={13} strokeWidth={1.8} aria-hidden="true" /> {compactCount(item.likeCount || item.likes?.length || 0)}
           </span>
         </span>
       </span>
@@ -487,7 +525,7 @@ const BlogGalleryDock = ({
                 aria-expanded={productListOpen}
               >
                 <span>{activeProductDots.length} product{activeProductDots.length === 1 ? '' : 's'}</span>
-                {productListOpen ? <FaChevronUp /> : <FaChevronDown />}
+                {productListOpen ? <ChevronUp size={13} strokeWidth={1.9} aria-hidden="true" /> : <ChevronDown size={13} strokeWidth={1.9} aria-hidden="true" />}
               </button>
               {productListOpen && (
                 <div className="blog-product-tag-panel">
@@ -505,7 +543,7 @@ const BlogGalleryDock = ({
                         </span>
                         {tag.external ? (
                           <a href={tag.href} target="_blank" rel="noopener noreferrer">
-                            View <FaExternalLinkAlt />
+                            View <ExternalLink size={12} strokeWidth={1.9} aria-hidden="true" />
                           </a>
                         ) : (
                           <Link to={tag.href}>View</Link>
@@ -530,7 +568,7 @@ const BlogGalleryDock = ({
                 aria-label={`Show ${media.type} ${index + 1} of ${mediaItems.length}`}
                 aria-current={activeIndex === index ? 'true' : undefined}
               >
-                {media.type === 'video' && <RxVideo aria-hidden="true" focusable="false" />}
+                {media.type === 'video' && <Video size={14} strokeWidth={1.9} aria-hidden="true" focusable="false" />}
               </button>
             ))}
           </div>
@@ -559,7 +597,7 @@ const BlogGalleryDock = ({
             onClick={() => setLightboxOpen(false)}
             aria-label="Close image viewer"
           >
-            <FaTimes />
+            <X size={18} strokeWidth={1.9} aria-hidden="true" />
           </button>
           <div className="article-gallery-lightbox-inner" onClick={(event) => event.stopPropagation()}>
             {activeIsVideo ? (
@@ -591,7 +629,7 @@ const BlogGalleryDock = ({
                     onClick={() => goToMedia(index)}
                     aria-label={`Show ${media.type} ${index + 1}`}
                   >
-                    {media.type === 'video' && <RxVideo aria-hidden="true" focusable="false" />}
+                    {media.type === 'video' && <Video size={14} strokeWidth={1.9} aria-hidden="true" focusable="false" />}
                   </button>
                 ))}
               </div>
@@ -602,6 +640,46 @@ const BlogGalleryDock = ({
     </>
   );
 };
+
+const BURST_SPARK_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
+
+const BurstActionIcon = ({ Icon, size = 20, active = false, burstKey = 0 }) => (
+  <span className={`sd-action-burst-wrap${active ? ' is-active' : ''}`}>
+    {active && burstKey > 0 && (
+      <span className="sd-action-burst-layer" key={`burst-${burstKey}`} aria-hidden="true">
+        {BURST_SPARK_ANGLES.map((angle) => (
+          <span
+            key={angle}
+            className="sd-action-spark"
+            style={{ '--spark-angle': `${angle}deg` }}
+          />
+        ))}
+      </span>
+    )}
+    <span
+      className={`sd-action-icon-core${active && burstKey > 0 ? ' sd-action-bump-anim' : ''}`}
+      key={`core-${active ? burstKey : 'idle'}`}
+      style={{ width: size, height: size }}
+    >
+      <Icon
+        size={size}
+        strokeWidth={1.85}
+        className="sd-action-icon-outline"
+        fill="none"
+        aria-hidden="true"
+      />
+      {active && (
+        <Icon
+          size={size}
+          strokeWidth={1.85}
+          className={`sd-action-icon-fill${burstKey > 0 ? ' sd-action-fill-anim' : ''}`}
+          fill="currentColor"
+          aria-hidden="true"
+        />
+      )}
+    </span>
+  </span>
+);
 
 const BlogDetail = () => {
   const { t } = useTranslation();
@@ -614,6 +692,8 @@ const BlogDetail = () => {
   const [newComment, setNewComment] = useState('');
   const [liked, setLiked] = useState(false);
   const [savedBlog, setSavedBlog] = useState(false);
+  const [likeBurstKey, setLikeBurstKey] = useState(0);
+  const [saveBurstKey, setSaveBurstKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [showShareModal, setShowShareModal] = useState(false);
   const [editLoading, setEditLoading] = useState(false);
@@ -638,14 +718,65 @@ const BlogDetail = () => {
   const [editText, setEditText] = useState('');
   const [showStatusViewer, setShowStatusViewer] = useState(false);
   const [showLoginModal, setShowLoginModal] = useState(false);
+  const [feedbackMode, setFeedbackMode] = useState(null);
+  const [preferenceRevision, setPreferenceRevision] = useState(0);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const [showDescriptionModal, setShowDescriptionModal] = useState(false);
+  const [authorAvatarError, setAuthorAvatarError] = useState(false);
+  const [overlayAnimKey, setOverlayAnimKey] = useState(0);
   const [twoFactorPrompt, setTwoFactorPrompt] = useState(null);
   const [sensitiveAuthPrompt, setSensitiveAuthPrompt] = useState(false);
   const [progress, setProgress] = useState(0);
   const readerScrollRef = useRef(null);
   const commentsRef = useRef(null);
+  const moreMenuRef = useRef(null);
+  const backChevronRef = useRef(null);
   const contentId = blog?._id || id;
   const canUseAuthActions = isRegisteredUser(user);
   const requireLogin = (message) => requestLoginRequired({ message });
+
+  useEffect(() => {
+    setAuthorAvatarError(false);
+  }, [blog?.author?.profileImage]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined;
+    const mql = window.matchMedia('(max-width: 767px)');
+    const handleChange = (event) => {
+      if (event.matches) {
+        setOverlayAnimKey((current) => current + 1);
+      }
+    };
+    if (typeof mql.addEventListener === 'function') {
+      mql.addEventListener('change', handleChange);
+      return () => mql.removeEventListener('change', handleChange);
+    }
+    if (typeof mql.addListener === 'function') {
+      mql.addListener(handleChange);
+      return () => mql.removeListener(handleChange);
+    }
+    return undefined;
+  }, []);
+
+  useEffect(() => {
+    if (!showMoreMenu) return undefined;
+    const handleOutside = (event) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(event.target)) {
+        setShowMoreMenu(false);
+      }
+    };
+    const handleEscape = (event) => {
+      if (event.key === 'Escape') {
+        setShowMoreMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [showMoreMenu]);
 
   useEffect(() => {
     if (!contentId) return;
@@ -750,7 +881,7 @@ const BlogDetail = () => {
     return () => {
       cancelled = true;
     };
-  }, [blog?._id]);
+  }, [blog?._id, user?._id, preferenceRevision]);
 
   useEffect(() => {
     const handleNewComment = () => {
@@ -869,6 +1000,7 @@ const BlogDetail = () => {
       setBlog((current) => ({ ...current, likeCount: data.likeCount }));
 
       if (data.liked) {
+        setLikeBurstKey((current) => current + 1);
         soundNotification.playLikeActionSound();
       }
     } catch (error) {
@@ -1140,6 +1272,7 @@ const BlogDetail = () => {
     const nextSaved = !savedBlog;
     setSavedBlog(nextSaved);
     if (nextSaved) {
+      setSaveBurstKey((current) => current + 1);
       saveSavedContentMeta({
         type: 'blog',
         userKey: savedUserKey,
@@ -1162,37 +1295,37 @@ const BlogDetail = () => {
   const shareOptions = [
     {
       name: 'Facebook',
-      icon: <FaFacebook className="text-2xl" />,
+      icon: <Globe size={16} strokeWidth={1.85} aria-hidden="true" />,
       color: 'bg-blue-600 hover:bg-blue-700',
       action: () => window.open(`https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}`, '_blank', 'noopener,noreferrer')
     },
     {
       name: 'Twitter',
-      icon: <FaXTwitter className="text-2xl" />,
+      icon: <AtSign size={16} strokeWidth={1.85} aria-hidden="true" />,
       color: 'bg-black hover:bg-gray-800',
       action: () => window.open(`https://twitter.com/intent/tweet?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareTitle)}`, '_blank', 'noopener,noreferrer')
     },
     {
       name: 'LinkedIn',
-      icon: <FaLinkedin className="text-2xl" />,
+      icon: <Briefcase size={16} strokeWidth={1.85} aria-hidden="true" />,
       color: 'bg-blue-700 hover:bg-blue-800',
       action: () => window.open(`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(shareUrl)}`, '_blank', 'noopener,noreferrer')
     },
     {
       name: 'WhatsApp',
-      icon: <FaWhatsapp className="text-2xl" />,
+      icon: <MessageCircle size={16} strokeWidth={1.85} aria-hidden="true" />,
       color: 'bg-green-500 hover:bg-green-600',
       action: () => window.open(`https://wa.me/?text=${encodeURIComponent(shareTitle + ' ' + shareUrl)}`, '_blank', 'noopener,noreferrer')
     },
     {
       name: 'Email',
-      icon: <FaEnvelope className="text-2xl" />,
+      icon: <Mail size={16} strokeWidth={1.85} aria-hidden="true" />,
       color: 'bg-gray-600 hover:bg-gray-700',
       action: () => window.location.href = `mailto:?subject=${encodeURIComponent(shareTitle)}&body=${encodeURIComponent(shareUrl)}`
     },
     {
       name: 'Copy Link',
-      icon: <FaLink className="text-2xl" />,
+      icon: <Link2 size={16} strokeWidth={1.85} aria-hidden="true" />,
       color: 'bg-gray-800 hover:bg-gray-900',
       action: () => {
         navigator.clipboard.writeText(shareUrl).then(() => {
@@ -1346,9 +1479,12 @@ const BlogDetail = () => {
           image={seoImage}
           type="article"
         />
-        <div className="blog-detail-shell blog-detail-loading-shell" style={{ background: 'var(--blog-page-bg)' }}>
+        <div className="sd-theme lekhon-blog-detail-workspace blog-detail-shell blog-detail-loading-shell">
+          <LivingDotfield isDark={isDark} />
           <div className="reading-progress blog-detail-reading-progress blog-detail-skeleton-progress" />
-          <BlogDetailSkeleton />
+          <div style={{ position: 'relative', zIndex: 1, height: '100%' }}>
+            <BlogDetailSkeleton />
+          </div>
         </div>
       </>
     );
@@ -1366,20 +1502,24 @@ const BlogDetail = () => {
           type="article"
           noIndex={seoNoIndex}
         />
-        <div className="min-h-screen bg-gray-50 dark:bg-gray-900 flex items-center justify-center px-4">
-          <div className="text-center">
+        <div className="sd-theme lekhon-blog-detail-workspace blog-detail-shell flex items-center justify-center px-4">
+          <LivingDotfield isDark={isDark} />
+          <div className="sd-home-modal-card text-center relative z-10" style={{ maxWidth: '28rem' }}>
             <img
               src="/image/failed_to_load.png"
               alt="Blog Not Found"
-              className="w-64 h-64 mx-auto mb-6 object-contain"
+              className="w-48 h-48 mx-auto mb-4 object-contain"
             />
-            <h1 className="text-4xl font-bold text-gray-800 mb-4">{t('Blog Not Found')}</h1>
-            <p className="text-gray-600 mb-8 text-lg">
+            <h1 className="sd-display text-2xl font-bold mb-2 m-0" style={{ color: 'var(--sd-text-primary)' }}>
+              {t('Blog Not Found')}
+            </h1>
+            <p className="text-sm mb-6 m-0" style={{ color: 'var(--sd-text-secondary)' }}>
               {t('The blog you are looking for does not exist or has been removed.')}
             </p>
             <button
+              type="button"
               onClick={() => navigate('/home')}
-              className="bg-blue-600 text-white px-8 py-3 rounded-lg font-semibold hover:bg-blue-700 transition"
+              className="sd-home-btn-primary"
             >
               {t('Go to Home')}
             </button>
@@ -1402,12 +1542,22 @@ const BlogDetail = () => {
     ? new Date(blog.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
     : '';
   const readingTimeLabel = `${blog.readingTime || 1} ${t('min read')}`;
-  const categoryLabel = blog.category || t('Blog');
+  const categoryLabel = [blog.category || t('Blog'), blog.subcategory].filter(Boolean).join(' · ');
   const tags = Array.isArray(blog.tags) ? blog.tags : [];
   const canManageBlog = user?._id === author?._id;
   const canFollowAuthor = user && user._id !== author?._id;
   const authorFirstName = getAuthorFirstName(authorName);
+  const authorAvatarUrl = getSafeImageUrl(author?.profileImage);
   const authorRelatedContent = authorContent.slice(0, 8);
+  const handleOpenDescription = () => {
+    setShowMoreMenu(false);
+    setShowDescriptionModal(true);
+  };
+  const openFeedback = mode => {
+    setShowMoreMenu(false);
+    if (!canUseAuthActions) return requireLogin('Sign in to send feedback or manage recommendations.');
+    setFeedbackMode(mode);
+  };
   const authorStrip = (
     <section className="blog-detail-author-strip">
       <div className="blog-detail-author-strip-main">
@@ -1431,9 +1581,9 @@ const BlogDetail = () => {
           <Link to={`/user/${author?._id}`} className="blog-detail-author-name">
             {authorName}
             {(author?.isGuest || author?.role === 'guest') ? (
-              <TbBrandAmongUs className="text-purple-500" size={15} title="Guest User" />
+              <UserRound className="blog-detail-guest-icon" size={14} strokeWidth={1.9} aria-label="Guest User" title="Guest User" />
             ) : author?.isVerified && (
-              <GoVerified className="blog-detail-verified" size={15} title="Verified" />
+              <BadgeCheck className="blog-detail-verified" size={15} strokeWidth={1.9} aria-label="Verified" title="Verified" />
             )}
           </Link>
           <p>{authorRole}</p>
@@ -1447,7 +1597,7 @@ const BlogDetail = () => {
           disabled={followLoading || isFollowing}
           className={`blog-detail-follow-button ${isFollowing ? 'is-following' : ''}`}
         >
-          {followLoading ? '...' : isFollowing ? <><FaUserCheck /> {t('Following')}</> : <><FaUserPlus /> {t('Follow')}</>}
+          {followLoading ? '...' : isFollowing ? <><UserCheck size={14} strokeWidth={1.9} aria-hidden="true" /> {t('Following')}</> : <><UserPlus size={14} strokeWidth={1.9} aria-hidden="true" /> {t('Follow')}</>}
         </button>
       )}
     </section>
@@ -1494,15 +1644,28 @@ const BlogDetail = () => {
         image={seoImage}
         type="article"
       />
-      <div className="blog-detail-shell" style={{ background:'var(--blog-page-bg)' }}>
+      <div className="sd-theme lekhon-blog-detail-workspace blog-detail-shell">
+        <LivingDotfield isDark={isDark} />
         {/* Reading Progress Bar */}
         <div className="reading-progress blog-detail-reading-progress"
-          style={{ width:`${progress}%`, background:'var(--blog-accent)' }} />
-        <Toaster />
-        <ScrollToTop />
+          style={{ width:`${progress}%` }} />
+        <Toaster
+          toastOptions={{
+            style: {
+              background: 'var(--sd-bg-surface)',
+              color: 'var(--sd-text-primary)',
+              border: '1px solid var(--sd-border-strong)',
+              borderRadius: '12px',
+              boxShadow: 'none',
+              fontFamily: 'var(--sd-font-sans)',
+              fontSize: '0.84rem',
+            },
+          }}
+        />
+        <ScrollToTop variant="seller" />
         {editLoading && (
           <div className="fixed top-0 left-0 right-0 z-50">
-            <BarLoader color="#3B82F6" width="100%" height={4} />
+            <BarLoader color={isDark ? '#6b7a3a' : '#c9a227'} width="100%" height={3} />
           </div>
         )}
         <div className="blog-detail-layout">
@@ -1513,7 +1676,7 @@ const BlogDetail = () => {
               className={`blog-detail-rail-action ${liked ? 'is-active' : ''}`}
               aria-label={t('Like this blog')}
             >
-              <FaHeart />
+              <BurstActionIcon Icon={Heart} size={18} active={liked} burstKey={likeBurstKey} />
               <span>{blog.likeCount || 0}</span>
             </button>
             <button
@@ -1522,7 +1685,7 @@ const BlogDetail = () => {
               className="blog-detail-rail-action"
               aria-label={t('View comments')}
             >
-              <FaComment />
+              <MessageCircle size={18} strokeWidth={1.85} aria-hidden="true" />
               <span>{blog.commentCount || comments.length || 0}</span>
             </button>
             <button
@@ -1532,7 +1695,7 @@ const BlogDetail = () => {
               aria-label={savedBlog ? t('Remove saved blog') : t('Save blog')}
               aria-pressed={savedBlog}
             >
-              <FaRegBookmark />
+              <BurstActionIcon Icon={Bookmark} size={18} active={savedBlog} burstKey={saveBurstKey} />
               <span>{t('Save')}</span>
             </button>
             {user?._id !== author?._id && (
@@ -1542,7 +1705,7 @@ const BlogDetail = () => {
                 className="blog-detail-rail-action"
                 aria-label={t('Repost')}
               >
-                <FaRetweet />
+                <Repeat2 size={18} strokeWidth={1.85} aria-hidden="true" />
                 <span>{t('Repost')}</span>
               </button>
             )}
@@ -1552,30 +1715,109 @@ const BlogDetail = () => {
               className="blog-detail-rail-action"
               aria-label={t('Share')}
             >
-              <FaShare />
+              <Share2 size={18} strokeWidth={1.85} aria-hidden="true" />
               <span>{t('Share')}</span>
             </button>
           </aside>
 
           <main className="blog-detail-reader-panel" ref={readerScrollRef}>
             <article className="blog-detail-reader-card">
-              <button
-                type="button"
-                onClick={() => navigate(-1)}
-                className="blog-detail-back-button"
-              >
-                <FaArrowLeft /> {t('Back to all blogs')}
-              </button>
+              <div className="sd-blog-back-overlay-anchor">
+                <button
+                  type="button"
+                  onClick={() => navigate(-1)}
+                  onMouseEnter={() => backChevronRef.current?.startAnimation?.()}
+                  onMouseLeave={() => backChevronRef.current?.stopAnimation?.()}
+                  aria-label={t('Back to all blogs')}
+                  title={t('Back to all blogs')}
+                  className="sd-blog-back-overlay-btn"
+                >
+                  <ChevronLeftIcon ref={backChevronRef} size={20} strokeWidth={2} />
+                </button>
+              </div>
+
+              <div className="sd-blog-more-menu-wrap" ref={moreMenuRef} key={`more-wrap-${overlayAnimKey}`}>
+                <button
+                  type="button"
+                  onClick={() => setShowMoreMenu((prev) => !prev)}
+                  aria-label={t('More blog options')}
+                  aria-haspopup="menu"
+                  aria-expanded={showMoreMenu}
+                  className="sd-blog-more-trigger sd-blog-pop-item"
+                >
+                  <MoreVertical size={19} strokeWidth={1.9} aria-hidden="true" />
+                </button>
+
+                {showMoreMenu && (
+                  <div role="menu" aria-label={t('Blog options')} className="sd-blog-more-popover">
+                    <button type="button" role="menuitem" onClick={handleOpenDescription} className="sd-dropdown-item">
+                      <FileText size={15} strokeWidth={1.85} aria-hidden="true" />
+                      <span>{t('Description')}</span>
+                    </button>
+                    {!canManageBlog && <>
+                    <button type="button" role="menuitem" onClick={() => openFeedback('report')} className="sd-dropdown-item">
+                      <Flag size={15} strokeWidth={1.85} aria-hidden="true" />
+                      <span>{t('Report')}</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => openFeedback('post')} className="sd-dropdown-item">
+                      <EyeOff size={15} strokeWidth={1.85} aria-hidden="true" />
+                      <span>{t('Not interested')}</span>
+                    </button>
+                    <button type="button" role="menuitem" onClick={() => openFeedback('author')} className="sd-dropdown-item">
+                      <UserX size={15} strokeWidth={1.85} aria-hidden="true" />
+                      <span>{t("Don't recommend this author")}</span>
+                    </button>
+                    </>}
+                    {canUseAuthActions && <button type="button" role="menuitem" onClick={() => openFeedback('manage')} className="sd-dropdown-item">
+                      <EyeOff size={15} aria-hidden="true" />{t('Hidden recommendations')}
+                    </button>}
+                    <button type="button" role="menuitem" onClick={() => openFeedback('feedback')} className="sd-dropdown-item">
+                      <MessageSquarePlus size={15} strokeWidth={1.85} aria-hidden="true" />
+                      <span>{t('Send feedback')}</span>
+                    </button>
+                    {canManageBlog && (
+                      <>
+                        <hr className="my-1 border-[var(--sd-border)]" />
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setShowMoreMenu(false);
+                            setEditLoading(true);
+                            navigate(`/edit/${contentId}`);
+                          }}
+                          className="sd-dropdown-item"
+                        >
+                          <Pencil size={15} strokeWidth={1.85} aria-hidden="true" />
+                          <span>{t('Edit')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            setShowMoreMenu(false);
+                            setShowDeleteModal(true);
+                          }}
+                          className="sd-dropdown-item sd-dropdown-item--danger"
+                        >
+                          <Trash2 size={15} strokeWidth={1.85} aria-hidden="true" />
+                          <span>{t('Delete')}</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
 
               <header className="blog-detail-hero">
                 <p className="blog-detail-kicker" aria-label={`${t('Blog')} - ${categoryLabel}`}>
-                  <TbBrandBlogger className="blog-detail-kicker-icon" aria-hidden="true" />
+                  <BookOpen size={13} strokeWidth={1.9} className="blog-detail-kicker-icon" aria-hidden="true" />
                   <span className="blog-detail-kicker-separator">-</span>
                   <span>{categoryLabel}</span>
                 </p>
                 <h1 className="blog-detail-title">{blog.title}</h1>
-                {blog.metaDescription && (
-                  <p className="blog-detail-subtitle">{blog.metaDescription}</p>
+                {(blog.subheading || blog.metaDescription) && (
+                  <p className="blog-detail-subtitle">{blog.subheading || blog.metaDescription}</p>
                 )}
 
                 <div className="blog-detail-meta-line">
@@ -1598,15 +1840,15 @@ const BlogDetail = () => {
                   <Link to={`/user/${author?._id}`} className="blog-detail-author-link">
                     {t('By')} {authorName}
                     {(author?.isGuest || author?.role === 'guest') ? (
-                      <TbBrandAmongUs className="text-purple-500" size={15} title="Guest User" />
+                      <UserRound className="blog-detail-guest-icon" size={14} strokeWidth={1.9} aria-label="Guest User" title="Guest User" />
                     ) : author?.isVerified && (
-                      <GoVerified className="blog-detail-verified" size={15} title="Verified" />
+                      <BadgeCheck className="blog-detail-verified" size={15} strokeWidth={1.9} aria-label="Verified" title="Verified" />
                     )}
                   </Link>
                   <span className="blog-detail-meta-dot" />
                   <span>{formattedDate}</span>
                   <span className="blog-detail-meta-dot" />
-                  <span><FaClock /> {readingTimeLabel}</span>
+                  <span className="inline-flex items-center gap-1"><Clock size={13} strokeWidth={1.85} aria-hidden="true" /> {readingTimeLabel}</span>
                 </div>
 
                 {tags.length > 0 && (
@@ -1628,33 +1870,34 @@ const BlogDetail = () => {
                     placements={blog.productTagPlacements}
                   />
                 )}
+              <PostVideos urls={blog.videoUrls} title={blog.title} />
               </header>
 
-              <div className="blog-detail-action-strip" aria-label={t('Blog actions')}>
-                <button type="button" onClick={handleLike} className={liked ? 'is-active' : ''}>
-                  <FaHeart /> <span>{blog.likeCount || 0}</span>
+              <div className={`blog-detail-action-strip${canManageBlog ? '' : ' sd-blog-action-strip--hide-mobile'}`} aria-label={t('Blog actions')}>
+                <button type="button" onClick={handleLike} className={`sd-blog-inline-engagement ${liked ? 'is-active' : ''}`}>
+                  <Heart size={14} strokeWidth={1.85} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" /> <span>{blog.likeCount || 0}</span>
                 </button>
-                <button type="button" onClick={scrollToComments}>
-                  <FaComment /> <span>{blog.commentCount || comments.length || 0}</span>
+                <button type="button" onClick={scrollToComments} className="sd-blog-inline-engagement">
+                  <MessageCircle size={14} strokeWidth={1.85} aria-hidden="true" /> <span>{blog.commentCount || comments.length || 0}</span>
                 </button>
                 <button
                   type="button"
                   onClick={handleSaveBlog}
-                  className={savedBlog ? 'is-active' : ''}
+                  className={`sd-blog-inline-engagement ${savedBlog ? 'is-active' : ''}`}
                   aria-pressed={savedBlog}
                 >
-                  <FaRegBookmark /> <span>{t('Save')}</span>
+                  <Bookmark size={14} strokeWidth={1.85} fill={savedBlog ? 'currentColor' : 'none'} aria-hidden="true" /> <span>{t('Save')}</span>
                 </button>
                 <span>
-                  <FaClock /> <span>{readingTimeLabel}</span>
+                  <Clock size={13} strokeWidth={1.85} aria-hidden="true" /> <span>{readingTimeLabel}</span>
                 </span>
                 {user?._id !== author?._id && (
-                  <button type="button" onClick={handleRepost}>
-                    <FaRetweet /> <span>{t('Repost')}</span>
+                  <button type="button" onClick={handleRepost} className="sd-blog-inline-engagement">
+                    <Repeat2 size={14} strokeWidth={1.85} aria-hidden="true" /> <span>{t('Repost')}</span>
                   </button>
                 )}
-                <button type="button" onClick={handleShare}>
-                  <FaShare /> <span>{t('Share')}</span>
+                <button type="button" onClick={handleShare} className="sd-blog-inline-engagement" aria-label={t('Share')}>
+                  <Share2 size={14} strokeWidth={1.85} aria-hidden="true" /> <span>{t('Share')}</span>
                 </button>
                 {canManageBlog && (
                   <>
@@ -1665,17 +1908,17 @@ const BlogDetail = () => {
                         navigate(`/edit/${contentId}`);
                       }}
                     >
-                      <FaEdit /> <span>{t('Edit')}</span>
+                      <Pencil size={13} strokeWidth={1.85} aria-hidden="true" /> <span>{t('Edit')}</span>
                     </button>
                     <button type="button" onClick={() => setShowDeleteModal(true)} className="is-danger">
-                      <FaTrash /> <span>{t('Delete')}</span>
+                      <Trash2 size={13} strokeWidth={1.85} aria-hidden="true" /> <span>{t('Delete')}</span>
                     </button>
                   </>
                 )}
               </div>
 
               <section className="blog-detail-body-frame">
-                <AudioControls text={blog.content} content={blog.content} blogId={blog._id} />
+                <AudioControls variant="seller" text={blog.content} content={blog.content} blogId={blog._id} />
                 <div className="blog-content blog-detail-markdown">
                   <SafeMarkdown>{blog.content}</SafeMarkdown>
                 </div>
@@ -1696,7 +1939,7 @@ const BlogDetail = () => {
                       onClick={() => setShowSortMenu(!showSortMenu)}
                       className="blog-detail-sort-button"
                     >
-                      <BiMenuAltRight />
+                      <ListFilter size={14} strokeWidth={1.9} aria-hidden="true" />
                       {sortBy === 'newest' ? t('Newest First') : t('Most Engaging')}
                     </button>
                     {showSortMenu && (
@@ -1748,7 +1991,7 @@ const BlogDetail = () => {
                 <div className="blog-detail-comment-list">
                   {sortedComments.length === 0 ? (
                     <div className="blog-detail-comments-empty">
-                      <FaComment />
+                      <MessageCircle size={22} strokeWidth={1.7} aria-hidden="true" />
                       <p>{t('No comments yet. Be the first to comment!')}</p>
                     </div>
                   ) : (
@@ -1779,6 +2022,7 @@ const BlogDetail = () => {
                           deletingComment={deletingComment}
                           postOwner={blog?.author}
                           showAuthorBadge={true}
+                          variant="seller"
                         />
                       ))}
                       {sortedComments.length > 1 && (
@@ -1787,7 +2031,7 @@ const BlogDetail = () => {
                           className="blog-detail-comments-toggle"
                           onClick={() => setShowAllComments((current) => !current)}
                         >
-                          <BiMenuAltRight />
+                          <ListFilter size={14} strokeWidth={1.9} aria-hidden="true" />
                           {showAllComments
                             ? t('Show latest comment')
                             : `${t('View all comments')} (${hiddenCommentCount})`}
@@ -1840,9 +2084,9 @@ const BlogDetail = () => {
                   <Link to={`/user/${author?._id}`} className="blog-detail-author-name">
                     {authorName}
                     {(author?.isGuest || author?.role === 'guest') ? (
-                      <TbBrandAmongUs className="text-purple-500" size={15} title="Guest User" />
+                      <UserRound className="blog-detail-guest-icon" size={14} strokeWidth={1.9} aria-label="Guest User" title="Guest User" />
                     ) : author?.isVerified && (
-                      <GoVerified className="blog-detail-verified" size={15} title="Verified" />
+                      <BadgeCheck className="blog-detail-verified" size={15} strokeWidth={1.9} aria-label="Verified" title="Verified" />
                     )}
                   </Link>
                   <p>{authorRole}</p>
@@ -1860,12 +2104,12 @@ const BlogDetail = () => {
                   disabled={followLoading || isFollowing}
                   className={`blog-detail-follow-button ${isFollowing ? 'is-following' : ''}`}
                 >
-                  {followLoading ? '...' : isFollowing ? <><FaUserCheck /> {t('Following')}</> : <><FaUserPlus /> {t('Follow')}</>}
+                  {followLoading ? '...' : isFollowing ? <><UserCheck size={14} strokeWidth={1.9} aria-hidden="true" /> {t('Following')}</> : <><UserPlus size={14} strokeWidth={1.9} aria-hidden="true" /> {t('Follow')}</>}
                 </button>
               )}
               {author.bio && <p className="blog-detail-author-bio">{author.bio}</p>}
-              <Link to={`/user/${author?._id}`} className="blog-detail-profile-link">
-                {t('View full profile')} <span>-&gt;</span>
+              <Link to={`/user/${author?._id}`} className="blog-detail-profile-link inline-flex items-center gap-1">
+                {t('View full profile')} <ArrowRight size={14} strokeWidth={1.9} aria-hidden="true" />
               </Link>
               {canManageBlog && (
                 <div className="blog-detail-owner-actions">
@@ -1876,10 +2120,10 @@ const BlogDetail = () => {
                       navigate(`/edit/${contentId}`);
                     }}
                   >
-                    <FaEdit /> {t('Edit')}
+                    <Pencil size={13} strokeWidth={1.9} aria-hidden="true" /> {t('Edit')}
                   </button>
                   <button type="button" onClick={() => setShowDeleteModal(true)}>
-                    <FaTrash /> {t('Delete')}
+                    <Trash2 size={13} strokeWidth={1.9} aria-hidden="true" /> {t('Delete')}
                   </button>
                 </div>
               )}
@@ -1911,51 +2155,255 @@ const BlogDetail = () => {
           </aside>
         </div>
 
-        <div className="blog-detail-mobile-actions" aria-label={t('Blog shortcuts')}>
-          <button type="button" onClick={handleLike} className={liked ? 'is-active' : ''}>
-            <FaHeart />
-            <span>{blog.likeCount || 0}</span>
+        {/* Small-screen vertical semi-transparent overlay rail (Like · Comments · Save · Share · Repost · Author) */}
+        <aside className="sd-blog-mobile-overlay-rail" aria-label={t('Quick blog actions')} key={`overlay-rail-${overlayAnimKey}`}>
+          <button
+            type="button"
+            onClick={handleLike}
+            className={`sd-blog-overlay-btn sd-blog-pop-item${liked ? ' is-active' : ''}`}
+            aria-label={t('Like this blog')}
+            aria-pressed={liked}
+          >
+            <span className="sd-blog-overlay-btn__circle">
+              <BurstActionIcon Icon={Heart} size={19} active={liked} burstKey={likeBurstKey} />
+            </span>
+            <span className="sd-blog-overlay-btn__label">{compactCount(blog.likeCount || 0)}</span>
           </button>
-          <button type="button" onClick={scrollToComments}>
-            <FaComment />
-            <span>{blog.commentCount || comments.length || 0}</span>
+
+          <button
+            type="button"
+            onClick={scrollToComments}
+            className="sd-blog-overlay-btn sd-blog-pop-item"
+            aria-label={t('View comments')}
+          >
+            <span className="sd-blog-overlay-btn__circle">
+              <MessageCircle size={19} strokeWidth={1.85} aria-hidden="true" />
+            </span>
+            <span className="sd-blog-overlay-btn__label">{compactCount(blog.commentCount || comments.length || 0)}</span>
           </button>
-          <button type="button" onClick={handleSaveBlog} className={savedBlog ? 'is-active' : ''} aria-pressed={savedBlog}>
-            <FaRegBookmark />
-            <span>{t('Save')}</span>
+
+          <button
+            type="button"
+            onClick={handleSaveBlog}
+            className={`sd-blog-overlay-btn sd-blog-pop-item${savedBlog ? ' is-active' : ''}`}
+            aria-label={savedBlog ? t('Remove saved blog') : t('Save blog')}
+            aria-pressed={savedBlog}
+          >
+            <span className="sd-blog-overlay-btn__circle">
+              <BurstActionIcon Icon={Bookmark} size={19} active={savedBlog} burstKey={saveBurstKey} />
+            </span>
+            <span className="sd-blog-overlay-btn__label">{savedBlog ? t('Saved') : t('Save')}</span>
           </button>
+
+          <button
+            type="button"
+            onClick={handleShare}
+            className="sd-blog-overlay-btn sd-blog-pop-item"
+            aria-label={t('Share')}
+          >
+            <span className="sd-blog-overlay-btn__circle">
+              <Share2 size={19} strokeWidth={1.85} aria-hidden="true" />
+            </span>
+            <span className="sd-blog-overlay-btn__label">{t('Share')}</span>
+          </button>
+
           {user?._id !== author?._id && (
-            <button type="button" onClick={handleRepost}>
-              <FaRetweet />
-              <span>{t('Repost')}</span>
+            <button
+              type="button"
+              onClick={handleRepost}
+              className="sd-blog-overlay-btn sd-blog-pop-item"
+              aria-label={t('Repost')}
+            >
+              <span className="sd-blog-overlay-btn__circle">
+                <Repeat2 size={19} strokeWidth={1.85} aria-hidden="true" />
+              </span>
+              <span className="sd-blog-overlay-btn__label">{t('Repost')}</span>
             </button>
           )}
-          <button type="button" onClick={handleShare}>
-            <FaShare />
-            <span>{t('Share')}</span>
-          </button>
-        </div>
 
-        {/* Share Modal */}
-        {showShareModal && (
-          <div className="fixed inset-0 theme-modal-overlay blog-detail-share-overlay flex items-center justify-center z-50 p-4" onClick={() => setShowShareModal(false)}>
-            <div className="blog-detail-share-card" onClick={(e) => e.stopPropagation()}>
-              <div className="blog-detail-share-head">
-                <div>
-                  <p>{t('Share')}</p>
-                  <h3>{t('Share this post')}</h3>
+          <Link
+            to={`/user/${author?._id || ''}`}
+            className="sd-blog-overlay-avatar-link sd-blog-pop-item"
+            aria-label={`View ${authorName}'s profile`}
+            title={authorName}
+          >
+            {authorAvatarUrl && !authorAvatarError ? (
+              <img
+                src={authorAvatarUrl}
+                alt={authorName}
+                referrerPolicy="no-referrer"
+                onError={() => setAuthorAvatarError(true)}
+                className="sd-blog-overlay-avatar-img"
+              />
+            ) : (
+              <span className="sd-blog-overlay-avatar-fallback" aria-hidden="true">
+                {String(authorName || 'A').charAt(0).toUpperCase()}
+              </span>
+            )}
+          </Link>
+        </aside>
+
+        {/* Description Modal (dot-free Seller Console card) */}
+        {showDescriptionModal && (
+          <div
+            className="sd-theme sd-home-modal-backdrop"
+            style={{ zIndex: 60 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowDescriptionModal(false);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('Description')}
+              className="sd-home-modal-card"
+              style={{ maxWidth: '28rem' }}
+            >
+              <div className="flex items-start justify-between gap-3 mb-3">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="sd-home-modal-icon-badge" style={{ width: 36, height: 36 }}>
+                    <FileText size={16} strokeWidth={1.85} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider m-0" style={{ color: 'var(--sd-text-muted)' }}>
+                      {t('Description')}
+                    </p>
+                    <h3 className="sd-display text-base font-bold leading-snug m-0" style={{ color: 'var(--sd-text-primary)' }}>
+                      {blog.title}
+                    </h3>
+                  </div>
                 </div>
-                <button type="button" onClick={() => setShowShareModal(false)} aria-label={t('Close')}>
-                  <FaTimes />
+                <button
+                  type="button"
+                  onClick={() => setShowDescriptionModal(false)}
+                  aria-label={t('Close')}
+                  className="sd-icon-btn"
+                  style={{ width: 32, height: 32, borderRadius: '999px' }}
+                >
+                  <X size={16} strokeWidth={1.9} aria-hidden="true" />
                 </button>
               </div>
-              <div className="blog-detail-share-grid">
+
+              {blog.metaDescription ? (
+                <p className="text-[13px] leading-relaxed m-0 mb-4" style={{ color: 'var(--sd-text-secondary)' }}>
+                  {blog.metaDescription}
+                </p>
+              ) : (
+                <p className="text-[13px] leading-relaxed m-0 mb-4" style={{ color: 'var(--sd-text-muted)' }}>
+                  {t('No summary description added for this post.')}
+                </p>
+              )}
+
+              <div className="sd-blog-desc-stats">
+                <div className="sd-blog-desc-stat">
+                  <span>{t('Author')}</span>
+                  <Link
+                    to={`/user/${author?._id || ''}`}
+                    onClick={() => setShowDescriptionModal(false)}
+                    className="font-semibold"
+                    style={{ color: 'var(--sd-brand-primary)' }}
+                  >
+                    {authorName}
+                  </Link>
+                </div>
+                <div className="sd-blog-desc-stat">
+                  <span>{t('Category')}</span>
+                  <strong>{categoryLabel}</strong>
+                </div>
+                <div className="sd-blog-desc-stat">
+                  <span>{t('Published')}</span>
+                  <strong>{formattedDate}</strong>
+                </div>
+                <div className="sd-blog-desc-stat">
+                  <span>{t('Read time')}</span>
+                  <strong>{readingTimeLabel}</strong>
+                </div>
+                <div className="sd-blog-desc-stat">
+                  <span>{t('Views')}</span>
+                  <strong>{compactCount(blog.views || 0)}</strong>
+                </div>
+                <div className="sd-blog-desc-stat">
+                  <span>{t('Engagement')}</span>
+                  <strong>{compactCount(blog.likeCount || 0)} {t('likes')} · {compactCount(blog.commentCount || comments.length || 0)} {t('comments')}</strong>
+                </div>
+              </div>
+
+              {tags.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 mt-4">
+                  {tags.map((tag, idx) => (
+                    <span
+                      key={`desc-tag-${idx}`}
+                      className="text-[11px] font-medium px-2.5 py-0.5 rounded-full"
+                      style={{
+                        border: '1px solid var(--sd-border)',
+                        background: 'var(--sd-bg-page)',
+                        color: 'var(--sd-text-secondary)',
+                      }}
+                    >
+                      #{tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="mt-5 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setShowDescriptionModal(false)}
+                  className="sd-home-btn-secondary"
+                >
+                  {t('Close')}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Share Modal (dot-free Seller Console card) */}
+        {showShareModal && (
+          <div
+            className="sd-theme sd-home-modal-backdrop"
+            style={{ zIndex: 60 }}
+            onClick={() => setShowShareModal(false)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={t('Share this post')}
+              className="sd-home-modal-card"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 mb-4">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className="sd-home-modal-icon-badge" style={{ width: 36, height: 36 }}>
+                    <Share2 size={16} strokeWidth={1.85} aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider m-0" style={{ color: 'var(--sd-text-muted)' }}>
+                      {t('Share')}
+                    </p>
+                    <h3 className="sd-display text-base font-bold leading-snug m-0" style={{ color: 'var(--sd-text-primary)' }}>
+                      {t('Share this post')}
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowShareModal(false)}
+                  aria-label={t('Close')}
+                  className="sd-icon-btn"
+                  style={{ width: 32, height: 32, borderRadius: '999px' }}
+                >
+                  <X size={16} strokeWidth={1.9} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="sd-blog-share-grid">
                 {shareOptions.map((option) => (
                   <button
                     key={option.name}
                     type="button"
                     onClick={option.action}
-                    className="blog-detail-share-option"
+                    className="sd-blog-share-option"
                     data-platform={option.name.toLowerCase().replace(/\s+/g, '-')}
                   >
                     {option.icon}
@@ -1969,70 +2417,106 @@ const BlogDetail = () => {
 
         {/* Status Viewer */}
         {showStatusViewer && blog.author?.statuses?.length > 0 && (
-          <StatusViewer 
-            statuses={blog.author.statuses} 
+          <StatusViewer
+            variant="seller"
+            statuses={blog.author.statuses}
             onClose={() => setShowStatusViewer(false)}
             userName={blog.author.username}
           />
         )}
 
-        {/* Login Modal */}
+        {/* Login Modal (dot-free Seller Console card) */}
         {showLoginModal && (
-          <div className="fixed inset-0 theme-modal-overlay flex items-center justify-center z-50 p-4">
-            <div className="theme-modal-card rounded-2xl shadow-xl p-8 max-w-md w-full text-center">
-              <div className="text-6xl mb-4 flex justify-center text-blue-600">
-                <FaLock />
+          <div
+            className="sd-theme sd-home-modal-backdrop"
+            style={{ zIndex: 60 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowLoginModal(false);
+            }}
+          >
+            <div role="dialog" aria-modal="true" aria-label={t('Login Required')} className="sd-home-modal-card">
+              <div className="flex items-start gap-3">
+                <div className="sd-home-modal-icon-badge" style={{ width: 36, height: 36 }}>
+                  <Lock size={16} strokeWidth={1.85} aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="sd-display text-base font-bold leading-snug m-0" style={{ color: 'var(--sd-text-primary)' }}>
+                    {t('Login Required')}
+                  </h2>
+                  <p className="mt-1 text-[13px] leading-snug m-0" style={{ color: 'var(--sd-text-secondary)' }}>
+                    {t('Please login to view status posts.')}
+                  </p>
+                </div>
               </div>
-              <h2 className="text-2xl font-bold text-[var(--text-primary)] mb-2">{t('Login Required')}</h2>
-              <p className="text-[var(--text-secondary)] mb-6">{t('Please login to view status posts.')}</p>
-              <div className="flex gap-3">
+              <div className="mt-5 flex items-center justify-end gap-2">
                 <button
+                  type="button"
+                  onClick={() => setShowLoginModal(false)}
+                  className="sd-home-btn-secondary"
+                >
+                  {t('Cancel')}
+                </button>
+                <button
+                  type="button"
                   onClick={() => navigate('/login', { state: { from: `/blog/${id}` } })}
-                  className="flex-1 bg-blue-600 text-white px-6 py-3 rounded-lg font-semibold hover:bg-blue-700 transition"
+                  className="sd-home-btn-primary"
                 >
                   {t('Login')}
                 </button>
-                <button
-                  onClick={() => setShowLoginModal(false)}
-                  className="flex-1 theme-soft-button px-6 py-3 rounded-lg font-semibold transition"
-                >
-                  {t('Cancel')}
-                </button>
               </div>
             </div>
           </div>
         )}
 
-        {/* Delete Confirmation Modal */}
+        {/* Delete Confirmation Modal (dot-free Seller Console card) */}
         {showDeleteModal && (
-          <div className="fixed inset-0 theme-modal-overlay z-50 flex items-center justify-center p-4">
-            <div className="theme-modal-card rounded-2xl p-6 max-w-md w-full">
-              <h3 className="text-xl font-bold text-[var(--text-primary)] mb-4 flex items-center gap-2">
-                <FaTrash className="text-red-600" /> {t('Delete Blog')}
-              </h3>
-              <p className="text-[var(--text-secondary)] mb-6">
-                {t('Are you sure you want to delete this blog? This action cannot be undone.')}
-              </p>
-              <div className="flex gap-3">
+          <div
+            className="sd-theme sd-home-modal-backdrop"
+            style={{ zIndex: 60 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !deleting) setShowDeleteModal(false);
+            }}
+          >
+            <div role="dialog" aria-modal="true" aria-label={t('Delete Blog')} className="sd-home-modal-card">
+              <div className="flex items-start gap-3">
+                <div className="sd-home-modal-icon-badge sd-home-modal-icon-badge--danger" style={{ width: 36, height: 36 }}>
+                  <Trash2 size={16} strokeWidth={1.85} aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="sd-display text-base font-bold leading-snug m-0" style={{ color: 'var(--sd-text-primary)' }}>
+                    {t('Delete Blog')}
+                  </h3>
+                  <p className="mt-1 text-[13px] leading-snug m-0" style={{ color: 'var(--sd-text-secondary)' }}>
+                    {t('Are you sure you want to delete this blog? This action cannot be undone.')}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-5 flex items-center justify-end gap-2">
                 <button
-                  onClick={handleDelete}
-                  disabled={deleting}
-                  className="flex-1 bg-red-600 text-white py-3 rounded-lg font-semibold hover:bg-red-700 transition disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  {deleting ? <ScaleLoader color="#fff" height={20} width={3} /> : t('Yes, Delete')}
-                </button>
-                <button
+                  type="button"
                   onClick={() => setShowDeleteModal(false)}
                   disabled={deleting}
-                  className="flex-1 theme-soft-button py-3 rounded-lg font-semibold transition disabled:opacity-50"
+                  className="sd-home-btn-secondary"
                 >
                   {t('Cancel')}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  disabled={deleting}
+                  className="sd-home-btn-danger"
+                >
+                  {deleting ? <ScaleLoader color="currentColor" height={13} width={2} /> : <Trash2 size={13} strokeWidth={2} aria-hidden="true" />}
+                  <span>{deleting ? t('Deleting...') : t('Yes, Delete')}</span>
                 </button>
               </div>
             </div>
           </div>
         )}
 
+        {feedbackMode && <BlogFeedback key={contentId} mode={feedbackMode} blog={blog}
+          onClose={() => setFeedbackMode(null)}
+          onChanged={() => { setRelatedContent([]); setAuthorContent([]); setPreferenceRevision(value => value + 1); }} />}
         <TwoFactorVerificationModal
           open={Boolean(twoFactorPrompt)}
           action={twoFactorPrompt?.action}

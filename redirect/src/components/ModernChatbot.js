@@ -17,11 +17,30 @@ import {
   FaTrash,
   FaUserCog
 } from 'react-icons/fa';
+import {
+  Bell,
+  Info,
+  Maximize2,
+  MessageSquare,
+  Mic,
+  Minimize2,
+  Moon,
+  Newspaper,
+  PenLine,
+  Send,
+  Shield,
+  Sparkles,
+  Square,
+  Trash2,
+  UserCog,
+  X,
+} from 'lucide-react';
 import { useLocation } from 'react-router-dom';
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
 import { oneLight, vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import api from '../services/api';
 import SafeMarkdown from './SafeMarkdown';
+import { BotMessageSquareIcon } from './icons/BotMessageSquareIcon';
 
 const HISTORY_STORAGE_KEY = 'chatbot-history-v2';
 const LEGACY_HISTORY_STORAGE_KEY = 'chatbot-history';
@@ -261,7 +280,26 @@ const getFallbackResponse = (message, pathname) => {
   };
 };
 
-const ModernChatbot = ({ defaultOpen = false }) => {
+const SELLER_QUICK_ICON_MAP = {
+  'create-content': PenLine,
+  drafts: Sparkles,
+  'profile-settings': UserCog,
+  'chat-calls': MessageSquare,
+  'news-features': Newspaper,
+  'theme-language': Moon,
+};
+
+const mapSellerSuggestionIcon = (text) => {
+  const value = asString(text).toLowerCase();
+  if (value.includes('news') || value.includes('weather') || value.includes('market')) return Newspaper;
+  if (value.includes('chat') || value.includes('call') || value.includes('message')) return MessageSquare;
+  if (value.includes('profile') || value.includes('privacy') || value.includes('settings')) return UserCog;
+  if (value.includes('notification') || value.includes('email')) return Bell;
+  if (value.includes('security') || value.includes('password')) return Shield;
+  return Sparkles;
+};
+
+const ModernChatbot = ({ defaultOpen = false, variant = 'default' }) => {
   const location = useLocation();
   const [isOpen, setIsOpen] = useState(() => Boolean(defaultOpen));
   const [messages, setMessages] = useState([]);
@@ -283,6 +321,9 @@ const ModernChatbot = ({ defaultOpen = false }) => {
   const recognitionRef = useRef(null);
   const activeRequestRef = useRef(null);
   const isMountedRef = useRef(false);
+  const launcherIconRef = useRef(null);
+  const headerIconRef = useRef(null);
+  const isSellerTheme = variant === 'seller';
 
   const contextKey = useMemo(() => getContextKey(location.pathname), [location.pathname]);
   const dockedBottom = showScrollTop ? 'bottom-20 sm:bottom-24' : 'bottom-4 sm:bottom-6';
@@ -582,6 +623,244 @@ const ModernChatbot = ({ defaultOpen = false }) => {
     if (Number.isNaN(value.getTime())) return '';
     return value.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
+
+  if (isSellerTheme) {
+    return (
+      <>
+        {!isOpen && (
+          <button
+            type="button"
+            onClick={() => setIsOpen(true)}
+            onMouseEnter={() => launcherIconRef.current?.startAnimation?.()}
+            onMouseLeave={() => launcherIconRef.current?.stopAnimation?.()}
+            aria-label="Open assistant"
+            title="Assistant"
+            className={`sd-theme sd-home-assistant-btn${showScrollTop ? ' sd-home-assistant-btn--lifted' : ''}`}
+          >
+            <BotMessageSquareIcon ref={launcherIconRef} size={20} strokeWidth={1.85} />
+            <span aria-hidden="true" className="sd-home-assistant-btn__dot" />
+          </button>
+        )}
+
+        {isOpen && (
+          <div
+            role="dialog"
+            aria-label="AI Assistant"
+            className={`sd-theme sd-chatbot-panel${isFullscreen ? ' sd-chatbot-panel--fullscreen' : ''}${!isFullscreen && showScrollTop ? ' sd-chatbot-panel--lifted' : ''}`}
+          >
+            <div className="sd-chatbot-header">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className="sd-chatbot-avatar"
+                  onMouseEnter={() => headerIconRef.current?.startAnimation?.()}
+                  onMouseLeave={() => headerIconRef.current?.stopAnimation?.()}
+                >
+                  <BotMessageSquareIcon ref={headerIconRef} size={18} strokeWidth={1.85} />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="sd-chatbot-title truncate">AI Assistant</h3>
+                  <p className="sd-chatbot-subtitle truncate">Calm, context-aware guidance</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsFullscreen((prev) => !prev)}
+                  className="sd-icon-btn sd-chatbot-icon-btn"
+                  aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                  title={isFullscreen ? 'Exit fullscreen' : 'Expand'}
+                >
+                  {isFullscreen ? <Minimize2 size={15} strokeWidth={1.75} /> : <Maximize2 size={15} strokeWidth={1.75} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={clearHistory}
+                  className="sd-icon-btn sd-chatbot-icon-btn sd-home-notif-clear-all-btn"
+                  aria-label="Clear history"
+                  title="Clear history"
+                >
+                  <Trash2 size={15} strokeWidth={1.75} />
+                </button>
+                <button
+                  type="button"
+                  onClick={closeChat}
+                  className="sd-icon-btn sd-chatbot-icon-btn"
+                  aria-label="Close assistant"
+                  title="Close"
+                >
+                  <X size={16} strokeWidth={1.75} />
+                </button>
+              </div>
+            </div>
+
+            <div className="sd-chatbot-messages" aria-live="polite">
+              {messages.map((msg, idx) => (
+                <div key={`${msg.sender}-${idx}-${msg.timestamp || idx}`} className={`flex ${msg.sender === 'user' ? 'justify-end' : 'justify-start'}`}>
+                  <div className="max-w-[90%] sm:max-w-[86%]">
+                    <div
+                      className={`sd-chatbot-bubble ${
+                        msg.sender === 'user'
+                          ? 'sd-chatbot-bubble--user'
+                          : msg.sender === 'system'
+                            ? 'sd-chatbot-bubble--system'
+                            : 'sd-chatbot-bubble--bot'
+                      }`}
+                    >
+                      {msg.sender === 'bot' || msg.sender === 'system' ? (
+                        <SafeMarkdown
+                          className={`prose max-w-none text-[13px] leading-relaxed ${
+                            msg.sender === 'system' ? 'prose-p:my-1' : 'prose-p:my-1.5'
+                          }`}
+                          components={{
+                            code({ inline, className, children, ...props }) {
+                              const match = /language-(\w+)/.exec(className || '');
+                              if (!inline && match) {
+                                return (
+                                  <SyntaxHighlighter
+                                    style={isDarkMode ? vscDarkPlus : oneLight}
+                                    language={match[1]}
+                                    PreTag="div"
+                                    className="rounded-lg text-xs"
+                                    {...props}
+                                  >
+                                    {String(children).replace(/\n$/, '')}
+                                  </SyntaxHighlighter>
+                                );
+                              }
+                              return (
+                                <code className="sd-chatbot-inline-code" {...props}>
+                                  {children}
+                                </code>
+                              );
+                            }
+                          }}
+                        >
+                          {msg.text}
+                        </SafeMarkdown>
+                      ) : (
+                        <p className="text-[13px] leading-relaxed break-words m-0">{msg.text}</p>
+                      )}
+                    </div>
+                    {Array.isArray(msg.suggestions) && msg.suggestions.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 mt-2">
+                        {msg.suggestions.map((suggestion, index) => (
+                          <button
+                            key={`${suggestion}-${index}`}
+                            type="button"
+                            onClick={() => handleSend(suggestion)}
+                            disabled={isBusy}
+                            className="sd-chip text-[11px] py-1 px-2.5 disabled:opacity-55 disabled:cursor-not-allowed"
+                          >
+                            {suggestion}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <p className="sd-chatbot-time">{renderTime(msg.timestamp)}</p>
+                  </div>
+                </div>
+              ))}
+
+              {isTyping && (
+                <div className="flex justify-start">
+                  <div className="sd-chatbot-bubble sd-chatbot-bubble--bot">
+                    <div className="flex gap-1 py-0.5">
+                      <span className="sd-chatbot-typing-dot" />
+                      <span className="sd-chatbot-typing-dot [animation-delay:0.18s]" />
+                      <span className="sd-chatbot-typing-dot [animation-delay:0.36s]" />
+                    </div>
+                  </div>
+                </div>
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+
+            {messages.length <= 1 && (
+              <div className="sd-chatbot-quick">
+                <p className="sd-chatbot-quick-label">Quick actions</p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                  {quickActions.map((action) => {
+                    const ActionIcon =
+                      SELLER_QUICK_ICON_MAP[action.key] || mapSellerSuggestionIcon(action.text);
+                    return (
+                      <button
+                        key={action.key}
+                        type="button"
+                        onClick={() => handleSend(action.text)}
+                        disabled={isBusy}
+                        className="sd-chatbot-quick-btn"
+                      >
+                        <ActionIcon size={13} strokeWidth={1.75} className="shrink-0" style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                        <span className="truncate">{action.text}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className="sd-chatbot-composer">
+              <div className="flex gap-1.5 items-center">
+                <div className="sd-chatbot-input-wrap">
+                  <input
+                    ref={inputRef}
+                    type="text"
+                    maxLength={MAX_INPUT_LENGTH}
+                    value={input}
+                    onChange={(event) => setInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        handleSend();
+                      }
+                    }}
+                    placeholder="Ask anything about Lekhon..."
+                    className="sd-chatbot-input"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={isRecording ? stopVoiceInput : startVoiceInput}
+                  disabled={isBusy}
+                  className={`sd-chatbot-tool-btn${isRecording ? ' is-recording' : ''}`}
+                  aria-label={isRecording ? 'Stop voice input' : 'Start voice input'}
+                  title={isRecording ? 'Stop recording' : 'Voice input'}
+                >
+                  {isRecording ? <Square size={14} strokeWidth={2} /> : <Mic size={15} strokeWidth={1.75} />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleSend()}
+                  disabled={!input.trim() || isBusy}
+                  className="sd-chatbot-send-btn"
+                  aria-label="Send message"
+                  title="Send"
+                >
+                  <Send size={15} strokeWidth={1.85} />
+                </button>
+              </div>
+
+              <div className="mt-1.5 flex items-center justify-between gap-2">
+                <p className="sd-chatbot-hint">
+                  <Info size={11} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{statusHint}</span>
+                </p>
+                {lastFailedPrompt && !isBusy && (
+                  <button
+                    type="button"
+                    onClick={() => handleSend(lastFailedPrompt)}
+                    className="sd-home-btn-secondary sd-home-btn-xs shrink-0"
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
 
   return (
     <>

@@ -167,7 +167,7 @@ const PUBLIC_FOOTER_ROUTES = new Set(['/about', '/privacy', '/terms']);
 const PUBLIC_FOOTER_PREFIXES = ['/help', '/policies', '/safety', '/contact', '/report', '/appeals'];
 const MOBILE_BOTTOM_NAV_FOCUS_ROUTES = new Set([]);
 const MOBILE_BOTTOM_NAV_FOCUS_PREFIXES = [];
-const MOBILE_CONTENT_ACTION_PREFIXES = ['/blog', '/article'];
+const MOBILE_CONTENT_ACTION_PREFIXES = ['/article'];
 const MOBILE_IMMERSIVE_PREFIXES = ['/shorts', '/short-blogs'];
 
 const routeMatchesAnyPrefix = (pathname, prefixes) =>
@@ -182,6 +182,12 @@ function AppContent() {
     const path = (location.pathname || '/').replace(/\/+$/, '');
     return path || '/';
   }, [location.pathname]);
+  const isHomeRoute = normalizedPath === '/home';
+  const isCreateRoute = normalizedPath === '/create';
+  const isEditRoute = normalizedPath.startsWith('/edit/');
+  const isDraftsRoute = normalizedPath === '/drafts';
+  const isBlogRoute = normalizedPath.startsWith('/blog/');
+  const isSellerShellRoute = isHomeRoute || isCreateRoute || isEditRoute || isDraftsRoute || isBlogRoute;
   const isStorefront = /^\/store\/[^/]+$/.test(normalizedPath);
   const isSellerWorkspace = normalizedPath === '/seller/add-product' || normalizedPath === '/seller/dashboard' || normalizedPath === '/seller/earnings';
   const isCatalogSellerListing = normalizedPath === '/seller/add-product' ||
@@ -559,15 +565,16 @@ function AppContent() {
       }
     >
       <div
-        className={`min-h-screen lekhon-app-shell${showMobileBottomNav ? ' lekhon-app-shell--with-mobile-tabs' : ''}${isContentActionRoute ? ' lekhon-app-shell--content-actions' : ''}${isMobileImmersiveRoute ? ' lekhon-app-shell--immersive-view' : ''}`}
+        className={`min-h-screen lekhon-app-shell${isSellerShellRoute ? ' lekhon-app-shell--home' : ''}${showMobileBottomNav ? ' lekhon-app-shell--with-mobile-tabs' : ''}${isContentActionRoute ? ' lekhon-app-shell--content-actions' : ''}${isMobileImmersiveRoute ? ' lekhon-app-shell--immersive-view' : ''}`}
       >
-        {!hideGlobalChrome && <Navbar storefront={isStorefront} compactSellerListing={isCatalogSellerListing} />}
+        {!hideGlobalChrome && <Navbar storefront={isStorefront} compactSellerListing={isCatalogSellerListing} homeShell={isSellerShellRoute} />}
         {user && <GlobalGroupCallListener />}
-        {!hideGlobalChrome && !isCatalogSellerListing && location.pathname !== '/chat' && (
-          <ModernChatbotLauncher />
+        {!hideGlobalChrome && !isCatalogSellerListing && !isBlogRoute && location.pathname !== '/chat' && (
+          <ModernChatbotLauncher variant={isSellerShellRoute ? 'seller' : 'default'} />
         )}
         {globalIncomingCall && (
           <IncomingCallModal
+            variant={isSellerShellRoute ? 'seller' : 'default'}
             caller={globalIncomingCall.caller}
             callType={globalIncomingCall.callType}
             onAccept={handleAcceptGlobalCall}
@@ -575,30 +582,52 @@ function AppContent() {
           />
         )}
         {showSessionExpiredModal && (
-          <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[70] p-4">
-            <div className="bg-white dark:bg-gray-800 rounded-lg p-6 max-w-md w-full shadow-2xl">
-              <div className="text-center">
-                <div className="mx-auto w-16 h-16 bg-yellow-100 dark:bg-yellow-900/30 rounded-full flex items-center justify-center mb-4">
-                  <svg className="w-8 h-8 text-yellow-600 dark:text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          isSellerShellRoute ? (
+            <div className="sd-theme sd-home-modal-backdrop" style={{ zIndex: 70 }}>
+              <div role="dialog" aria-modal="true" aria-label="Session Expired" className="sd-home-modal-card text-center">
+                <div className="sd-home-modal-icon-badge sd-home-modal-icon-badge--warn mx-auto mb-4">
+                  <svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.85" viewBox="0 0 24 24" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
                   </svg>
                 </div>
-                <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">Session Expired</h3>
-                <p className="text-gray-600 dark:text-gray-400 mb-6">Your session has expired. Please log in again to continue.</p>
+                <h3 className="sd-display text-xl font-bold mb-2" style={{ color: 'var(--sd-text-primary)' }}>Session Expired</h3>
+                <p className="text-sm mb-6" style={{ color: 'var(--sd-text-secondary)' }}>Your session has expired. Please log in again to continue.</p>
                 <button
+                  type="button"
                   onClick={handleSessionExpiredClose}
-                  className="w-full bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 font-semibold"
+                  className="sd-home-btn-primary w-full"
                 >
                   Go to Login
                 </button>
               </div>
             </div>
-          </div>
+          ) : (
+            <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[70] p-4">
+              <div className="bg-white dark:bg-gray-800 rounded-lg p-6 max-w-md w-full shadow-2xl">
+                <div className="text-center">
+                  <div className="mx-auto w-16 h-16 bg-yellow-100 dark:bg-yellow-900/30 rounded-full flex items-center justify-center mb-4">
+                    <svg className="w-8 h-8 text-yellow-600 dark:text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                    </svg>
+                  </div>
+                  <h3 className="text-xl font-bold text-gray-900 dark:text-gray-100 mb-2">Session Expired</h3>
+                  <p className="text-gray-600 dark:text-gray-400 mb-6">Your session has expired. Please log in again to continue.</p>
+                  <button
+                    onClick={handleSessionExpiredClose}
+                    className="w-full bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 font-semibold"
+                  >
+                    Go to Login
+                  </button>
+                </div>
+              </div>
+            </div>
+          )
         )}
         {guestExpired && (
-          <GuestExpiredModal onClose={() => setGuestExpired(false)} />
+          <GuestExpiredModal variant={isSellerShellRoute ? 'seller' : 'default'} onClose={() => setGuestExpired(false)} />
         )}
         <UnauthorizedModal
+          variant={isSellerShellRoute ? 'seller' : 'default'}
           isOpen={authRequiredPrompt.open}
           message={authRequiredPrompt.message}
           redirectTo={authRequiredPrompt.redirectTo}
@@ -717,7 +746,7 @@ function AppContent() {
           </Routes>
         </Suspense>
         {showPublicFooter && <PublicFooter />}
-        {showMobileBottomNav && <MobileAppNav />}
+        {showMobileBottomNav && <MobileAppNav homeShell={isSellerShellRoute} />}
       </div>
     </ErrorBoundary>
   );

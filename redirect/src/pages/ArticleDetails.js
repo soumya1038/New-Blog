@@ -1,3 +1,4 @@
+import PostVideos from '../components/PostVideos';
 import React, { useState, useEffect, useContext, useMemo, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -1564,10 +1565,10 @@ const ArticleDetails = () => {
   const seoImage = article?.coverImage || '/image/lekhon_url.png';
   const seoNoIndex = !loading && !article;
   const authorName = article?.author?.fullName || article?.author?.username || 'Editorial Desk';
-  const articleCategory = article?.category || 'General';
+  const articleCategory = [article?.category || 'General', article?.subcategory].filter(Boolean).join(' · ');
   const articlePublishedDate = formatArticleDate(article?.publishedAt || article?.createdAt);
   const articleReadMinutes = article?.readingTime || article?.readTime || estimateReadTime(article?.content);
-  const articleDescription = article?.metaDescription || article?.excerpt || article?.summary || '';
+  const articleDescription = article?.subheading || article?.metaDescription || article?.excerpt || article?.summary || '';
   const articleCoverImage = article?.coverImage || article?.image || article?.featuredImage || '/image/lekhon_url.png';
   const articleGalleryMedia = useMemo(
     () => normalizeArticleGalleryMedia(article, articleCoverImage),
@@ -1678,6 +1679,7 @@ const ArticleDetails = () => {
               {articleDescription && (
                 <p className="article-editorial-deck">{articleDescription}</p>
               )}
+              <PostVideos urls={article.videoUrls} title={article.title} />
               <div className="article-editorial-meta-strip" aria-label="Article summary">
                 <span><FaFeatherAlt /> {article?.customTemplate?.name || article?.templateName || 'My Signature Layout 102'}</span>
                 <span>By {authorName}</span>

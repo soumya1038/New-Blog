@@ -1,3 +1,6 @@
+import { localDay } from '../utils/editorDate';
+import WritingScan from '../components/WritingScan';
+import useSubcategories from '../components/useSubcategories';
 import React, { useState, useEffect, useContext, useRef, useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -6,12 +9,13 @@ import api from '../services/api';
 import SimpleMDE from 'react-simplemde-editor';
 import 'easymde/dist/easymde.min.css';
 import toast, { Toaster } from 'react-hot-toast';
-import AIBlogGenerator from '../components/AIBlogGenerator';
-import AIContentTools from '../components/AIContentTools';
 import TemplatePreview from '../components/TemplatePreview';
 import ContentProductTagsEditor from '../components/ContentProductTagsEditor';
 import ProductTagPlacementEditor from '../components/ProductTagPlacementEditor';
 import SafeMarkdown from '../components/SafeMarkdown';
+import LivingDotfield from '../components/seller/LivingDotfield';
+import SellerSelect from '../components/seller/SellerSelect';
+import { SellerDatePicker, SellerTimePicker } from '../components/seller/SellerDateTimePicker';
 import { getSafeImageUrl } from '../utils/safeMediaUrls';
 import {
   getArticleTemplateById,
@@ -19,25 +23,46 @@ import {
   createDefaultCustomTemplate,
   normalizeCustomTemplate
 } from '../utils/articleTemplates';
-import { FaArrowLeft, FaTimes } from 'react-icons/fa';
-import { IoIosCheckmarkCircle, IoIosCloseCircleOutline } from 'react-icons/io';
-import { IoColorPaletteOutline } from 'react-icons/io5';
-import { MdOutlineSwitchAccessShortcutAdd, MdOutlinePublish, MdStorefront } from 'react-icons/md';
-import { TbBrandBlogger } from 'react-icons/tb';
-import { CiSaveDown2 } from 'react-icons/ci';
-import { BsFillCalendarRangeFill } from 'react-icons/bs';
-import { BsPatchPlus } from 'react-icons/bs';
-import { PiMonitorPlayDuotone } from 'react-icons/pi';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CalendarClock,
+  CheckCircle2,
+  Eye,
+  FileText,
+  Globe,
+  Hash,
+  ImagePlus,
+  Images,
+  Loader2,
+  Lock,
+  Newspaper,
+  Palette,
+  PenLine,
+  Plus,
+  Save,
+  Send,
+  Tag,
+  Trash2,
+  Video,
+  X,
+  Zap,
+} from 'lucide-react';
 import { BarLoader, GridLoader } from 'react-spinners';
+import '../components/SellerDashboardLayout.css';
+import './Home.css';
+import './CreateBlog.css';
 
 const EditBlog = () => {
   const { t } = useTranslation();
   const { id } = useParams();
   const [title, setTitle] = useState('');
+  const [subheading, setSubheading] = useState('');
   const [content, setContent] = useState('');
   const [tags, setTags] = useState([]);
   const [tagInput, setTagInput] = useState('');
   const [category, setCategory] = useState('General');
+  const [subcategory, setSubcategory] = useState('');
   const [coverImage, setCoverImage] = useState('');
   const [coverImageFile, setCoverImageFile] = useState(null);
   const [galleryItems, setGalleryItems] = useState([]);
@@ -49,10 +74,13 @@ const EditBlog = () => {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [previewMode, setPreviewMode] = useState(false);
+  const hydrating = useRef(false);
+  const editSequence = useRef(0);
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const [lastSaved, setLastSaved] = useState(null);
   const [autoSaving, setAutoSaving] = useState(false);
   const [autoSaveSuccess, setAutoSaveSuccess] = useState(false);
+  const [generatingTags, setGeneratingTags] = useState(false);
   const [showCancelModal, setShowCancelModal] = useState(false);
   const [isShortMode, setIsShortMode] = useState(false);
   const [isArticleMode, setIsArticleMode] = useState(false);
@@ -67,7 +95,6 @@ const EditBlog = () => {
   const [showTemplatePreview, setShowTemplatePreview] = useState(false);
   const [selectedArticleTemplateId, setSelectedArticleTemplateId] = useState(CUSTOM_ARTICLE_TEMPLATE_ID);
   const [customArticleTemplate, setCustomArticleTemplate] = useState(createDefaultCustomTemplate());
-  const [, setContentOrigin] = useState('manual');
   const [linkedProducts, setLinkedProducts] = useState([]);
   const [externalProductLinks, setExternalProductLinks] = useState([]);
   const [productTagPlacements, setProductTagPlacements] = useState([]);
@@ -90,11 +117,14 @@ const EditBlog = () => {
     };
   };
 
-  const deleteRemovedGalleryImages = async () => {
-    if (!removedGalleryPublicIds.length) return;
-    const uniqueIds = [...new Set(removedGalleryPublicIds.filter(Boolean))];
-    await Promise.all(uniqueIds.map((publicId) => api.delete('/blogs/delete-image', { params: { publicId } })));
-    setRemovedGalleryPublicIds([]);
+  const cleanUpReplacedImages = async () => {
+    const replacedCover = (coverImageFile || !coverImage) && oldCloudinaryPublicId;
+    const ids = [...new Set([...removedGalleryPublicIds, replacedCover].filter(Boolean))];
+    const cleanup = await Promise.allSettled(ids.map(publicId =>
+      api.delete('/blogs/delete-image', { params: { publicId, unusedOnly: true } })));
+    if (cleanup.some(result => result.status === 'rejected')) {
+      toast('Your post was saved. Some previous images could not be cleaned up.');
+    }
   };
 
   const uploadGalleryItems = async () => {
@@ -171,10 +201,16 @@ const EditBlog = () => {
   }, [id, user, navigate]);
 
   useEffect(() => {
-    if (title || content || tags.length > 0 || coverImage || galleryItems.length > 0 || metaDescription || linkedProducts.length > 0 || externalProductLinks.length > 0 || productTagPlacements.length > 0 || (isArticleMode && selectedArticleTemplateId)) {
+    if (hydrating.current) {
+      hydrating.current = false;
+      setHasUnsavedChanges(false);
+      return;
+    }
+    editSequence.current += 1;
+    if (title || content || subheading || subcategory || tags.length > 0 || coverImage || galleryItems.length > 0 || metaDescription || linkedProducts.length > 0 || externalProductLinks.length > 0 || productTagPlacements.length > 0 || (isArticleMode && selectedArticleTemplateId)) {
       setHasUnsavedChanges(true);
     }
-  }, [title, content, tags, coverImage, galleryItems, metaDescription, linkedProducts, externalProductLinks, productTagPlacements, isArticleMode, selectedArticleTemplateId, customArticleTemplate]);
+  }, [title, content, subheading, subcategory, tags, category, videoUrls, coverImage, galleryItems, metaDescription, linkedProducts, externalProductLinks, productTagPlacements, isArticleMode, selectedArticleTemplateId, customArticleTemplate]);
 
   useEffect(() => {
     const handleBeforeUnload = (e) => {
@@ -188,16 +224,16 @@ const EditBlog = () => {
   }, [hasUnsavedChanges]);
 
   useEffect(() => {
-    if (!title.trim() || !content.trim()) return;
-    autoSaveTimerRef.current = setInterval(() => {
+    if (loading || autoSaving || !hasUnsavedChanges || !isDraft || isScheduled || !title.trim() || !content.trim()) return;
+    autoSaveTimerRef.current = setTimeout(() => {
       autoSaveDraft();
     }, 30000);
     return () => {
       if (autoSaveTimerRef.current) {
-        clearInterval(autoSaveTimerRef.current);
+        clearTimeout(autoSaveTimerRef.current);
       }
     };
-  }, [title, content, tags, isArticleMode, isShortMode, originalMode, selectedArticleTemplateId, customArticleTemplate, category, coverImage, galleryItems, metaDescription, videoUrls, linkedProducts, externalProductLinks, productTagPlacements]);
+  }, [title, content, subheading, subcategory, tags, loading, autoSaving, hasUnsavedChanges, isDraft, isScheduled, isArticleMode, isShortMode, originalMode, selectedArticleTemplateId, customArticleTemplate, category, coverImage, galleryItems, metaDescription, videoUrls, linkedProducts, externalProductLinks, productTagPlacements]);
 
   const fetchBlog = async () => {
     try {
@@ -227,10 +263,17 @@ const EditBlog = () => {
         navigate('/home');
         return;
       }
+      hydrating.current = true;
       setTitle(data.blog.title);
       setContent(data.blog.content);
       setTags(data.blog.tags || []);
       setCategory(data.blog.category || 'General');
+      setSubheading(data.blog.subheading || '');
+      setSubcategory(data.blog.subcategory || '');
+      if (data.blog.category && !categoryOptions.some(option => option.value === data.blog.category)) {
+        setShowCustomCategory(true);
+        setCustomCategory(data.blog.category);
+      }
       setCoverImage(data.blog.coverImage || '');
       setOldCloudinaryPublicId(data.blog.cloudinaryPublicId || '');
       setMetaDescription(data.blog.metaDescription || '');
@@ -267,7 +310,7 @@ const EditBlog = () => {
       }
       if (data.blog.isScheduled && data.blog.scheduledPublishDate) {
         const scheduleDate = new Date(data.blog.scheduledPublishDate);
-        setScheduledDate(scheduleDate.toISOString().split('T')[0]);
+        setScheduledDate(localDay(scheduleDate));
         setScheduledTime(scheduleDate.toTimeString().slice(0, 5));
       }
     } catch (err) {
@@ -280,6 +323,7 @@ const EditBlog = () => {
   const autoSaveDraft = async () => {
     if (!title.trim() || !content.trim()) return;
     if (isShortMode !== (originalMode === 'short') || isArticleMode !== (originalMode === 'article')) return;
+    const sequence = editSequence.current;
     setAutoSaving(true);
     try {
       const filteredVideoUrls = videoUrls.filter(url => url.trim());
@@ -290,10 +334,13 @@ const EditBlog = () => {
         content, 
         tags: tags.join(', '),
         category,
+        subheading,
+        subcategory,
         coverImage,
         videoUrls: JSON.stringify(filteredVideoUrls),
         metaDescription,
         isDraft: true,
+        draftOnly: true,
         ...(isShortMode ? {} : productAttachmentPayload({
           includePlacements: isArticleMode,
           imageSources: [coverImage, ...persistedGallery.galleryImages],
@@ -308,19 +355,24 @@ const EditBlog = () => {
           templateThemeMode: FORCED_TEMPLATE_THEME_MODE
         } : {}) 
       });
+      if (editSequence.current !== sequence) {
+        setAutoSaving(false);
+        return;
+      }
       setLastSaved(new Date());
       setHasUnsavedChanges(false);
       setAutoSaving(false);
       setAutoSaveSuccess(true);
       setTimeout(() => setAutoSaveSuccess(false), 2000);
     } catch (err) {
-      console.error('Auto-save failed:', err);
+      toast.error(err.response?.data?.message || 'Autosave failed. Your changes are still in the editor.');
       setAutoSaving(false);
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading || autoSaving) return;
     setError('');
 
     if (title.length > 100) {
@@ -357,9 +409,6 @@ const EditBlog = () => {
         templateIdForSubmit === CUSTOM_ARTICLE_TEMPLATE_ID ? customArticleTemplate : null;
 
       if (coverImageFile) {
-        if (oldCloudinaryPublicId) {
-          await api.delete('/blogs/delete-image', { params: { publicId: oldCloudinaryPublicId } });
-        }
         const formData = new FormData();
         formData.append('image', coverImageFile);
         const { data: imageData } = await api.post('/blogs/upload-image', formData, {
@@ -367,15 +416,12 @@ const EditBlog = () => {
         });
         uploadedImageUrl = imageData.url;
         cloudinaryPublicId = imageData.public_id;
-      } else if (!coverImage && oldCloudinaryPublicId) {
-        await api.delete('/blogs/delete-image', { params: { publicId: oldCloudinaryPublicId } });
-        uploadedImageUrl = '';
+
       }
 
       const galleryUploadPayload = !isShortMode
         ? await uploadGalleryItems()
         : { galleryImages: [], galleryImagePublicIds: [] };
-      await deleteRemovedGalleryImages();
 
       if ((isShortMode && originalMode !== 'short') || (isArticleMode && originalMode !== 'article') || (!isShortMode && !isArticleMode && originalMode !== 'blog')) {
         const createEndpoint = isArticleMode ? '/articles' : (isShortMode ? '/shorts' : '/blogs');
@@ -384,6 +430,8 @@ const EditBlog = () => {
           content, 
           tags: tags.join(', '),
           category,
+          subheading,
+          subcategory,
           coverImage: uploadedImageUrl,
           cloudinaryPublicId: isArticleMode || isShortMode ? null : (cloudinaryPublicId || undefined),
           videoUrls: JSON.stringify(filteredVideoUrls),
@@ -405,8 +453,7 @@ const EditBlog = () => {
             templateThemeMode: FORCED_TEMPLATE_THEME_MODE
           } : {})
         });
-        const deleteEndpoint = originalMode === 'article' ? `/articles/${id}` : (originalMode === 'short' ? `/shorts/${id}` : `/blogs/${id}`);
-        await api.delete(deleteEndpoint);
+        // Conversion can share the original media. The original requires a separate verified deletion.
         const newId = isArticleMode
           ? (newData.article.slug || newData.article._id)
           : (isShortMode ? newData.short._id : (newData.blog.slug || newData.blog._id));
@@ -415,7 +462,7 @@ const EditBlog = () => {
           toast.success(`Auto-selected suggested template: ${templateResolution.recommendation.templateName}`);
           setSelectedArticleTemplateId(templateIdForSubmit);
         }
-        toast.success(isScheduled ? `Scheduled as ${isArticleMode ? 'article' : (isShortMode ? 'short' : 'blog')} successfully!` : `Converted to ${isArticleMode ? 'article' : (isShortMode ? 'short' : 'blog')} successfully!`);
+        toast.success('New format saved. The original is still available.');
         setTimeout(() => navigate(isScheduled ? '/drafts' : (isArticleMode ? `/article/${newId}` : (isShortMode ? `/shorts/${newId}` : `/blog/${newId}`))), 1000);
       } else {
         const endpoint = originalMode === 'article' ? `/articles/${id}` : (originalMode === 'short' ? `/shorts/${id}` : `/blogs/${id}`);
@@ -424,8 +471,10 @@ const EditBlog = () => {
           content, 
           tags: tags.join(', '),
           category,
+          subheading,
+          subcategory,
           coverImage: uploadedImageUrl,
-          cloudinaryPublicId: cloudinaryPublicId || undefined,
+          cloudinaryPublicId: cloudinaryPublicId || (coverImage ? undefined : null),
           videoUrls: JSON.stringify(filteredVideoUrls),
           metaDescription,
           isDraft: false,
@@ -445,6 +494,7 @@ const EditBlog = () => {
             templateThemeMode: FORCED_TEMPLATE_THEME_MODE
           } : {})
         });
+        await cleanUpReplacedImages();
         const stayOnId = isArticleMode
           ? (updatedData.article?.slug || updatedData.article?._id || id)
           : (isShortMode ? id : (updatedData.blog?.slug || updatedData.blog?._id || id));
@@ -465,6 +515,7 @@ const EditBlog = () => {
   };
 
   const saveDraft = async () => {
+    if (loading || autoSaving) return;
     if (!title.trim()) {
       toast.error('Please enter a title before saving draft');
       return;
@@ -479,9 +530,6 @@ const EditBlog = () => {
       const filteredVideoUrls = videoUrls.filter(url => url.trim());
 
       if (coverImageFile) {
-        if (oldCloudinaryPublicId) {
-          await api.delete('/blogs/delete-image', { params: { publicId: oldCloudinaryPublicId } });
-        }
         const formData = new FormData();
         formData.append('image', coverImageFile);
         const { data: imageData } = await api.post('/blogs/upload-image', formData, {
@@ -489,15 +537,12 @@ const EditBlog = () => {
         });
         uploadedImageUrl = imageData.url;
         cloudinaryPublicId = imageData.public_id;
-      } else if (!coverImage && oldCloudinaryPublicId) {
-        await api.delete('/blogs/delete-image', { params: { publicId: oldCloudinaryPublicId } });
-        uploadedImageUrl = '';
+
       }
 
       const galleryUploadPayload = originalMode !== 'short'
         ? await uploadGalleryItems()
         : { galleryImages: [], galleryImagePublicIds: [] };
-      await deleteRemovedGalleryImages();
 
       if ((isShortMode && originalMode !== 'short') || (isArticleMode && originalMode !== 'article') || (!isShortMode && !isArticleMode && originalMode !== 'blog')) {
         toast.error('Cannot save as draft when converting. Please publish instead.');
@@ -510,8 +555,10 @@ const EditBlog = () => {
         content, 
         tags: tags.join(', '),
         category,
+        subheading,
+        subcategory,
         coverImage: uploadedImageUrl,
-        cloudinaryPublicId: cloudinaryPublicId || undefined,
+        cloudinaryPublicId: cloudinaryPublicId || (coverImage ? undefined : null),
         videoUrls: JSON.stringify(filteredVideoUrls),
         metaDescription,
         isDraft: true,
@@ -536,6 +583,7 @@ const EditBlog = () => {
         setCoverImageFile(null);
       }
       
+      await cleanUpReplacedImages();
       setHasUnsavedChanges(false);
       toast.success('Draft saved successfully!');
       setTimeout(() => navigate('/drafts', { state: { refreshDrafts: true } }), 1000);
@@ -545,12 +593,6 @@ const EditBlog = () => {
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleAIGenerate = (aiContent) => {
-    setContent(aiContent);
-    setContentOrigin('ai');
-    toast.success('AI content generated!');
   };
 
   const handleCancel = () => {
@@ -566,32 +608,47 @@ const EditBlog = () => {
     navigate(-1);
   };
 
-  const handleTitlesGenerated = (titles) => {
-    if (titles.length > 0) {
-      setTitle(titles[0]);
-      toast.success('Title generated! Check other suggestions in console.');
-      // console.log('Other title suggestions:', titles.slice(1));
-    }
-  };
-
   const handleTagsGenerated = (aiTags) => {
     const newTags = aiTags.split(',').map(t => t.trim()).filter(t => t);
     setTags(newTags);
     toast.success('Tags generated!');
   };
 
-  const handleContentImproved = (improvedContent) => {
-    setContent(improvedContent);
-    setContentOrigin('ai');
-    toast.success('Content improved!');
+  const handleGenerateTags = async () => {
+    if (!content.trim()) {
+      toast.error('Please enter some content first');
+      return;
+    }
+    setGeneratingTags(true);
+    try {
+      const { data } = await api.post('/ai/generate-tags', { content });
+      handleTagsGenerated(data.tags || '');
+    } catch (err) {
+      toast.error(err.response?.data?.message || 'Tag generation failed');
+    } finally {
+      setGeneratingTags(false);
+    }
   };
 
   const addTag = (e) => {
     if (e.key === 'Enter' || e.key === ',') {
       e.preventDefault();
-      const newTag = tagInput.trim();
-      if (newTag && !tags.includes(newTag)) {
-        setTags([...tags, newTag]);
+      const incoming = tagInput
+        .split(',')
+        .map((item) => item.trim())
+        .filter(Boolean);
+      if (incoming.length > 0) {
+        setTags((prev) => {
+          const seen = new Set(prev);
+          const merged = [...prev];
+          incoming.forEach((tag) => {
+            if (!seen.has(tag)) {
+              seen.add(tag);
+              merged.push(tag);
+            }
+          });
+          return merged;
+        });
         setTagInput('');
       }
     }
@@ -717,474 +774,413 @@ const EditBlog = () => {
   const mdeOptions = useMemo(() => ({
     spellChecker: false,
     placeholder: t('Write your blog content in Markdown...'),
-    minHeight: '300px',
+    minHeight: '272px',
     autofocus: false,
-    status: false
-  }), [t]);
+    status: false,
+    theme: isDark ? 'dark' : 'default'
+  }), [t, isDark]);
+
+  const safeCoverUrl = getSafeEditorImageUrl(coverImage);
+  const titleRatio = Math.min(100, (title.length / 100) * 100);
+  const metaRatio = Math.min(100, (metaDescription.length / 160) * 100);
+  const shortWordRatio = Math.min(100, (wordCount / 100) * 100);
+  const currentMode = isArticleMode ? 'article' : (isShortMode ? 'short' : 'blog');
+  const readinessChecks = [
+    Boolean(title.trim()),
+    wordCount > 0,
+    Boolean(safeCoverUrl),
+    Boolean(metaDescription.trim()),
+    tags.length > 0,
+  ];
+  const readinessDone = readinessChecks.filter(Boolean).length;
+
+  const categoryOptions = useMemo(() => [
+    { value: 'General', label: t('General') },
+    { value: 'Technology', label: t('Technology') },
+    { value: 'Lifestyle', label: t('Lifestyle') },
+    { value: 'Travel', label: t('Travel') },
+    { value: 'Food', label: t('Food') },
+    { value: 'Health', label: t('Health') },
+    { value: 'Business', label: t('Business') },
+    { value: 'Education', label: t('Education') },
+    { value: 'Entertainment', label: t('Entertainment') },
+    { value: 'Sports', label: t('Sports') },
+    { value: 'Science', label: t('Science') },
+    { value: 'Fashion', label: t('Fashion') },
+    { value: 'Finance', label: t('Finance') },
+    { value: 'Gaming', label: t('Gaming') },
+    { value: 'Music', label: t('Music') },
+    { value: 'Art', label: t('Art') },
+    { value: 'Photography', label: t('Photography') },
+    { value: 'DIY', label: t('DIY') },
+    { value: 'Parenting', label: t('Parenting') },
+    { value: 'Pets', label: t('Pets') },
+    { value: 'Others', label: t('Others') },
+  ], [t]);
+
+  const subcategories = useSubcategories(category, subcategory, t);
+
+  const selectMode = (nextMode) => {
+    if (nextMode === 'article') {
+      if (!user?.isVerified) {
+        toast.error('Only verified users can edit articles. Please verify your account.');
+        return;
+      }
+      setIsArticleMode(true);
+      setIsShortMode(false);
+      return;
+    }
+    if (nextMode === 'short') {
+      setIsArticleMode(false);
+      setIsShortMode(true);
+      return;
+    }
+    setIsArticleMode(false);
+    setIsShortMode(false);
+  };
 
   if (loading) {
     return (
-      <div className="lekhon-creator-loading min-h-screen flex flex-col items-center justify-center relative" style={{ background: isDark ? 'var(--background-primary)' : 'linear-gradient(180deg, var(--background-primary) 0%, var(--background-secondary) 100%)' }}>
-        <div className="lekhon-creator-ambient absolute inset-0 opacity-20">
-          <div className="absolute top-1/4 left-1/4 w-64 h-64 rounded-full mix-blend-multiply filter blur-3xl animate-blob" style={{ background: isDark ? 'rgba(107,122,58,0.55)' : 'rgba(201,162,39,0.28)' }}></div>
-          <div className="absolute bottom-1/4 right-1/4 w-64 h-64 rounded-full mix-blend-multiply filter blur-3xl animate-blob animation-delay-2000" style={{ background: isDark ? 'rgba(201,166,90,0.38)' : 'rgba(232,216,176,0.52)' }}></div>
-        </div>
-        <div className="relative z-10">
-        <BarLoader color="#3B82F6" width={200} height={4} />
-        <p className="mt-4 text-[var(--text-secondary)]">Loading blog...</p>
+      <div className="sd-theme lekhon-create-workspace">
+        <LivingDotfield isDark={isDark} />
+        <div className="lekhon-create-shell flex min-h-[calc(100vh-56px)] items-center justify-center">
+          <div className="sd-home-modal-card text-center py-7" style={{ maxWidth: '18rem' }}>
+            <div className="flex justify-center">
+              <BarLoader color={isDark ? '#6b7a3a' : '#c9a227'} width={160} height={4} />
+            </div>
+            <p className="mt-4 text-sm m-0" style={{ color: 'var(--sd-text-secondary)' }}>
+              {t('Loading blog...')}
+            </p>
+          </div>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="lekhon-creator-page min-h-screen py-8 relative overflow-hidden" style={{ background: isDark ? 'var(--background-primary)' : 'linear-gradient(180deg, var(--background-primary) 0%, var(--background-secondary) 100%)' }}>
-      {/* Animated Background */}
-      <div className="lekhon-creator-ambient absolute inset-0 opacity-30">
-        <div className="absolute top-20 left-10 w-72 h-72 rounded-full mix-blend-multiply filter blur-3xl animate-blob" style={{ background: isDark ? 'rgba(107,122,58,0.55)' : 'rgba(201,162,39,0.28)' }}></div>
-        <div className="absolute top-40 right-10 w-72 h-72 rounded-full mix-blend-multiply filter blur-3xl animate-blob animation-delay-2000" style={{ background: isDark ? 'rgba(201,166,90,0.38)' : 'rgba(232,216,176,0.52)' }}></div>
-        <div className="absolute bottom-20 left-1/3 w-72 h-72 rounded-full mix-blend-multiply filter blur-3xl animate-blob animation-delay-4000" style={{ background: isDark ? 'rgba(178,84,79,0.28)' : 'rgba(201,162,39,0.18)' }}></div>
-      </div>
-      
-      <Toaster />
-      <div className="lekhon-creator-shell container mx-auto px-4 max-w-4xl relative z-10">
+    <div className="sd-theme lekhon-create-workspace">
+      <LivingDotfield isDark={isDark} />
+
+      <Toaster
+        toastOptions={{
+          style: {
+            background: 'var(--sd-bg-surface)',
+            color: 'var(--sd-text-primary)',
+            border: '1px solid var(--sd-border-strong)',
+            borderRadius: '12px',
+            boxShadow: 'none',
+            fontFamily: 'var(--sd-font-sans)',
+            fontSize: '0.84rem',
+          },
+        }}
+      />
+
+      <div className="lekhon-create-shell">
         <button
+          type="button"
           onClick={() => navigate(-1)}
-          className="flex items-center gap-2 mb-4 font-semibold transition-colors" style={{ color: 'var(--brand-primary)' }}
+          className="sd-create-back"
         >
-          <FaArrowLeft /> {t('Back')}
+          <ArrowLeft size={14} strokeWidth={1.85} aria-hidden="true" />
+          <span>{t('Back')}</span>
         </button>
-        <div className="lekhon-creator-card backdrop-blur-xl rounded-2xl shadow-2xl p-4 sm:p-8 border" style={{ background: isDark ? 'rgba(24,32,24,0.84)' : 'rgba(255,255,255,0.9)', borderColor: 'var(--border-default)' }}>
-          <div className="flex justify-between items-center mb-6">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4">
-              <h1 className="text-2xl sm:text-3xl font-bold text-[var(--text-primary)]">
-                {isDraft ? t('Edit Draft') : (isArticleMode ? t('Edit Article') : (isShortMode ? t('Edit Short') : t('Edit Blog')))}
-              </h1>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsArticleMode(false);
-                    setIsShortMode(false);
-                  }}
-                  className={`flex items-center justify-center gap-2 px-4 py-2 rounded-lg font-semibold transition ${
-                    !isShortMode && !isArticleMode
-                      ? 'bg-blue-600 text-white hover:bg-blue-700' 
-                      : 'bg-[var(--surface-card)] text-[var(--text-primary)] border border-[var(--border-default)] shadow-sm hover:bg-[var(--surface-elevated)]'
-                  }`}
-                >
-                  <TbBrandBlogger className="w-5 h-5" /> {t('Blog')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!user?.isVerified) {
-                      toast.error('Only verified users can edit articles. Please verify your account.');
-                      return;
-                    }
-                    setIsArticleMode(true);
-                    setIsShortMode(false);
-                  }}
-                  disabled={!user?.isVerified}
-                  className={`flex items-center justify-center gap-2 px-4 py-2 rounded-lg font-semibold transition ${
-                    isArticleMode
-                      ? 'bg-green-600 text-white hover:bg-green-700' 
-                      : !user?.isVerified
-                      ? 'bg-[var(--surface-card)] text-[var(--text-muted)] border border-[var(--border-default)] cursor-not-allowed opacity-60'
-                      : 'bg-[var(--surface-card)] text-[var(--text-primary)] border border-[var(--border-default)] shadow-sm hover:bg-[var(--surface-elevated)]'
-                  }`}
-                  title={!user?.isVerified ? 'Only verified users can edit articles' : ''}
-                >
-                  <img src={isArticleMode ? '/image/article_logo_light.png' : (isDark ? '/image/article_logo_light.png' : '/image/article_logo_dark.png')} alt="Article" className="w-5 h-5" /> {t('Article')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsArticleMode(false);
-                    setIsShortMode(true);
-                  }}
-                  className={`flex items-center justify-center gap-2 px-4 py-2 rounded-lg font-semibold transition ${
-                    isShortMode
-                      ? 'bg-purple-600 text-white hover:bg-purple-700' 
-                      : 'bg-[var(--surface-card)] text-[var(--text-primary)] border border-[var(--border-default)] shadow-sm hover:bg-[var(--surface-elevated)]'
-                  }`}
-                >
-                  <MdOutlineSwitchAccessShortcutAdd className="w-5 h-5" /> {t('Short')}
-                </button>
-              </div>
-            </div>
-            {lastSaved && (
-              <span className="text-xs text-[var(--text-muted)]">
-                Last saved: {lastSaved.toLocaleTimeString()}
+
+        <header className="sd-create-header">
+          <div className="min-w-0">
+            <h1 className="sd-create-title">
+              {isDraft ? t('Edit Draft') : (isArticleMode ? t('Edit Article') : (isShortMode ? t('Edit Short') : t('Edit Blog')))}
+            </h1>
+            <p className="sd-create-subtitle">
+              {isArticleMode
+                ? t('Refine your editorial article, layout, and product placements.')
+                : isShortMode
+                  ? t('Update your short post in 100 words or less.')
+                  : t('Edit, attach media, optimize for search, and update when ready.')}
+            </p>
+          </div>
+
+          <div className="sd-create-header-right">
+            {(autoSaving || autoSaveSuccess || lastSaved || hasUnsavedChanges) && (
+              <span
+                className={`sd-create-status-pill${
+                  autoSaving
+                    ? ' sd-create-status-pill--saving'
+                    : autoSaveSuccess || (lastSaved && !hasUnsavedChanges)
+                      ? ' sd-create-status-pill--saved'
+                      : ' sd-create-status-pill--unsaved'
+                }`}
+              >
+                {autoSaving ? (
+                  <>
+                    <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+                    <span>{t('Saving...')}</span>
+                  </>
+                ) : autoSaveSuccess ? (
+                  <>
+                    <CheckCircle2 size={12} strokeWidth={2} aria-hidden="true" />
+                    <span>{t('Saved')}</span>
+                  </>
+                ) : lastSaved && !hasUnsavedChanges ? (
+                  <>
+                    <CheckCircle2 size={12} strokeWidth={2} aria-hidden="true" />
+                    <span>Last saved: {lastSaved.toLocaleTimeString()}</span>
+                  </>
+                ) : (
+                  <span>{t('Unsaved changes')}</span>
+                )}
               </span>
             )}
+
+            <div
+              className="sd-connected-group sd-create-mode-group"
+              role="radiogroup"
+              aria-label={t('Content format')}
+            >
+              <label className="sd-connected-btn sd-create-mode-btn">
+                <input
+                  type="radio"
+                  name="edit-content-mode"
+                  value="blog"
+                  checked={currentMode === 'blog'}
+                  onChange={() => selectMode('blog')}
+                />
+                <FileText size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span>{t('Blog')}</span>
+              </label>
+
+              <label
+                className={`sd-connected-btn sd-create-mode-btn${!user?.isVerified ? ' is-disabled' : ''}`}
+                title={!user?.isVerified ? 'Only verified users can edit articles' : ''}
+              >
+                <input
+                  type="radio"
+                  name="edit-content-mode"
+                  value="article"
+                  checked={currentMode === 'article'}
+                  disabled={!user?.isVerified}
+                  onChange={() => selectMode('article')}
+                />
+                {user?.isVerified
+                  ? <Newspaper size={14} strokeWidth={1.8} aria-hidden="true" />
+                  : <Lock size={13} strokeWidth={1.9} aria-hidden="true" />}
+                <span>{t('Article')}</span>
+              </label>
+
+              <label className="sd-connected-btn sd-create-mode-btn">
+                <input
+                  type="radio"
+                  name="edit-content-mode"
+                  value="short"
+                  checked={currentMode === 'short'}
+                  onChange={() => selectMode('short')}
+                />
+                <Zap size={14} strokeWidth={1.8} aria-hidden="true" />
+                <span>{t('Short')}</span>
+              </label>
+            </div>
           </div>
-          
-          {error && <div className="bg-red-100 dark:bg-red-900/40 text-red-700 dark:text-red-200 p-3 rounded-lg mb-4">{error}</div>}
-          
-          <form onSubmit={handleSubmit} className="space-y-6 create-edit-form">
-            <div>
-              <label className="block text-[var(--text-secondary)] mb-2 font-semibold">{t('Title')}</label>
+        </header>
+
+        {error && (
+          <div className="sd-create-error" role="alert">
+            <AlertTriangle size={15} strokeWidth={1.9} className="shrink-0" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="sd-create-layout create-edit-form">
+          {/* Primary Column: Editorial Writing Canvas */}
+          <div className="sd-create-main">
+            {/* Title & UI-only Subheading */}
+            <section className="sd-create-card sd-create-title-card">
+              <div className="sd-create-label">
+                <label htmlFor="edit-post-title">{t('Title')}</label>
+                <span className="sd-create-card__meta">
+                  {title.length}/100 {t('characters')}
+                </span>
+              </div>
               <input
+                id="edit-post-title"
                 type="text"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                className="w-full px-4 py-3 border border-[var(--border-default)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] bg-[var(--surface-card)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+                className="sd-create-title-input"
                 required
                 placeholder={t('Enter blog title...')}
                 maxLength={100}
               />
-              <p className="text-xs text-[var(--text-muted)] mt-1">{title.length}/100 characters</p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-[var(--text-secondary)] mb-2 font-semibold">{t('Category')}</label>
-                <select
-                  value={showCustomCategory ? 'Others' : category}
-                  onChange={(e) => {
-                    if (e.target.value === 'Others') {
-                      setShowCustomCategory(true);
-                      setCategory('');
-                    } else {
-                      setShowCustomCategory(false);
-                      setCategory(e.target.value);
-                      setCustomCategory('');
-                    }
-                  }}
-                  className="w-full px-4 py-3 border border-[var(--border-default)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] bg-[var(--surface-card)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                >
-                  <option value="General">{t('General')}</option>
-                  <option value="Technology">{t('Technology')}</option>
-                  <option value="Lifestyle">{t('Lifestyle')}</option>
-                  <option value="Travel">{t('Travel')}</option>
-                  <option value="Food">{t('Food')}</option>
-                  <option value="Health">{t('Health')}</option>
-                  <option value="Business">{t('Business')}</option>
-                  <option value="Education">{t('Education')}</option>
-                  <option value="Entertainment">{t('Entertainment')}</option>
-                  <option value="Sports">{t('Sports')}</option>
-                  <option value="Science">{t('Science')}</option>
-                  <option value="Fashion">{t('Fashion')}</option>
-                  <option value="Finance">{t('Finance')}</option>
-                  <option value="Gaming">{t('Gaming')}</option>
-                  <option value="Music">{t('Music')}</option>
-                  <option value="Art">{t('Art')}</option>
-                  <option value="Photography">{t('Photography')}</option>
-                  <option value="DIY">{t('DIY')}</option>
-                  <option value="Parenting">{t('Parenting')}</option>
-                  <option value="Pets">{t('Pets')}</option>
-                  <option value="Others">{t('Others')}</option>
-                </select>
-                {showCustomCategory && (
-                  <input
-                    type="text"
-                    value={customCategory}
-                    onChange={(e) => {
-                      setCustomCategory(e.target.value);
-                      setCategory(e.target.value);
-                    }}
-                    placeholder={t('Enter custom category...')}
-                    className="w-full px-4 py-3 border border-[var(--border-default)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] mt-2 bg-[var(--surface-card)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                  />
-                )}
-              </div>
-
-              <div>
-                <label className="block text-[var(--text-secondary)] mb-2 font-semibold">Cover Image</label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleImageUpload}
-                  disabled={uploadingImage}
-                  className="w-full px-4 py-3 border border-[var(--border-default)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] bg-[var(--surface-card)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
+              <div className="sd-create-meter" aria-hidden="true">
+                <div
+                  className={`sd-create-meter__fill${title.length >= 90 ? ' sd-create-meter__fill--warn' : ''}`}
+                  style={{ width: `${titleRatio}%` }}
                 />
-                {uploadingImage && <p className="text-xs mt-1" style={{ color: 'var(--brand-primary)' }}>Uploading...</p>}
-                {getSafeEditorImageUrl(coverImage) && (
-                  <div className="mt-2 relative">
-                    <img src={getSafeEditorImageUrl(coverImage)} alt="Cover" className="w-full h-32 object-cover rounded-lg" referrerPolicy="no-referrer" />
-                    <button
-                      type="button"
-                      onClick={handleRemoveImage}
-                      className="absolute top-2 right-2 bg-red-500 text-white p-1 rounded-full hover:bg-red-600 transition"
-                    >
-                      <FaTimes size={14} />
-                    </button>
-                  </div>
-                )}
               </div>
-            </div>
 
-            {!isShortMode && (
-              <div>
-                <label className="block text-[var(--text-secondary)] mb-2 font-semibold">{t('Gallery Images')}</label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={handleGalleryImagesUpload}
-                  className="w-full px-4 py-3 border border-[var(--border-default)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] bg-[var(--surface-card)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                />
-                <p className="text-xs text-[var(--text-muted)] mt-2">{t('Upload up to 8 gallery images. These images are used in the article or blog gallery.')}</p>
-
-                {galleryItems.length > 0 && (
-                  <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
-                    {galleryItems.map((item) => {
-                      const safeGalleryUrl = getSafeEditorImageUrl(item.url);
-                      return (
-                        <div key={item.id} className="relative rounded-lg overflow-hidden border border-[var(--border-default)] bg-[var(--surface-elevated)]">
-                          {safeGalleryUrl ? (
-                            <img
-                              src={safeGalleryUrl}
-                              alt="Gallery"
-                              className="w-full h-24 object-cover"
-                              referrerPolicy="no-referrer"
-                            />
-                          ) : (
-                            <div className="w-full h-24 flex items-center justify-center text-[var(--text-muted)]">
-                              <MdStorefront size={18} />
-                            </div>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveGalleryImage(item.id)}
-                            className="absolute top-1 right-1 bg-red-500 text-white p-1 rounded-full hover:bg-red-600 transition"
-                            aria-label="Remove gallery image"
-                          >
-                            <FaTimes size={12} />
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div>
-              <label className="block text-[var(--text-secondary)] mb-2 font-semibold flex items-center gap-2">
-                <PiMonitorPlayDuotone className="w-5 h-5" style={{ color: 'var(--brand-primary)' }} />
-                <span>Video URLs</span>
-                <span className="text-xs text-[var(--text-muted)] font-normal">(Optional)</span>
-              </label>
-              {videoUrls.map((url, index) => (
-                <div key={index} className="flex gap-2 mb-2">
-                  <input
-                    type="url"
-                    value={url}
-                    onChange={(e) => {
-                      const newUrls = [...videoUrls];
-                      newUrls[index] = e.target.value;
-                      setVideoUrls(newUrls);
-                    }}
-                    className="flex-1 px-4 py-3 border border-[var(--border-default)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] bg-[var(--surface-card)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                    placeholder="https://www.youtube.com/watch?v=... or https://vimeo.com/..."
-                  />
-                  {videoUrls.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => setVideoUrls(videoUrls.filter((_, i) => i !== index))}
-                      className="px-3 py-2 bg-red-100 text-red-600 rounded-lg hover:bg-red-200 transition"
-                    >
-                      <IoIosCloseCircleOutline className="w-5 h-5" />
-                    </button>
-                  )}
+              <div className="mt-3 pt-2.5 border-t border-[var(--sd-border)]">
+                <div className="sd-create-label mb-1">
+                  <label htmlFor="edit-post-subheading">{t('Subheading')}</label>
+                  <span className="sd-create-card__meta">{subheading.length}/140 · {t('Optional')}</span>
                 </div>
-              ))}
-              {videoUrls.length < 5 && (
-                <button
-                  type="button"
-                  onClick={() => setVideoUrls([...videoUrls, ''])}
-                  className="p-2 rounded-lg transition" style={{ background: 'var(--tag-bg)', color: 'var(--brand-primary)' }}
-                >
-                  <BsPatchPlus className="w-5 h-5" />
-                </button>
-              )}
-              <p className="text-xs text-[var(--text-muted)] mt-2">Supports YouTube, Vimeo, and direct video links (max 5 videos)</p>
-            </div>
+                <input
+                  id="edit-post-subheading"
+                  type="text"
+                  value={subheading}
+                  onChange={(e) => setSubheading(e.target.value)}
+                  className="sd-create-subheading-input"
+                  placeholder={t('Add a concise subheading or summary line...')}
+                  maxLength={140}
+                />
+              </div>
+            </section>
 
-            <div>
-              <label className="block text-[var(--text-secondary)] mb-2 font-semibold">SEO Meta Description</label>
-              <textarea
-                value={metaDescription}
-                onChange={(e) => setMetaDescription(e.target.value)}
-                className="w-full px-4 py-3 border border-[var(--border-default)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] bg-[var(--surface-card)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                placeholder="Brief description for search engines (max 160 characters)"
-                maxLength={160}
-                rows={2}
-              />
-              <p className="text-xs text-[var(--text-muted)] mt-1">{metaDescription.length}/160 characters</p>
-            </div>
-            
-            <div>
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-2 gap-2">
-                <label className="block text-[var(--text-secondary)] font-semibold">{t('Content')}</label>
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewMode(!previewMode)}
-                    className="px-3 py-1 text-sm bg-[var(--background-secondary)] text-[var(--text-primary)] border border-[var(--border-default)] hover:bg-[var(--surface-elevated)] rounded-lg transition"
-                  >
-                    {previewMode ? t('Write') : t('Preview')}
-                  </button>
+            {/* Writing / Preview Card (dynamic equal-height scroll fill on md+) */}
+            <section className="sd-create-card sd-create-card--flush sd-create-editor-card">
+              <div className="sd-create-editor-toolbar">
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <div className="sd-create-seg" role="group" aria-label={t('Editor mode')}>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode(false)}
+                      aria-pressed={!previewMode}
+                      className={`sd-create-seg__btn${!previewMode ? ' is-active' : ''}`}
+                    >
+                      <PenLine size={13} strokeWidth={1.85} aria-hidden="true" />
+                      <span>{t('Write')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewMode(true)}
+                      aria-pressed={previewMode}
+                      className={`sd-create-seg__btn${previewMode ? ' is-active' : ''}`}
+                    >
+                      <Eye size={13} strokeWidth={1.85} aria-hidden="true" />
+                      <span>{t('Preview')}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
                   {isArticleMode && (
                     <button
                       type="button"
                       onClick={handleOpenTemplatePreview}
-                      className="flex items-center gap-2 px-4 py-2 text-sm text-white rounded-lg transition font-semibold shadow-lg" style={{ background: 'linear-gradient(135deg, var(--brand-primary), var(--brand-primary-hover))' }}
+                      className="sd-home-btn-secondary"
+                      style={{ height: 32, minHeight: 32, fontSize: '0.78rem' }}
                     >
-                      <IoColorPaletteOutline className="w-4 h-4" />
-                      Template Preview
+                      <Palette size={14} strokeWidth={1.8} aria-hidden="true" />
+                      <span>Template Preview</span>
                     </button>
                   )}
-                  <AIBlogGenerator 
-                    title={title} 
-                    tags={tags.join(', ')}
-                    category={category}
-                    existingContent={content}
-                    isShortMode={isShortMode}
-                    isArticleMode={isArticleMode}
-                    onGenerate={handleAIGenerate}
-                    onMetaGenerate={setMetaDescription}
-                  />
+                  <WritingScan content={content} onChange={setContent} />
                 </div>
               </div>
-              
+
               {isArticleMode && (
-                <div className="mt-2 flex flex-col gap-2 text-xs text-[var(--text-secondary)] sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex flex-col gap-1">
-                    <p className="flex items-center gap-2">
-                      <IoColorPaletteOutline className="h-4 w-4" style={{ color: 'var(--brand-primary)' }} />
-                      Layout selected:
-                      <span className="font-semibold">{getArticleTemplateById(selectedArticleTemplateId).name}</span>
-                    </p>
-                  </div>
-                  <p className="rounded-lg border px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.08em]" style={{ borderColor: 'var(--border-default)', background: 'var(--tag-bg)', color: 'var(--tag-text)' }}>Theme sync: Navbar mode</p>
+                <div className="sd-create-template-strip">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Palette size={13} strokeWidth={1.8} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                    Layout selected:
+                    <strong style={{ color: 'var(--sd-text-primary)' }}>
+                      {getArticleTemplateById(selectedArticleTemplateId).name}
+                    </strong>
+                  </span>
+                  <span className="sd-create-template-badge">Theme sync: Navbar mode</span>
                 </div>
               )}
 
               {previewMode ? (
-                <div className="border border-[var(--border-default)] rounded-lg p-4 min-h-[300px] prose dark:prose-invert max-w-none bg-[var(--surface-card)] text-[var(--text-primary)]">
-                  <SafeMarkdown>{content || `*${t('No content to preview')}*`}</SafeMarkdown>
+                <div className="sd-create-preview-wrap">
+                  <div className="sd-create-preview-pane prose dark:prose-invert max-w-none">
+                    <SafeMarkdown>{content || `*${t('No content to preview')}*`}</SafeMarkdown>
+                  </div>
                 </div>
               ) : isShortMode ? (
-                <textarea
-                  value={content}
-                  onChange={(e) => setContent(e.target.value)}
-                  className="w-full px-4 py-3 border border-[var(--border-default)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] bg-[var(--surface-card)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                  placeholder={t('Write your short blog (max 100 words)...')}
-                  rows={6}
-                  maxLength={700}
-                />
-              ) : isArticleMode ? (
-                <SimpleMDE
-                  key="simplemde-article"
-                  value={content}
-                  onChange={(value) => setContent(value)}
-                  options={mdeOptions}
-                />
-              ) : (
-                <SimpleMDE
-                  key="simplemde-editor"
-                  value={content}
-                  onChange={(value) => setContent(value)}
-                  options={mdeOptions}
-                />
-              )}
-              
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mt-2 gap-2">
-                <p className="text-xs sm:text-sm text-[var(--text-muted)]">
-                  {t('Word Count')}: {wordCount} {isShortMode && wordCount > 100 && <span className="text-red-500">({t('Max 100 words')})</span>} | {t('Reading Time')}: {readingTime} {t('min read')}
-                </p>
-                <AIContentTools
-                  content={content}
-                  isShortMode={isShortMode}
-                  isArticleMode={isArticleMode}
-                  onTitlesGenerated={handleTitlesGenerated}
-                  onTagsGenerated={handleTagsGenerated}
-                  onContentImproved={handleContentImproved}
-                />
-              </div>
-            </div>
-            
-            <div>
-              <label className="block text-[var(--text-secondary)] mb-2 font-semibold">{t('Tags')}</label>
-              <div className="flex flex-wrap gap-2 mb-2">
-                {tags.map((tag, index) => (
-                  <span
-                    key={index}
-                    className="px-3 py-1 rounded-full text-sm flex items-center gap-2" style={{ background: 'var(--tag-bg)', color: 'var(--tag-text)' }}
-                  >
-                    {tag}
-                    <button
-                      type="button"
-                      onClick={() => removeTag(tag)}
-                      className="hover:opacity-80 transition"
-                    >
-                      <FaTimes size={12} />
-                    </button>
-                  </span>
-                ))}
-              </div>
-              <input
-                type="text"
-                value={tagInput}
-                onChange={(e) => setTagInput(e.target.value)}
-                onKeyDown={addTag}
-                className="w-full px-4 py-3 border border-[var(--border-default)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] bg-[var(--surface-card)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                placeholder="Type tag and press Enter or comma"
-              />
-              <p className="text-xs text-[var(--text-muted)] mt-1">Press Enter or comma to add tags</p>
-            </div>
-            
-            {/* Schedule Publication Section */}
-            <div className="border-t border-[var(--border-default)] pt-6">
-              <div className="flex items-center justify-between mb-4">
-                <div className="flex items-center gap-2">
-                  <BsFillCalendarRangeFill className="w-5 h-5" style={{ color: 'var(--brand-primary)' }} />
-                  <label className="block text-[var(--text-secondary)] font-semibold">{t('Schedule Publication')}</label>
-                </div>
-                <label className="relative inline-flex items-center cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isScheduled}
-                    onChange={(e) => setIsScheduled(e.target.checked)}
-                    className="sr-only peer"
+                <div className="sd-create-short-wrap">
+                  <textarea
+                    value={content}
+                    onChange={(e) => setContent(e.target.value)}
+                    className="sd-create-short-textarea"
+                    placeholder={t('Write your short blog (max 100 words)...')}
+                    rows={8}
+                    maxLength={700}
                   />
-                  <div className="w-11 h-6 bg-[var(--surface-elevated)] dark:bg-slate-700 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-[var(--brand-soft)] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-[var(--border-default)] after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[var(--brand-primary)] dark:peer-checked:bg-[#D9A56A]"></div>
-                </label>
-              </div>
-              
-              {isScheduled && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
-                  <div>
-                    <label className="block text-[var(--text-secondary)] mb-2 text-sm">{t('Publish Date')}</label>
-                    <input
-                      type="date"
-                      value={scheduledDate}
-                      onChange={(e) => setScheduledDate(e.target.value)}
-                      min={new Date().toISOString().split('T')[0]}
-                      className="w-full px-4 py-3 border border-[var(--border-default)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] bg-[var(--surface-card)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                      required={isScheduled}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[var(--text-secondary)] mb-2 text-sm">{t('Publish Time')}</label>
-                    <input
-                      type="time"
-                      value={scheduledTime}
-                      onChange={(e) => setScheduledTime(e.target.value)}
-                      className="w-full px-4 py-3 border border-[var(--border-default)] rounded-lg focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)] bg-[var(--surface-card)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)]"
-                      required={isScheduled}
-                    />
+                  <div className="px-4 pb-3">
+                    <div className="sd-create-meter" aria-hidden="true">
+                      <div
+                        className={`sd-create-meter__fill${
+                          wordCount > 100
+                            ? ' sd-create-meter__fill--danger'
+                            : wordCount >= 85
+                              ? ' sd-create-meter__fill--warn'
+                              : ''
+                        }`}
+                        style={{ width: `${shortWordRatio}%` }}
+                      />
+                    </div>
+                    {wordCount > 100 && (
+                      <p className="sd-create-help mt-1 font-semibold" style={{ color: 'var(--sd-danger)' }}>
+                        {t('Max 100 words')}
+                      </p>
+                    )}
                   </div>
                 </div>
+              ) : (
+                <div className="sd-create-editor-body">
+                  {isArticleMode ? (
+                    <SimpleMDE
+                      key="simplemde-article"
+                      value={content}
+                      onChange={(value) => setContent(value)}
+                      getMdeInstance={(instance) => { simpleMDERef.current = instance; }}
+                      options={mdeOptions}
+                    />
+                  ) : (
+                    <SimpleMDE
+                      key="simplemde-editor"
+                      value={content}
+                      onChange={(value) => setContent(value)}
+                      getMdeInstance={(instance) => { simpleMDERef.current = instance; }}
+                      options={mdeOptions}
+                    />
+                  )}
+                </div>
               )}
-            </div>
+            </section>
 
+            {/* Search (SEO Meta Description) Card */}
+            <section className="sd-create-card sd-create-search-card" aria-label={t('Search')}>
+              <div className="sd-create-card__head">
+                <h2 className="sd-create-card__title">
+                  <Globe size={13} strokeWidth={1.85} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                  <span>{t('Search')}</span>
+                </h2>
+                <span className="sd-create-card__meta">{metaDescription.length}/160</span>
+              </div>
+              <label htmlFor="edit-meta-desc" className="sd-create-label">
+                {t('SEO Meta Description')}
+              </label>
+              <textarea
+                id="edit-meta-desc"
+                value={metaDescription}
+                onChange={(e) => setMetaDescription(e.target.value)}
+                className="sd-create-textarea"
+                placeholder={t('Brief description for search engines (max 160 characters)')}
+                maxLength={160}
+                rows={3}
+              />
+              <div className="sd-create-meter" aria-hidden="true">
+                <div
+                  className={`sd-create-meter__fill${metaDescription.length >= 145 ? ' sd-create-meter__fill--warn' : ''}`}
+                  style={{ width: `${metaRatio}%` }}
+                />
+              </div>
+            </section>
+
+            {/* Product Tags & Placements */}
             {!isShortMode && (
               <>
                 <ContentProductTagsEditor
+                  variant="seller"
                   linkedProducts={linkedProducts}
                   setLinkedProducts={setLinkedProducts}
                   externalProductLinks={externalProductLinks}
@@ -1192,8 +1188,9 @@ const EditBlog = () => {
                 />
                 {isArticleMode && (
                   <ProductTagPlacementEditor
+                    variant="seller"
                     coverImage={coverImage}
-                    galleryImages={galleryItems.map(item => item.url)}
+                    galleryImages={galleryItems.map((item) => item.url)}
                     linkedProducts={linkedProducts}
                     externalProductLinks={externalProductLinks}
                     placements={productTagPlacements}
@@ -1202,78 +1199,421 @@ const EditBlog = () => {
                 )}
               </>
             )}
-            
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4">
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:gap-4">
-                <button
-                  type="submit"
-                  disabled={loading}
-                  className="text-white px-8 py-3 rounded-lg font-semibold hover:opacity-90 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2" style={{ background: 'linear-gradient(135deg, var(--brand-primary), var(--brand-primary-hover))' }}
-                >
-                  <MdOutlinePublish className="w-5 h-5" />
-                  {loading ? t('Updating...') : (isScheduled ? t('Schedule') : (isDraft ? t('Publish') : t('Update')))}
-                </button>
-                
-                <button
-                  type="button"
-                  onClick={saveDraft}
-                  disabled={loading}
-                  className="theme-soft-button px-8 py-3 rounded-lg font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                >
-                  <CiSaveDown2 className="w-5 h-5" />
-                  {loading ? t('Saving...') : t('Save Draft')}
-                </button>
+          </div>
 
-                <button
-                  type="button"
-                  onClick={handleCancel}
-                  disabled={loading}
-                  className="theme-soft-button px-8 py-3 rounded-lg font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {t('Cancel')}
-                </button>
+          {/* Inspector Sidebar: Publish, Details, Media */}
+          <aside className="sd-create-sidebar" aria-label={t('Publishing settings')}>
+            {/* Publish Panel */}
+            <section className="sd-create-card sd-create-sidebar-actions">
+              <div className="sd-create-card__head">
+                <h2 className="sd-create-card__title">
+                  <Send size={13} strokeWidth={1.85} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                  <span>{isDraft ? t('Publish') : t('Update')}</span>
+                </h2>
+                <span className="sd-create-card__meta">
+                  {isScheduled ? t('Scheduled') : isArticleMode ? t('Article') : isShortMode ? t('Short') : t('Blog')}
+                </span>
               </div>
 
-              {/* Auto-save Indicator */}
-              {(autoSaving || autoSaveSuccess) && (
-                <div className="flex items-center gap-2">
-                  {autoSaving ? (
-                    <>
-                      <svg className="animate-spin h-4 w-4" style={{ color: 'var(--brand-primary)' }} xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
-                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
-                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
-                      </svg>
-                      <span className="text-xs text-[var(--text-secondary)]">Saving...</span>
-                    </>
-                  ) : (
-                    <IoIosCheckmarkCircle className="text-green-500 text-xl" />
+              <div className="sd-create-telemetry" aria-label={t('Post summary')}>
+                <div className="sd-create-telemetry__cell">
+                  <span className="sd-create-telemetry__val">{wordCount}</span>
+                  <span className="sd-create-telemetry__label">{t('Words')}</span>
+                </div>
+                <div className="sd-create-telemetry__cell">
+                  <span className="sd-create-telemetry__val">{readingTime}m</span>
+                  <span className="sd-create-telemetry__label">{t('Read')}</span>
+                </div>
+                <div className="sd-create-telemetry__cell">
+                  <span className="sd-create-telemetry__val">{tags.length}</span>
+                  <span className="sd-create-telemetry__label">{t('Tags')}</span>
+                </div>
+                <div className="sd-create-telemetry__cell">
+                  <span className="sd-create-telemetry__val">
+                    <span
+                      className={`sd-create-telemetry-dot${safeCoverUrl ? ' is-ready' : ''}`}
+                      aria-hidden="true"
+                    />
+                    <span>{safeCoverUrl ? t('Set') : t('None')}</span>
+                  </span>
+                  <span className="sd-create-telemetry__label">{t('Cover')}</span>
+                </div>
+              </div>
+
+              <div className="sd-create-readiness">
+                <div className="sd-create-readiness__head">
+                  <span>{t('Readiness')}</span>
+                  <strong>{readinessDone}/{readinessChecks.length}</strong>
+                </div>
+                <div
+                  className="sd-create-readiness__track"
+                  role="progressbar"
+                  aria-label={t('Post readiness')}
+                  aria-valuemin={0}
+                  aria-valuemax={readinessChecks.length}
+                  aria-valuenow={readinessDone}
+                >
+                  {readinessChecks.map((done, idx) => (
+                    <span
+                      key={idx}
+                      className={`sd-create-readiness__seg${done ? ' is-done' : ''}`}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              {/* Schedule Publication inside Publish Card */}
+              <div className="sd-create-schedule-inline">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="inline-flex items-center gap-2 text-[13px] font-semibold" style={{ color: 'var(--sd-text-primary)' }}>
+                    <CalendarClock size={15} strokeWidth={1.8} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                    <span>{t('Schedule Publication')}</span>
+                  </span>
+                  <label className={`sd-create-toggle${isScheduled ? ' is-checked' : ''}`}>
+                    <input
+                      type="checkbox"
+                      checked={isScheduled}
+                      onChange={(e) => setIsScheduled(e.target.checked)}
+                      className="sr-only"
+                      aria-label={t('Schedule Publication')}
+                    />
+                  </label>
+                </div>
+
+                {isScheduled && (
+                  <div className="sd-create-schedule-panel">
+                    <div>
+                      <label htmlFor="edit-schedule-date" className="sd-create-label">{t('Publish Date')}</label>
+                      <SellerDatePicker
+                        id="edit-schedule-date"
+                        ariaLabel={t('Publish Date')}
+                        value={scheduledDate}
+                        min={localDay(new Date())}
+                        onChange={setScheduledDate}
+                        placeholder={t('Choose date')}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="edit-schedule-time" className="sd-create-label">{t('Publish Time')}</label>
+                      <SellerTimePicker
+                        id="edit-schedule-time"
+                        ariaLabel={t('Publish Time')}
+                        value={scheduledTime}
+                        onChange={setScheduledTime}
+                        placeholder={t('Choose time')}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="sd-create-action-stack">
+                <button
+                  type="submit"
+                  disabled={loading || autoSaving}
+                  className="sd-home-btn-primary w-full justify-center"
+                >
+                  {isScheduled
+                    ? <CalendarClock size={14} strokeWidth={1.9} aria-hidden="true" />
+                    : <Send size={14} strokeWidth={1.9} aria-hidden="true" />}
+                  <span>
+                    {loading
+                      ? t('Updating...')
+                      : (isScheduled ? t('Schedule') : (isDraft ? t('Publish') : t('Update')))}
+                  </span>
+                </button>
+
+                <div className="sd-create-action-row">
+                  <button
+                    type="button"
+                    onClick={saveDraft}
+                    disabled={loading || autoSaving}
+                    className="sd-home-btn-secondary w-full justify-center"
+                  >
+                    <Save size={14} strokeWidth={1.8} aria-hidden="true" />
+                    <span>{loading ? t('Saving...') : t('Save Draft')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCancel}
+                    disabled={loading || autoSaving}
+                    className="sd-home-btn-secondary w-full justify-center"
+                  >
+                    {t('Cancel')}
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            {/* Organization: Category, Subcategory & Tags */}
+            <section className="sd-create-card space-y-4">
+              <h2 className="sd-create-card__title">
+                <Tag size={13} strokeWidth={1.85} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                <span>{t('Details')}</span>
+              </h2>
+
+              <div>
+                <label htmlFor="edit-category" className="sd-create-label">{t('Category')}</label>
+                <SellerSelect
+                  id="edit-category"
+                  ariaLabel={t('Category')}
+                  value={showCustomCategory ? 'Others' : category}
+                  options={categoryOptions}
+                  onChange={(nextVal) => {
+                    setSubcategory('');
+                    if (nextVal === 'Others') {
+                      setShowCustomCategory(true);
+                      setCategory('');
+                    } else {
+                      setShowCustomCategory(false);
+                      setCategory(nextVal);
+                      setCustomCategory('');
+                    }
+                  }}
+                />
+                {showCustomCategory && (
+                  <input
+                    type="text"
+                    value={customCategory}
+                    onChange={(e) => {
+                      setCustomCategory(e.target.value);
+                      setCategory(e.target.value);
+                      setSubcategory('');
+                    }}
+                    placeholder={t('Enter custom category...')}
+                    className="sd-create-input mt-2"
+                  />
+                )}
+              </div>
+
+              <div>
+                <div className="sd-create-label">
+                  <label htmlFor="edit-subcategory">{t('Subcategory')}</label>
+                  <span className="sd-create-card__meta">{t('Optional')}</span>
+                </div>
+                <SellerSelect
+                  id="edit-subcategory"
+                  ariaLabel={t('Subcategory')}
+                  value={subcategory}
+                  options={subcategories.options}
+                  disabled={!subcategories.options.length}
+                  placeholder={t('Select subcategory...')}
+                  onChange={setSubcategory}
+                />
+                {subcategories.unavailable && <button type="button" onClick={subcategories.retry}
+                  className="sd-home-btn-secondary mt-2">Retry loading subcategories</button>}
+              </div>
+
+              <div>
+                <div className="sd-create-label">
+                  <label htmlFor="edit-tags" className="inline-flex items-center gap-1.5">
+                    <span>{t('Tags')}</span>
+                    <span className="sd-create-card__meta">{tags.length}</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleGenerateTags}
+                    disabled={generatingTags}
+                    className="sd-create-ai-chip"
+                    style={{ height: 26, padding: '0 9px', fontSize: '0.7rem' }}
+                  >
+                    {generatingTags
+                      ? <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                      : <Tag size={11} strokeWidth={1.85} aria-hidden="true" />}
+                    <span>{t('Generate Tags')}</span>
+                  </button>
+                </div>
+                {tags.length > 0 && (
+                  <div className="sd-create-tag-list">
+                    {tags.map((tag, index) => (
+                      <span key={index} className="sd-create-tag-chip">
+                        <Hash size={11} strokeWidth={2} style={{ color: 'var(--sd-text-muted)' }} aria-hidden="true" />
+                        <span>{tag}</span>
+                        <button
+                          type="button"
+                          onClick={() => removeTag(tag)}
+                          aria-label={`Remove tag ${tag}`}
+                        >
+                          <X size={11} strokeWidth={2} />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <input
+                  id="edit-tags"
+                  type="text"
+                  value={tagInput}
+                  onChange={(e) => setTagInput(e.target.value)}
+                  onKeyDown={addTag}
+                  className="sd-create-input"
+                  placeholder={t('Type tag and press Enter or comma')}
+                />
+                <p className="sd-create-help">{t('Press Enter or comma to add tags')}</p>
+              </div>
+            </section>
+
+            {/* Media: Cover, Gallery, Video URLs */}
+            <section className="sd-create-card sd-create-sidebar-media space-y-4">
+              <h2 className="sd-create-card__title">
+                <ImagePlus size={13} strokeWidth={1.85} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                <span>{t('Media')}</span>
+              </h2>
+
+              <div>
+                <span className="sd-create-label">{t('Cover Image')}</span>
+                {safeCoverUrl ? (
+                  <div className="relative overflow-hidden rounded-xl border border-[var(--sd-border)] bg-[var(--sd-bg-page)]">
+                    <img
+                      src={safeCoverUrl}
+                      alt="Cover"
+                      className="w-full aspect-[16/9] object-cover block"
+                      referrerPolicy="no-referrer"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleRemoveImage}
+                      className="sd-create-media-remove"
+                      aria-label="Remove cover image"
+                    >
+                      <X size={13} strokeWidth={2} />
+                    </button>
+                  </div>
+                ) : (
+                  <label className="sd-create-upload-zone">
+                    <ImagePlus size={18} strokeWidth={1.7} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                    <span>{uploadingImage ? t('Uploading...') : t('Upload cover image')}</span>
+                    <span className="text-[11px]" style={{ color: 'var(--sd-text-muted)' }}>PNG, JPG, WebP · max 5MB</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={handleImageUpload}
+                      disabled={uploadingImage}
+                      className="hidden"
+                    />
+                  </label>
+                )}
+              </div>
+
+              {!isShortMode && (
+                <div>
+                  <span className="sd-create-label">
+                    <span>{t('Gallery Images')}</span>
+                    <span className="sd-create-card__meta">{galleryItems.length}/{MAX_GALLERY_IMAGES}</span>
+                  </span>
+                  <label className="sd-create-upload-zone sd-create-upload-zone--compact">
+                    <Images size={15} strokeWidth={1.75} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                    <span>{t('Add gallery images')}</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={handleGalleryImagesUpload}
+                      className="hidden"
+                    />
+                  </label>
+                  <p className="sd-create-help">{t('Upload up to 8 gallery images. These images are used in the article or blog gallery.')}</p>
+
+                  {galleryItems.length > 0 && (
+                    <div className="mt-2.5 grid grid-cols-2 gap-2">
+                      {galleryItems.map((item) => {
+                        const safeGalleryUrl = getSafeEditorImageUrl(item.url);
+                        return (
+                          <div
+                            key={item.id}
+                            className="relative overflow-hidden rounded-lg border border-[var(--sd-border)] bg-[var(--sd-bg-page)]"
+                          >
+                            {safeGalleryUrl ? (
+                              <img
+                                src={safeGalleryUrl}
+                                alt="Gallery"
+                                className="w-full h-20 object-cover block"
+                                referrerPolicy="no-referrer"
+                              />
+                            ) : (
+                              <div className="w-full h-20 flex items-center justify-center" style={{ color: 'var(--sd-text-muted)' }}>
+                                <Images size={16} strokeWidth={1.7} />
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveGalleryImage(item.id)}
+                              className="sd-create-media-remove"
+                              aria-label="Remove gallery image"
+                            >
+                              <X size={12} strokeWidth={2} />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   )}
                 </div>
               )}
-            </div>
-          </form>
-        </div>
+
+              <div>
+                <div className="sd-create-label">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Video size={13} strokeWidth={1.8} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                    <span>{t('Video URLs')}</span>
+                  </span>
+                  <span className="sd-create-card__meta">{t('Optional')}</span>
+                </div>
+
+                <div className="space-y-2">
+                  {videoUrls.map((url, index) => (
+                    <div key={index} className="flex items-center gap-1.5">
+                      <input
+                        type="url"
+                        value={url}
+                        onChange={(e) => {
+                          const newUrls = [...videoUrls];
+                          newUrls[index] = e.target.value;
+                          setVideoUrls(newUrls);
+                        }}
+                        className="sd-create-input flex-1"
+                        aria-label={"Video URL " + (index + 1)}
+                        pattern="https://.*"
+                        title="Use a secure HTTPS video link"
+                        placeholder="https://youtube.com/watch?v=..."
+                      />
+                      {videoUrls.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => setVideoUrls(videoUrls.filter((_, i) => i !== index))}
+                          className="sd-create-icon-danger"
+                          aria-label={`Remove video URL ${index + 1}`}
+                        >
+                          <Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {videoUrls.length < 5 && (
+                  <button
+                    type="button"
+                    onClick={() => setVideoUrls([...videoUrls, ''])}
+                    className="sd-home-btn-secondary mt-2"
+                    style={{ height: 30, minHeight: 30, fontSize: '0.74rem' }}
+                  >
+                    <Plus size={13} strokeWidth={2} aria-hidden="true" />
+                    <span>{t('Add video URL')}</span>
+                  </button>
+                )}
+                <p className="sd-create-help">{t('Supports YouTube, Vimeo, and direct video links (max 5 videos)')}</p>
+              </div>
+            </section>
+          </aside>
+        </form>
       </div>
-
-      {/* GridLoader for Publishing/Updating */}
-      {loading && (
-        <div className="fixed inset-0 theme-modal-overlay z-50 flex items-center justify-center">
-          <div className="text-center">
-            <GridLoader color="#3B82F6" size={20} />
-            <p className="mt-6 text-white text-lg font-semibold">
-              {t('Saving...')}
-            </p>
-            {(coverImageFile || galleryItems.some((item) => item.local)) && (
-              <p className="mt-2 text-[var(--text-secondary)] text-sm">Uploading...</p>
-            )}
-          </div>
-        </div>
-      )}
-
 
       {/* Template Preview Modal */}
       {showTemplatePreview && (
         <TemplatePreview
+          variant="seller"
           article={{
             title,
             content,
@@ -1282,6 +1622,8 @@ const EditBlog = () => {
             metaDescription,
             tags,
             category,
+            subheading,
+            subcategory,
             videoUrls: videoUrls.filter(url => url.trim()),
             galleryImages: galleryItems.map((item) => item.url),
             linkedProduct: linkedProducts[0] || null,
@@ -1304,26 +1646,44 @@ const EditBlog = () => {
           onClose={() => setShowTemplatePreview(false)}
         />
       )}
-      {/* Cancel Confirmation Modal */}
+
+      {/* Cancel / Unsaved Changes Confirmation Modal (dot-free) */}
       {showCancelModal && (
-        <div className="fixed inset-0 theme-modal-overlay z-50 flex items-center justify-center p-4">
-          <div className="rounded-2xl p-6 max-w-md w-full border" style={{ background: 'var(--surface-card)', borderColor: 'var(--border-default)' }}>
-            <h3 className="text-xl font-bold text-[var(--text-primary)] mb-4">Unsaved Changes</h3>
-            <p className="text-[var(--text-secondary)] mb-6">
-              You have unsaved changes. Are you sure you want to leave? All your progress will be lost.
-            </p>
-            <div className="flex gap-3">
+        <div
+          className="sd-theme sd-home-modal-backdrop"
+          style={{ zIndex: 60 }}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setShowCancelModal(false);
+          }}
+        >
+          <div role="dialog" aria-modal="true" aria-label={t('Unsaved Changes')} className="sd-home-modal-card">
+            <div className="flex items-start gap-3">
+              <div className="sd-home-modal-icon-badge sd-home-modal-icon-badge--danger" style={{ width: 36, height: 36 }}>
+                <AlertTriangle size={16} strokeWidth={1.85} aria-hidden="true" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="sd-display text-base font-bold leading-snug m-0" style={{ color: 'var(--sd-text-primary)' }}>
+                  {t('Unsaved Changes')}
+                </h3>
+                <p className="mt-1 text-[13px] leading-snug m-0" style={{ color: 'var(--sd-text-secondary)' }}>
+                  {t('You have unsaved changes. Are you sure you want to leave? All your progress will be lost.')}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex items-center justify-end gap-2">
               <button
-                onClick={confirmCancel}
-                className="flex-1 bg-red-600 text-white py-3 rounded-lg font-semibold hover:bg-red-700 transition"
+                type="button"
+                onClick={() => setShowCancelModal(false)}
+                className="sd-home-btn-secondary"
               >
-                Yes, Leave
+                {t('Stay')}
               </button>
               <button
-                onClick={() => setShowCancelModal(false)}
-                className="flex-1 theme-soft-button py-3 rounded-lg font-semibold transition"
+                type="button"
+                onClick={confirmCancel}
+                className="sd-home-btn-danger"
               >
-                Stay
+                {t('Yes, Leave')}
               </button>
             </div>
           </div>

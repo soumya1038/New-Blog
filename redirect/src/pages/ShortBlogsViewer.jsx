@@ -179,13 +179,15 @@ const ShortBlogsViewer = () => {
   const requireLogin = (message) => requestLoginRequired({ message });
 
   useEffect(() => {
-    fetchShortBlogs();
+    const request = new AbortController();
+    fetchShortBlogs(request.signal);
     return () => {
+      request.abort();
       nativeSpeechCleanupRef.current?.();
       nativeSpeechCleanupRef.current = null;
       stopActiveSpeech();
     };
-  }, []);
+  }, [id, user?._id]);
 
   useEffect(() => {
     if (!canUseAuthActions) {
@@ -378,22 +380,30 @@ const ShortBlogsViewer = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [currentIndex, blogs.length]);
 
-  const fetchShortBlogs = async () => {
+  const fetchShortBlogs = async (signal) => {
+    setLoading(true);
     try {
-      const { data } = await api.get('/shorts');
-      setBlogs(data.shorts);
-
+      const { data } = await api.get('/shorts', { signal });
+      const items = (data.shorts || []).filter(item => item.author?._id);
+      // An explicit link may be outside the feed page or hidden from recommendations.
+      if (id && !items.some(item => item._id === id)) {
+        const direct = await api.get('/shorts/' + encodeURIComponent(id), { signal });
+        if (direct.data.short?.author?._id) items.unshift(direct.data.short);
+      }
+      if (signal.aborted) return;
+      setCurrentIndex(0);
+      setBlogs(items);
       if (user) {
         const followStatus = {};
-        data.shorts.forEach(blog => {
+        items.forEach(blog => {
           followStatus[blog.author._id] = user.following?.includes(blog.author._id);
         });
         setFollowing(followStatus);
       }
-    } catch (error) {
-      console.error('Error fetching short blogs:', error);
+    } catch {
+      if (!signal.aborted) setBlogs([]);
     } finally {
-      setLoading(false);
+      if (!signal.aborted) setLoading(false);
     }
   };
 
@@ -1484,6 +1494,8 @@ const ShortBlogsViewer = () => {
 
                     <div className="absolute inset-0 flex flex-col p-6 pt-16">
                       <h2 className="text-white text-xl font-bold text-center mb-4">{blog.title}</h2>
+                      {blog.subheading && <p className="text-white text-center">{blog.subheading}</p>}
+                      {blog.subcategory && <p className="text-white text-center text-sm">{blog.subcategory}</p>}
 
                       <div ref={index === currentIndex ? contentRef : null} className="flex-1 flex items-start justify-center overflow-y-auto overflow-x-hidden px-2 pt-4" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
                         <p className="text-white text-base leading-relaxed whitespace-pre-wrap text-center">
@@ -1957,6 +1969,8 @@ const ShortBlogsViewer = () => {
 
                   <div className="absolute inset-0 flex flex-col p-6 pt-16">
                     <h2 className="text-white text-xl font-bold text-center mb-4">{blog.title}</h2>
+                      {blog.subheading && <p className="text-white text-center">{blog.subheading}</p>}
+                      {blog.subcategory && <p className="text-white text-center text-sm">{blog.subcategory}</p>}
 
                     <div ref={index === currentIndex ? contentRef : null} className="flex-1 flex items-start justify-center overflow-y-auto overflow-x-hidden px-2 pt-4" style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}>
                       <p className="text-white text-base leading-relaxed whitespace-pre-wrap text-center">

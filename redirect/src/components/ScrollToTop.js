@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { IoIosArrowUp } from 'react-icons/io';
+import { ArrowUp } from 'lucide-react';
 
-const ScrollToTop = () => {
+const ScrollToTop = ({ variant = 'default' }) => {
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   useEffect(() => {
@@ -17,6 +18,20 @@ const ScrollToTop = () => {
   };
 
   if (!showScrollTop) return null;
+
+  if (variant === 'seller') {
+    return (
+      <button
+        type="button"
+        onClick={scrollToTop}
+        aria-label="Scroll to top"
+        title="Scroll to top"
+        className="sd-home-scroll-top"
+      >
+        <ArrowUp size={18} strokeWidth={1.75} aria-hidden="true" />
+      </button>
+    );
+  }
 
   return (
     <button

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FaTimes, FaChevronLeft, FaChevronRight, FaMusic } from 'react-icons/fa';
+import { ChevronLeft, ChevronRight, Music, X } from 'lucide-react';
 import { getSafeHttpUrl, getSafeImageUrl } from '../utils/safeMediaUrls';
 import api from '../services/api';
 
@@ -58,7 +59,7 @@ const normalizeStickers = (stickers = []) =>
         .filter((sticker) => sticker.emoji.length > 0)
     : [];
 
-const StatusViewer = ({ statuses = [], onClose, userName, initialIndex = 0 }) => {
+const StatusViewer = ({ statuses = [], onClose, userName, initialIndex = 0, variant = 'default' }) => {
   const [currentIndex, setCurrentIndex] = useState(() => {
     const safeIndex = Number.isInteger(initialIndex) ? initialIndex : 0;
     return Math.max(0, Math.min(safeIndex, Math.max(0, statuses.length - 1)));
@@ -219,6 +220,170 @@ const StatusViewer = ({ statuses = [], onClose, userName, initialIndex = 0 }) =>
   }, [currentStatus, currentDurationMs, handleNext, isVideoStatus]);
 
   if (!currentStatus) return null;
+
+  if (variant === 'seller') {
+    return (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${userName || 'User'} story`}
+        className="sd-theme sd-home-status-backdrop"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) onClose();
+        }}
+      >
+        <div className="sd-home-status-frame">
+          <div className="sd-home-status-progress">
+            {statuses.map((_, idx) => (
+              <div key={idx} className="sd-home-status-track">
+                <div
+                  className="sd-home-status-fill"
+                  style={{
+                    width: idx === currentIndex ? `${progress}%` : idx < currentIndex ? '100%' : '0%',
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+
+          <div className="sd-home-status-topbar">
+            <div className="min-w-0">
+              <p className="sd-display text-sm font-bold truncate m-0" style={{ color: 'var(--sd-text-primary)' }}>
+                {userName}
+              </p>
+              <p className="text-[11px] sd-tabular m-0" style={{ color: 'var(--sd-text-secondary)' }}>
+                {new Date(currentStatus.createdAt).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+                {Number.isFinite(currentStatus?.seenByCount) || Array.isArray(currentStatus?.seenBy)
+                  ? ` · Seen by ${Number.isFinite(currentStatus?.seenByCount) ? currentStatus.seenByCount : currentStatus.seenBy.length}`
+                  : ''}
+                {currentMediaType === 'video'
+                  ? ` · Trim ${Number(currentStatus?.trimStartSec || 0).toFixed(1)}s - ${Number(
+                      Number.isFinite(Number(currentStatus?.trimEndSec))
+                        ? Number(currentStatus.trimEndSec)
+                        : Number(currentStatus?.trimStartSec || 0) + 10
+                    ).toFixed(1)}s`
+                  : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close story"
+              className="sd-icon-btn"
+            >
+              <X size={18} strokeWidth={1.75} />
+            </button>
+          </div>
+
+          <div className="sd-home-status-stage">
+            {currentIndex > 0 && (
+              <button
+                type="button"
+                onClick={handlePrev}
+                aria-label="Previous story"
+                className="sd-home-status-nav sd-home-status-nav--prev"
+              >
+                <ChevronLeft size={20} strokeWidth={1.75} />
+              </button>
+            )}
+            {currentIndex < statuses.length - 1 && (
+              <button
+                type="button"
+                onClick={handleNext}
+                aria-label="Next story"
+                className="sd-home-status-nav sd-home-status-nav--next"
+              >
+                <ChevronRight size={20} strokeWidth={1.75} />
+              </button>
+            )}
+
+            {isVideoStatus ? (
+              <video
+                ref={videoRef}
+                src={currentMediaUrl}
+                className="max-w-full max-h-full object-contain rounded-[10px]"
+                playsInline
+                autoPlay
+                muted
+                controls={false}
+              />
+            ) : currentMediaType === 'image' && currentMediaUrl ? (
+              <img
+                src={currentMediaUrl}
+                alt="Status"
+                className="max-w-full max-h-full object-contain rounded-[10px]"
+                referrerPolicy="no-referrer"
+              />
+            ) : (
+              <div
+                className="w-full h-full rounded-[10px]"
+                style={{ backgroundColor: currentStatus.backgroundColor || 'var(--sd-bg-surface-2)' }}
+              />
+            )}
+
+            {currentStatus.text && (
+              <div
+                className="absolute px-4"
+                style={{
+                  left: `${currentTextPosX}%`,
+                  top: `${currentTextPosY}%`,
+                  transform: 'translate(-50%, -50%)',
+                  width: '84%',
+                }}
+              >
+                <p
+                  className="inline-block text-lg px-4 py-2 rounded-[10px] w-full m-0"
+                  style={{
+                    color: currentStatus.textColor || '#f3efe0',
+                    fontFamily: currentStatus.fontFamily || 'Inter',
+                    textAlign: currentStatus.textAlign || 'center',
+                    backgroundColor: hasMedia ? 'rgba(26, 28, 17, 0.62)' : 'transparent',
+                    border: hasMedia ? '1px solid rgba(243, 239, 224, 0.16)' : 'none',
+                  }}
+                >
+                  {currentStatus.text}
+                </p>
+              </div>
+            )}
+
+            {currentStickers.map((sticker) => (
+              <span
+                key={sticker.id}
+                className="absolute select-none pointer-events-none"
+                style={{
+                  left: `${sticker.x}%`,
+                  top: `${sticker.y}%`,
+                  transform: `translate(-50%, -50%) rotate(${sticker.rotate}deg)`,
+                  fontSize: `${sticker.size}px`,
+                  lineHeight: 1,
+                }}
+              >
+                {sticker.emoji}
+              </span>
+            ))}
+
+            {currentMusicLabel ? (
+              <div className="absolute left-3 right-3 bottom-3">
+                <span className="sd-pill sd-pill--paused" style={{ backdropFilter: 'blur(12px)' }}>
+                  <Music size={11} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="truncate">
+                    {currentMusicLabel}
+                    {currentMusicSourceType && currentMusicSourceType !== 'none'
+                      ? ` - ${currentMusicSourceType}`
+                      : ''}
+                    {currentMusicSourceUrl ? ' * linked' : ''}
+                  </span>
+                </span>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 bg-black/95 backdrop-blur-sm z-50 flex items-center justify-center">

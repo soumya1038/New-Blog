@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { FaPlay, FaPause, FaVolumeUp, FaVolumeMute, FaTasks } from 'react-icons/fa';
 import { WiStars } from 'react-icons/wi';
+import { Play, Pause, Volume2, VolumeX, FileText, Sparkles } from 'lucide-react';
 import { BarLoader } from 'react-spinners';
 import SafeMarkdown from './SafeMarkdown';
 import api from '../services/api';
@@ -118,7 +119,8 @@ const writeCachedSummary = (blogId, summary) => {
   }
 };
 
-const AudioControls = ({ text, content, blogId }) => {
+const AudioControls = ({ text, content, blogId, variant = 'default' }) => {
+  const isSeller = variant === 'seller';
   const [isPlaying, setIsPlaying] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [volume, setVolume] = useState(1);
@@ -305,7 +307,11 @@ const AudioControls = ({ text, content, blogId }) => {
           className="blog-audio-play-button"
           title={isPlaying && !isPaused ? 'Pause' : 'Play'}
         >
-          {isPlaying && !isPaused ? <FaPause /> : <FaPlay />}
+          {isPlaying && !isPaused ? (
+            isSeller ? <Pause size={15} strokeWidth={1.9} aria-hidden="true" /> : <FaPause />
+          ) : (
+            isSeller ? <Play size={15} strokeWidth={1.9} aria-hidden="true" /> : <FaPlay />
+          )}
         </button>
         
         <button
@@ -313,7 +319,11 @@ const AudioControls = ({ text, content, blogId }) => {
           className="blog-audio-icon-button"
           title={isMuted ? 'Unmute' : 'Mute'}
         >
-          {isMuted ? <FaVolumeMute /> : <FaVolumeUp />}
+          {isMuted ? (
+            isSeller ? <VolumeX size={15} strokeWidth={1.9} aria-hidden="true" /> : <FaVolumeMute />
+          ) : (
+            isSeller ? <Volume2 size={15} strokeWidth={1.9} aria-hidden="true" /> : <FaVolumeUp />
+          )}
         </button>
         
         <div className="blog-audio-volume">
@@ -340,9 +350,9 @@ const AudioControls = ({ text, content, blogId }) => {
           title={showSummary ? 'Show Original' : 'Show Summary'}
         >
           {showSummary ? (
-            <FaTasks />
+            isSeller ? <FileText size={14} strokeWidth={1.9} aria-hidden="true" /> : <FaTasks />
           ) : (
-            <WiStars />
+            isSeller ? <Sparkles size={14} strokeWidth={1.9} aria-hidden="true" /> : <WiStars />
           )}
           <span>
             {showSummary ? 'Original' : 'Summary'}

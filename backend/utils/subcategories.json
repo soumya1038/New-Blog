@@ -1,0 +1,13 @@
+{
+  "Technology": ["Smartphones","AI & ML","Software","Hardware & Gadgets","Web Development","Cybersecurity","Reviews"],
+  "Lifestyle": ["Productivity","Minimalism","Home & Decor","Wellness","Daily Habits"],
+  "Travel": ["Destinations","Budget Travel","Road Trips","Travel Guides","Food & Culture"],
+  "Food": ["Recipes","Street Food","Restaurant Reviews","Baking","Nutrition"],
+  "Health": ["Fitness","Mental Health","Nutrition","Sleep","Preventive Care"],
+  "Business": ["Startups","Strategy","Marketing","Leadership","Case Studies"],
+  "Education": ["Study Tips","Courses","Career Guidance","Exams","EdTech"],
+  "Finance": ["Personal Finance","Investing","Savings","Taxes","Markets"],
+  "Gaming": ["Reviews","Esports","Mobile Gaming","PC & Console","Guides"],
+  "Photography": ["Mobile Photography","Gear Reviews","Editing","Portraits","Travel Shots"],
+  "default": ["Guides","News","Reviews","Opinion","Deep Dive","How-To"]
+}

@@ -1,7 +1,35 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 
-const SectionHeader = ({ type = 'article', label, badge }) => {
+const SectionHeader = ({ type = 'article', label, badge, variant = 'default' }) => {
+  if (variant === 'seller') {
+    const pillClassByType = {
+      article: 'sd-pill--paused',
+      blog: 'sd-pill--live',
+      short: 'sd-pill--under_review',
+      story: 'sd-pill--draft',
+    };
+    const pillClass = pillClassByType[type] || 'sd-pill--draft';
+
+    return (
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: [0.33, 1, 0.68, 1] }}
+        className="sd-home-section-head"
+      >
+        <h2 className="sd-home-section-title">{label}</h2>
+        {badge && (
+          <span className={`sd-pill ${pillClass}`}>
+            <span className="sd-pill-dot" aria-hidden="true" />
+            {badge}
+          </span>
+        )}
+        <div className="sd-home-section-rule" aria-hidden="true" />
+      </motion.div>
+    );
+  }
+
   const config = {
     article: {
       font: 'var(--art-font-display)',

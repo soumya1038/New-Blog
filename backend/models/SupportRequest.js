@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 
 const supportRequestSchema = new mongoose.Schema(
   {
+    blogId: { type: mongoose.Schema.Types.ObjectId, ref: 'Blog', immutable: true },
+    reportedAuthorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', immutable: true },
     referenceNumber: {
       type: String,
       required: true,

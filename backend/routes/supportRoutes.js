@@ -79,6 +79,7 @@ const submitLimiter = rateLimit({
   ...(supportSubmitStore ? { store: supportSubmitStore } : {}),
 });
 
+router.post('/blogs/:id', protect, submitLimiter, require('../controllers/supportController').blogRequest);
 router.post('/requests', optionalAuth, submitLimiter, createSupportRequest);
 router.get('/requests/me', protect, getMySupportRequests);
 router.get('/admin/metrics', adminOrCoAdminAuth, getAdminSupportMetrics);
