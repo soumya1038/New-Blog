@@ -6,18 +6,9 @@ const { advertisingSellerAuth } = require('../middleware/auth');
 const { account, offers } = require('../services/sellerAdvertising');
 const { campaignPage, saveCampaign } = require('../services/adCampaignSimulation');
 const { analytics } = require('../services/adClickSimulation');
+const groupPendingReads = require('../utils/groupPendingReads');
 
-router.use((req, res, next) => {
-  res.set('Cache-Control', 'private, no-store');
-  if (!['test', 'development'].includes(process.env.NODE_ENV)) return res.sendStatus(404);
-  // Limit hosted previews even if another Render service uses development mode.
-  // Origin is only a browser guard. The authenticated seller still owns every operation.
-  const host = process.env.RENDER_EXTERNAL_HOSTNAME;
-  const origin = req.get('Origin');
-  if (host && (host !== 'blog-backend-06c5.onrender.com' ||
-      (origin && origin !== 'https://lekhon-development.netlify.app'))) return res.sendStatus(404);
-  next();
-}, advertisingSellerAuth);
+router.use(require('../middleware/advertisingPreview'), advertisingSellerAuth);
 
 const handle = run => async (req, res) => {
   const flags = { simulation: true, billingEnabled: false, servingEnabled: false };
@@ -31,10 +22,22 @@ const handle = run => async (req, res) => {
   }
 };
 
-router.get('/account', handle(account));
-router.get('/offers', handle((db, id, req) => offers(db, id, req.query.after)));
-router.get('/campaigns', handle((db, id, req) => campaignPage(db, id, req.query.after)));
+// Authentication runs separately for every request. Each route has its own
+// pending queue and only shares identical reads before the snapshot opens.
+function readPage(run, parameter) {
+  const group = groupPendingReads();
+  return handle((db, id, req) => {
+    const value = parameter?.(req);
+    const read = () => run(db, id, value);
+    if (value !== undefined && (typeof value !== 'string' || value.length > 96)) return read();
+    return group(JSON.stringify([String(id), value]), read);
+  });
+}
+
+router.get('/account', readPage(account));
+router.get('/offers', readPage(offers, req => req.query.after));
+router.get('/campaigns', readPage(campaignPage, req => req.query.after));
 router.post('/campaigns', handle((db, id, req) => saveCampaign(db, id, req.body)));
 router.put('/campaigns/:id', handle((db, id, req) => saveCampaign(db, id, req.body, req.params.id)));
-router.get('/campaigns/:id/analytics', handle((db, id, req) => analytics(db, id, req.params.id)));
+router.get('/campaigns/:id/analytics', readPage(analytics, req => req.params.id));
 module.exports = router;

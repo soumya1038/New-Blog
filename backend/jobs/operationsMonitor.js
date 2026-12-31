@@ -83,7 +83,8 @@ function createMonitor(now = () => performance.now(), report = (checks, ready) =
     const at = now();
     if (!scheduler) scheduler = { at, state: 'pending' };
     pending = Promise.resolve().then(read).then(ok => {
-      scheduler = { at, state: ok === true ? 'ready' : 'unavailable' };
+      const reason = ['local-only', 'retrying', 'conflict'].includes(ok) ? ok : 'unavailable';
+      scheduler = { at, state: ok === true ? 'ready' : reason };
     }, () => { scheduler = { at, state: 'unavailable' }; })
       .finally(() => { pending = null; notify(); });
     return pending;

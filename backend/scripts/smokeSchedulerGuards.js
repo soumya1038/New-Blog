@@ -7,11 +7,14 @@ delete process.env.REDIS_URL;
 
 const { scheduleJob } = require('../jobs/autoCompleteOrders');
 
-scheduleJob()
-  .then(() => {
-    throw new Error('Production scheduler unexpectedly accepted missing Redis');
-  })
-  .catch((error) => {
-    assert.match(String(error?.message || error), /requires Redis in production/);
-    console.log('scheduler fail-closed smoke ok');
-  });
+async function main() {
+  const results = await Promise.allSettled([scheduleJob(), scheduleJob()]);
+  for (const result of results) {
+    assert.equal(result.status, 'rejected', 'Every production caller must see startup failure');
+    assert.match(result.reason.message, /requires Redis in production/);
+  }
+  await assert.rejects(scheduleJob(), /requires Redis in production/);
+  console.log('PASS missing Redis blocks concurrent production starts and retries');
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

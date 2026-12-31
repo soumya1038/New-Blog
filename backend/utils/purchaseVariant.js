@@ -7,7 +7,9 @@ const parseVariantId = (value) => {
 const resolvePurchaseVariant = (product, variantId) => {
   const variants = product.type === 'physical' ? product.variantListings || [] : [];
   if (!variantId) return variants.length ? null : {};
-  const variant = variants.find(entry => entry.id === variantId && entry.active !== false);
+  const matches = variants.filter(entry => entry.id === variantId);
+  if (matches.length !== 1 || matches[0].active === false) return null;
+  const [variant] = matches;
   if (!variant || !Number.isFinite(variant.price) || variant.price < 0) return null;
   const options = Object.values(variant.values || {}).filter(Boolean).join(' / ');
   const title = variant.title || product.title;
@@ -49,4 +51,22 @@ const orderProductQuantities = (items) => {
   return quantities;
 };
 
-module.exports = { parseVariantId, resolvePurchaseVariant, inventoryMutation, orderProductQuantities };
+// For small, already bounded sets such as recent views and featured products.
+const cardStockFields = 'physical.stock physical.minimumOrderQuantity variantListings.id variantListings.title variantListings.active variantListings.values variantListings.images variantListings.price variantListings.compareAtPrice variantListings.stock';
+function availableCard(source) {
+  if (!source) return null;
+  const { variantListings = [], physical, ...product } = source.toObject ? source.toObject() : source;
+  if (product.type !== 'physical') return product;
+  const minimum = Math.max(1, Number(physical?.minimumOrderQuantity) || 1);
+  if (minimum > 1) product.minimumOrderQuantity = minimum;
+  if (!variantListings.length) return physical?.stock >= minimum ? product : null;
+  const row = variantListings.reduce((best, v) =>
+    v.active !== false && v.stock >= minimum && Number.isFinite(v.price) && v.price >= 0 &&
+    v.id && parseVariantId(v.id) === v.id && (!best || v.price < best.price) ? v : best, null);
+  const selected = row && resolvePurchaseVariant({ type: product.type, title: product.title,
+    thumbnail: product.thumbnail, variantListings }, row.id);
+  return selected ? { ...product, selectedVariantId: row.id, title: selected.title, price: row.price,
+    isFree: row.price === 0, compareAtPrice: row.compareAtPrice, thumbnail: selected.thumbnail } : null;
+}
+
+module.exports = { availableCard, cardStockFields, parseVariantId, resolvePurchaseVariant, inventoryMutation, orderProductQuantities };

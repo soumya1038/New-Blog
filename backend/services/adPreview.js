@@ -1,19 +1,39 @@
 // Read-only auction. Quotes stay isolated. Only the development storefront
 // can request the separate, allowlisted product card projection.
-const { ObjectId } = require('mongoose').mongo;
+const { ObjectId, BSON } = require('mongoose').mongo;
 const { normalizeSearchTerm, prepareProduct, prepareSearch, preparedRank } = require('../utils/productSearchRank');
 const { auction, rankCandidates, validId, validBid } = require('./adAuction');
 const { policy } = require('./moderationListing');
+const { OFFER_PINCODE } = require('../utils/catalogQcPolicy');
 
 const LIMIT = 1000;
 const DEADLINE_MS = 250;
 // A product request waits on two separate placement results. The cap on
 // distinct pending auctions stays at eight, regardless of shared waiters.
 const MAX_SHARED_WAITERS = 96;
+// A large group of identical cards is already worth a snapshot. Leave
+// headroom for paired PDP requests while the current turn finishes.
+const FULL_PAGE_BATCH = 64;
 const waiting = new WeakMap();
+const timing = require('node:diagnostics_channel').channel('lekhon.adPreview.timing');
+const pendingMetrics = new WeakMap();
+
+// Cursor time includes the driver and network. Read commands in a snapshot
+// run sequentially. Never publish search terms, IDs or campaign information.
+function fetchRows(cursor, signal) {
+  const metrics = pendingMetrics.get(signal);
+  if (!metrics) return cursor.toArray();
+  const start = performance.now();
+  return cursor.toArray().finally(() => { metrics.cursorMs += performance.now() - start; });
+}
+const indicesByRows = new WeakMap();
+const normalized = new WeakMap();
+
 function index(rows) {
+  if (indicesByRows.has(rows)) return indicesByRows.get(rows);
   const result = new Map();
   for (const row of rows) result.set(String(row._id), row);
+  indicesByRows.set(rows, result);
   return result;
 }
 const same = (a, b) => a instanceof ObjectId && b instanceof ObjectId && a.equals(b);
@@ -34,28 +54,62 @@ function validContext(ctx) {
 
 const { budgetDay, remaining, spendable } = require('./adDeliveryPolicy');
 
-function campaignBid(c, context, now) {
-  if (c.placement !== context.placement || c.status !== 'active' ||
+function campaignBids(c, contexts, searches, now) {
+  if (c.status !== 'active' ||
       ![c.startsAt, c.endsAt, c.budgetFrom, c.budgetUntil].every(d => d instanceof Date) ||
       !remaining(c, now) || c.reviewHold) return;
-  if (c.campaignType === 'automatic') return c.defaultBidPaise;
-  if (c.campaignType !== 'manual' || context.placement !== 'search' ||
+  if (c.campaignType === 'automatic') {
+    if (!validBid(c.defaultBidPaise)) return;
+    return contexts.map(ctx => ctx.placement === c.placement ? c.defaultBidPaise : undefined);
+  }
+  if (c.campaignType !== 'manual' || c.placement !== 'search' || !searches ||
       !Array.isArray(c.keywords) || c.keywords.length > 100) return;
+  // Validate all keywords once per campaign in this snapshot, including
+  // duplicates outside the current set of searches.
   const bids = new Map();
   for (const row of c.keywords) {
     const key = term(row?.term);
     if (!key || bids.has(key) || !validBid(row.bidPaise)) return;
     bids.set(key, row.bidPaise);
   }
-  return bids.get(term(context.query));
+  return searches.map(search => bids.get(search.term));
+}
+
+// Fresh snapshot on every auction. Keep one previous encoding per collection
+// purely to skip BSON parsing when every byte still matches. Private to this
+// reader: callers receive projected primitives, never the decoded documents.
+const previous = new WeakMap();
+const MAX_BYTES = 1024 * 1024;
+
+function decode(db, name, rows) {
+  let cache = previous.get(db);
+  if (!cache) previous.set(db, cache = new Map());
+  if (!rows.length || !Buffer.isBuffer(rows[0])) {
+    cache.delete(name);
+    return rows;
+  }
+  const prior = cache.get(name);
+  if (prior?.raw.length === rows.length && rows.every((row, i) => row.equals(prior.raw[i]))) {
+    return prior.docs;
+  }
+  const docs = rows.map((row, i) => prior?.raw[i]?.equals(row) ? prior.docs[i] : BSON.deserialize(row));
+  if (rows.reduce((bytes, row) => bytes + row.length, 0) <= MAX_BYTES) {
+    // Copy slices so a small row cannot keep an entire wire response alive.
+    cache.set(name, { raw: rows.map(row => Buffer.from(row)), docs });
+  } else cache.delete(name);
+  return docs;
 }
 
 async function readCampaigns(db, placements, now, session, signal) {
   signal.throwIfAborted();
-  return db.collection('adPreviewCampaigns').find({
+  return decode(db, 'adPreviewCampaigns', await fetchRows(db.collection('adPreviewCampaigns').find({
     placement: placements.length > 1 ? { $in: placements } : placements[0],
     status: 'active', startsAt: { $lte: now }, endsAt: { $gt: now },
-  }, { session, signal, maxTimeMS: 200, batchSize: LIMIT + 1 }).limit(LIMIT + 1).toArray();
+  }, { session, signal, raw: true, maxTimeMS: 200, batchSize: LIMIT + 1,
+    projection: { sellerId: 1, revision: 1, status: 1, placement: 1, startsAt: 1, endsAt: 1,
+      budgetFrom: 1, budgetUntil: 1, calendar: 1, pacing: 1, dailyBudgetPaise: 1, spentPaise: 1,
+      reviewHold: 1, campaignType: 1, defaultBidPaise: 1, keywords: 1, scope: 1 },
+  }).limit(LIMIT + 1), signal));
 }
 
 async function select(db, requests, session, signal, cards, inventory) {
@@ -92,24 +146,26 @@ async function select(db, requests, session, signal, cards, inventory) {
   const now = inventory?.now ?? new Date();
   const read = (name, filter, projection) => {
     signal.throwIfAborted();
-    return db.collection(name)
-      .find(filter, { session, signal, projection, maxTimeMS: 200, batchSize: LIMIT + 1 }).limit(LIMIT + 1).toArray();
+    const raw = (name === 'products' || name === 'adPreviewSellers') && filter._id?.$in?.length >= 128;
+    const data = fetchRows(db.collection(name)
+      .find(filter, { session, signal, projection, raw, maxTimeMS: 200, batchSize: LIMIT + 1 }).limit(LIMIT + 1), signal);
+    return raw ? data.then(rows => decode(db, name, rows)) : data;
   };
   const byId = async (name, ids, fields, filter = {}) => index(await read(name, { ...filter, _id: { $in: ids } }, fields));
   const visible = { ...active, qcValidUntil: { $gt: now } };
   const campaigns = inventory?.campaigns ?? await readCampaigns(db, placements, now, session, signal);
   if (campaigns.length > LIMIT) return overflow();
 
+  const searches = context.placement === 'search' && contexts.map(ctx => prepareSearch(ctx.query));
   const entries = [];
   for (const campaign of campaigns) {
-    const prices = !combined && campaign.campaignType === 'automatic'
-      ? Array(contexts.length).fill(campaignBid(campaign, context, now))
-      : contexts.map(ctx => campaignBid(campaign, ctx, now));
-    if (!prices.some(validBid) || !(campaign.sellerId instanceof ObjectId) ||
+    const prices = campaignBids(campaign, contexts, searches, now);
+    if (!prices?.some(validBid) || !(campaign.sellerId instanceof ObjectId) ||
         !Array.isArray(campaign.scope) || !campaign.scope.length || campaign.scope.length > 50) continue;
+    const remainingPaise = spendable(campaign, now);
     for (const item of campaign.scope) {
       if (item?.productId instanceof ObjectId && validId(item.offerId) && validId(item.listingId)) {
-        entries.push({ campaign, item, prices });
+        entries.push({ campaign, item, prices, remainingPaise });
       }
     }
     if (entries.length > LIMIT) return overflow();
@@ -122,9 +178,20 @@ async function select(db, requests, session, signal, cards, inventory) {
     category = term(viewed?.category?.[0]);
     if (!category) return skip('empty');
   }
-  const sellers = entries.map(e => e.campaign.sellerId);
+  // Keep overflow detection above independent of wallet state. Discard a
+  // row only when it cannot fund ANY bid, including a losing price setter.
+  const sellers = [...new Set(entries.map(e => e.campaign.sellerId))];
   const evidence = await byId('adPreviewSellers', sellers, evidenceFields);
-  const products = await byId('products', entries.map(e => e.item.productId), {
+  const funded = [];
+  for (const entry of entries) {
+    const sellerId = String(entry.campaign.sellerId);
+    const seller = evidence.get(sellerId);
+    if (!Number.isSafeInteger(seller?.availablePaise)) continue;
+    const available = Math.min(seller.availablePaise, entry.remainingPaise);
+    if (entry.prices.some(bid => bid <= available)) funded.push({ ...entry, sellerId, seller });
+  }
+  if (!funded.length) return skip('empty');
+  const products = await byId('products', funded.map(e => e.item.productId), {
     title: 1, slug: 1, category: 1, tags: 1, description: 1, price: 1, sellerId: 1,
     qcApproval: 1, qcValidUntil: 1, 'physical.stock': 1, 'physical.minimumOrderQuantity': 1, 'variantListings.id': 1,
     'variantListings.active': 1, 'variantListings.price': 1, 'variantListings.stock': 1,
@@ -132,15 +199,12 @@ async function select(db, requests, session, signal, cards, inventory) {
   // A lower-ranked row can only affect price if we have not yet found
   // slots + 1 distinct verified sellers. Expand to the full tail if required.
   const candidates = contexts.map(() => []);
-  const searches = context.placement === 'search' && contexts.map(ctx => prepareSearch(ctx.query));
-  for (const { campaign: c, item, prices } of entries) {
-    const sellerId = String(c.sellerId);
-    const seller = evidence.get(sellerId);
+  for (const { campaign: c, item, prices, sellerId, seller, remainingPaise } of funded) {
     const product = products.get(String(item.productId));
-    if (!seller || !product || !same(product.sellerId, c.sellerId) ||
+    if (!product || !same(product.sellerId, c.sellerId) ||
         (context.productId && context.productId === String(product._id))) continue;
-    const remainingPaise = spendable(c, now);
-    const searchable = searches && prepareProduct(product);
+    if (searches && !normalized.has(product)) normalized.set(product, prepareProduct(product));
+    const searchable = searches && normalized.get(product);
     for (let i = 0; i < contexts.length; i++) {
       if (!validBid(prices[i])) continue;
       const relevance = searches ? preparedRank(searchable, searches[i])
@@ -205,47 +269,95 @@ async function select(db, requests, session, signal, cards, inventory) {
 
 const evidenceFields = { kycVerified: 1, gstVerified: 1, trustScore: 1, applicationId: 1,
   attemptNumber: 1, availablePaise: 1, validUntil: 1, paused: 1 };
+const accountFields = { isActive: 1, isSeller: 1, isVerified: 1, isGuest: 1, suspendedUntil: 1 };
 
-function sellerChecks(user, app, seller, now) {
-  const account = user?.isActive === true && user.isSeller === true && !user.isGuest &&
+const applicationFields = { status: 1, attemptNumber: 1, userId: 1, advertisingReviewId: 1 };
+const reviewFields = { applicationId: 1, userId: 1, reviewerId: 1, action: 1, confirmed: 1, attemptNumber: 1,
+  'snapshot.validUntil': 1, 'snapshot.kyc': 1, 'snapshot.gst': 1, 'snapshot.trust': 1 };
+
+function sellerChecks(user, app, seller, now, review) {
+  const account = user?.isActive === true && user.isSeller === true && user.isVerified === true && !user.isGuest &&
     (user.suspendedUntil == null || (user.suspendedUntil instanceof Date && user.suspendedUntil <= now));
   // A legacy approval still describes the store. Never assume an attempt
   // number when matching separate, time-limited advertising evidence.
   const application = app?.status === 'approved' && same(app.userId, user?._id);
-  const current = application && Number.isSafeInteger(app.attemptNumber) && app.attemptNumber > 0 &&
+  const reviewed = application && Number.isSafeInteger(app.attemptNumber) && app.attemptNumber > 0;
+  let reviewReason = null;
+  let verifiedWithoutWallet = false;
+  if (reviewed && app.advertisingReviewId != null) {
+    if (!same(review?._id, app.advertisingReviewId) || !same(app._id, review.applicationId) ||
+        !same(user._id, review.userId) || !(review.reviewerId instanceof ObjectId) ||
+        same(review.reviewerId, user._id) || review.confirmed !== true)
+      reviewReason = 'advertising_review_required';
+    else if (review.attemptNumber !== app.attemptNumber) reviewReason = 'approval_changed';
+    else if (review.action === 'advertising_revoked') reviewReason = 'clearance_revoked';
+    else if (review.action !== 'advertising_approved' || review.snapshot?.kyc !== true ||
+        review.snapshot.gst !== true || review.snapshot.trust !== true) reviewReason = 'advertising_review_required';
+    else if (!(review.snapshot.validUntil instanceof Date && review.snapshot.validUntil > now))
+      reviewReason = 'clearance_expired';
+    // A verified seller can prepare campaigns without a wallet. Never manufacture
+    // a ranking score, restore a pause or grant funds from a review.
+    else if (!seller) verifiedWithoutWallet = true;
+  }
+  const linked = reviewed && !reviewReason &&
     same(seller?._id, user._id) && same(app._id, seller.applicationId) &&
-    seller.attemptNumber === app.attemptNumber && seller.validUntil instanceof Date && seller.validUntil > now;
-  const kyc = current && seller.kycVerified === true;
-  const gst = current && seller.gstVerified === true;
-  const trust = current && !seller.paused && Number.isInteger(seller.trustScore) &&
-    seller.trustScore > 0 && seller.trustScore <= 100;
-  return { account, application, kyc, gst, trust, eligible: account && kyc && gst && trust };
+    seller.attemptNumber === app.attemptNumber;
+  const current = linked && seller.validUntil instanceof Date && seller.validUntil > now;
+  const kyc = verifiedWithoutWallet || (current && seller.kycVerified === true);
+  const gst = verifiedWithoutWallet || (current && seller.gstVerified === true);
+  const paused = seller?.paused !== undefined && seller.paused !== false;
+  const trust = verifiedWithoutWallet || (current && !paused && Number.isInteger(seller.trustScore) &&
+    seller.trustScore > 0 && seller.trustScore <= 100);
+  // Return only a reason code. Keep the evidence identifiers and trust score private.
+  let reason = !account ? 'account_ineligible' : !application ? 'seller_approval_required'
+    : !reviewed ? 'approval_unlinked' : reviewReason;
+  if (!reason && !verifiedWithoutWallet) {
+    reason = !seller ? 'advertising_review_required' : !linked ? 'approval_changed'
+      : !current ? 'clearance_expired' : paused ? 'clearance_paused'
+      : !kyc ? 'kyc_required' : !gst ? 'gst_required' : !trust ? 'trust_required' : null;
+  }
+  return { account, application, kyc, gst, trust, eligible: reason === null, reason };
 }
 
-async function checkRows(byId, rows, now, verified) {
-  const users = await byId('users', rows.map(r => r.seller._id),
-    { isActive: 1, isSeller: 1, isGuest: 1, suspendedUntil: 1 });
-  const apps = await byId('sellerapplications', rows.map(r => r.seller.applicationId).filter(id => id instanceof ObjectId),
-    { status: 1, attemptNumber: 1, userId: 1 });
-  const flags = await byId('moderationflags', rows.map(r => r.product.qcApproval), {
+// Settings, campaign edits and auctions must agree on the same published terms.
+// Check coverage in MongoDB without pulling private destinations into the response.
+const qc = {
+  decision: { status: 'resolved', outcome: 'approve', policyReference: policy },
+  flagFields: {
     sellerId: 1, productId: 1, revision: 1, fingerprint: 1, 'snapshot.identities': 1,
+    'snapshot.product.physical.minimumOrderQuantity': 1,
     'snapshot.compilation.listing.offers.variantId': 1, 'snapshot.compilation.listing.offers.sellingPricePaise': 1,
-  }, { status: 'resolved', outcome: 'approve', policyReference: policy });
+    'snapshot.compilation.listing.offers.floorPricePaise': 1,
+  },
+  offerFields: { sellerId: 1, productId: 1, variantId: 1, stock: 1, sellingPricePaise: 1, floorPricePaise: 1 },
+  publication: {
+    'approval.source': 'marketplace_qc', 'approval.policyVersion': policy, 'approval.decisionId': { $type: 'objectId' },
+    'verifiedDelivery.scope': 'domestic_only', 'verifiedDelivery.destinationPincodes': { $elemMatch: { $regex: OFFER_PINCODE } },
+  },
+  listingFields: { offerId: 1, version: 1, 'approval.fingerprint': 1 },
+};
+
+async function checkRows(byId, rows, now, verified, unfundedApp) {
+  const users = await byId('users', rows.map(r => r.seller._id), accountFields);
+  const apps = unfundedApp ? index([unfundedApp]) : await byId('sellerapplications',
+    rows.map(r => r.seller.applicationId).filter(id => id instanceof ObjectId), applicationFields);
+  const decisions = [...apps.values()].map(a => a.advertisingReviewId).filter(id => id instanceof ObjectId);
+  const reviews = decisions.length && await byId('sellerapplicationreviewevents', decisions, reviewFields);
+  const flags = await byId('moderationflags', rows.map(r => r.product.qcApproval), qc.flagFields, qc.decision);
   const offers = await byId('catalogoffers', rows.map(r => r.offerId),
-    { sellerId: 1, productId: 1, variantId: 1, stock: 1, sellingPricePaise: 1 }, { currency: 'INR', stock: { $gt: 0 } });
-  const listings = await byId('cataloglistings', rows.map(r => r.listingId),
-    { offerId: 1, version: 1, 'approval.fingerprint': 1 },
-    { 'approval.source': 'marketplace_qc', 'approval.policyVersion': policy });
+    qc.offerFields, { currency: 'INR', stock: { $gt: 0 } });
+  const listings = await byId('cataloglistings', rows.map(r => r.listingId), qc.listingFields, qc.publication);
 
   return ({ product, seller, offerId, listingId }) => {
     const user = users.get(String(seller._id));
     const app = apps.get(String(seller.applicationId));
     const flag = flags.get(String(product.qcApproval));
     const offer = offers.get(offerId);
-    if (!sellerChecks(user, app, seller, now).eligible || !same(product.sellerId, seller._id) ||
+    const review = reviews && reviews.get(String(app?.advertisingReviewId));
+    if (!sellerChecks(user, app, unfundedApp ? null : seller, now, review).eligible || !same(product.sellerId, seller._id) ||
         !approved(product, flag, offer, listings.get(listingId))) return false;
     if (verified) {
-      const variant = flag.snapshot.identities.variants.find(v => v.offer?._id === offerId);
+      const variant = flag.snapshot.identities.variants.find(v => v?.offer?._id === offerId);
       const variantId = product.variantListings?.length ? variant.id : null;
       if (variantId !== null && (typeof variantId !== 'string' || !variantId || variantId.length > 256)) return false;
       verified.set(offerId, { listingId, variantId, pricePaise: offer.sellingPricePaise });
@@ -258,38 +370,56 @@ async function checkRows(byId, rows, now, verified) {
 async function eligibleItems(db, session, sellerId, scope, now) {
   const byId = async (name, ids, projection, filter = {}) => index(await db.collection(name)
     .find({ ...filter, _id: { $in: ids } }, { session, projection, maxTimeMS: 500 }).toArray());
-  const seller = (await byId('adPreviewSellers', [sellerId], evidenceFields)).get(String(sellerId));
+  const wallet = (await byId('adPreviewSellers', [sellerId], evidenceFields)).get(String(sellerId));
+  const unfundedApp = !wallet && await db.collection('sellerapplications').findOne(
+    { userId: sellerId, advertisingReviewId: { $type: 'objectId' } }, { session, projection: applicationFields, maxTimeMS: 500 });
+  if (!wallet && !unfundedApp) return [];
+  const seller = wallet || { _id: sellerId, applicationId: unfundedApp._id };
   const products = await byId('products', scope.map(item => item.productId), {
     sellerId: 1, qcApproval: 1, price: 1, 'physical.stock': 1, 'physical.minimumOrderQuantity': 1,
     'variantListings.id': 1, 'variantListings.price': 1, 'variantListings.stock': 1, 'variantListings.active': 1,
   }, { ...active, qcValidUntil: { $gt: now }, sellerId });
   const rows = scope.map(item => ({ ...item, product: products.get(String(item.productId)), seller }));
   const found = rows.filter(row => row.product);
-  if (!seller || !found.length) return [];
-  return found.filter(await checkRows(byId, found, now));
+  if (!found.length) return [];
+  return found.filter(await checkRows(byId, found, now, undefined, unfundedApp));
 }
 
 async function eligibleScope(db, session, sellerId, scope, now) {
   return scope.length > 0 && (await eligibleItems(db, session, sellerId, scope, now)).length === scope.length;
 }
 
+function uniqueMatch(rows, matches) {
+  if (!Array.isArray(rows)) return null;
+  const found = rows.filter(matches);
+  return found.length === 1 ? found[0] : null;
+}
+
 function approved(product, flag, offer, listing) {
   if (!flag || !offer || !listing || !same(flag.productId, product._id) ||
       !same(flag.sellerId, product.sellerId) || !same(offer.sellerId, product.sellerId) ||
       listing.offerId !== offer._id || listing.version !== flag.revision ||
-      !flag.fingerprint || listing.approval.fingerprint !== flag.fingerprint) return false;
+      !Number.isSafeInteger(flag.revision) || flag.revision < 1 ||
+      typeof flag.fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(flag.fingerprint) ||
+      listing.approval?.fingerprint !== flag.fingerprint) return false;
   const ids = flag.snapshot?.identities;
-  const variant = ids?.variants?.find(row => row.offer?._id === offer._id);
-  if (!variant || ids.product?._id !== offer.productId || variant.variant?._id !== offer.variantId) return false;
-  const terms = flag.snapshot.compilation?.listing?.offers?.find(row => row.variantId === variant.id);
+  const variant = uniqueMatch(ids?.variants, row => row?.offer?._id === offer._id);
+  if (!variant || typeof variant.id !== 'string' || !variant.id || !offer.productId || !offer.variantId ||
+      ids.product?._id !== offer.productId || variant.variant?._id !== offer.variantId ||
+      ids.variants.some(row => row !== variant && row?.id === variant.id)) return false;
+  const terms = uniqueMatch(flag.snapshot.compilation?.listing?.offers, row => row?.variantId === variant.id);
+  if (!terms || (terms.floorPricePaise ?? null) !== (offer.floorPricePaise ?? null) ||
+      (offer.floorPricePaise != null && (!Number.isSafeInteger(offer.floorPricePaise) ||
+        offer.floorPricePaise < 0 || offer.floorPricePaise > offer.sellingPricePaise))) return false;
   const live = variant.id === 'default' && !product.variantListings?.length
     ? { stock: product.physical?.stock, price: product.price }
-    : product.variantListings?.find(v => v.id === variant.id && v.active === true);
+    : uniqueMatch(product.variantListings, v => v?.id === variant.id && v.active === true);
   const minimum = product.physical?.minimumOrderQuantity;
-  return live && Number.isFinite(live.price) && Number.isSafeInteger(offer.stock) && offer.stock === live.stock &&
+  return !!live && minimum === flag.snapshot.product?.physical?.minimumOrderQuantity &&
+    Number.isFinite(live.price) && Number.isSafeInteger(offer.stock) && offer.stock === live.stock &&
     Number.isSafeInteger(minimum) && minimum > 0 && offer.stock >= minimum &&
     Number.isSafeInteger(offer.sellingPricePaise) && offer.sellingPricePaise > 0 &&
-    terms?.sellingPricePaise === offer.sellingPricePaise && Math.round(live.price * 100) === offer.sellingPricePaise;
+    terms.sellingPricePaise === offer.sellingPricePaise && Math.round(live.price * 100) === offer.sellingPricePaise;
 }
 
 // Split the fresh campaign scan by page before ranking. A truncated union
@@ -332,7 +462,13 @@ async function drain(db, queue) {
         batch.push(queue.splice(i, 1)[0]);
       } else i++;
     }
+    const opened = performance.now();
     const controller = new AbortController();
+    if (timing.hasSubscribers) {
+      const metrics = { opened, cursorMs: 0 };
+      pendingMetrics.set(controller.signal, metrics);
+      for (const request of batch) request.metrics = metrics;
+    }
     for (const request of batch) request.cancel = () => {
       if (batch.every(item => item.done)) controller.abort();
     };
@@ -342,6 +478,13 @@ async function drain(db, queue) {
     } catch (err) {
       const status = err.code === 50 || err.name === 'MongoOperationTimeoutError' ? 'timeout' : 'unavailable';
       for (const request of batch) request.finish({ status });
+    }
+    // Under sustained traffic faster decoding can increase the rate of full
+    // scans. Briefly group arrivals before (never after) the next snapshot.
+    const elapsed = performance.now() - opened;
+    const delay = elapsed < 20 ? 0 : Math.min(32, 80 - elapsed);
+    if (delay > 0 && queue.length && !queue.some(item => item.waiters >= FULL_PAGE_BATCH)) {
+      await new Promise(resolve => setTimeout(resolve, delay));
     }
   }
   waiting.delete(db.client);
@@ -381,6 +524,7 @@ async function enqueue(db, context, organic, cards) {
     if (pending) {
       if (pending.waiters >= MAX_SHARED_WAITERS) return { ...base, status: 'busy' };
       pending.waiters++;
+      if (pending.waiters === FULL_PAGE_BATCH && queue.start) queueMicrotask(queue.start);
       return pending.response;
     }
   }
@@ -394,8 +538,13 @@ async function enqueue(db, context, organic, cards) {
       if (request.done) return;
       request.done = true;
       clearTimeout(timer);
-      resolve(performance.now() - start >= DEADLINE_MS
-        ? { ...base, status: 'timeout' } : { ...base, ...result });
+      const end = performance.now();
+      const status = end - start >= DEADLINE_MS ? 'timeout' : result.status;
+      resolve(status === 'timeout' ? { ...base, status } : { ...base, ...result });
+      if (timing.hasSubscribers) {
+        const { opened = end, cursorMs = 0 } = request.metrics || {};
+        timing.publish({ status, waitMs: opened - start, cursorMs, otherMs: end - opened - cursorMs });
+      }
     },
   };
   const timer = setTimeout(() => {
@@ -409,8 +558,17 @@ async function enqueue(db, context, organic, cards) {
     const pending = [request];
     waiting.set(db.client, pending);
     // Coalesce anonymous pages received in one event-loop turn. No cache.
-    if (cards) setImmediate(() => void drain(db, pending));
-    else void drain(db, pending);
+    if (cards) {
+      // Start early only while idle. A queued microtask and the normal
+      // immediate must never open two overlapping snapshots.
+      const startBatch = () => {
+        if (!pending.start) return;
+        delete pending.start;
+        void drain(db, pending);
+      };
+      pending.start = startBatch;
+      setImmediate(startBatch);
+    } else void drain(db, pending);
   }
   return promise;
 }
@@ -421,4 +579,4 @@ async function preview(db, context, organic) {
 }
 
 module.exports = { preview, quotePreview, storefrontCards, isolated, eligibleScope, budgetDay, remaining,
-  sellerChecks, eligibleItems, evidenceFields, active };
+  sellerChecks, eligibleItems, evidenceFields, accountFields, applicationFields, reviewFields, active, approved, qc };

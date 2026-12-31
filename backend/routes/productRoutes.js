@@ -16,13 +16,13 @@ const {
 } = require('../utils/rateLimiterFactory');
 const {
   getProducts, getProductBySlug, getProductSuggestions, trackExternalClick,
-  getMarketplacePersonalization, recordMarketplaceProductView,
+  getMarketplacePersonalization, recordMarketplaceProductView, getRecentProducts,
   getDeliveryEstimate, getFrequentlyBoughtTogether,
   createProduct, updateProduct, archiveProduct, getSellerProducts, getSellerProductById, uploadDigitalFile,
   retryBackgroundRemoval,
   addReview, getProductReviews, replyToReview,
   toggleWishlist, getWishlist,
-  getCart, addToCart, addCartSelection, updateCartItem, removeFromCart, clearCart,
+  getCart, addToCart, addCartSelection, mergeGuestCart, updateCartItem, removeFromCart, clearCart,
 } = require('../controllers/productController');
 
 const router  = express.Router();
@@ -129,19 +129,34 @@ const handleDigitalFileUpload = (req, res, next) => {
 router.get('/', optionalAuth, getProducts);
 router.get('/suggestions', optionalAuth, getProductSuggestions);
 router.get('/personalization', protect, getMarketplacePersonalization);
+router.post('/personalization/recent', getRecentProducts);
 router.post('/personalization/view', protect, recordMarketplaceProductView);
 
 // ── Cart (static paths — MUST be before /:slug) ───────────────────────────────
 router.get('/cart',               protect, getCart);
+// Let local clients discover disabled pilots without probing protected storage.
+// Pilot routes still enforce their own environment, role and readiness checks.
+router.get('/catalog/options', protect, (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  if (process.env.NODE_ENV !== 'development') return res.sendStatus(404);
+  const { connection } = require('mongoose');
+  const { isCatalogPilotEnabled, isApieCommerceEnabled } = require('../utils/catalogStorage');
+  const registered = req.user.isGuest !== true && req.user.role !== 'guest';
+  res.json({ pilot: registered && isCatalogPilotEnabled(connection), apie: registered && isApieCommerceEnabled(connection) });
+});
 router.post('/cart/add',          protect, addToCart);
 router.post('/cart/selection',    protect, addCartSelection);
+router.post('/cart/guest-items',  protect, mergeGuestCart);
+router.post('/cart/from-order/:orderId', protect, addCartSelection);
 router.patch('/cart/update',      protect, updateCartItem);
 router.delete('/cart/:productId', protect, removeFromCart);
 router.delete('/cart',            protect, clearCart);
 
 // ── Wishlist (static — MUST be before /:slug) ────────────────────────────────
 router.get('/wishlist',      protect, getWishlist);
-router.post('/wishlist/:id', protect, toggleWishlist);
+router.post('/wishlist/:id', protect, toggleWishlist); // compatibility for older clients
+router.put('/wishlist/:id', protect, toggleWishlist);
+router.delete('/wishlist/:id', protect, toggleWishlist);
 
 // ── Seller product management (static — MUST be before /:slug) ───────────────
 // Suggested physical specifications only. Active catalog schemas and QC use the guarded catalog API.

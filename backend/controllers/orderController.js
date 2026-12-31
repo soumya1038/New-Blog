@@ -9,7 +9,12 @@ const mongoose        = require('mongoose');
 const { enqueueEmailJob } = require('../jobs/queueService');
 const { reverseEarningsForOrder } = require('./earningsController');
 const { logError } = require('../utils/safeErrorLog');
-const { inventoryMutation, parseVariantId, resolvePurchaseVariant } = require('../utils/purchaseVariant');
+const { inventoryMutation, parseVariantId, resolvePurchaseVariant, orderProductQuantities } = require('../utils/purchaseVariant');
+const Shipment = require('../models/Shipment');
+const dispatch = require('../services/sellerDispatch');
+const { withSupportStatus } = require('./orderSupport');
+const { prepareShipmentsForOrder } = require('../services/shipmentWorkflowService');
+const { withProviderTimeout, getRazorpayProviderTimeoutMs } = require('../utils/providerTimeouts');
 
 const razorpay = () => new Razorpay({
   key_id:     process.env.RAZORPAY_KEY_ID,
@@ -35,6 +40,9 @@ const ORDER_STATUSES = new Set([
 ]);
 
 const sendOrderServerError = (res, error) => {
+  if (error.cancellationBlocked) return res.status(409).json({
+    success: false, message: 'Shipment or settlement has started. Contact support before cancelling.',
+  });
   logError('[orderController] request failed:', error);
   return res.status(500).json({ success: false, message: 'Unable to process order request' });
 };
@@ -92,7 +100,7 @@ const normalizeSellerFeedbackAnswer = (value) => {
   return '';
 };
 
-const refreshSellerAverageRating = async (sellerId) => {
+const refreshSellerAverageRating = async (sellerId, session) => {
   const sellerObjectId = new mongoose.Types.ObjectId(String(sellerId));
   const [ratingStats] = await SellerFeedback.aggregate([
     { $match: { sellerId: sellerObjectId } },
@@ -103,7 +111,7 @@ const refreshSellerAverageRating = async (sellerId) => {
         ratingCount: { $sum: 1 },
       },
     },
-  ]).option({ maxTimeMS: ORDER_QUERY_MAX_TIME_MS });
+  ]).session(session).option({ maxTimeMS: ORDER_QUERY_MAX_TIME_MS });
   const averageRating = Math.round((ratingStats?.averageRating || 0) * 10) / 10;
 
   await StoreSettings.findOneAndUpdate(
@@ -115,7 +123,7 @@ const refreshSellerAverageRating = async (sellerId) => {
       },
       $setOnInsert: { sellerId: sellerObjectId },
     },
-    { upsert: true, returnDocument: 'after' }
+    { session, upsert: true, returnDocument: 'after' }
   ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
 
   return {
@@ -139,18 +147,52 @@ const physicalStockQty = product => Math.max(0, Number(product?.physical?.stock)
 
 const cancelAndRelease = async (order, notes) => mongoose.connection.transaction(async session => {
     const changed = await Order.updateOne(
-      { _id: order._id, buyerId: order.buyerId, status: order.status, inventoryReleased: order.inventoryReleased },
+      { _id: order._id, buyerId: order.buyerId, status: order.status, inventoryReleased: order.inventoryReleased,
+        'shipping.parcels.0': { $exists: false }, fullRefundProcessingId: null, returnRefundCount: { $in: [0, null] },
+        returnReplacementCount: { $in: [0, null] }, 'downloads.count': { $not: { $gt: 0 } } },
       { $set: { status: 'cancelled', inventoryReleased: true, ...(notes && { notes }),
-        ...((order.eventDiscount || order.settlementVersion) && order.payment?.paidAt && order.payment?.razorpayPaymentId && {
+        ...(order.payment?.paidAt && order.payment?.razorpayPaymentId && {
           'payment.cancellationRefundStatus': 'pending',
         }),
-        ...(order.status === 'pending_payment' && (order.couponClaims?.length || order.eventDiscount) && {
+        ...(order.status === 'pending_payment' && {
           'payment.expiredAt': new Date(), 'payment.reservationExpiresAt': null,
         }) } },
       { session }
     ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     if (!changed.matchedCount) return false;
     if (order.inventoryReleased) return true;
+    if (order.payment?.paidAt) {
+      // The order write serializes against lockPaidOrder. Reverse only sales
+      // the worker actually committed, including partial fulfillment retries.
+      const tracked = await require('../models/FinancialEvent').exists({
+        _id: require('../services/financialEvents').fulfillmentKey(order._id),
+      }).session(session);
+      const quantities = orderProductQuantities(order.items);
+      const prefix = 'order:' + order._id + ':product-sales:';
+      const recorded = tracked && new Set(await require('../models/IdempotencyKey').distinct('key', {
+        key: { $in: [...quantities.keys()].map(key => prefix + key) }, status: 'completed',
+      }).session(session));
+      for (const [productId, qty] of quantities) {
+        if (recorded && !recorded.has(prefix + productId)) continue;
+        const sale = await Product.updateOne({ _id: productId, 'stats.sales': { $gte: qty } },
+          { $inc: { 'stats.sales': -qty } }, { session });
+        if (tracked && !sale.modifiedCount) throw Error('Recorded sale requires reconciliation.');
+      }
+      if (!order.couponClaims?.length && order.couponCode) {
+        await Coupon.updateOne({ code: order.couponCode, 'usedBy.orderId': order._id, usedCount: { $gt: 0 } },
+          { $inc: { usedCount: -1 }, $pull: { usedBy: { orderId: order._id } } }, { session });
+      }
+      const protectedEarning = await require('../models/SellerEarning').exists({ orderId: order._id,
+        $or: [{ status: { $in: ['paid_out', 'processing'] } }, { payoutId: { $ne: null } }, { returnRefundHolds: { $gt: 0 } }],
+      }).session(session);
+      if (protectedEarning) throw Object.assign(Error('Settlement needs review'), { cancellationBlocked: true });
+      if (!order.eventDiscount && !order.settlementVersion) await reverseEarningsForOrder(order._id, session);
+      await Shipment.updateMany({ orderId: order._id, status: { $in: ['pending', 'queued', 'credentials_required', 'failed'] } },
+        { $set: { status: 'cancelled', nextRetryAt: null } }, { session });
+      if (await Shipment.exists({ orderId: order._id, status: { $ne: 'cancelled' } }).session(session)) {
+        throw Object.assign(Error('Shipment needs review'), { cancellationBlocked: true });
+      }
+    }
     await require('../services/campaignEarnings').reverseCampaignEarnings(order, session);
     if (!order.payment?.paidAt || order.payment.method === 'free') await releaseCoupons(order, session);
     for (const item of order.items.filter(i => i.type === 'physical')) {
@@ -159,7 +201,7 @@ const cancelAndRelease = async (order, notes) => mongoose.connection.transaction
       const [filter, update] = inventoryMutation(item.productId, item.variantId, qty, item.qcOfferId);
       await require('../services/moderationCheckout').move(item.qcOfferId,qty,session);
       const restored = await Product.updateOne(filter, update, { session }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-      if (item.qcOfferId && !restored.modifiedCount) throw new Error('Inventory restoration failed.');
+      if (!restored.modifiedCount) throw new Error('Inventory restoration failed.');
     }
 
     return true;
@@ -175,21 +217,21 @@ const sellerScopedOrder = (order, sellerId) => {
     items.reduce((sum, item) => sum + Number(item.subtotal || 0), 0) * 100
   ) / 100;
   const ownsPhysicalItem = items.some(item => item.type === 'physical');
-  const shipping = ownsPhysicalItem
-    ? obj.shipping
-    : {
-        trackingNumber: obj.shipping?.trackingNumber || '',
-        courier: obj.shipping?.courier || '',
-        shippedAt: obj.shipping?.shippedAt || null,
-        deliveredAt: obj.shipping?.deliveredAt || null,
-      };
+  const { parcels, ...address } = obj.shipping || {};
+  const own = parcels?.find(parcel => idString(parcel.sellerId) === idString(sellerId));
+  const cleared = dispatch.cleared(obj) && ['paid', 'processing', 'shipped', 'delivered', 'completed'].includes(obj.status);
+  const shipping = ownsPhysicalItem && cleared ? { ...address, ...(own && {
+    trackingNumber: own.trackingNumber, courier: own.courier, shippedAt: own.shippedAt,
+  }) } : {};
 
   return {
     _id: obj._id,
     orderNumber: obj.orderNumber,
+    replacementForOrderId: obj.replacementForOrderId,
+    canFulfill: cleared && !own && ['paid', 'processing'].includes(obj.status),
     buyerId: obj.buyerId,
-    items,
-    status: obj.status,
+    items: items.map(({ qcApproval, qcOfferId, qcListingId, directoryVersion, ...line }) => line),
+    status: obj.status === 'processing' && own ? 'shipped' : obj.status,
     currency: obj.currency,
     eventDiscount,
     total: Math.round((sellerSubtotal - sellerDiscount - eventDiscount) * 100) / 100,
@@ -206,6 +248,7 @@ const sellerScopedOrder = (order, sellerId) => {
 
 // GET /api/orders
 exports.getMyOrders = async (req, res) => {
+  res.set?.('Cache-Control', 'private, no-store');
   try {
     const { status, page = 1, limit = 20 } = req.query;
     const pagination = getPagination({ page, limit });
@@ -217,14 +260,14 @@ exports.getMyOrders = async (req, res) => {
     if (normalizedStatus) query.status = normalizedStatus;
     const [orders, total] = await Promise.all([
       Order.find(query)
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .skip(pagination.skip)
         .limit(pagination.limit)
         .populate('items.productId', 'title thumbnail slug type digital.maxDownloads')
         .maxTimeMS(ORDER_QUERY_MAX_TIME_MS),
       Order.countDocuments(query).maxTimeMS(ORDER_QUERY_MAX_TIME_MS),
     ]);
-    res.json({ success: true, orders: orders.map(sanitizeOrderForResponse), total });
+    res.json({ success: true, orders: await withSupportStatus(orders.map(sanitizeOrderForResponse), req.user._id, 'buyer'), total });
   } catch (error) {
     return sendOrderServerError(res, error);
   }
@@ -232,6 +275,7 @@ exports.getMyOrders = async (req, res) => {
 
 // GET /api/orders/:id
 exports.getOrderById = async (req, res) => {
+  res.set?.('Cache-Control', 'private, no-store');
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ success: false, message: 'Invalid order id.' });
@@ -262,6 +306,16 @@ exports.getOrderById = async (req, res) => {
     }
     const responseOrder = sanitizeOrderForResponse(order);
     if (isBuyer) {
+      responseOrder.feedbackEligible = Boolean(order.payment?.paidAt && !order.buyerHiddenAt &&
+        SELLER_FEEDBACK_STATUSES.has(order.status));
+      if (responseOrder.feedbackEligible) {
+        // Feedback is optional. A failed lookup must not hide the buyer's order or invite a duplicate review.
+        const submitted = await require('../models/Review').find({ orderId: order._id, buyerId: req.user._id })
+          .select('productId').lean().maxTimeMS(ORDER_QUERY_MAX_TIME_MS)
+          .catch(() => { console.warn('[reviews] Buyer review status unavailable'); return null; });
+        if (submitted) responseOrder.reviewedProductIds = submitted.map(row => String(row.productId));
+        else responseOrder.reviewStatusUnavailable = true;
+      }
       responseOrder.sellerFeedbacks = await SellerFeedback.find({
         orderId: order._id,
         buyerId: req.user._id,
@@ -278,27 +332,39 @@ exports.getOrderById = async (req, res) => {
 
 // GET /api/seller/orders
 exports.getSellerOrders = async (req, res) => {
+  res.set?.('Cache-Control', 'private, no-store');
   try {
     const { status, page = 1, limit = 20 } = req.query;
     const pagination = getPagination({ page, limit });
-    const query = { 'items.sellerId': req.user._id };
+    const { queue } = req.query;
+    if (queue !== undefined && (status || !['to_dispatch', 'in_transit', 'delivered', 'all'].includes(queue))) {
+      return res.status(400).json({ success: false, message: 'Choose one valid order queue.' });
+    }
+    const query = queue === 'to_dispatch' ? dispatch.pendingFor(req.user._id) : { 'items.sellerId': req.user._id };
     const normalizedStatus = normalizeOrderStatusFilter(status);
     if (normalizedStatus === null) {
       return res.status(400).json({ success: false, message: 'Invalid order status.' });
     }
-    if (normalizedStatus) query.status = normalizedStatus;
+    if (queue === 'delivered') query.status = { $in: ['delivered', 'completed'] };
+    else if (normalizedStatus === 'shipped' || queue === 'in_transit') query.$or = [
+      { status: 'shipped' }, { status: 'processing', 'shipping.parcels.sellerId': req.user._id },
+    ];
+    else if (normalizedStatus === 'processing') {
+      query.status = 'processing';
+      query['shipping.parcels.sellerId'] = { $ne: req.user._id };
+    } else if (normalizedStatus) query.status = normalizedStatus;
     const [orders, total] = await Promise.all([
       Order.find(query)
-        .sort({ createdAt: -1 })
+        .sort({ createdAt: -1, _id: -1 })
         .skip(pagination.skip)
         .limit(pagination.limit)
+        .select('+fullRefundProcessingId')
         .populate('buyerId', 'username name profileImage')
-        .populate('items.productId', 'title thumbnail slug type digital.maxDownloads')
-        .populate('items.sellerId', 'username name profileImage')
-        .maxTimeMS(ORDER_QUERY_MAX_TIME_MS),
+        .lean().maxTimeMS(ORDER_QUERY_MAX_TIME_MS),
       Order.countDocuments(query).maxTimeMS(ORDER_QUERY_MAX_TIME_MS),
     ]);
-    res.json({ success: true, orders: orders.map(order => sellerScopedOrder(order, req.user._id)), total });
+    const scoped = orders.map(order => sellerScopedOrder(order, req.user._id));
+    res.json({ success: true, orders: await withSupportStatus(scoped, req.user._id, 'seller'), total });
   } catch (error) {
     return sendOrderServerError(res, error);
   }
@@ -306,91 +372,93 @@ exports.getSellerOrders = async (req, res) => {
 
 // PATCH /api/seller/orders/:id/ship
 exports.markShipped = async (req, res) => {
+  const tracking = value => typeof value === 'string' && !/[\x00-\x1f\x7f]/.test(value) ? value.trim() : '';
+  const trackingNumber = tracking(req.body?.trackingNumber), courier = tracking(req.body?.courier);
+  if (!mongoose.isObjectIdOrHexString(req.params.id) || !trackingNumber || !courier ||
+      trackingNumber.length > 80 || courier.length > 80) {
+    return res.status(400).json({ message: 'Check the order, tracking number and courier.' });
+  }
+  const sellerId = req.user._id;
+  const where = { _id: req.params.id, items: { $elemMatch: { sellerId, type: 'physical' } } };
+  const ready = order => ['paid', 'processing'].includes(order.status) && dispatch.cleared(order) &&
+    !order.items.some(item => item.type === 'service');
   try {
-    const { trackingNumber, courier } = req.body;
-    const safeTrackingNumber = String(trackingNumber || '').trim();
-    const safeCourier = String(courier || '').trim();
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ success: false, message: 'Invalid order id.' });
+    const initial = await Order.findOne(where).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+    if (!initial) return res.status(404).json({ message: 'Order not found.' });
+    // May race with the fulfillment worker. Both paths use its existing once-only marker.
+    if (ready(initial) && !initial.replacementForOrderId) await prepareShipmentsForOrder(initial._id);
+    const result = await mongoose.connection.transaction(async session => {
+      const order = await Order.findOne(where).session(session).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+      if (!order) return null;
+      const parcels = order.shipping?.parcels || [];
+      const prior = parcels.find(row => idString(row.sellerId) === idString(sellerId));
+      if (prior) return prior.trackingNumber === trackingNumber && prior.courier === courier &&
+        ['processing', 'shipped', 'completed', 'delivered'].includes(order.status) ? { order, replay: true } : null;
+      if (!ready(order)) return null;
+      if (order.replacementForOrderId && !await dispatch.linkedReplacement(order, session)) return null;
+      const shippedAt = new Date();
+      const parcel = { sellerId, trackingNumber, courier, shippedAt };
+      const sellers = new Set(order.items.filter(i => i.type === 'physical').map(i => idString(i.sellerId)));
+      const final = sellers.size === parcels.length + 1;
+      const updated = await Order.findOneAndUpdate({ ...where, status: order.status, fullRefundProcessingId: null,
+        'shipping.parcels.sellerId': { $ne: sellerId } }, {
+        $push: { 'shipping.parcels': parcel },
+        $set: { status: final ? 'shipped' : 'processing', ...(final && { 'shipping.shippedAt': shippedAt }),
+          ...(sellers.size === 1 && { 'shipping.courier': courier, 'shipping.trackingNumber': trackingNumber }) },
+      }, { session, runValidators: true, returnDocument: 'after' });
+      if (!updated) return null;
+      if (order.replacementForOrderId) {
+        await require('../services/shipmentWorkflowService').prepareParcels(order, session);
+      }
+      const shipment = await Shipment.updateOne({ orderId: order._id, sellerId, provider: 'shiprocket',
+        status: { $in: ['pending', 'queued', 'credentials_required', 'failed'] },
+        providerShipmentId: { $in: ['', null] }, awbCode: { $in: ['', null] } },
+      { $set: { status: 'in_transit', awbCode: trackingNumber, courierName: courier, shippedAt,
+        nextRetryAt: null, lastError: '' } }, { session });
+      if (!shipment.modifiedCount) throw Object.assign(Error('Shipment changed'), { shipmentConflict: true });
+      return { order: updated };
+    }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
+    if (!result) return res.status(409).json({ message: 'Shipment changed or unavailable. Refresh the order.' });
+    const { order } = result;
+    if (!result.replay) {
+      try {
+        req.app.get('io')?.to('user:' + order.buyerId).emit('notification:order_shipped', {
+          message: 'A parcel from your order has shipped.', orderNumber: order.orderNumber, trackingNumber, courier,
+        });
+        await enqueueEmailJob('buyer-order-shipped', { userId: String(order.buyerId), orderId: order.id,
+          orderNumber: order.orderNumber, trackingNumber, courier }, { jobId: 'shipped-' + order.id + '-' + sellerId });
+      } catch { console.warn('[orders] Parcel recorded, notification unavailable'); }
     }
-    if (!safeTrackingNumber || !safeCourier || safeTrackingNumber.length > 80 || safeCourier.length > 80) {
-      return res.status(400).json({ success: false, message: 'Tracking number and courier are required.' });
-    }
-    const order = await Order.findOne({ _id: req.params.id, 'items.sellerId': req.user._id })
-      .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-    if (!order) return res.status(404).json({ success: false, message: 'Order not found.' });
-    if (!sellerOwnsEntireOrder(order, req.user._id)) {
-      return res.status(409).json({ success: false, message: 'Multi-seller orders require item-level fulfillment support.' });
-    }
-    if (!order.items.some(item => item.type === 'physical') || order.items.some(item => item.type === 'service')) {
-      return res.status(400).json({ success: false, message: 'Only physical-product orders can be marked shipped.' });
-    }
-    if (!['paid', 'processing'].includes(order.status)) {
-      return res.status(400).json({ success: false, message: `Cannot ship an order with status "${order.status}".` });
-    }
-    const shippedAt = new Date();
-    const updatedOrder = await Order.findOneAndUpdate(
-      { _id: order._id, 'items.sellerId': req.user._id, status: { $in: ['paid', 'processing'] } },
-      {
-        $set: {
-          status: 'shipped',
-          'shipping.trackingNumber': safeTrackingNumber,
-          'shipping.courier': safeCourier,
-          'shipping.shippedAt': shippedAt,
-        },
-      },
-      { returnDocument: 'after' }
-    ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-    if (!updatedOrder) {
-      return res.status(409).json({ success: false, message: 'Order status changed. Refresh and try again.' });
-    }
-
-    const io = req.app.get('io');
-    if (io) io.to(`user:${updatedOrder.buyerId}`).emit('notification:order_shipped', {
-      message: `Your order ${order.orderNumber} has been shipped.`,
-      orderNumber: order.orderNumber, trackingNumber: safeTrackingNumber, courier: safeCourier,
-    });
-    await enqueueEmailJob('buyer-order-shipped', {
-      userId: updatedOrder.buyerId.toString(),
-      orderId: updatedOrder._id.toString(),
-      orderNumber: order.orderNumber,
-      trackingNumber: safeTrackingNumber,
-      courier: safeCourier,
-    });
-    res.json({ success: true, order: sellerScopedOrder(updatedOrder, req.user._id) });
+    res.json({ success: true, order: sellerScopedOrder(order, sellerId) });
   } catch (error) {
+    if (error.shipmentConflict || error.message === 'Order no longer available for fulfillment.') {
+      return res.status(409).json({ message: 'Shipment changed. Refresh the order.' });
+    }
     return sendOrderServerError(res, error);
   }
 };
 
-// PATCH /api/orders/:id/complete  (buyer confirms receipt)
+// PATCH /api/orders/:id/complete  (buyer confirms all parcels)
 exports.completeOrder = async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.id)) return res.status(400).json({ message: 'Invalid order id.' });
   try {
-    if (!mongoose.isValidObjectId(req.params.id)) {
-      return res.status(400).json({ success: false, message: 'Invalid order id.' });
-    }
-    const order = await Order.findOne({ _id: req.params.id, buyerId: req.user._id })
-      .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-    if (!order) return res.status(404).json({ success: false, message: 'Order not found.' });
-    if (!['shipped', 'delivered'].includes(order.status)) {
-      return res.status(400).json({ success: false, message: 'Order cannot be completed yet.' });
-    }
-    const completedAt = new Date();
-    const updatedOrder = await Order.findOneAndUpdate(
-      { _id: order._id, buyerId: req.user._id, status: { $in: ['shipped', 'delivered'] } },
-      {
-        $set: {
-          status: 'completed',
-          'shipping.deliveredAt': completedAt,
-        },
-      },
-      { returnDocument: 'after' }
-    ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-    if (!updatedOrder) {
-      return res.status(409).json({ success: false, message: 'Order status changed. Refresh and try again.' });
-    }
-
-    res.json({ success: true, order: sanitizeOrderForResponse(updatedOrder) });
+    const result = await mongoose.connection.transaction(async session => {
+      const filter = { _id: req.params.id, buyerId: req.user._id, buyerHiddenAt: null };
+      const order = await Order.findOne(filter).session(session).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+      if (!order || order.status === 'completed') return order;
+      if (!['shipped', 'delivered'].includes(order.status) || !dispatch.cleared(order)) return false;
+      if (order.replacementForOrderId && !await dispatch.linkedReplacement(order, session)) return false;
+      const deliveredAt = order.shipping?.deliveredAt || new Date();
+      const updated = await Order.findOneAndUpdate({ ...filter, status: order.status, fullRefundProcessingId: null },
+        { $set: { status: 'completed', 'shipping.deliveredAt': deliveredAt } }, { session, returnDocument: 'after' });
+      if (!updated) return false;
+      await Shipment.updateMany({ orderId: order._id, status: 'in_transit' },
+        { $set: { status: 'delivered', deliveredAt } }, { session });
+      return updated;
+    }, { writeConcern: { w: 'majority' } });
+    if (result === false) return res.status(409).json({ message: 'Order cannot be completed yet.' });
+    if (!result) return res.status(404).json({ message: 'Order not found.' });
+    res.json({ success: true, order: sanitizeOrderForResponse(result) });
   } catch (error) {
     return sendOrderServerError(res, error);
   }
@@ -408,7 +476,11 @@ exports.submitSellerFeedback = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid seller id.' });
     }
 
-    const rating = Number.parseInt(req.body.rating, 10);
+    if (String(req.user._id) === String(sellerId).toLowerCase()) {
+      return res.status(403).json({ success: false, message: 'You cannot rate your own store.' });
+    }
+    const input = req.body.rating;
+    const rating = ['string', 'number'].includes(typeof input) && /^[1-5]$/.test(String(input)) ? Number(input) : NaN;
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
       return res.status(400).json({ success: false, message: 'Rating must be between 1 and 5.' });
     }
@@ -424,36 +496,27 @@ exports.submitSellerFeedback = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Please add a seller feedback comment.' });
     }
 
-    const order = await Order.findOne({
-      _id: req.params.id,
-      buyerId: req.user._id,
-      status: { $in: [...SELLER_FEEDBACK_STATUSES] },
-      'items.sellerId': sellerId,
-    }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-    if (!order) {
-      return res.status(403).json({ success: false, message: 'You can only rate sellers from completed orders.' });
-    }
-
-    const exists = await SellerFeedback.findOne({
-      orderId: order._id,
-      sellerId,
-    }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-    if (exists) {
-      return res.status(400).json({ success: false, message: 'You have already submitted seller feedback for this order.' });
-    }
-
-    const feedback = await SellerFeedback.create({
-      orderId: order._id,
-      sellerId,
-      buyerId: req.user._id,
-      rating,
-      arrivedOnTime,
-      asDescribed,
-      comments,
-      isVerifiedPurchase: true,
+    const result = await mongoose.connection.transaction(async session => {
+      const order = await Order.exists({
+        _id: req.params.id, buyerId: req.user._id, status: { $in: [...SELLER_FEEDBACK_STATUSES] },
+        buyerHiddenAt: null, 'payment.paidAt': { $type: 'date' },
+        'items.sellerId': sellerId,
+      }).session(session).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+      if (!order) return null;
+      if (await SellerFeedback.exists({ orderId: order._id, sellerId }).session(session)) return { duplicate: true };
+      const [feedback] = await SellerFeedback.create([{
+        orderId: order._id, sellerId, buyerId: req.user._id, rating,
+        arrivedOnTime, asDescribed, comments, isVerifiedPurchase: true,
+      }], { session });
+      const storeRating = await refreshSellerAverageRating(sellerId, session);
+      await require('../models/Notification').create([{
+        recipient: sellerId, sender: req.user._id, type: 'new_review', message: 'A buyer rated your store.',
+      }], { session });
+      return { feedback, storeRating };
     });
-
-    const storeRating = await refreshSellerAverageRating(sellerId);
+    if (!result) return res.status(403).json({ success: false, message: 'You can only rate sellers from completed orders.' });
+    if (result.duplicate) return res.status(400).json({ success: false, message: 'You have already submitted seller feedback for this order.' });
+    const { feedback, storeRating } = result;
     res.status(201).json({ success: true, feedback, storeRating });
   } catch (error) {
     if (error?.code === 11000) {
@@ -478,12 +541,16 @@ exports.deliverService = async (req, res) => {
     if (!order.items.every(item => item.type === 'service')) {
       return res.status(409).json({ success: false, message: 'Service delivery can only complete service-only orders.' });
     }
+    if (!dispatch.cleared(order)) return res.status(409).json({ success: false, message: 'Payment is not cleared for delivery.' });
+    if (['delivered', 'completed'].includes(order.status)) {
+      return res.json({ success: true, order: sellerScopedOrder(order, req.user._id) });
+    }
     if (!['paid', 'processing'].includes(order.status)) {
       return res.status(400).json({ success: false, message: `Cannot deliver an order with status "${order.status}".` });
     }
     const hasSellerService = order.items.some(item => item.type === 'service' && item.sellerId.toString() === req.user._id.toString());
     if (!hasSellerService) return res.status(400).json({ success: false, message: 'This order has no service item for your store.' });
-    const note = typeof req.body.note === 'string' ? req.body.note.trim().slice(0, 1000) : '';
+    const note = typeof req.body?.note === 'string' ? req.body.note.trim().slice(0, 1000) : '';
     const deliveredAt = new Date();
     const update = {
       status: 'delivered',
@@ -491,7 +558,7 @@ exports.deliverService = async (req, res) => {
     };
     if (note) update.notes = note;
     const updatedOrder = await Order.findOneAndUpdate(
-      { _id: order._id, 'items.sellerId': req.user._id, status: { $in: ['paid', 'processing'] } },
+      { _id: order._id, ...dispatch.pendingFor(req.user._id) },
       { $set: update },
       { returnDocument: 'after' }
     ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
@@ -499,11 +566,12 @@ exports.deliverService = async (req, res) => {
       return res.status(409).json({ success: false, message: 'Order status changed. Refresh and try again.' });
     }
 
-    const io = req.app.get('io');
-    if (io) io.to(`user:${updatedOrder.buyerId}`).emit('notification:order_delivered', {
-      message: `Your order ${order.orderNumber} has been delivered.`,
-      orderNumber: order.orderNumber,
-    });
+    try {
+      req.app.get('io')?.to(`user:${updatedOrder.buyerId}`).emit('notification:order_delivered', {
+        message: `Your order ${order.orderNumber} has been delivered.`,
+        orderNumber: order.orderNumber,
+      });
+    } catch { console.warn('[orders] Delivery recorded, notification unavailable'); }
     res.json({ success: true, order: sellerScopedOrder(updatedOrder, req.user._id) });
   } catch (error) {
     return sendOrderServerError(res, error);
@@ -527,73 +595,60 @@ exports.cancelOrder = async (req, res) => {
       });
     }
 
+    if (order.replacementForOrderId) return res.status(409).json({
+      success: false, message: 'Contact Customer Care on the replacement order to change it.',
+    });
     const previousStatus = order.status;
-    const safeReason = normalizeOrderNoteText(req.body.reason);
+    if (order.shipping?.parcels?.length) return res.status(409).json({
+      success: false, message: 'A parcel has shipped. Use the returns or support options for this order.',
+    });
+    const safeReason = normalizeOrderNoteText(req.body?.reason);
     const baseCancellationNote = `Cancelled by buyer.${safeReason ? ` ${safeReason}` : ''}`;
     if (!await cancelAndRelease(order, baseCancellationNote)) {
       return res.status(409).json({ success: false, message: 'Order status changed. Refresh and try again.' });
     }
     order.status = 'cancelled';
     order.notes = baseCancellationNote;
-    if ((order.eventDiscount || order.settlementVersion) && order.payment?.paidAt && order.payment?.razorpayPaymentId) {
+    if (order.payment?.paidAt && order.payment.razorpayPaymentId) {
       order.payment.cancellationRefundStatus = 'pending';
     }
-
-    const wasFulfilled = !!order.payment?.paidAt || ['paid', 'processing', 'shipped', 'delivered', 'completed'].includes(previousStatus);
-    if (wasFulfilled) {
-      for (const item of order.items) {
-        const qty = safeItemQuantity(item.qty);
-        if (!qty) continue;
-        await Product.findByIdAndUpdate(item.productId, {
-          $inc: { 'stats.sales': -qty },
-        }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-      }
-
-      if (!order.couponClaims?.length && order.couponCode) {
-        await Coupon.findOneAndUpdate(
-          { code: order.couponCode, 'usedBy.orderId': order._id, usedCount: { $gt: 0 } },
-          {
-            $inc: { usedCount: -1 },
-            $pull: { usedBy: { orderId: order._id } },
-          }
-        ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-      }
-
-      await reverseEarningsForOrder(order._id);
-    }
+    order.inventoryReleased = true;
 
     let refundId = '';
-    if (order.payment?.razorpayPaymentId && !['pending_payment', 'failed'].includes(previousStatus)) {
+    if (order.payment?.cancellationRefundStatus === 'pending' && !['pending_payment', 'failed'].includes(previousStatus)) {
       try {
         const rzp = razorpay();
-        const refund = await rzp.payments.refund(order.payment.razorpayPaymentId, {
+        const refund = await withProviderTimeout(rzp.payments.refund(order.payment.razorpayPaymentId, {
           amount: Math.round(order.total * 100),
+          receipt: 'cancel_' + order._id,
           notes: { reason: safeReason || 'Buyer cancelled order', orderId: order._id.toString() },
-        });
-        refundId = refund.id;
+        }), 'Cancellation refund', getRazorpayProviderTimeoutMs());
+        if (typeof refund?.id === 'string' && refund.id && refund.status !== 'failed' &&
+            (!refund.payment_id || refund.payment_id === order.payment.razorpayPaymentId) &&
+            (refund.amount == null || refund.amount === Math.round(order.total * 100)) &&
+            (!refund.currency || refund.currency === order.currency)) refundId = refund.id;
       } catch (rzpErr) {
         logError('[cancelOrder] Razorpay refund failed:', rzpErr);
       }
     }
 
     if (refundId) {
-      order.notes = `${baseCancellationNote} Refund ID: ${refundId}`.trim();
       await Order.updateOne({ _id: order._id,
-        ...((order.eventDiscount || order.settlementVersion) && { 'payment.cancellationRefundStatus': 'pending' }),
-      }, { $set: { notes: order.notes, ...((order.eventDiscount || order.settlementVersion) && { 'payment.cancellationRefundId': refundId }) } })
+        'payment.cancellationRefundStatus': 'pending', 'payment.cancellationRefundId': null,
+      }, { $set: { 'payment.cancellationRefundId': refundId } })
         .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     }
 
     const io = req.app.get('io');
     const sellerIds = [...new Set(order.items.map(i => i.sellerId.toString()))];
-    if (io) {
+    try {
       for (const sid of sellerIds) {
-        io.to(`user:${sid}`).emit('notification:order_cancelled', {
+        io?.to(`user:${sid}`).emit('notification:order_cancelled', {
           message: `Order ${order.orderNumber} was cancelled by the buyer.`,
           orderNumber: order.orderNumber,
         });
       }
-    }
+    } catch { console.warn('[orders] Cancellation recorded, notification unavailable'); }
 
     res.json({
       success: true,
@@ -623,21 +678,17 @@ exports.deleteUnpaidOrder = async (req, res) => {
     if (!deletableStatuses.includes(order.status)) {
       return res.status(400).json({ success: false, message: 'Only failed, unpaid, or cancelled orders can be deleted.' });
     }
-    if (!await cancelAndRelease(order)) {
+    if (order.status !== 'cancelled' && !await cancelAndRelease(order)) {
       return res.status(409).json({ success: false, message: 'Order status changed. Refresh and try again.' });
     }
-    // Keep the provider link and idempotency key for late captures and refunds.
-    if (order.couponClaims?.length || order.eventDiscount) {
-      await Order.updateOne({ _id: order._id, buyerId: req.user._id, status: 'cancelled' },
-        { $set: { buyerHiddenAt: new Date() } }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-      return res.json({ success: true, message: 'Order removed.' });
-    }
-    const deleteResult = await Order.deleteOne({ _id: order._id, buyerId: req.user._id, status: 'cancelled' })
-      .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
-    if (deleteResult.deletedCount !== 1) {
-      return res.status(409).json({ success: false, message: 'Order status changed. Refresh and try again.' });
-    }
-    res.json({ success: true, message: 'Order deleted.' });
+    // History visibility cannot delete the provider link or re-open a confirmed refund.
+    const hidden = await Order.updateOne({ _id: order._id, buyerId: req.user._id, status: 'cancelled',
+      'payment.cancellationRefundStatus': { $ne: 'pending' } },
+      { $set: { buyerHiddenAt: new Date() } }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
+    if (!hidden.matchedCount) return res.status(409).json({
+      success: false, message: 'Keep this order in your history until the refund is confirmed.',
+    });
+    return res.json({ success: true, message: 'Order removed.' });
   } catch (error) {
     return sendOrderServerError(res, error);
   }
@@ -695,7 +746,8 @@ exports.revokeSeller = async (req, res) => {
     user.sellerApprovedAt = null;
     await user.save();
     // Archive all their products
-    await Product.updateMany({ sellerId: user._id, status: { $ne: 'archived' } }, { status: 'paused' })
+    await Product.updateMany({ sellerId: user._id, status: { $ne: 'archived' } },
+      { $set: { status: 'paused' }, $unset: { qcSellerPaused: 1 } })
       .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
     res.json({ success: true, message: `Seller badge revoked for @${user.username}.` });
   } catch (error) {

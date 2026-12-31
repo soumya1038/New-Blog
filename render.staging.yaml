@@ -1,0 +1,78 @@
+# Separate, manual rehearsal only. Never sync to development resources.
+# Requires an approved paid worker, restricted ingress and isolated storage.
+# See backend/scripts/marketplace-checkpoint.md before creating anything.
+previews:
+  generation: off
+services:
+  - type: web
+    name: lekhon-staging-api
+    runtime: node
+    region: oregon
+    plan: free
+    branch: development
+    autoDeployTrigger: "off"
+    rootDir: backend
+    buildCommand: &build npm ci --omit=dev --workspaces=false && node scripts/checkMarketplaceDeployment.js --installed
+    startCommand: node scripts/checkStagingStartup.js server && exec node server.js
+    healthCheckPath: /ready
+    envVars: &staging
+      - {key: NODE_VERSION, value: "24.24.0"}
+      - {key: NODE_ENV, value: production}
+      - {key: STAGING_EXPECTED_SHA, sync: false}
+      - {key: STAGING_API_ORIGIN, sync: false}
+      - {key: STAGING_SITE_ORIGIN, sync: false}
+      - {key: STAGING_MONGO_TARGET, sync: false}
+      - {key: STAGING_REDIS_TARGET, sync: false}
+      - {key: FINANCIAL_MONITOR_SCOPE, sync: false}
+      - {key: MONGODB_URI, sync: false}
+      - {key: REDIS_URL, sync: false}
+      - {key: MONGODB_SCHEMA_MODE, value: provisioned}
+      - {key: QUEUE_ENABLED, value: "true"}
+      - {key: QUEUE_START_WORKERS_IN_API, value: "false"}
+      - {key: QUEUE_CONCURRENCY_MARKETPLACE, value: "4"}
+      - {key: FINANCIAL_MONITOR_ENABLED, value: "true"}
+      - {key: FINANCIAL_RECOVERY_ENABLED, value: "true"}
+      - {key: OFFER_RECONCILIATION_ENABLED, value: "true"}
+      - {key: OFFER_RECONCILIATION_ALERTS, value: "true"}
+      - {key: SENTRY_ENVIRONMENT, value: staging}
+      - {key: OFFER_PROVIDER_CHECKS, value: "off"}
+      - {key: OFFER_CAMPAIGNS_ENABLED, value: "false"}
+      - {key: RAZORPAYX_AUTO_PAYOUTS, value: "false"}
+      - {key: CATALOG_APIE_ENABLED, value: "false"}
+      - {key: CATALOG_APIE_COMMERCE_ENABLED, value: "false"}
+      - {key: EXPOSE_INTERNAL_ERRORS, value: "false"}
+      - {key: RATE_LIMIT_FAIL_OPEN, value: "false"}
+      - {key: FRONTEND_URL, sync: false}
+      - {key: PUBLIC_SITE_URL, sync: false}
+      - {key: BACKEND_PUBLIC_URL, sync: false}
+      - {key: JWT_EXPIRE, value: 10m}
+      - {key: JWT_SECRET, sync: false}
+      - {key: ENCRYPTION_KEY, sync: false}
+      - {key: API_KEY_HASH_SECRET, sync: false}
+      - {key: VERIFICATION_CODE_PEPPER, sync: false}
+      - {key: TWO_FACTOR_SECRET, sync: false}
+      - {key: TEMPORARY_STATE_SECRET, sync: false}
+      - {key: CONTENT_VIEW_HASH_SECRET, sync: false}
+      - {key: RAZORPAY_KEY_ID, sync: false}
+      - {key: RAZORPAY_KEY_SECRET, sync: false}
+      - {key: RAZORPAY_WEBHOOK_SECRET, sync: false}
+      - {key: BREVO_API_KEY, sync: false}
+      - {key: BREVO_FROM_EMAIL, sync: false}
+      - {key: CLOUDINARY_CLOUD_NAME, sync: false}
+      - {key: CLOUDINARY_API_KEY, sync: false}
+      - {key: CLOUDINARY_API_SECRET, sync: false}
+      - {key: LIVEKIT_API_KEY, sync: false}
+      - {key: LIVEKIT_API_SECRET, sync: false}
+      - {key: LIVEKIT_WS_URL, sync: false}
+      - {key: GROQ_API_KEY, sync: false}
+  - type: worker
+    name: lekhon-staging-worker
+    runtime: node
+    region: oregon
+    plan: 0.5c-512mb
+    branch: development
+    autoDeployTrigger: "off"
+    rootDir: backend
+    buildCommand: *build
+    startCommand: node scripts/checkStagingStartup.js worker && exec node jobs/queueWorker.js
+    envVars: *staging

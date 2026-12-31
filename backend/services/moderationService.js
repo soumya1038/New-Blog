@@ -299,6 +299,7 @@ async function invalidate(productId, actor, reason, expectedId) {
     if (!actor && live.qcValidUntil > new Date()) return;
     live.status = 'paused';
     live.qcBlocked = true;
+    live.qcSellerPaused = undefined;
     await live.save({ session });
     const decision = await recordDecision(original, actor || 'expiry', 'revoke', note(reason), session);
     await audit(original, actor, 'revoke', { reason, decisionId: decision._id }, session);
@@ -321,6 +322,53 @@ async function invalidate(productId, actor, reason, expectedId) {
     await notify(original, 'Publication paused. Submit a new revision for review', session);
   });
 }
+// A voluntary pause retains the approved revision. A compliance or account
+// hold clears the marker, so a seller can never undo it with this operation.
+async function setPublication(id, sellerId, body) {
+  const { status, approval, version } = body || {};
+  if (!mongoose.isObjectIdOrHexString(id) || !mongoose.isObjectIdOrHexString(approval) ||
+      !['active', 'paused'].includes(status) || !Number.isSafeInteger(version) || version < 0 ||
+      Object.keys(body).some(key => !['status', 'approval', 'version'].includes(key)))
+    fail(400, 'Use the current listing and choose Pause or Activate.');
+  return transaction(async session => {
+    const product = await Product.findOne({ _id: id, sellerId, qcManaged: true }).session(session).lean();
+    if (!product) fail(404, 'Listing not found.');
+    if (product.qcBlocked !== false || !(product.qcValidUntil > new Date()) ||
+        !same(product.qcApproval, approval) || !['active', 'paused'].includes(product.status) ||
+        (product.status === 'paused' && product.qcSellerPaused !== true))
+      fail(409, 'Publication is on hold. Submit a revised listing for quality review.');
+    if (product.status === status && product.__v === version + 1)
+      return { status, version: product.__v };
+    if (product.status === status || product.__v !== version) fail(409, 'Listing changed. Refresh and try again.');
+    const work = await Work.findOne({ _id: id, sellerId, published: approval }).session(session).lean();
+    if (!work || (work.current && !same(work.current, approval) &&
+        await Flag.exists({ _id: work.current, status: { $ne: 'resolved' } }).session(session)))
+      fail(409, 'Check the current review before changing publication.');
+    const flag = await Flag.findOne({ _id: approval, productId: id, sellerId, status: 'resolved',
+      outcome: 'approve', policyReference: policy }).session(session).lean();
+    if (!flag) fail(409, 'Approval changed. Reload the listing.');
+    if (status === 'active') {
+      const proof = await currentEvidence(flag, session);
+      if (!proof || canonicalHash(flag.snapshot) !== flag.fingerprint ||
+          proof.validUntil.getTime() !== product.qcValidUntil.getTime())
+        fail(409, 'Verification has changed. Submit a revised listing for quality review.');
+      const rows = await require('./approvedInventory').inventoryRows(mongoose.connection.db, sellerId, [product],
+        projection => ({ projection, session, maxTimeMS: 2500 }));
+      if (!rows.some(row => row.valid) || rows.some(row => !row.valid && row.offer?.stock !== 0))
+        fail(409, 'Check the approved price, available stock and delivery details before activating.');
+    }
+    await require('./offerCampaignPricing').checkPublication(product, session);
+    const changed = await Product.updateOne({ _id: id, sellerId, qcApproval: approval, qcBlocked: false,
+      qcValidUntil: { $gt: new Date() }, status: product.status, __v: version },
+    { $set: { status, qcSellerPaused: status === 'paused' }, $inc: { __v: 1 } }, { session });
+    if (changed.modifiedCount !== 1) fail(409, 'Publication changed. Reload the listing.');
+    await Event.create([{ eventKey: [approval, 'visibility', version].join(':'), productId: id, flagId: approval,
+      action: status === 'paused' ? 'seller_pause' : 'seller_resume', actor: sellerId, revision: flag.revision,
+      policyReference: policy, fingerprint: flag.fingerprint }], { session });
+    return { status, version: version + 1 };
+  });
+}
+
 async function sweep() {
   await require('./moderationStorage').requireStorage();
   const now = new Date();
@@ -359,4 +407,4 @@ async function sweep() {
   for (const p of expired) await invalidate(p._id, null, 'Evidence expired');
   return { due: due.length, expired: expired.length };
 }
-module.exports = { staffCase, role, decide, sellerAction, note, sweep, invalidate };
+module.exports = { staffCase, role, decide, sellerAction, note, sweep, invalidate, setPublication };

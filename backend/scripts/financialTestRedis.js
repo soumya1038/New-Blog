@@ -3,7 +3,7 @@ const { once } = require('node:events');
 const { randomBytes } = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { setTimeout: wait } = require('node:timers/promises');
-const { mkdtempSync, rmdirSync } = require('node:fs');
+const { mkdtempSync, rmdirSync, statSync } = require('node:fs');
 const { join, isAbsolute } = require('node:path');
 const { tmpdir } = require('node:os');
 const assert = require('node:assert/strict');
@@ -12,7 +12,9 @@ const { Queue } = require('bullmq');
 
 async function withRedis(queues, run) {
   const bin = process.env.FINANCIAL_TEST_REDIS_BIN;
-  assert.ok(process.env.NODE_ENV === 'test' && isAbsolute(bin));
+  assert.equal(process.env.NODE_ENV, 'test', 'Disposable Redis requires NODE_ENV=test');
+  assert.ok(bin && isAbsolute(bin) && statSync(bin, { throwIfNoEntry: false })?.isFile(),
+    'Set FINANCIAL_TEST_REDIS_BIN to an absolute redis-server executable path');
   const probe = require('node:net').createServer().listen(0, '127.0.0.1');
   await once(probe, 'listening');
   const port = probe.address().port;

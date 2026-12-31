@@ -1,3 +1,4 @@
+import { marketplaceProductPath } from '../utils/marketplaceProductPath';
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
@@ -59,7 +60,7 @@ const FrequentlyBoughtTogether = ({ current, signedIn, onSignIn, onCartAdded }) 
           const thumbnail = getSafeImageUrl(item.thumbnail);
           return (
             <div className="pdp-together-item" key={item._id}>
-              <Link to={`/marketplace/${item.slug}`} className="pdp-together-product">
+              <Link to={marketplaceProductPath(item)} className="pdp-together-product">
                 {thumbnail && <img src={thumbnail} alt="" loading="lazy" referrerPolicy="no-referrer" />}
                 <span>
                   <strong>{item.title}</strong>
@@ -67,7 +68,7 @@ const FrequentlyBoughtTogether = ({ current, signedIn, onSignIn, onCartAdded }) 
                 </span>
               </Link>
               {item.hasVariants ? (
-                <Link to={`/marketplace/${item.slug}`}>Choose options</Link>
+                <Link to={marketplaceProductPath(item)}>Choose options</Link>
               ) : canAddSelection && (
                 <label>
                   <input

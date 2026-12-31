@@ -7,12 +7,22 @@ Use [the marketplace console](marketplace-moderation.md) for development submiss
 1. Confirm the redacted registration, store eligibility and usable payout destination.
 2. Compare the submitted title, template, specifications, exact options, SKU, stock, price, floor, item and packed dimensions, returns, shipping and ordered gallery with the listing record.
 3. Record product identity or why a new product is appropriate. Verify the identifier, brand and edition when applicable.
-4. Check the rule and version for every assigned category on every enabled option. Select verified or document why the requirement is inapplicable. Hold uncertain or unsupported cases.
+4. Check the rule and version for every assigned category on every enabled option. Electronics, Clothing and Footwear require affirmative verification, explicit confirmation and a separate source reference for each option. Other approved categories can use a documented inapplicability decision. Hold uncertain or unsupported cases.
 5. Verify maker or batch provenance and import status independently.
 6. Check dispatch and destination PINs against the fulfillment configuration. For partner delivery, record the admin-confirmed destination list. Confirm the year-round selling regions and packed weight.
 7. Verify the single-item pack against its source record. Select the corresponding gallery photo for each enabled variant.
 
 Use the earliest expiry or recheck date. Request private clarification only to resolve a specific gap. The console records manual verification and checks the binding, photo membership, coverage, completeness and expiry. It cannot establish whether a free-text source reference is authentic. Independent issuer and regulatory source validation remains a release gate.
+
+### Additional development checks
+
+| Rule | Match against the actual item, gallery and independent sources |
+| --- | --- |
+| `marketplace-electronics-v1` | Match manufacturer, model or board identifier, power source, marked ratings, compatibility, battery and radio features and warranty terms. Distinguish a component board from a complete charger or battery pack. Resolve applicable safety and product requirements for that exact model before approval. |
+| `marketplace-clothing-v1` | Match fibre composition, labelled size, fit, measurements, care instructions and manufacturer. Check each size and colour against its own gallery. |
+| `marketplace-footwear-v1` | Match upper and sole materials, size system, fit, manufacturer and style. Resolve any protective claims and applicable product requirements. |
+
+Record an attributable reference for each SKU, with the findings and date in the category check. Do not approve on the strength of a seller description or an unverified reference. Request corrections for missing facts and hold cases where regulatory applicability or independent evidence is unresolved.
 
 ## Isolated pilot
 

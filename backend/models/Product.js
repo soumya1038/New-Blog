@@ -8,6 +8,7 @@ const productSchema = new mongoose.Schema({
   qcApproval: mongoose.Schema.Types.ObjectId,
   qcValidUntil: Date,
   qcBlocked: Boolean,
+  qcSellerPaused: Boolean,
   sellerId:      { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   type:          { type: String, enum: ['digital', 'physical', 'service', 'external'], required: true },
   title:         { type: String, required: true, trim: true, maxlength: 200 },
@@ -159,13 +160,19 @@ productSchema.pre('save', async function () {
 
 // ── Indexes ───────────────────────────────────────────────────────────────────
 productSchema.index({ sellerId: 1 });
+productSchema.index({ sellerId: 1, status: 1, type: 1, _id: 1 });
 productSchema.index({ sellerId: 1, status: 1, 'stats.sales': -1, createdAt: -1 });
 productSchema.index({ status: 1, type: 1 });
 productSchema.index({ title: 'text', description: 'text', tags: 'text' });
 
+// Aggregations bypass query middleware. Keep public discovery on one rule.
+productSchema.statics.publicQcFilter = () => ({ $or: [
+  { qcManaged: { $ne: true } },
+  { qcBlocked: false, qcValidUntil: { $gt: new Date() }, qcApproval: { $type: 'objectId' } },
+] });
 productSchema.pre(['find','findOne','countDocuments'], function () {
   if (this.getFilter().status === 'active') {
-    this.and([{$or:[{qcManaged:{$ne:true}},{qcBlocked:false,qcValidUntil:{$gt:new Date()},qcApproval:{$type:'objectId'}}]}]);
+    this.and([this.model.publicQcFilter()]);
   }
 });
 module.exports = mongoose.model('Product', productSchema);

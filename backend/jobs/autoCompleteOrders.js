@@ -14,11 +14,12 @@ const QUEUE_NAME = 'auto-complete-orders';
 const SCHEDULE_ID = 'auto-complete-orders-recurring';
 const SCHEDULE_PATTERN = '0 */6 * * *';
 
-let initialized = false;
+let starting, retryTimer;
+let startupConflict = false;
 let connection = null;
 let autoCompleteQueue = null;
 let worker = null;
-let localInterval = null;
+let localTimer = null;
 let recoveryTimer;
 
 const attachQueueErrorLogger = (emitter, label) => {
@@ -64,14 +65,33 @@ const scheduleLocalFallback = (reason = 'REDIS_URL missing') => {
   if (process.env.NODE_ENV === 'production') {
     throw new Error(`Auto-complete scheduler requires Redis in production: ${reason}`);
   }
-  if (localInterval) return;
-  console.log(`[autoCompleteOrders] ${reason}. Using local interval fallback.`);
-  localInterval = setInterval(() => {
-    runDue().catch((err) => {
+  if (localTimer) return;
+  console.log(`[autoCompleteOrders] ${reason}. Using local timer fallback.`);
+  // A timer relative to process startup can miss every slot on short-lived
+  // development instances. Recheck the same durable cursor as the Redis worker.
+  const tick = async () => {
+    const slot = boundary(Date.now());
+    let retry = true;
+    try {
+      const state = await completionState();
+      if (state?.coveredThrough >= slot) {
+        retry = false;
+      } else if (!(state?.leaseUntil > new Date())) {
+        const result = await runDue();
+        retry = result.skipped || result.backlog;
+      }
+    } catch (err) {
       logError('[autoCompleteOrders] Local run failed:', err);
-    });
-  }, SIX_HOURS_MS);
+    }
+    if (localTimer) localTimer = setTimeout(tick, nextLocalDelay(slot, retry));
+  };
+  localTimer = setTimeout(tick, 0);
 };
+
+function nextLocalDelay(slot, retry, now = Date.now()) {
+  const remaining = slot.getTime() + SIX_HOURS_MS - now;
+  return Math.max(1, Math.min(remaining, retry ? 60000 : SIX_HOURS_MS));
+}
 
 const initializeBullQueue = () => {
   if (autoCompleteQueue) return;
@@ -145,6 +165,11 @@ const configureSchedule = async queue => {
     { pattern: SCHEDULE_PATTERN, tz: 'UTC' }, { name: 'run', data: {} }), 'auto-complete scheduling');
 };
 
+function completionState() {
+  return Report.findById(cursor).select('coveredThrough leaseUntil')
+    .readConcern('majority').lean().maxTimeMS(3000);
+}
+
 // Redis schedules wake the worker. Only the majority-committed MongoDB
 // checkpoint establishes whether the latest six-hour boundary was covered.
 async function recoverMissingRun(queue) {
@@ -168,8 +193,7 @@ async function recoverMissingRun(queue) {
     if (!job || job.name !== 'run' || job.repeatJobKey !== SCHEDULE_ID ||
         await job.getState() !== 'delayed') return;
   }
-  const state = await Report.findById(cursor).select('coveredThrough leaseUntil')
-    .readConcern('majority').lean().maxTimeMS(3000);
+  const state = await completionState();
   if (state?.coveredThrough >= slot || state?.leaseUntil > new Date(now)) return;
   // Minute buckets bound retries across API instances even if Redis loses
   // a completed job. The Mongo lease and coverage check protect the writes.
@@ -192,32 +216,58 @@ function startRecovery() {
   void tick();
 }
 
-const scheduleJob = async () => {
-  if (initialized) return;
-  initialized = true;
+// Diagnostics are separate from the strict boolean consumed by the financial monitor.
+async function schedulerProbe() {
+  if (startupConflict) return 'conflict';
+  if (retryTimer || (starting && localTimer)) return 'retrying';
+  if (localTimer) return 'local-only';
+  return scheduleHealthy();
+}
 
+function stopFallback() {
+  clearTimeout(localTimer);
+  localTimer = null;
+}
+
+async function initialize() {
   if (!process.env.REDIS_URL) {
     scheduleLocalFallback();
     return;
   }
 
+  stopFallback();
   try {
     initializeBullQueue();
 
     await configureSchedule(autoCompleteQueue);
     startWorker();
+    startupConflict = false;
     startRecovery();
     console.log('[autoCompleteOrders] Scheduled to run every 6 hours.');
   } catch (error) {
     await closeBullResources();
-    initialized = false;
-    if (process.env.NODE_ENV === 'production' || error.code === 'ORDER_SCHEDULE_CONFLICT') {
+    startupConflict = error.code === 'ORDER_SCHEDULE_CONFLICT';
+    if (process.env.NODE_ENV === 'production' || startupConflict) {
+      stopFallback();
       throw error;
     }
-    logWarn('[autoCompleteOrders] Failed to schedule BullMQ job. Using local interval fallback.', error);
-    scheduleLocalFallback('BullMQ schedule unavailable');
+    logWarn('[autoCompleteOrders] Schedule registration failed. Retrying in 30 seconds.', error);
+    // A configured but unreachable Redis may contain a paused or conflicting
+    // schedule. Never start a second timer against the same durable records.
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      scheduleJob().catch(err => logError('[autoCompleteOrders] Scheduler retry stopped:', err));
+    }, 30000);
+    retryTimer.unref();
   }
-};
+}
+
+function scheduleJob() {
+  if (starting) return starting;
+  if (worker || retryTimer || (localTimer && !process.env.REDIS_URL)) return Promise.resolve();
+  starting = initialize().finally(() => { starting = null; });
+  return starting;
+}
 
 const triggerNow = async () => {
   if (!process.env.REDIS_URL) {
@@ -229,4 +279,4 @@ const triggerNow = async () => {
   return autoCompleteQueue.add('run-now', {}, { jobId: `manual-${Date.now()}` });
 };
 
-module.exports = { scheduleJob, triggerNow, configureSchedule, scheduleHealthy, inspectSchedule, recoverMissingRun };
+module.exports = { nextLocalDelay, scheduleJob, triggerNow, configureSchedule, scheduleHealthy, schedulerProbe, inspectSchedule, recoverMissingRun };

@@ -18,6 +18,43 @@
     "Books and stationery",
     "Home decor"
   ],
+  "marketplaceCategoryRules": {
+    "Electronics": {
+      "version": "marketplace-electronics-v1",
+      "fields": {
+        "model": "Manufacturer and model or board identifier",
+        "power": "Power source and marked electrical ratings",
+        "compatibility": "Compatible devices and connection type",
+        "safety": "Battery, wireless and other safety information",
+        "warranty": "Warranty coverage or explicit exclusions"
+      },
+      "review": "Match the model and ratings to the markings. Check battery and radio features, applicable safety documentation and warranty."
+    },
+    "Clothing": {
+      "version": "marketplace-clothing-v1",
+      "fields": {
+        "material": "Fibre composition",
+        "fit": "Label size, fit and garment measurements",
+        "care": "Care instructions",
+        "label": "Manufacturer and garment label details"
+      },
+      "review": "Match composition, size, measurements, care instructions and manufacturer to the garment label."
+    },
+    "Footwear": {
+      "version": "marketplace-footwear-v1",
+      "fields": {
+        "material": "Upper material",
+        "sole": "Sole material",
+        "fit": "Size system, size and fit",
+        "label": "Manufacturer and style identifier"
+      },
+      "review": "Match the style, materials and size markings. Verify the applicable product requirements and any protective claims."
+    }
+  },
+  "marketplaceMissingCategoryValue": {
+    "pattern": "^(?:n\\/?a|none|tbd|unknown|pending|not\\s+(?:applicable|specified|provided|available)|other)[.!]?$",
+    "flags": "i"
+  },
   "models": {
     "CatalogProduct": {
       "collection": "catalogproducts",

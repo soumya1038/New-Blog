@@ -79,3 +79,17 @@ test('retiring only the legacy TTL preserves records and supports retry on a dis
       }
     }, { compactCache: true });
   });
+
+test('only known scheduler reasons reach the public probe and none count as healthy', async () => {
+  const monitor = createMonitor(() => 0, () => {}, () => {});
+  monitor.recordCleanup('ok');
+  for (const state of ['local-only', 'retrying', 'conflict']) {
+    await monitor.poll(() => state);
+    assert.equal(monitor.snapshot().checks.orderScheduler, state);
+    assert.equal(monitor.snapshot().ready, false);
+  }
+  await monitor.poll(() => 'private failure');
+  assert.equal(monitor.snapshot().checks.orderScheduler, 'unavailable');
+  await monitor.poll(() => true);
+  assert.equal(monitor.snapshot().ready, true);
+});

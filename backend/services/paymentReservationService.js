@@ -349,6 +349,7 @@ const refundExpiredCapturedPayment = async (order, paymentEntity) => {
           $set: {
             'payment.razorpayPaymentId': paymentId,
             'payment.lateRefundInitiatedAt': new Date(),
+            ...(currentOrder.status === 'cancelled' && { 'payment.cancellationRefundStatus': 'pending', buyerHiddenAt: null }),
           },
         }, { writeConcern: { w: 'majority' } }
       ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
@@ -377,8 +378,10 @@ const refundExpiredCapturedPayment = async (order, paymentEntity) => {
       if (refundId !== refund.id) throw new Error('Unexpected refund identifier.');
       const recorded = await Order.updateOne(
         { _id: currentOrder._id, 'payment.razorpayPaymentId': paymentId,
-          'payment.lateRefundId': { $in: ['', null, refundId] } },
-        { $set: { 'payment.lateRefundId': refundId } }, { writeConcern: { w: 'majority' } }
+          'payment.lateRefundId': { $in: ['', null, refundId] },
+          'payment.cancellationRefundId': { $in: [null, refundId] } },
+        { $set: { 'payment.lateRefundId': refundId,
+          ...(currentOrder.status === 'cancelled' && { 'payment.cancellationRefundId': refundId }) } }, { writeConcern: { w: 'majority' } }
       ).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
       if (!recorded.matchedCount) throw Error('Expired refund linkage changed.');
 

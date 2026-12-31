@@ -1,3 +1,4 @@
+import { marketplaceProductPath, needsProductSelection } from '../utils/marketplaceProductPath';
 import React, { useState, useEffect, useCallback, useContext, useMemo, useRef } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AuthContext }     from '../context/AuthContext';
@@ -8,8 +9,9 @@ import { useCatalogPilotAvailability } from '../components/CatalogPilotLink';
 import CartDrawer          from '../components/CartDrawer';
 import MarketplaceState    from '../components/MarketplaceState';
 import { addGuestCartItem, getGuestCartCount } from '../utils/guestCart';
-import { apiCache } from '../utils/apiCache';
+import { loadVisibleHistory } from '../utils/marketplaceAvailability';
 import {
+  checkoutAddressLimits,
   getCheckoutAddressStorageKey,
   readCheckoutAddresses,
   writeCheckoutAddresses,
@@ -27,6 +29,9 @@ const TYPES = [
   { value: 'external', label: 'External', icon: FaExternalLinkAlt },
 ];
 
+const collections = [
+  ['', 'All products'], ['deals', 'Deals'], ['bestsellers', 'Best sellers'], ['local', 'Local goods'],
+];
 const SORT_OPTIONS = [
   { value: 'createdAt', label: 'Newest'       },
   { value: 'popular',   label: 'Most Popular' },
@@ -38,8 +43,6 @@ const SORT_OPTIONS = [
 const SEARCH_DEBOUNCE_MS = 1500;
 const SEARCH_MIN_CHARS = 2;
 const MARKETPLACE_REQUEST_TIMEOUT_MS = 15000;
-const MARKETPLACE_CACHE_TTL = 60 * 1000;
-const MARKETPLACE_STALE_TTL = 10 * 60 * 1000;
 const SAVED_TYPE_FILTER = 'saved';
 const PERSONALIZATION_KEY = 'lekhon-marketplace-personalization:v1';
 const PERSONALIZATION_LIMITS = {
@@ -126,34 +129,6 @@ const addProductSignal = (state, product) => {
   };
 };
 
-const mergePersonalization = (localState, incoming = {}) => {
-  const productMap = new Map();
-  [...(incoming.recentProducts || []), ...(localState.recentProducts || [])].forEach(item => {
-    if (!item?.id) return;
-    const existing = productMap.get(item.id);
-    if (!existing || new Date(item.viewedAt || 0) > new Date(existing.viewedAt || 0)) {
-      productMap.set(item.id, item);
-    }
-  });
-
-  const mergeCounts = (a = {}, b = {}) => {
-    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-    return Object.fromEntries([...keys].map(key => [key, Math.max(a[key] || 0, b[key] || 0)]));
-  };
-
-  return {
-    ...localState,
-    recentProducts: [...productMap.values()]
-      .sort((a, b) => new Date(b.viewedAt || 0) - new Date(a.viewedAt || 0))
-      .slice(0, PERSONALIZATION_LIMITS.products),
-    recommendedProducts: Array.isArray(incoming.recommendedProducts)
-      ? incoming.recommendedProducts.slice(0, PERSONALIZATION_LIMITS.products)
-      : localState.recommendedProducts || [],
-    categoryCounts: mergeCounts(localState.categoryCounts, incoming.categoryCounts),
-    typeCounts: mergeCounts(localState.typeCounts, incoming.typeCounts),
-  };
-};
-
 const getMarketplaceErrorType = (error) => {
   const status = error?.response?.status;
   const code = String(error?.code || '').toUpperCase();
@@ -190,7 +165,7 @@ const getProductPreviewImages = (product = {}) => {
 
 const formatProductPrice = (value = 0) => `Rs. ${Number(value || 0).toLocaleString('en-IN')}`;
 const getArray = (value) => (Array.isArray(value) ? value : []);
-const getWishlistItems = (data = {}) => getArray(data.products || data.items || data.wishlist);
+const getWishlistItems = (data = {}) => getArray(data.ids || data.products || data.items || data.wishlist);
 const getWishlistProduct = (item = {}) => item.product || item.productId || item;
 const getProductId = (product = {}) => {
   if (!product) return '';
@@ -209,16 +184,6 @@ const markProductsWithWishlist = (items = [], savedProductIds = new Set()) => ge
   ...product,
   isWishlisted: Boolean(product.isWishlisted || product.wishlisted || product.saved || savedProductIds.has(getProductId(product))),
 }));
-const getMarketplaceCacheKey = (params = {}) => {
-  const query = Object.entries(params)
-    .filter(([, value]) => value !== undefined && value !== null && value !== '')
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, value]) => `${key}:${value}`)
-    .join('|');
-
-  return `marketplace-products:${query || 'default'}`;
-};
-const getWishlistCacheKey = (userId = '') => `marketplace-wishlist:${userId || 'guest'}`;
 const normalizeSavedProduct = (item = {}) => {
   const product = getWishlistProduct(item);
   if (!product?._id && !product?.id) return null;
@@ -235,6 +200,7 @@ const filterSavedProducts = (items = [], filters = {}) => {
   const maxPrice = filters.maxPrice === '' ? null : Number(filters.maxPrice);
 
   const filtered = items.filter((product) => {
+    if (product.soldOut && (Number.isFinite(minPrice) || Number.isFinite(maxPrice))) return false;
     const price = Number(product.price || 0);
     const haystack = [
       product.title,
@@ -419,7 +385,7 @@ const ProductQuickPreview = ({
 
           <div className="marketplace-quick-preview__price-row">
             <div>
-              <strong>{product.isFree ? 'Free' : formatProductPrice(price)}</strong>
+              <strong>{product.soldOut ? 'Out of stock' : product.isFree ? 'Free' : formatProductPrice(price)}</strong>
               {compareAtPrice > price && !product.isFree && (
                 <span>{formatProductPrice(compareAtPrice)}</span>
               )}
@@ -431,11 +397,11 @@ const ProductQuickPreview = ({
             <button
               type="button"
               className="marketplace-quick-preview__button marketplace-quick-preview__button--secondary"
-              disabled={busy || isExternal}
+              disabled={busy || isExternal || product.soldOut}
               onClick={() => onAddToCart(product)}
             >
               <FaShoppingCart size={12} />
-              {isExternal ? 'External' : busy ? 'Adding...' : 'Add to Cart'}
+              {product.soldOut ? 'Out of stock' : isExternal ? 'External' : busy ? 'Adding...' : 'Add to Cart'}
             </button>
             <button
               type="button"
@@ -477,10 +443,11 @@ const Marketplace = () => {
   const [products,    setProducts]    = useState([]);
   const [total,       setTotal]       = useState(0);
   const [page,        setPage]        = useState(1);
+  const [pageLimit, setPageLimit] = useState({ pages: null, truncated: false });
   const [loading,     setLoading]     = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [marketplaceError, setMarketplaceError] = useState(null);
-  const [cartOpen,    setCartOpen]    = useState(false);
+  const [cartOpen,    setCartOpen]    = useState(() => searchParams.get('cart') === 'review');
   const [cartCount,   setCartCount]   = useState(0);
   const [quickPreviewProduct, setQuickPreviewProduct] = useState(null);
   const [quickPreviewBusy, setQuickPreviewBusy] = useState(false);
@@ -499,6 +466,7 @@ const Marketplace = () => {
     addressLine1: '',
     addressLine2: '',
     city: '',
+    district: '',
     state: '',
     pin: '',
     country: 'India',
@@ -511,6 +479,8 @@ const Marketplace = () => {
   const [personalization, setPersonalization] = useState(loadPersonalization);
 
   const [filters, setFilters] = useState({
+    collection: !searchParams.get('q') && !searchParams.get('category') && searchParams.get('type') !== SAVED_TYPE_FILTER
+      ? collections.find(([key]) => key === searchParams.get('collection'))?.[0] || '' : '',
     search:   searchParams.get('q')    || '',
     category: searchParams.get('q') || searchParams.get('type') === SAVED_TYPE_FILTER
       ? '' : (searchParams.get('category') || '').trim().slice(0, 80),
@@ -543,7 +513,7 @@ const Marketplace = () => {
   const applySearchPreview = useCallback((query) => {
     setFilters(prev => {
       if (prev.search === query) return prev;
-      return { ...prev, search: query, category: '' };
+      return { ...prev, search: query, category: '', collection: '' };
     });
   }, []);
 
@@ -556,6 +526,7 @@ const Marketplace = () => {
     fetchingProductsRef.current = true;
 
     if (isFirstPage) {
+      setPageLimit({ pages: null, truncated: false });
       setLoading(true);
       setLoadingMore(false);
     } else {
@@ -573,38 +544,7 @@ const Marketplace = () => {
           return;
         }
 
-        const wishlistCacheKey = getWishlistCacheKey(user._id);
-        const cachedWishlist = isFirstPage
-          ? apiCache.getStale(wishlistCacheKey, { staleTtl: MARKETPLACE_STALE_TTL })
-          : null;
-        const hasFreshWishlist = apiCache.isFresh(wishlistCacheKey, { ttl: MARKETPLACE_CACHE_TTL });
-
-        if (cachedWishlist && isFirstPage) {
-          const cachedProducts = getWishlistItems(cachedWishlist)
-            .map(normalizeSavedProduct)
-            .filter(Boolean);
-          const nextProducts = filterSavedProducts(cachedProducts, filters);
-
-          setProducts(nextProducts);
-          setTotal(nextProducts.length);
-          setPage(1);
-          setMarketplaceError(null);
-          setLoading(false);
-        }
-
-        const data = await apiCache.fetch(wishlistCacheKey, async () => {
-          const response = await api.get('/marketplace/wishlist', {
-            timeout: MARKETPLACE_REQUEST_TIMEOUT_MS,
-          });
-          return response.data;
-        }, {
-          ttl: MARKETPLACE_CACHE_TTL,
-          force: Boolean(cachedWishlist && !hasFreshWishlist),
-        }).catch((error) => {
-          if (cachedWishlist) return cachedWishlist;
-          throw error;
-        });
-
+        const { data } = await api.get('/marketplace/wishlist', { timeout: MARKETPLACE_REQUEST_TIMEOUT_MS });
         if (productsRequestRef.current !== requestId) return;
 
         const savedProducts = getWishlistItems(data)
@@ -627,6 +567,7 @@ const Marketplace = () => {
 
       const params = {
         page:  pg,
+        ...(filters.collection && { collection: filters.collection }),
         limit: 20,
         sort:  sortField,
         order: sortOrder,
@@ -638,70 +579,31 @@ const Marketplace = () => {
         ...(filters.isFree   && { isFree:   'true' }),
       };
 
-      const productsCacheKey = getMarketplaceCacheKey(params);
-      const wishlistCacheKey = user?._id ? getWishlistCacheKey(user._id) : '';
-      const cachedMarketplace = isFirstPage
-        ? apiCache.getStale(productsCacheKey, { staleTtl: MARKETPLACE_STALE_TTL })
-        : null;
-      const cachedWishlist = isFirstPage && wishlistCacheKey
-        ? apiCache.getStale(wishlistCacheKey, { staleTtl: MARKETPLACE_STALE_TTL })
-        : null;
-      const productsCacheIsFresh = apiCache.isFresh(productsCacheKey, { ttl: MARKETPLACE_CACHE_TTL });
-      const wishlistCacheIsFresh = wishlistCacheKey
-        ? apiCache.isFresh(wishlistCacheKey, { ttl: MARKETPLACE_CACHE_TTL })
-        : false;
-
-      if (cachedMarketplace && isFirstPage) {
-        const savedProductIds = cachedWishlist ? getWishlistProductIds(cachedWishlist) : new Set();
-        const nextProducts = markProductsWithWishlist(cachedMarketplace.products, savedProductIds);
-
-        setProducts(nextProducts);
-        setTotal(cachedMarketplace.total);
-        setPage(pg);
-        setMarketplaceError(null);
-        setLoading(false);
-      }
-
+      // The API owns publication. A recently stored page may include a revoked listing.
       const [marketplaceResult, wishlistResult] = await Promise.allSettled([
-        apiCache.fetch(productsCacheKey, async () => {
-          const { data } = await api.get('/marketplace', {
-            params,
-            timeout: MARKETPLACE_REQUEST_TIMEOUT_MS,
-          });
-
-          return {
-            products: Array.isArray(data.products) ? data.products : [],
-            total: Number(data.total || 0),
-          };
-        }, {
-          ttl: MARKETPLACE_CACHE_TTL,
-          force: Boolean(cachedMarketplace && !productsCacheIsFresh),
-        }),
-        user
-          ? apiCache.fetch(wishlistCacheKey, async () => {
-              const { data } = await api.get('/marketplace/wishlist', { timeout: MARKETPLACE_REQUEST_TIMEOUT_MS });
-              return data;
-            }, {
-              ttl: MARKETPLACE_CACHE_TTL,
-              force: Boolean(cachedWishlist && !wishlistCacheIsFresh),
-            })
-          : Promise.resolve(null),
+        api.get('/marketplace', { params, timeout: MARKETPLACE_REQUEST_TIMEOUT_MS }),
+        user ? api.get('/marketplace/wishlist', { params: { summary: 'ids' }, timeout: MARKETPLACE_REQUEST_TIMEOUT_MS })
+          .then(response => response.data) : Promise.resolve(null),
       ]);
-
-      if (marketplaceResult.status === 'rejected') {
-        if (cachedMarketplace) return;
-        throw marketplaceResult.reason;
-      }
-
       if (productsRequestRef.current !== requestId) return;
-
-      const data = marketplaceResult.value;
+      if (marketplaceResult.status === 'rejected') throw marketplaceResult.reason;
+      const { data } = marketplaceResult.value;
       const savedProductIds = wishlistResult.status === 'fulfilled' && wishlistResult.value
         ? getWishlistProductIds(wishlistResult.value)
         : new Set();
-      const nextProducts = markProductsWithWishlist(data.products, savedProductIds);
+      const nextProducts = wishlistResult.status === 'rejected' ? data.products : markProductsWithWishlist(data.products, savedProductIds);
 
-      setProducts(prev => isFirstPage ? nextProducts : [...prev, ...nextProducts]);
+      // Older APIs clamp an out-of-range page to the last visible page.
+      if (!isFirstPage && data.page != null && data.page !== pg) {
+        setPageLimit({ pages: pg - 1, truncated: true });
+        return;
+      }
+      setPageLimit({ pages: data.pages ?? null, truncated: data.truncated === true });
+      setProducts(prev => {
+        if (isFirstPage) return nextProducts;
+        const seen = new Set(prev.map(product => product._id));
+        return [...prev, ...nextProducts.filter(product => !seen.has(product._id))];
+      });
       setTotal(data.total);
       setPage(pg);
       setMarketplaceError(null);
@@ -727,17 +629,27 @@ const Marketplace = () => {
     }
   }, [filters, user]);
 
-  useEffect(() => { fetchProducts(1, true); }, [fetchProducts]);
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    const resume = event => {
+      if (document.hidden || (event.type === 'pageshow' && !event.persisted)) return;
+      setQuickPreviewProduct(null);
+      setRefresh(value => value + 1);
+    };
+    document.addEventListener('visibilitychange', resume);
+    window.addEventListener('pageshow', resume);
+    return () => {
+      document.removeEventListener('visibilitychange', resume);
+      window.removeEventListener('pageshow', resume);
+    };
+  }, []);
+  useEffect(() => { fetchProducts(1, true); }, [fetchProducts, refresh]);
 
   useEffect(() => {
     const handleSavedItemsUpdated = (event) => {
       const { type, id, saved } = event.detail || {};
       if (type !== 'product' || !id) return;
       const productId = String(id);
-
-      if (user?._id) {
-        apiCache.clear(getWishlistCacheKey(user._id));
-      }
 
       if (filters.type === SAVED_TYPE_FILTER && saved === false) {
         setTotal(current => Math.max(current - 1, 0));
@@ -761,8 +673,9 @@ const Marketplace = () => {
     if (filters.search) nextParams.set('q', filters.search);
     if (filters.category) nextParams.set('category', filters.category);
     if (filters.type) nextParams.set('type', filters.type);
+    if (filters.collection) nextParams.set('collection', filters.collection);
     setSearchParams(nextParams, { replace: true });
-  }, [filters.search, filters.category, filters.type, setSearchParams]);
+  }, [filters.search, filters.category, filters.type, filters.collection, setSearchParams]);
 
   useEffect(() => {
     const handleDocumentMouseDown = (event) => {
@@ -782,6 +695,9 @@ const Marketplace = () => {
   }, []);
 
   useEffect(() => {
+    setAddressManagerOpen(false);
+    setEditingAddressId('');
+    setAddressDraft(blankAddress());
     if (!addressStorageKey) {
       setSavedAddresses([]);
       return;
@@ -879,16 +795,15 @@ const Marketplace = () => {
     return () => window.removeEventListener('cartUpdated', refreshCartCount);
   }, [user, cartOpen]);
 
+  const [visibleHistory, setVisibleHistory] = useState({});
   useEffect(() => {
-    if (!user) return;
-    api.get('/marketplace/personalization')
-      .then(({ data }) => {
-        if (data.personalization) {
-          updatePersonalization(prev => mergePersonalization(prev, data.personalization));
-        }
-      })
+    const controller = new AbortController();
+    setVisibleHistory({});
+    loadVisibleHistory(api, Boolean(user), loadPersonalization().recentProducts, controller.signal)
+      .then(history => { if (!controller.signal.aborted) setVisibleHistory(history); })
       .catch(() => {});
-  }, [user, updatePersonalization]);
+    return () => controller.abort();
+  }, [user, refresh]);
 
   useEffect(() => {
     if (!quickPreviewProduct) return undefined;
@@ -913,9 +828,9 @@ const Marketplace = () => {
 
   const addPreviewProductToCart = useCallback(async (product, { goToCheckout = false } = {}) => {
     if (!product || product.type === 'external') return false;
-    if (product.type === 'physical' && product.variantListings?.length) {
+    if (needsProductSelection(product)) {
       closeQuickPreview();
-      navigate(`/marketplace/${product.slug}`);
+      navigate(marketplaceProductPath(product));
       return false;
     }
     setQuickPreviewBusy(true);
@@ -935,7 +850,7 @@ const Marketplace = () => {
     } catch (error) {
       if (error.response?.data?.code === 'VARIANT_REQUIRED') {
         closeQuickPreview();
-        navigate(`/marketplace/${product.slug}`);
+        navigate(marketplaceProductPath(product));
       }
       return false;
     } finally {
@@ -952,7 +867,7 @@ const Marketplace = () => {
         window.open(safeExternalUrl, '_blank', 'noopener,noreferrer');
       } else if (product.slug) {
         closeQuickPreview();
-        navigate(`/marketplace/${product.slug}`);
+        navigate(marketplaceProductPath(product));
       }
       return;
     }
@@ -963,7 +878,7 @@ const Marketplace = () => {
     if (!product?.slug) return;
     updatePersonalization(prev => addProductSignal(prev, product));
     closeQuickPreview();
-    navigate(`/marketplace/${product.slug}`);
+    navigate(marketplaceProductPath(product));
   }, [closeQuickPreview, navigate, updatePersonalization]);
 
   const blankAddress = () => ({
@@ -972,6 +887,7 @@ const Marketplace = () => {
     addressLine1: '',
     addressLine2: '',
     city: '',
+    district: '',
     state: '',
     pin: '',
     country: 'India',
@@ -997,6 +913,7 @@ const Marketplace = () => {
       addressLine1: address.addressLine1 || '',
       addressLine2: address.addressLine2 || '',
       city: address.city || '',
+      district: address.district || '',
       state: address.state || '',
       pin: address.pin || '',
       country: address.country || 'India',
@@ -1038,14 +955,17 @@ const Marketplace = () => {
     setSuggestions([]);
     setHighlightedSuggestion(-1);
     setFilters(prev => {
-      return { ...prev, search: query, category: '' };
+      return { ...prev, search: query, category: '', collection: '' };
     });
     if (query) updatePersonalization(prev => addRecentSearch(prev, query));
   }, [updatePersonalization]);
 
   const setFilter = (k, v) => {
     setFilters(prev => {
-      return { ...prev, [k]: v, ...(k === 'type' && v === SAVED_TYPE_FILTER && { category: '' }) };
+      const leaveCollection = k === 'category' || (k === 'type' && v === SAVED_TYPE_FILTER)
+        || (k === 'sort' && prev.collection === 'bestsellers' && v !== 'popular');
+      return { ...prev, [k]: v, ...(leaveCollection && { collection: '' }),
+        ...(k === 'type' && v === SAVED_TYPE_FILTER && { category: '' }) };
     });
   };
 
@@ -1055,19 +975,24 @@ const Marketplace = () => {
     setSuggestionsOpen(false);
     setHighlightedSuggestion(-1);
     setFilters({
-      search: '', category: '', type: '', minPrice: '', maxPrice: '', sort: 'createdAt', isFree: false,
+      search: '', category: '', collection: '', type: '', minPrice: '', maxPrice: '', sort: 'createdAt', isFree: false,
     });
     setSearchParams({}, { replace: true });
   };
 
   const handleSuggestionSelect = (suggestion) => {
     if (!suggestion) return;
+    if (suggestion.type === 'product' && suggestion.slug) {
+      setSuggestionsOpen(false);
+      navigate(marketplaceProductPath(suggestion));
+      return;
+    }
     if (suggestion.type === 'category' && suggestion.value && !suggestion.value.includes(',') &&
         suggestion.value.length <= 80 && filters.type !== SAVED_TYPE_FILTER) {
       setSearchInput('');
       setSuggestionsOpen(false);
       setSuggestions([]);
-      setFilters(prev => ({ ...prev, search: '', category: suggestion.value }));
+      setFilters(prev => ({ ...prev, search: '', category: suggestion.value, collection: '' }));
       return;
     }
     commitSearch(suggestion.value || suggestion.label);
@@ -1149,13 +1074,16 @@ const Marketplace = () => {
     setFilter('type', value);
   };
 
-  const hasActiveFilters = filters.type || filters.category || filters.minPrice || filters.maxPrice || filters.isFree;
-  const selectedSortOption = SORT_OPTIONS.find(option => option.value === filters.sort) || SORT_OPTIONS[0];
+  const hasActiveFilters = filters.collection || filters.type || filters.category || filters.minPrice || filters.maxPrice || filters.isFree;
+  const visibleSort = filters.collection === 'bestsellers' ? 'popular' : filters.sort;
+  const selectedSortOption = SORT_OPTIONS.find(option => option.value === visibleSort) || SORT_OPTIONS[0];
   const selectedTypeOption = TYPES.find(type => type.value === filters.type);
   const emptyStateType = marketplaceError?.type || (filters.search && !filters.type ? 'search' : filters.type || 'overall');
   const hasMarketplaceState = !loading && (Boolean(marketplaceError) || products.length === 0);
-  const hasMoreProducts = filters.type !== SAVED_TYPE_FILTER && products.length < total;
-  const showPersonalizedSections = !hasMarketplaceState && !filters.search && !filters.category && filters.type !== SAVED_TYPE_FILTER;
+  const reachedLimit = pageLimit.pages != null && page >= pageLimit.pages;
+  const hasMoreProducts = filters.type !== SAVED_TYPE_FILTER && !reachedLimit && products.length < total;
+  const showCollections = !filters.search && !filters.category && filters.type !== SAVED_TYPE_FILTER;
+  const showPersonalizedSections = !hasMarketplaceState && !loading && showCollections && !hasActiveFilters;
   const addressDraftComplete = ['name', 'phone', 'addressLine1', 'city', 'state', 'pin', 'country']
     .every(key => String(addressDraft[key] || '').trim());
 
@@ -1297,7 +1225,7 @@ const Marketplace = () => {
                 role="listbox"
               >
                 {SORT_OPTIONS.map(option => {
-                  const isSelected = filters.sort === option.value;
+                  const isSelected = visibleSort === option.value;
                   return (
                     <button
                       key={option.value}
@@ -1394,6 +1322,13 @@ const Marketplace = () => {
                       <FaBoxOpen className="text-violet-500" />
                       <span className="font-medium">My Orders</span>
                     </Link>
+                    {!user.isGuest && user.role !== 'guest' && <div className="sd-theme grid grid-cols-2 gap-1">
+                      {['returns', 'alerts'].map(view => <Link key={view} to={'/my-orders?view=' + view}
+                        onClick={() => setMarketProfileOpen(false)}
+                        className="flex items-center justify-center rounded-xl min-h-11 bg-[var(--sd-bg-surface-2)] text-[var(--sd-text-primary)] text-sm font-medium">
+                        {view === 'returns' ? 'My returns' : 'Stock alerts'}
+                      </Link>)}
+                    </div>}
 
                     <button
                       type="button"
@@ -1450,6 +1385,7 @@ const Marketplace = () => {
                             ['addressLine1', 'Address line 1'],
                             ['addressLine2', 'Address line 2'],
                             ['city', 'City'],
+                            ['district', 'District for shared PINs'],
                             ['state', 'State'],
                             ['pin', 'PIN'],
                             ['country', 'Country'],
@@ -1457,6 +1393,8 @@ const Marketplace = () => {
                             <input
                               key={key}
                               value={addressDraft[key]}
+                              maxLength={checkoutAddressLimits[key]}
+                              aria-label={label}
                               onChange={event => setAddressDraft(prev => ({ ...prev, [key]: event.target.value }))}
                               placeholder={label}
                               className={`min-w-0 rounded-xl border border-[var(--border-color)] bg-[var(--bg-primary)] px-3 py-2 text-xs text-[var(--text-primary)] outline-none focus:border-violet-400 ${key.includes('addressLine') ? 'col-span-2' : ''}`}
@@ -1617,7 +1555,7 @@ const Marketplace = () => {
               <label className="mb-1 block text-[11px] text-[var(--text-muted)]">Sort by</label>
               <div className="grid grid-cols-2 gap-1.5 min-[420px]:grid-cols-3">
                 {SORT_OPTIONS.map(option => {
-                  const isSelected = filters.sort === option.value;
+                  const isSelected = visibleSort === option.value;
                   return (
                     <button
                       key={option.value}
@@ -1673,20 +1611,34 @@ const Marketplace = () => {
       {/* Marketplace loading state */}
       {/* ── Product grid ──────────────────────────────────────────────────────── */}
       <div className="lekhon-marketplace-content max-w-7xl mx-auto px-4 py-6">
+        {showCollections && <div role="group" aria-label="Browse collections" className="sd-theme grid grid-cols-2 sm:flex sm:flex-wrap gap-2 mb-4">
+          {collections.map(([key, label]) => <button type="button" key={key}
+            aria-pressed={filters.collection === key}
+            className={'min-h-11 px-3 rounded-xl text-sm font-semibold border border-[var(--sd-border)] ' +
+              (filters.collection === key ? 'bg-[var(--sd-brand-primary)] text-[var(--sd-on-brand)]' :
+                'bg-[var(--sd-bg-surface)] text-[var(--sd-text-primary)] hover:bg-[var(--sd-bg-surface-2)]')}
+            onClick={() => {
+              if (filters.collection === key) return;
+              setProducts([]);
+              setTotal(0);
+              setLoading(true);
+              setFilter('collection', key);
+            }}>{label}</button>)}
+        </div>}
         {filters.category && <div className="sd-theme sp-category">
           <h1>{filters.category}</h1>
           <button type="button" className="sd-btn-secondary" onClick={() => setFilter('category', '')}>Clear category</button>
         </div>}
         {loading && <MarketplaceLoading compact={products.length > 0} />}
-        <BrowseSponsored filters={filters} input={searchInput} ready={!loading && !hasMarketplaceState}/>
+        {!filters.collection && <BrowseSponsored filters={filters} input={searchInput} ready={!loading && !hasMarketplaceState}/>}
 
-        {personalization.recommendedProducts.length > 0 && showPersonalizedSections && (
+        {visibleHistory.recommendedProducts?.length > 0 && showPersonalizedSections && (
           <section className="mb-8">
             <div className="mb-3">
               <h2 className="text-sm font-bold text-[var(--text-primary)]">For you</h2>
             </div>
             <div className="lekhon-market-grid grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
-              {personalization.recommendedProducts.slice(0, 5).map(product => (
+              {visibleHistory.recommendedProducts.slice(0, 5).map(product => (
                 <ProductCard
                   key={`recommended-${product._id || product.id}`}
                   product={product}
@@ -1699,13 +1651,13 @@ const Marketplace = () => {
           </section>
         )}
 
-        {personalization.recentProducts.length > 0 && showPersonalizedSections && (
+        {visibleHistory.recentProducts?.length > 0 && showPersonalizedSections && (
           <section className="mb-6">
             <div className="mb-3">
               <h2 className="text-sm font-bold text-[var(--text-primary)]">Recently viewed</h2>
             </div>
             <div className="flex gap-3 overflow-x-auto pb-1 scrollbar-hide">
-              {personalization.recentProducts
+              {visibleHistory.recentProducts
                 .filter(item => item.slug && item.title)
                 .slice(0, 8)
                 .map(item => {
@@ -1713,7 +1665,7 @@ const Marketplace = () => {
                   return (
                     <Link
                       key={item.id}
-                      to={`/marketplace/${item.slug}`}
+                      to={marketplaceProductPath(item)}
                       className="shrink-0 w-56 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] hover:border-violet-300 dark:hover:border-violet-700 hover:shadow-lg transition-all overflow-hidden"
                     >
                       <div className="h-24 bg-[var(--bg-secondary)]">
@@ -1773,6 +1725,11 @@ const Marketplace = () => {
               ))}
             </div>
 
+            {reachedLimit && pageLimit.truncated && filters.type !== SAVED_TYPE_FILTER && (
+              <p role="status" className="mt-8 text-center text-sm text-[var(--text-secondary)]">
+                Narrow your search or choose a category to see more matches.
+              </p>
+            )}
             {/* Load more */}
             {hasMoreProducts && (
               <div ref={loadMoreRef} className="text-center mt-8 min-h-16">

@@ -18,7 +18,7 @@ function fixture(i) {
     { id: 'default', offer: { _id: offerId }, variant: { _id: 'variant-' + i } },
   ] };
   return {
-    users: { _id: sellerId, isSeller: true, isActive: true, username: 'shop-' + i },
+    users: { _id: sellerId, isSeller: true, isActive: true, isVerified: true, username: 'shop-' + i },
     sellerapplications: { _id: applicationId, userId: sellerId, status: 'approved', attemptNumber: 1 },
     adPreviewSellers: { _id: sellerId, applicationId, attemptNumber: 1, kycVerified: true, gstVerified: true,
       trustScore: 90, validUntil: until, availablePaise: 10000 },
@@ -27,12 +27,13 @@ function fixture(i) {
       status: 'active', physical: { stock: 5, minimumOrderQuantity: 1 }, qcManaged: true, qcApproval: approvalId,
       qcBlocked: false, qcValidUntil: until, createdAt: new Date(i * 1000) },
     moderationflags: { _id: approvalId, sellerId, productId, status: 'resolved', outcome: 'approve',
-      revision: 1, fingerprint, policyReference: policy, snapshot: { identities,
+      revision: 1, fingerprint, policyReference: policy, snapshot: { identities, product: { physical: { minimumOrderQuantity: 1 } },
         compilation: { listing: { offers: [{ variantId: 'default', sellingPricePaise: 10000 }] } } } },
     catalogoffers: { _id: offerId, sellerId, productId: identities.product._id, variantId: 'variant-' + i,
       currency: 'INR', stock: 5, sellingPricePaise: 10000 },
     cataloglistings: { _id: listingId, offerId, version: 1,
-      approval: { source: 'marketplace_qc', fingerprint, policyVersion: policy } },
+      verifiedDelivery: { scope: 'domestic_only', destinationPincodes: ['700001'] },
+      approval: { source: 'marketplace_qc', fingerprint, policyVersion: policy, decisionId: new ObjectId() } },
     adPreviewCampaigns: { _id: 'campaign-' + i, sellerId, revision: 1, status: 'active',
       startsAt: from, endsAt: until, placement: 'search', campaignType: 'automatic',
       scope: [{ productId, listingId, offerId }], defaultBidPaise: i === 2 ? 600 : 300,
@@ -103,13 +104,17 @@ async function verify(db) {
     ['sellerapplications', { userId: first.users._id }], ['adPreviewSellers', { paused: true }],
     ['adPreviewSellers', { kycVerified: false }], ['adPreviewSellers', { gstVerified: false }],
     ['adPreviewSellers', { validUntil: new Date() }], ['users', { isActive: false }],
-    ['users', { suspendedUntil: new Date(Date.now() + 60000) }],
+    ['users', { isVerified: false }], ['users', { suspendedUntil: new Date(Date.now() + 60000) }],
     ['products', { qcBlocked: true }], ['products', { qcValidUntil: new Date() }],
     ['products', { 'physical.minimumOrderQuantity': 6 }], ['products', { price: '100' }],
     ['adPreviewSellers', { kycVerified: [true] }], ['products', { 'physical.stock': 4 }],
     ['catalogoffers', { stock: 0 }], ['catalogoffers', { sellerId: first.users._id }],
     ['catalogoffers', { sellingPricePaise: 500 }], ['moderationflags', { outcome: 'hold' }],
     ['cataloglistings', { version: 2 }], ['cataloglistings', { 'approval.fingerprint': 'stale' }],
+    ['cataloglistings', { 'approval.decisionId': null }], ['cataloglistings', { 'verifiedDelivery.destinationPincodes': [] }],
+    ['products', { 'physical.minimumOrderQuantity': 2 }], ['catalogoffers', { floorPricePaise: 9000 }],
+    ['moderationflags', { 'snapshot.identities.variants.1': second.moderationflags.snapshot.identities.variants[0] }],
+    ['moderationflags', { 'snapshot.compilation.listing.offers.1': second.moderationflags.snapshot.compilation.listing.offers[0] }],
   ]) {
     const filter = { _id: second[key]._id };
     await db.collection(key).updateOne(filter, { $set: fields });
@@ -234,7 +239,30 @@ async function verify(db) {
   console.log('PASS concurrent bid and balance changes');
 }
 
-async function workload(db, rate, count, mixed = false, continuous = false) {
+// The disposable replica has a small oplog shared with financial traffic.
+// Consume it throughout the run. A closed stream, a missed history window
+// or even a single committed preview change must fail the entire check.
+function monitorPreviewWrites(changes) {
+  let stopping = false;
+  async function poll() {
+    const next = await changes.tryNext();
+    assert.ok(next === null, 'Unexpected preview database change');
+    assert.ok(!changes.closed, 'Preview change stream closed');
+  }
+  // Keep the error until the scheduled load finishes so a failed observer
+  // cannot truncate the payment or ad traffic used for timing.
+  const outcome = (async () => {
+    while (!stopping) await poll();
+    await poll(); // One full read initiated after the last preview finished.
+  })().then(() => ({ ok: true }), error => ({ ok: false, error }));
+  return async () => {
+    stopping = true;
+    const result = await outcome;
+    if (!result.ok) throw result.error;
+  };
+}
+
+async function workload(db, rate, count, mixed = false, continuous = false, verifyNoWrites = null) {
   const metrics = () => db.admin().serverStatus();
   const before = await metrics();
   const cpu = process.cpuUsage();
@@ -244,6 +272,12 @@ async function workload(db, rate, count, mixed = false, continuous = false) {
     if (['insert', 'delete', 'update', 'findAndModify', 'bulkWrite'].includes(commandName)) writes++;
   };
   db.client.on('commandStarted', observer);
+  const timing = require('node:diagnostics_channel').channel('lekhon.adPreview.timing');
+  const phases = { waitMs: [], cursorMs: [], otherMs: [] };
+  const record = sample => {
+    if (sample.status === 'ok') for (const key of Object.keys(phases)) phases[key].push(sample[key]);
+  };
+  timing.subscribe(record);
   const latency = [], statuses = {}, organic = Object.freeze({ products: Object.freeze([]) });
   const start = performance.now();
   async function request(i) {
@@ -265,11 +299,23 @@ async function workload(db, rate, count, mixed = false, continuous = false) {
       assert.deepEqual(result.sponsored, []);
     }
   }
-  await Promise.all(Array.from({ length: count }, (_, i) => request(i)));
+  try {
+    await Promise.all(Array.from({ length: count }, (_, i) => request(i)));
+  } finally {
+    timing.unsubscribe(record);
+    db.client.off('commandStarted', observer);
+  }
   const elapsed = performance.now() - start;
   const usage = process.cpuUsage(cpu);
-  db.client.off('commandStarted', observer);
+  const phaseP95 = Object.fromEntries(Object.entries(phases).map(([key, times]) =>
+    [key, times.length ? Math.ceil(times.sort((a, b) => a - b)[Math.ceil(times.length * .95) - 1]) : null]));
   const after = await metrics();
+  // Command monitoring decodes replies for the observer too. Cross-check
+  // isolated server counters even when comparing the API's driver defaults.
+  const delta = key => Number(after.opcounters[key]) - Number(before.opcounters[key]);
+  const serverWrites = delta('insert') + delta('update') + delta('delete');
+  const serverReads = delta('query') + delta('getmore');
+  const monitored = db.client.options.monitorCommands;
   const windows = [];
   for (let i = 0; i < count; i += rate * 30) {
     const values = latency.slice(i, i + rate * 30).sort((a, b) => a - b);
@@ -279,11 +325,23 @@ async function workload(db, rate, count, mixed = false, continuous = false) {
   latency.sort((a, b) => a - b);
   const p95 = latency[Math.ceil(0.95 * count) - 1];
   const examined = m => m.metrics.queryExecutor.scannedObjects;
-  console.log(JSON.stringify({ rate, count, mixed, statuses, p95, max: latency.at(-1), peak, reads, writes,
+  const shared = !monitored && verifyNoWrites !== null;
+  console.log(JSON.stringify({ rate, count, mixed, monitored, statuses, p95, phaseP95,
+    p99: latency[Math.ceil(.99 * count) - 1], max: latency.at(-1), peak,
+    reads: monitored ? reads : shared ? undefined : serverReads,
+    writes: monitored ? writes : shared ? undefined : serverWrites, serverWrites,
     nodeCpuPct: Math.round((usage.user + usage.system) / elapsed / 10),
     rssMiB: Math.ceil(peakRSS / 1048576), dbOutMB: (after.network.bytesOut - before.network.bytesOut) / 1e6,
     examined: examined(after) - examined(before), connections: after.connections.current }));
   assert.equal(writes, 0);
+  // Integrated profiles share mongod with the payment writer. They check
+  // ad writes via client monitoring or a database-scoped change stream.
+  if (!monitored && !shared) assert.equal(serverWrites, 0);
+  if (shared) {
+    await verifyNoWrites();
+    console.log('PASS no preview database changes during integrated traffic');
+  }
+  assert.ok(serverReads > 0);
   return statuses.ok === count && p95 < 300 && windows.every(value => value < 300);
 }
 
@@ -318,23 +376,24 @@ async function load(db) {
   const baseline = await workload(db, 1, 5);
   const burst = await workload(db, 4, 24);
   const stress = await workload(db, 34, 170);
-  const sustained = !process.argv.includes('--sustained') || await workload(db, 34, 1020);
-  const mixed = !process.argv.includes('--mixed') || await workload(db, 34, 340, true);
+  const sustained = process.argv.includes('--sustained') ? await workload(db, 34, 1020) : 'skipped';
+  const mixed = process.argv.includes('--mixed') ? await workload(db, 34, 340, true) : 'skipped';
+  const endurance = process.argv.includes('--endurance') ? await workload(db, 34, 4080, true, true) : 'skipped';
   const recovery = await workload(db, 4, 12);
-  console.log({ baseline, burst, stress, sustained, mixed, recovery });
+  console.log({ baseline, burst, stress, sustained, mixed, endurance, recovery });
   await seed(db, [fixture(1001)]);
   const overflow = await preview(db, { placement: 'search', query: 'mug', slots: 3 }, {});
   assert.equal(overflow.status, 'capacity');
   assert.deepEqual(overflow.sponsored, []);
   console.log('PASS capacity guard, no partial ranking');
-  assert.ok(baseline && burst && stress && sustained && mixed && recovery, 'Local target missed');
+  assert.ok(baseline && burst && stress && sustained && mixed && endurance && recovery, 'Local target missed');
 }
 
 async function main() {
   assert.equal(process.env.NODE_ENV, 'test');
   await withReplica(async uri => {
     await mongoose.connect(uri, { dbName: 'ad_preview_test', autoIndex: false, autoCreate: false,
-      maxPoolSize: 10, serverSelectionTimeoutMS: 2000, monitorCommands: true });
+      maxPoolSize: 10, serverSelectionTimeoutMS: 2000, monitorCommands: !process.argv.includes('--runtime-driver') });
     try {
       const db = mongoose.connection.db;
       await db.collection('adPreviewCampaigns').createIndex({ placement: 1, status: 1, endsAt: 1 });
@@ -346,5 +405,5 @@ async function main() {
   });
 }
 
-module.exports = { fixture, seed, workload };
+module.exports = { fixture, seed, workload, monitorPreviewWrites };
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

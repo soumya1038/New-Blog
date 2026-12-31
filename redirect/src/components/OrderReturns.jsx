@@ -6,7 +6,7 @@ const surface = 'rounded-xl border border-[var(--border-color)] p-4';
 const field = 'mt-1 block w-full rounded-lg border border-[var(--border-color)] bg-[var(--bg-primary)] px-3 py-2';
 const button = 'min-h-11 rounded-lg border border-[var(--border-color)] px-3 py-2 font-medium disabled:opacity-50';
 const primary = `${button} bg-violet-700 text-white`;
-const statusLabels = {
+export const statusLabels = {
   requested: 'Awaiting seller review',
   under_review: 'Under Lekhon review',
   approved: 'Request approved',

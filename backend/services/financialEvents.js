@@ -140,13 +140,18 @@ async function recoverOne(lane) {
   return { lane, retry: Boolean(result.issue), ageMs: Date.now() - row.createdAt.getTime() };
 }
 
-// Project a read-only audit sample onto the same display reference as
-// Finance review. This identifier is never used for matching or writes.
-function captureReference(payment) {
+// Reconstruct the original capture even if the provider now reports a refund.
+// Use the full key for read-only event lookups. Never print it or settle by it.
+function captureKey(payment) {
   const message = normalize({ event: 'payment.captured', payload: { payment: { entity: {
     ...payment, status: 'captured',
   } } } });
-  return message ? digest('event:' + digest(message)).slice(0, 12) : null;
+  return message ? digest(message) : null;
 }
 
-module.exports = { receive, recoverOne, recordFulfillment, acknowledgeFulfillment, fulfillmentKey, captureReference };
+function captureReference(payment) {
+  const key = captureKey(payment);
+  return key ? digest('event:' + key).slice(0, 12) : null;
+}
+
+module.exports = { receive, recoverOne, recordFulfillment, acknowledgeFulfillment, fulfillmentKey, captureKey, captureReference };

@@ -1539,10 +1539,14 @@
 
 ////////////
 
+import ProductReport from '../components/ProductReport';
+import useProductWishlist from '../hooks/useProductWishlist';
+import { marketplaceProductPath, selectableVariants, selectVariant } from '../utils/marketplaceProductPath';
 import React, { useState, useEffect, useLayoutEffect, useContext, useMemo, useRef } from 'react';
 import { useParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { AuthContext } from '../context/AuthContext';
 import api from '../services/api';
+import { loadVisibleHistory } from '../utils/marketplaceAvailability';
 import StarRating from '../components/StarRating';
 import SellerBadge from '../components/SellerBadge';
 import CartDrawer from '../components/CartDrawer';
@@ -1653,9 +1657,6 @@ const formatFileSize = (bytes) => {
   return `${(bytes / 1024 ** unit).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${fileSizeUnits[unit]}`;
 };
 const getArray = (value) => (Array.isArray(value) ? value : []);
-const getWishlistItems = (data = {}) => getArray(data.products || data.items || data.wishlist);
-const getWishlistProduct = (item = {}) => item.product || item.productId || item;
-const getWishlistProductId = (item = {}) => String(getWishlistProduct(item)?._id || getWishlistProduct(item)?.id || '');
 const toSafeDescriptionText = (value = '') => String(value || '')
   .replace(/<\s*br\s*\/?>/gi, '\n')
   .replace(/<\/p>/gi, '\n\n')
@@ -1750,12 +1751,12 @@ const isPackageContentsLabel = (label) => PACKAGE_CONTENTS_LABELS.has(
   String(label || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
 );
 
-const QuantityStepper = ({ value, onChange, max = 10 }) => (
+const QuantityStepper = ({ value, onChange, min, max }) => (
   <div className="inline-flex items-center rounded-full border border-[var(--border-color)]">
     <button
       type="button"
-      onClick={() => onChange(Math.max(1, value - 1))}
-      disabled={value <= 1}
+      onClick={() => onChange(Math.max(min, value - 1))}
+      disabled={value <= min}
       className="grid h-9 w-9 place-items-center text-[var(--text-secondary)] disabled:opacity-40"
       aria-label="Decrease quantity"
     >
@@ -2036,7 +2037,7 @@ const RelatedCarousel = ({ title, items }) => {
             {items.map((item) => {
               const safeThumbnail = getSafeImageUrl(item.thumbnail);
               return (
-                <Link key={item._id} to={`/marketplace/${item.slug}`} className="text-left">
+                <Link key={item._id} to={marketplaceProductPath(item)} className="text-left">
                   <div className="mb-1.5 aspect-square overflow-hidden rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] transition-colors hover:border-violet-400">
                     {safeThumbnail ? (
                       <img src={safeThumbnail} alt={item.title} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
@@ -2119,7 +2120,7 @@ const ComparisonSection = ({ current, items }) => {
                 </p>
                 {!item.isCurrent && (
                   <Link
-                    to={`/marketplace/${item.slug}`}
+                    to={marketplaceProductPath(item)}
                     className="mt-2 block rounded-lg border border-[var(--border-color)] py-1.5 text-center text-xs font-semibold text-violet-600 hover:border-violet-400 hover:text-violet-500"
                   >
                     View item
@@ -2298,6 +2299,7 @@ const ProductDetail = () => {
   const [recentLoading, setRecentLoading] = useState(false);
   const [othersLoading, setOthersLoading] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [unavailable, setUnavailable] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [activeFaq, setActiveFaq] = useState(null);
   const [activeImg, setActiveImg] = useState(0);
@@ -2310,10 +2312,9 @@ const ProductDetail = () => {
   const [couponQuote, setCouponQuote] = useState(null);
   const [priceHistoryOpen, setPriceHistoryOpen] = useState(false);
   const [cartError, setCartError] = useState('');
-  const [wishlisted, setWishlisted] = useState(false);
+  const wishlist = useProductWishlist(user, product);
   const [copied, setCopied] = useState(false);
   const [qty, setQty] = useState(1);
-  const [selectedVariantId, setSelectedVariantId] = useState('');
   const [activeReviewRating, setActiveReviewRating] = useState(null);
   const [reviewPhotoIndex, setReviewPhotoIndex] = useState(0);
   const [reviewSort, setReviewSort] = useState('recent');
@@ -2321,6 +2322,8 @@ const ProductDetail = () => {
   const [reviewVariantOnly, setReviewVariantOnly] = useState(false);
   const [reviewResults, setReviewResults] = useState(null);
   const [reviewRetry, setReviewRetry] = useState(0);
+  const [reviewPage, setReviewPage] = useState(1);
+  const [moreReviews, setMoreReviews] = useState(false);
   const [deliveryOpen, setDeliveryOpen] = useState(false);
   const [deliveryPincode, setDeliveryPincode] = useState(getStoredPincode);
   const [deliveryEstimate, setDeliveryEstimate] = useState(null);
@@ -2337,7 +2340,10 @@ const ProductDetail = () => {
   useEffect(() => () => deliveryRequestRef.current?.abort(), [slug]);
 
   useEffect(() => {
+    const controller = new AbortController();
     setLoading(true);
+    setUnavailable(false);
+    setProduct(null);
     setActiveImg(0);
     setSelectedVideoSrc('');
     setActiveFaq(null);
@@ -2345,9 +2351,9 @@ const ProductDetail = () => {
     setReviewSort('recent');
     setReviewFilter('all');
     setReviewVariantOnly(false);
+    setReviewPage(1);
     setReviewResults(null);
     setQty(1);
-    setSelectedVariantId('');
     setImageZoom({ active: false, x: 50, y: 50, lensX: 0, lensY: 0 });
     setImageViewerOpen(false);
     setImageViewerZoomed(false);
@@ -2362,52 +2368,45 @@ const ProductDetail = () => {
     setRecentViewedProducts([]);
     setOtherProducts([]);
 
-    api.get(`/marketplace/${slug}`)
+    api.get(`/marketplace/${slug}`, { signal: controller.signal })
       .then(({ data }) => {
+        if (controller.signal.aborted) return;
         setProduct(data.product);
         setReviews(data.reviews || []);
+        setMoreReviews(Boolean(data.moreReviews));
         setRatingSummary(data.ratingSummary || null);
         setRelated(data.related || []);
       })
-      .catch(() => navigate('/marketplace'))
-      .finally(() => setLoading(false));
-  }, [slug, navigate]);
+      .catch(error => {
+        if (!controller.signal.aborted) setUnavailable(error.response?.status === 404);
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [slug]);
+
 
   useEffect(() => {
     if (!product?._id) return undefined;
 
     let cancelled = false;
     const currentProductId = String(product._id);
-    const localBefore = loadMarketplacePersonalization();
-    setRecentViewedProducts(uniqueRailProducts(localBefore.recentProducts || [], [currentProductId]));
+    const controller = new AbortController();
+    const recent = loadMarketplacePersonalization().recentProducts;
     rememberLocalProductView(product);
-
-    if (!user) return undefined;
-
     setRecentLoading(true);
-    api.post('/marketplace/personalization/view', { productId: product._id })
-      .catch(() => null)
-      .then(() => api.get('/marketplace/personalization'))
-      .then(({ data }) => {
-        if (cancelled) return;
-        const localAfter = loadMarketplacePersonalization();
-        setRecentViewedProducts(uniqueRailProducts([
-          ...(data.personalization?.recentProducts || []),
-          ...(localAfter.recentProducts || []),
-        ], [currentProductId]));
+    const record = user
+      ? api.post('/marketplace/personalization/view', { productId: product._id }, { signal: controller.signal })
+        .catch(() => null)
+      : Promise.resolve();
+    record.then(() => loadVisibleHistory(api, Boolean(user), recent, controller.signal))
+      .then(history => {
+        if (!cancelled) setRecentViewedProducts(uniqueRailProducts(history.recentProducts || [], [currentProductId]));
       })
-      .catch(() => {
-        if (!cancelled) {
-          const localAfter = loadMarketplacePersonalization();
-          setRecentViewedProducts(uniqueRailProducts(localAfter.recentProducts || [], [currentProductId]));
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setRecentLoading(false);
-      });
-
+      .catch(() => { if (!cancelled) setRecentViewedProducts([]); })
+      .finally(() => { if (!cancelled) setRecentLoading(false); });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [product, user]);
 
@@ -2438,28 +2437,6 @@ const ProductDetail = () => {
     };
   }, [product?._id]);
 
-  useEffect(() => {
-    if (!user || !product?._id) {
-      setWishlisted(false);
-      return undefined;
-    }
-
-    let cancelled = false;
-    api.get('/marketplace/wishlist')
-      .then(({ data }) => {
-        if (cancelled) return;
-        const savedIds = getWishlistItems(data).map(getWishlistProductId);
-        setWishlisted(savedIds.includes(String(product._id)));
-      })
-      .catch(() => {
-        if (!cancelled) setWishlisted(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [product?._id, user]);
-
   const computedRatingSummary = useMemo(() => {
     const distribution = normalizeDistribution(ratingSummary, reviews);
     const total = Number(ratingSummary?.total ?? product?.reviewCount ?? reviews.length) || 0;
@@ -2475,29 +2452,36 @@ const ProductDetail = () => {
 
   const listingMetadata = useMemo(() => getListingMetadata(product?.specifications), [product?.specifications]);
   const nativeVariantListings = useMemo(
-    () => (product?.variantListings || []).filter((variant) => variant?.id && variant.active !== false),
+    () => selectableVariants(product?.variantListings || []),
     [product?.variantListings]
   );
   const hasNativeVariantListings = nativeVariantListings.length > 0;
   const variantCombinations = useMemo(
-    () => hasNativeVariantListings
+    () => product?.variantListings?.length
       ? nativeVariantListings
       : (listingMetadata.variants?.combinations || []).filter((variant) => variant.active !== false),
-    [hasNativeVariantListings, listingMetadata, nativeVariantListings]
+    [product?.variantListings, listingMetadata, nativeVariantListings]
   );
-  const selectedVariant = useMemo(
-    () => {
-      const requestedId = selectedVariantId || new URLSearchParams(search).get('variant');
-      return variantCombinations.find((variant) => variant.id === requestedId) || variantCombinations[0] || null;
-    },
-    [search, selectedVariantId, variantCombinations]
-  );
+  const qtyMin = product?.type === 'physical' ? Math.max(1, Number(product.physical?.minimumOrderQuantity) || 1) : 1;
+  const requestedVariant = new URLSearchParams(search).get('variant');
+  const selectedVariant = selectVariant(variantCombinations, requestedVariant, qtyMin);
+  const chooseVariant = id => {
+    const params = new URLSearchParams(search);
+    if (id) params.set('variant', id);
+    else params.delete('variant');
+    navigate({ pathname, search: params.toString() }, { replace: true, preventScrollReset: true });
+    setReviewPage(1);
+    setQty(qtyMin);
+    setCartError('');
+    setCouponQuote(null);
+  };
   const reviewVariantId = hasNativeVariantListings && reviewVariantOnly ? selectedVariant?.id || '' : '';
   const reviewQuery = new URLSearchParams();
   if (activeReviewRating) reviewQuery.set('rating', activeReviewRating);
   if (reviewFilter !== 'all') reviewQuery.set('filter', reviewFilter);
   if (reviewSort !== 'recent') reviewQuery.set('sort', reviewSort);
   if (reviewVariantId) reviewQuery.set('variantId', reviewVariantId);
+  if (reviewPage > 1) reviewQuery.set('page', String(reviewPage));
   const reviewUrl = product?._id && reviewQuery.size ? `/marketplace/${product._id}/reviews?${reviewQuery}` : '';
   const reviewResultKey = `${reviewUrl}:${reviewRetry}`;
   const currentReviewResults = reviewResults?.key === reviewResultKey ? reviewResults : null;
@@ -2511,7 +2495,7 @@ const ProductDetail = () => {
     const controller = new AbortController();
     api.get(reviewUrl, { signal: controller.signal })
       .then(({ data }) => {
-        if (!controller.signal.aborted) setReviewResults({ key: reviewResultKey, reviews: data.reviews || [] });
+        if (!controller.signal.aborted) setReviewResults({ key: reviewResultKey, reviews: data.reviews || [], more: Boolean(data.moreReviews) });
       })
       .catch(() => {
         if (!controller.signal.aborted) setReviewResults({ key: reviewResultKey, error: true });
@@ -2527,8 +2511,8 @@ const ProductDetail = () => {
   const activeImage = selectedVariantImages[activeImg] || selectedVariantImages[0] || '';
 
   const qtyMax = product?.type === 'physical'
-    ? Math.max(1, Math.min(10, Number(selectedVariant?.stock ?? product?.physical?.stock ?? 10)))
-    : 10;
+    ? Math.max(qtyMin, Math.min(99, Number(selectedVariant?.stock ?? product?.physical?.stock ?? 0)))
+    : 1;
 
   useEffect(() => {
     if (activeImg <= selectedVariantImages.length - 1) return;
@@ -2536,8 +2520,8 @@ const ProductDetail = () => {
   }, [activeImg, selectedVariantImages.length]);
 
   useEffect(() => {
-    setQty((current) => Math.min(Math.max(1, current), qtyMax));
-  }, [qtyMax]);
+    setQty((current) => Math.min(Math.max(qtyMin, current), qtyMax));
+  }, [qtyMin, qtyMax]);
 
   useEffect(() => {
     if (!imageViewerOpen) return undefined;
@@ -2567,12 +2551,29 @@ const ProductDetail = () => {
   const sponsored = useSponsored('product',
     !loading && product?.slug === slug && product.type === 'physical' ? product._id : '');
   if (loading) return <ProductDetailLoading />;
-  if (!product) return null;
+  if (!product) return (
+    <main className="sd-theme mx-auto max-w-xl p-6">
+      <h1 className="text-xl font-semibold" role="status">
+        {unavailable ? 'This product is currently unavailable.' : 'We couldn’t load this product.'}
+      </h1>
+      <Link className="mt-4 inline-block underline" to="/marketplace" replace>Back to Marketplace</Link>
+    </main>
+  );
+
+  if (requestedVariant !== null && !selectedVariant) return (
+    <main className="sd-theme mx-auto max-w-xl p-6">
+      <h1 className="text-xl font-semibold" role="status">This option is no longer available.</h1>
+      <p className="mt-2">{product.title}</p>
+      <button type="button" className="mt-4 min-h-11 underline" onClick={() => chooseVariant(null)}>
+        View current options and prices
+      </button>
+    </main>
+  );
 
   const displayTitle = selectedVariant?.title || product.title;
   const displayDescription = selectedVariant?.description || product.description;
   const displayPrice = selectedVariant?.price ?? product.price;
-  const displayCompareAtPrice = selectedVariant?.compareAtPrice ?? product.compareAtPrice;
+  const displayCompareAtPrice = selectedVariant ? selectedVariant.compareAtPrice : product.compareAtPrice;
   const isPhysicalPdp = product.type === 'physical';
   const isDigitalPdp = product.type === 'digital';
   const isServicePdp = product.type === 'service';
@@ -2613,7 +2614,7 @@ const ProductDetail = () => {
   const problemClaimsOnly = product.returnPolicy?.profile === 'perishable';
   const unopenedChangeOfMindReturns = ['hygiene', 'electronics'].includes(product.returnPolicy?.profile);
   const itemSubtotal = (displayedAsFree ? 0 : Number(displayPrice)) * qty;
-  const showDeliveryTotal = isPhysicalPdp && !variantCheckoutUnavailable
+  const showDeliveryTotal = isPhysicalPdp && !variantCheckoutUnavailable && checkedDeliveryEstimate?.deliverable !== false
     && (checkedDeliveryEstimate?.stockAvailable === true || checkedDeliveryEstimate?.deliverable === true) && Number.isFinite(shippingFee)
     && Number.isFinite(itemSubtotal) && shippingFee >= 0;
 
@@ -2746,12 +2747,6 @@ const ProductDetail = () => {
       : /\b(?:materials?|fabric|care|finish|cleaning)\b/i.test(row.label) ? specificationGroups[2] : specificationGroups[0];
     group.rows.push(row);
   }
-  const reportVariantQuery = selectedVariant ? `?${new URLSearchParams({ variant: selectedVariant.id })}` : '';
-  const reportListingQuery = new URLSearchParams({
-    category: 'Product listing issue',
-    reference: `Product ${product._id} · ${pathname}${reportVariantQuery}`,
-  });
-
   const keySpecs = [];
   if (isPhysicalPdp) {
     const specLabels = new Set();
@@ -2860,16 +2855,6 @@ const ProductDetail = () => {
     }
   };
 
-  const toggleWishlist = async () => {
-    if (!user) return navigate('/login');
-    try {
-      const { data } = await api.post(`/marketplace/wishlist/${product._id}`);
-      setWishlisted(data.added);
-      window.dispatchEvent(new CustomEvent('lekhon:saved-items-updated', {
-        detail: { type: 'product', id: product._id, saved: data.added },
-      }));
-    } catch {}
-  };
 
   const handleExternalClick = async () => {
     await api.post(`/marketplace/${product._id}/click`).catch(() => {});
@@ -2941,14 +2926,14 @@ const ProductDetail = () => {
       <div className="inline-flex rounded-full border border-[var(--border-color)] p-0.5 text-xs">
         <button
           type="button"
-          onClick={() => setReviewSort('top')}
+          onClick={() => { setReviewPage(1); setReviewSort('top'); }}
           className={`rounded-full px-3 py-1 font-semibold transition-colors ${reviewSort === 'top' ? 'bg-violet-600 text-white' : 'text-[var(--text-secondary)]'}`}
         >
           Highest rated
         </button>
         <button
           type="button"
-          onClick={() => setReviewSort('recent')}
+          onClick={() => { setReviewPage(1); setReviewSort('recent'); }}
           className={`rounded-full px-3 py-1 font-semibold transition-colors ${reviewSort === 'recent' ? 'bg-violet-600 text-white' : 'text-[var(--text-secondary)]'}`}
         >
           Most recent
@@ -2960,7 +2945,7 @@ const ProductDetail = () => {
       <div className="space-y-8">
         <div className="grid gap-6 lg:grid-cols-[280px_1fr]">
           <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-5">
-            <h3 className="text-xl font-bold text-[var(--text-primary)]">Customer reviews</h3>
+            <h3 className="text-xl font-bold text-[var(--text-primary)]">Rating breakdown</h3>
             <div className="mt-2 flex items-center gap-2">
               <StarRating value={average} size={18} />
               <span className="font-semibold text-[var(--text-primary)]">{average.toFixed(1)} out of 5</span>
@@ -2976,7 +2961,7 @@ const ProductDetail = () => {
                     key={star}
                     type="button"
                     aria-pressed={isSelected}
-                    onClick={() => setActiveReviewRating(isSelected ? null : star)}
+                    onClick={() => { setReviewPage(1); setActiveReviewRating(isSelected ? null : star); }}
                     className={`grid w-full grid-cols-[42px_1fr_42px] items-center gap-2 rounded-lg px-1 py-1 text-left text-sm transition-colors ${
                       isSelected
                         ? 'bg-amber-50 text-amber-700 dark:bg-amber-900/20 dark:text-amber-200'
@@ -2998,7 +2983,7 @@ const ProductDetail = () => {
                 <span>Rating filter · {activeReviewRating} stars</span>
                 <button
                   type="button"
-                  onClick={() => setActiveReviewRating(null)}
+                  onClick={() => { setReviewPage(1); setActiveReviewRating(null); }}
                   className="font-semibold text-amber-700 hover:text-amber-900 dark:text-amber-200 dark:hover:text-white"
                 >
                   Clear
@@ -3035,7 +3020,7 @@ const ProductDetail = () => {
         <div className="flex flex-wrap items-end gap-4">
           <label className="text-sm font-medium text-[var(--text-primary)]">
             Review filter
-            <select value={reviewFilter} onChange={event => setReviewFilter(event.target.value)} className="ml-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] px-2 py-2">
+            <select value={reviewFilter} onChange={event => { setReviewPage(1); setReviewFilter(event.target.value); }} className="ml-2 rounded-lg border border-[var(--border-color)] bg-[var(--bg-card)] px-2 py-2">
               <option value="all">All reviews</option>
               <option value="photos">With photos</option>
               <option value="critical">Critical reviews</option>
@@ -3044,7 +3029,7 @@ const ProductDetail = () => {
           </label>
           {hasNativeVariantListings && (
             <label className="flex items-center gap-2 py-2 text-sm text-[var(--text-primary)]">
-              <input type="checkbox" checked={reviewVariantOnly} onChange={event => setReviewVariantOnly(event.target.checked)} />
+              <input type="checkbox" checked={reviewVariantOnly} onChange={event => { setReviewPage(1); setReviewVariantOnly(event.target.checked); }} />
               This variant only
             </label>
           )}
@@ -3057,7 +3042,16 @@ const ProductDetail = () => {
         ) : (topReviews.length > 0 || visibleReviews.length === 0) && (
           <ReviewList title="Product reviews" reviews={topReviews} emptyText={reviewUrl ? 'No reviews match these filters.' : 'No reviews yet. Buyers can review this product after purchase.'} />
         )}
-        {visibleReviews.length === 10 && <p className="text-xs text-[var(--text-muted)]">Showing up to 10 matching reviews.</p>}
+        {(reviewPage > 1 || (reviewUrl ? currentReviewResults?.more : moreReviews)) && (
+          <nav aria-label="Review pages" className="flex items-center justify-between gap-2 text-sm">
+            <button type="button" className="min-h-11 px-2 disabled:opacity-40" disabled={reviewPage === 1}
+              onClick={() => setReviewPage(page => page - 1)}>Previous</button>
+            <span aria-live="polite">Page {reviewPage}</span>
+            <button type="button" className="min-h-11 px-2 disabled:opacity-40"
+              disabled={reviewUrl ? !currentReviewResults?.more : !moreReviews}
+              onClick={() => setReviewPage(page => page + 1)}>Next</button>
+          </nav>
+        )}
         {internationalReviews.length > 0 && (
           <ReviewList title="Top reviews from other countries" reviews={internationalReviews} />
         )}
@@ -3317,8 +3311,7 @@ const ProductDetail = () => {
                         key={variant.id}
                         type="button"
                         onClick={() => {
-                          setSelectedVariantId(variant.id);
-                          setCouponQuote(null);
+                          chooseVariant(variant.id);
                           setSelectedVideoSrc('');
                           resetDeliveryEstimate();
                           setActiveImg(hasNativeVariantListings ? 0 : (Number.isInteger(variant.imageIndex) ? variant.imageIndex : 0));
@@ -3328,10 +3321,10 @@ const ProductDetail = () => {
                         aria-pressed={isSelected}
                       >
                         {cover ? <img src={cover} alt="" className="h-10 w-10 shrink-0 rounded object-cover" referrerPolicy="no-referrer" /> : <span className="grid h-10 w-10 shrink-0 place-items-center rounded bg-[var(--bg-secondary)] text-[10px] text-[var(--text-muted)]">Option</span>}
-                        <span className={`min-w-0 truncate text-xs font-semibold text-[var(--text-primary)] ${isPhysicalPdp && Number(variant.stock) === 0 ? 'line-through' : ''}`}>{label}</span>
+                        <span className={`min-w-0 truncate text-xs font-semibold text-[var(--text-primary)] ${isPhysicalPdp && Number(variant.stock) < qtyMin ? 'line-through' : ''}`}>{label}</span>
                         {isPhysicalPdp && hasNativeVariantListings && (
                           <span className="text-xs text-[var(--text-secondary)]">
-                            {Number(variant.stock) > 0 ? formatPrice(variant.price) : 'Out of stock'}
+                            {Number(variant.stock) >= qtyMin ? formatPrice(variant.price) : 'Out of stock'}
                           </span>
                         )}
                       </button>
@@ -3358,7 +3351,7 @@ const ProductDetail = () => {
           <aside aria-label="Buying options" className="pdp-buy-box h-fit rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-4 sm:p-5 lg:sticky lg:top-4">
             {!isPhysicalPdp && <>
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              {product.isFree ? (
+              {displayedAsFree ? (
                 <span className="text-2xl font-bold text-green-600 dark:text-green-400">Free</span>
               ) : (
                 <>
@@ -3369,7 +3362,7 @@ const ProductDetail = () => {
                 </>
               )}
             </div>
-            {!product.isFree && displayCompareAtPrice > displayPrice && (
+            {!displayedAsFree && displayCompareAtPrice > displayPrice && (
               <p className="mt-0.5 text-xs font-semibold text-green-600 dark:text-green-400">
                 You save {formatPrice(displayCompareAtPrice - displayPrice)} ({discount}%)
               </p>
@@ -3444,7 +3437,13 @@ const ProductDetail = () => {
                         <p role="status" className="text-xs text-[var(--text-secondary)]">
                           {checkedDeliveryEstimate.stockAvailable === false
                             ? 'The seller does not have enough stock for the minimum order.'
-                            : `PIN code ${checkedDeliveryEstimate.pincode} has a valid format. Carrier coverage is unconfirmed.`}
+                            : checkedDeliveryEstimate.serviceability === 'unavailable'
+                              ? 'This option is unavailable for that PIN code. Check another address.'
+                              : checkedDeliveryEstimate.serviceability === 'district_required'
+                                ? 'This PIN code covers multiple states. Confirm your district at checkout.'
+                                : checkedDeliveryEstimate.serviceability === 'eligible'
+                                  ? 'The seller covers this PIN code. Delivery is checked again at checkout.'
+                                  : 'PIN code recognized. Carrier coverage is unconfirmed.'}
                         </p>
                       )}
                     </form>
@@ -3453,10 +3452,10 @@ const ProductDetail = () => {
               )}
             </div>
 
-            {product.type === 'physical' && stockStatus.tone !== 'red' && (
+            {isPhysicalPdp && !purchaseUnavailable && (
               <div className="mt-4 flex items-center justify-between">
-                <span className="text-xs font-semibold text-[var(--text-secondary)]">Quantity</span>
-                <QuantityStepper value={qty} onChange={value => { setCouponQuote(null); setQty(value); }} max={qtyMax} />
+                <span className="text-xs font-semibold text-[var(--text-secondary)]">Quantity{qtyMin > 1 && ' (minimum ' + qtyMin + ')'}</span>
+                <QuantityStepper min={qtyMin} value={qty} onChange={value => { setCouponQuote(null); setQty(value); }} max={qtyMax} />
               </div>
             )}
 
@@ -3524,13 +3523,17 @@ const ProductDetail = () => {
                 </>
               )}
               <button
-                onClick={toggleWishlist}
+                type="button" disabled={wishlist.busy} aria-pressed={Boolean(wishlist.saved)}
+                onClick={wishlist.signedIn ? wishlist.toggle : signInForSelection}
                 className="flex w-full items-center justify-center gap-2 rounded-xl border border-[var(--border-color)] py-2.5 text-xs font-semibold text-[var(--text-secondary)] transition-colors hover:border-red-300 hover:text-red-500"
               >
-                {wishlisted ? <FaHeart size={12} className="text-red-500" /> : <FaRegHeart size={12} />}
-                {wishlisted ? 'Saved to wish list' : 'Add to Wish List'}
+                {wishlist.saved ? <FaHeart size={12} className="text-red-500" /> : <FaRegHeart size={12} />}
+                {wishlist.busy ? 'Checking wishlist…' : wishlist.error ? 'Check wishlist again' :
+                  wishlist.saved ? 'Saved to wish list' : 'Add to Wish List'}
               </button>
             </div>
+
+            {wishlist.error && <p role="alert" className="mt-2 text-sm">{wishlist.error}</p>}
 
             {seller?.username && (
               <div className="mt-4 space-y-1 border-t border-[var(--border-color)] pt-4 text-xs text-[var(--text-secondary)]">
@@ -3573,9 +3576,9 @@ const ProductDetail = () => {
                 <FaXTwitter size={10} />
               </a>
             </div>
-            <Link to={`/report?${reportListingQuery}`} className="mt-4 inline-flex items-center gap-2 text-sm text-[var(--text-secondary)] underline underline-offset-4">
-              <FaFlag size={11} aria-hidden="true" /> Report an issue
-            </Link>
+            <ProductReport key={JSON.stringify([product._id, purchaseVariantId, user?._id])}
+              productId={product._id} variantId={purchaseVariantId} label={displayTitle}
+              signedIn={stockAlertSignedIn} onSignIn={signInForSelection} />
           </aside>
           </div>
         </div>

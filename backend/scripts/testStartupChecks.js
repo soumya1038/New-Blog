@@ -87,3 +87,36 @@ test('last successful work, not just registration, must cover the current UTC sl
   assert.equal(coverage({ ...good, completion: { ...completion, flagged: 1 } }, now).orderCompletion, 'failed');
   assert.equal(coverage({ oldest: now }, now).orderCompletion, 'overdue');
 });
+
+test('the release preflight requires both probes and independently current financial storage', () => {
+  const { assess } = require('./checkMarketplaceReadiness');
+  const api = { status: 200, data: {
+    service: 'lekhon-backend', status: 'ready', checks: { fulfillment: 'ready' },
+  } };
+  const operations = { status: 200, data: { status: 'ready', checks: {
+    orderScheduler: 'ready', orderCompletion: 'ready', reconciliation: 'ready',
+    messageRetention: 'ready', searchIndexes: 'ready',
+  } } };
+  const storage = { orderCompletion: 'ready', reconciliation: 'ready', openReviews: 0, overdueEvents: 0 };
+  assert.equal(assess(api, operations, storage, true).ready, true);
+  assert.equal(assess(api, operations, storage, false).ready, false);
+  for (const state of [{ reconciliation: 'stale' }, { orderCompletion: 'overdue' },
+    { openReviews: 1 }, { overdueEvents: 1 }]) {
+    assert.equal(assess(api, operations, { ...storage, ...state }, true).ready, false);
+  }
+  assert.deepEqual(assess({ status: 0 }, { status: 0 }, storage, true).failed, ['api', 'operations']);
+  operations.data.checks.orderScheduler = 'local-only';
+  assert.equal(assess(api, operations, storage, true).ready, false);
+  assert.deepEqual(assess(api, { status: 503, data: operations.data }, storage, true).failed,
+    ['operations', 'orderScheduler']);
+});
+
+test('local completion wakes on UTC boundaries and retries without overlapping a slot', () => {
+  const { nextLocalDelay } = require('../jobs/autoCompleteOrders');
+  const slot = boundary(Date.UTC(2026, 11, 30, 3));
+  const start = slot.getTime();
+  assert.equal(nextLocalDelay(slot, false, start + 3 * 3600000), 3 * 3600000);
+  assert.equal(nextLocalDelay(slot, true, start), 60000);
+  assert.equal(nextLocalDelay(slot, true, start + interval - 200), 200);
+  assert.equal(nextLocalDelay(slot, false, start + interval + 10), 1);
+});

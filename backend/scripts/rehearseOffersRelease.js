@@ -11,6 +11,8 @@ const mongoose = require('mongoose');
 const { withReplica } = require('./runRazorpayTestReplica');
 const { withRedis } = require('./financialTestRedis');
 const { validateEnvironment } = require('../utils/envValidation');
+const { probe } = require('./checkMarketplaceStaging');
+const { checkMongo, redisIssues } = require('./checkStagingStartup');
 const root = resolve(__dirname, '..');
 const secret = () => randomBytes(32).toString('hex');
 const children = new Set();
@@ -70,6 +72,7 @@ function configuration(uri, port) {
   const MONGODB_URI = uri.replace('/?', '/offers_stage?');
   return { SystemRoot, PATH, TEMP, TMP, TMPDIR, MONGODB_URI, REDIS_URL,
     NODE_ENV: 'development', BACKEND_BIND_HOST: '127.0.0.1', PORT: String(port),
+    RENDER_GIT_COMMIT: randomBytes(20).toString('hex'),
     MONGODB_SCHEMA_MODE: 'provisioned',
     GROQ_API_KEY: secret(), JWT_SECRET: secret(), JWT_EXPIRE: '10m', ENCRYPTION_KEY: secret(), API_KEY_HASH_SECRET: secret(),
     VERIFICATION_CODE_PEPPER: secret(), TWO_FACTOR_SECRET: secret(), TEMPORARY_STATE_SECRET: secret(),
@@ -134,6 +137,10 @@ async function rehearse(uri, { jobs, client, restart }) {
       await messages.createIndex(key, options);
     }
     await messages.createIndex({ createdAt: 1 }, { expireAfterSeconds: 2592000 });
+    await assert.rejects(checkMongo(mongoose, 'offers_stage'), { code: 'MESSAGE_TTL_CONFLICT' });
+    assert.deepEqual(await checkMongo(mongoose, 'other'), ['mongo-database']);
+    assert.deepEqual(redisIssues(await client.info()), ['redis-persistence']);
+    console.log('PASS hosted guard rejected wrong database, retention conflict and disposable Redis');
     console.log('PASS unprovisioned worker refused startup before consuming jobs');
 
     const users = db.collection('users');
@@ -236,6 +243,7 @@ async function rehearse(uri, { jobs, client, restart }) {
       (await request(operations, admin)).data.alerts?.includes('queue_paused'));
     assert.equal((await check('/ready', 503)).checks.fulfillment, 'unavailable');
     await check('/health', 200);
+    assert.deepEqual(await probe(base, env.RENDER_GIT_COMMIT, { loopback: true }), ['probe-unavailable']);
     await jobs.resume();
     await until('queue resume', ready);
     console.log('PASS queue pause detected and resumed', { pauseMs });
@@ -285,12 +293,16 @@ async function rehearse(uri, { jobs, client, restart }) {
     // Keep the fixture until shutdown so crossing the hourly cleanup tick
     // cannot accidentally clear the conflict before the assertions above.
     await messages.dropIndex('createdAt_1');
+    assert.deepEqual(await checkMongo(mongoose, 'offers_stage'), []);
     launch('server.js', env);
     await until('API restart', async () => {
       try { return await healthy() && await ready(); } catch { return false; }
     });
     console.log('PASS Redis outage, automatic schedule recreation and API restart recovery');
     await until('operations recovery', async () => (await request('/ready/operations')).status === 200);
+    assert.deepEqual(await probe(base, env.RENDER_GIT_COMMIT, { loopback: true }), []);
+    assert.deepEqual(await probe(base, '0'.repeat(40), { loopback: true }), ['revision-or-health']);
+    console.log('PASS staging probe refused paused queue and wrong revision, accepted recovered API');
     const resumed = await check('/ready/operations', 200);
     assert.deepEqual(resumed.checks, { orderScheduler: 'ready', messageRetention: 'ready',
       orderCompletion: 'ready', reconciliation: 'ready', searchIndexes: 'ready' });

@@ -23,7 +23,7 @@ export const labels = {
   changes: 'Changes requested',
   resolved: 'Resolved',
 };
-export const status = (f) => labels[f.outcome || f.status];
+export const status = (f) => f.revoked ? 'Approval revoked' : labels[f.outcome || f.status];
 export const root = '/moderation';
 export function useResource(path) {
   const [version, setVersion] = useState(0);

@@ -1,0 +1,33 @@
+[data-seller-field][aria-invalid=true] {
+  border-color: var(--sd-danger, #a5472e); outline: 2px solid var(--sd-danger, #a5472e); scroll-margin-block: 7rem;
+}
+.ss-upload {
+  display: grid; align-content: start; min-width: 0; gap: .55rem; padding: 1rem;
+  border: 1px solid var(--sd-border); border-radius: .85rem; background: var(--sd-bg-surface);
+  color: var(--sd-text-primary);
+}
+.ss-upload img, .ss-upload object {
+  width: 100%; height: 12rem; object-fit: contain; border-radius: .55rem; background: var(--sd-bg-page);
+}
+.ss-upload object { height: 18rem; }
+.ss-upload .ss-choose, .ss-fields .ss-upload .ss-choose {
+  display: flex; align-items: center; justify-content: center; gap: .6rem; min-height: 48px;
+  background: var(--sd-bg-page); border: 1px dashed var(--sd-text-muted); border-radius: .65rem;
+  position: relative; overflow: hidden; cursor: pointer;
+}
+.ss-upload .ss-choose input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; }
+.ss-upload .ss-choose:hover { background: var(--sd-bg-surface-2); }
+.ss-upload .ss-choose:focus-within { outline: 2px solid var(--sd-text-primary); outline-offset: 2px; }
+.ss-upload small, .ss-file-line { color: var(--sd-text-secondary); font-size: .82rem; }
+.ss-file-line { display: flex; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
+.ss-file-line button { display: grid; place-items: center; min-width: 44px; min-height: 44px; }
+.ss-upload[data-invalid=true], .seller-settings .ss-fields [aria-invalid=true], .ss-fields label:has(input[type=checkbox][aria-invalid=true]) {
+  border-color: var(--sd-danger); outline: 1px solid var(--sd-danger); outline-offset: 1px;
+}
+.ss-fields [name], .ss-upload { scroll-margin-block: 8rem; }
+.ss-upload .ss-problem, .ss-fields .ss-problem { font-weight: 500; color: var(--sd-danger); }
+.ss-approved { display: grid; gap: .65rem 1rem; grid-template-columns: repeat(auto-fit,minmax(min(100%,9rem),1fr));
+  padding: 1rem; background: var(--sd-bg-page); border-radius: .75rem; }
+.ss-approved dt { font-size: .8rem; color: var(--sd-text-secondary); }
+.ss-approved dd { margin: .2rem 0 0; font-weight: 600; overflow-wrap: anywhere; }
+.ss-scope { display: grid; gap: .5rem; margin-block: 1.25rem; font-weight: 600; }

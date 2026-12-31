@@ -132,3 +132,27 @@ it('fails closed on wrong placements, billing, missing labels and unsafe product
     expect(links()).toHaveLength(0);
   }
 });
+
+it('stops loading at the server search limit and preserves distinct listings', async () => {
+  api.get.mockImplementation(async (_, { params }) => ({ data: {
+    products: params.page === 1 ? [organic[0]] : organic,
+    page: params.page, pages: 2, total: 50, truncated: true,
+  } }));
+  await mount('/marketplace?q=mug');
+  const more = () => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Load more');
+  more().focus();
+  expect(document.activeElement).toBe(more());
+  await act(async () => more().click());
+  expect(more()).toBeUndefined();
+  expect([...document.querySelectorAll('[data-organic]')].map(n => n.dataset.organic)).toEqual(['mug', 'second']);
+  expect(document.body.textContent).toContain('Narrow your search');
+  expect(api.get.mock.calls.filter(([path]) => path === '/marketplace')).toHaveLength(2);
+});
+
+it('does not append the last page again during a rolling backend update', async () => {
+  api.get.mockResolvedValue({ data: { products: organic, page: 1, pages: 20, total: 40 } });
+  await mount('/marketplace?q=mug');
+  await act(async () => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Load more').click());
+  expect(document.querySelectorAll('[data-organic]')).toHaveLength(2);
+  expect(document.body.textContent).not.toContain('Load more');
+});

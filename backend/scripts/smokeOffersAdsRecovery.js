@@ -77,11 +77,13 @@ async function publishFixture(db) {
   row.users.isVerified = true;
   row.sellerapplications.payoutMethod = { type: 'upi', upiId: 'fixture' };
   row.adPreviewSellers.availablePaise = 0;
+  // Keep checkout evidence bound to a supported physical category on restore.
+  row.products.category = ['Handmade and local goods'];
   Object.assign(row.products.physical, { shippingFee: 0, estimatedDeliveryDays: 7, returnWindowDays: 14,
     shippingZones: ['India'], weight: 500 });
   const flag = row.moderationflags;
   flag.evidenceId = new ObjectId();
-  flag.snapshot.product = { currency: 'INR', physical: { ...row.products.physical } };
+  flag.snapshot.product = { category: row.products.category, currency: 'INR', physical: { ...row.products.physical } };
   const terms = { returnWindowDays: 14, floorPricePaise: 9000 };
   Object.assign(flag.snapshot.compilation.listing.offers[0], terms);
   Object.assign(row.catalogoffers, terms);
@@ -114,7 +116,8 @@ async function purchase(db) {
   assert.equal(view.status, 'ok');
   const slot = { impressionId: view.impressionId, slotId: view.sponsored[0].slotId };
   assert.equal((await ad.click(buyer, slot)).outcome, 'charged');
-  const shippingAddress = { country: 'India', pin: '110001', city: 'Delhi', state: 'Delhi' };
+  const shippingAddress = { country: 'India', pin: '110001', city: 'Delhi', state: 'Delhi',
+    name: 'Test Buyer', phone: '9999900000', addressLine1: '1 Sample Lane' };
   const terms = { code: 'COMBINED10', usageLimit: 1, applicableProducts: [productId], states: ['Delhi'],
     discountType: 'flat', discountValue: 10, validUntil: new Date(Date.now() + 3600000).toISOString() };
   await action(coupons.createCoupon, seller, terms, 201);

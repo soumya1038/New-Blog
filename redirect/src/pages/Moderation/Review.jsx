@@ -98,6 +98,8 @@ export function Inspection({ data }) {
       <section>
         <h2>Buyer preview</h2>
         <small>{p.category.join(' / ')}</small>
+        {d.confirmElectronics && f.snapshot.originalCategories &&
+          <p>Requested category change from {f.snapshot.originalCategories.join(' / ')} to Electronics</p>}
         <h3>{p.title}</h3>
         <p>{p.description}</p>
         <dl>
@@ -135,6 +137,11 @@ export function Inspection({ data }) {
             <h3>
               {Object.values(o.options || {}).join(' / ') || 'Standard'} · {money(o.sellingPricePaise)}
             </h3>
+            {f.snapshot.categoryRule && <dl>
+              {Object.entries(f.snapshot.categoryRule.fields).map(([key, label]) => (
+                <React.Fragment key={key}><dt>{label}</dt><dd>{o.categoryDetails?.[key] || 'Missing'}</dd></React.Fragment>
+              ))}
+            </dl>}
             {listing.photos
               .filter((image) => image.variantId === o.variantId)
               .map((image, i) => (
@@ -212,7 +219,7 @@ export function Inspection({ data }) {
     </div>
   );
 }
-function Actions({ data, reload, actor }) {
+export function Actions({ data, reload, actor }) {
   const { flag: f, tier, seller, blocks, sample, evidence, published } = data;
   const senior = tier === 'senior';
   const path = '/cases/' + f._id;
@@ -222,6 +229,8 @@ function Actions({ data, reload, actor }) {
   const [confirmed, confirm] = useState(false);
   const [exception, explain] = useState('');
   const [action, choose] = useState('');
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
+  const [qaNote, setQaNote] = useState('');
   const decision = (key, extra = {}) =>
     run(path + '/decide', { action: key, version: f.__v, reasonCode, message, confirmed, exception, ...extra });
   const open = f.status !== 'resolved';
@@ -232,13 +241,17 @@ function Actions({ data, reload, actor }) {
     hold: 'Compliance hold',
     reject: 'Reject',
     approve: 'Approve and publish',
-    revoke: 'Pause publication',
+    revoke: 'Revoke approval and remove from sale',
   };
   const canVerify = seller.ready && !blocks.length;
   return (
     <aside>
       <section>
-        <h2>{open ? 'Review decision' : status(f)}</h2>
+        <h2>{data.revoked ? 'Approval revoked' : open ? 'Review decision' : status(f)}</h2>
+        {data.revoked && <p role="status">This revision is off sale. Only a newly approved revision can be published.</p>}
+        {published && <p role="status">{data.sellerPaused
+          ? 'Approved. The seller has paused this listing.'
+          : 'Approved and published. No further action is needed.'}</p>}
         <small>
           {f.policyReference} · {f.tier} queue
         </small>
@@ -276,6 +289,8 @@ function Actions({ data, reload, actor }) {
               {evidence ? (
                 <details>
                   <summary>Verified through {time(evidence.validUntil)}</summary>
+                  {evidence.categoryReviews?.filter(row => row.categoryReference).map(row =>
+                    <p key={row.variantId}>{row.variantId} · {row.ruleVersion} · {row.categoryReference}</p>)}
                   {Object.entries(evidence.checks).map(([k, v]) => (
                     <p key={k}>
                       <strong>{checks[k]}</strong> · {v}
@@ -299,6 +314,11 @@ function Actions({ data, reload, actor }) {
                           variantId,
                           packPhoto: Number(fields.get('pack' + i)),
                           result: fields.get('result' + i),
+                          ...(f.snapshot.categoryRule && {
+                            ruleVersion: f.snapshot.categoryRule.version,
+                            categoryConfirmed: fields.has('reviewed' + i),
+                            categoryReference: fields.get('reference' + i),
+                          }),
                         })),
                         variants: fields.getAll('variants'),
                         validUntil: new Date(fields.get('until')).toISOString(),
@@ -330,9 +350,19 @@ function Actions({ data, reload, actor }) {
                           <select name={'result' + i} required defaultValue="">
                             <option value="">Choose result</option>
                             <option value="verified">Evidence verified</option>
-                            <option value="inapplicable">Not applicable, reason recorded</option>
+                            {!f.snapshot.categoryRule && <option value="inapplicable">Not applicable, reason recorded</option>}
                           </select>
                         </label>
+                        {f.snapshot.categoryRule && <>
+                          <p>{f.snapshot.categoryRule.review} Put unresolved requirements on hold.</p>
+                          <label>Evidence reference for {o.sellerSku}
+                            <input name={'reference' + i} required minLength={6} maxLength={160} />
+                          </label>
+                          <label>
+                            <input type="checkbox" name={'reviewed' + i} required />
+                            I checked this item against {f.snapshot.categoryRule.version}.
+                          </label>
+                        </>}
                         <label>
                           Photo confirming contents
                           <select name={'pack' + i} required defaultValue="">
@@ -382,20 +412,26 @@ function Actions({ data, reload, actor }) {
               </div>
             </>
           )}
-          {senior && published && <button onClick={() => choose('revoke')}>Pause publication</button>}
+          {senior && published && !action && (
+            <button type="button" onClick={() => { write(''); setConfirmRevoke(false); choose('revoke'); }}>
+              Revoke approval…
+            </button>
+          )}
           {action && (
             <form
               className="notice"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (action === 'revoke') run(path + '/revoke', { message });
+                if (action === 'revoke') {
+                  if (confirmRevoke && published && message.trim()) run(path + '/revoke', { message, confirmRevoke });
+                }
                 else decision(action);
               }}
             >
               <h3>{outcomes[action]}?</h3>
               {action !== 'approve' && (
                 <>
-                  <label>
+                  {action !== 'revoke' && <label>
                     Reason
                     <select value={reasonCode} onChange={(e) => reason(e.target.value)}>
                       {[
@@ -411,7 +447,14 @@ function Actions({ data, reload, actor }) {
                         <option key={c}>{c}</option>
                       ))}
                     </select>
-                  </label>
+                  </label>}
+                  {action === 'revoke' && (
+                    <label>
+                      <input type="checkbox" required checked={confirmRevoke}
+                        onChange={e => setConfirmRevoke(e.target.checked)} />
+                      I understand buyers will lose access to this listing. The seller cannot reactivate it without a new review.
+                    </label>
+                  )}
                   <label>
                     {['hold', 'revoke'].includes(action) ? 'Internal reason' : 'Message to seller'}
                     <textarea
@@ -425,8 +468,9 @@ function Actions({ data, reload, actor }) {
                 </>
               )}
               <div className="bar">
-                <button className="primary" disabled={action === 'approve' && !confirmed}>
-                  Confirm
+                <button className="primary" disabled={(action === 'approve' && !confirmed) ||
+                  (action === 'revoke' && (!confirmRevoke || !message.trim()))}>
+                  {action === 'revoke' ? 'Revoke approval and remove from sale' : 'Confirm'}
                 </button>
                 <button type="button" onClick={() => choose('')}>
                   Cancel
@@ -439,14 +483,14 @@ function Actions({ data, reload, actor }) {
               <h2>Quality assurance</h2>
               <label>
                 Review notes
-                <textarea value={message} onChange={(e) => write(e.target.value)} />
+                <textarea value={qaNote} onChange={(e) => setQaNote(e.target.value)} />
               </label>
               <div className="bar">
                 {[true, false].map((agrees) => (
                   <button
-                    disabled={!message.trim()}
+                    disabled={!qaNote.trim()}
                     key={String(agrees)}
-                    onClick={() => run(path + '/qa', { message, agrees })}
+                    onClick={() => run(path + '/qa', { message: qaNote, agrees })}
                   >
                     {agrees ? 'Agree' : 'Disagree'}
                   </button>
@@ -489,12 +533,12 @@ export default function Review({ id, actor }) {
         <>
           <h1>{data.flag.title}</h1>
           <div className="bar">
-            {status(data.flag)} · Revision {data.flag.revision} · {data.flag.source}
+            {data.revoked ? 'Approval revoked' : status(data.flag)} · Revision {data.flag.revision} · {data.flag.source}
             <button onClick={reload}>Reload</button>
           </div>
           <div className="review">
             <Inspection data={data} />
-            <Actions {...{ data, reload, actor }} />
+            <Actions key={`${data.flag._id}:${data.flag.__v}:${data.revoked}`} {...{ data, reload, actor }} />
           </div>
         </>
       )}

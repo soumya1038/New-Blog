@@ -2,9 +2,15 @@
 
 ## Development marketplace
 
+Phase 23.6g enforces the existing requirement for meaningful category details and independent evidence. An imported “Not specified” or equivalent missing value cannot serve as an Electronics, Clothing or Footwear declaration or a review source. The server checks trimmed text against the common quality checks and the additional `marketplaceMissingCategoryValue` pattern in the generated schema. This input guard leaves stored approvals, category fields and rule versions unchanged.
+
 `marketplace-physical-v1` applies to new regular physical listings and guided product types on the development marketplace. Existing regular products retain their workflow. Separate authoring drafts, frozen reviews and the public product. Never replace the approved product with a proposal while a decision is pending. A publication pause and expiry block sales until a fresh review clears. Retain the original decision on correction, appeal, QA disagreement and revocation.
 
-Require an eligible seller and store, senior verification of payout and delivery, a current revision-bound registration for all seven checks in the [evidence checklist](catalog-qc-evidence-checklist.md), and one decision for every enabled offer. Restrict approval to single items made and dispatched in India, without imported stock, in Handmade and local goods, Books and stationery or Home decor. Require verified delivery PINs. A blank regional restriction permits all states within that coverage. A broad category label alone never establishes compliance. Keep uncertain items, multipacks, bundles and missing rules on hold. See the [API and release gates](marketplace-moderation.md).
+Require an eligible seller and store, senior verification of payout and delivery, a current revision-bound registration for all seven checks in the [evidence checklist](catalog-qc-evidence-checklist.md), and one decision for every enabled offer. Restrict approval to single items made and dispatched in India, without imported stock. Require verified delivery PINs. A blank regional restriction permits all states within that coverage. Keep uncertain items, multipacks, bundles and missing rules on hold. See the [API and release gates](marketplace-moderation.md).
+
+Phase 23.6f retains Handmade and local goods, Books and stationery and Home decor. The regular development marketplace also accepts Electronics, Clothing and Footwear as single, explicit categories. Each new category requires its versioned checks for every enabled offer. An old physical listing tagged Technology, optionally with Other in either order, may enter Electronics review only when the seller confirms the change. The original categories stay in the review history and remain live until approval. Other alone and mixed unsupported categories cannot qualify. Reclassification must accurately describe the item.
+
+The authoritative rules are in `backend/utils/marketplaceCategoryQc.js` and the generated schema under `marketplaceCategoryRules`. Revise the rule version when its requirements change. Require a new submission if the frozen rule no longer matches. This extension does not widen pilot, APIE, bundle, imported-stock or production eligibility.
 
 ## Isolated pilot
 

@@ -10,7 +10,7 @@ const reviewSchema = new mongoose.Schema({
   title:             { type: String, default: '', maxlength: Number(process.env.REVIEW_TITLE_MAX_LENGTH) || 100 },
   body:              { type: String, default: '', maxlength: Number(process.env.REVIEW_BODY_MAX_LENGTH) || 1000 },
   images:            [{ type: String }],
-  isVerifiedPurchase:{ type: Boolean, default: true },
+  isVerifiedPurchase:{ type: Boolean, default: false },
   sellerReply:       { type: String,  default: '', maxlength: Number(process.env.REVIEW_REPLY_MAX_LENGTH) || 1000 },
   sellerRepliedAt:   { type: Date,    default: null },
 }, { timestamps: true });

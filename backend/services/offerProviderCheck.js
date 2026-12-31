@@ -24,9 +24,10 @@ async function source(target, reference, session = null) {
   }
   const row = await Order.findOne({ orderNumber: reference })
     .select('total currency status payment.paidAt payment.razorpayOrderId payment.razorpayPaymentId ' +
-      'payment.cancellationRefundId payment.cancellationRefundStatus +fullRefundProcessingId updatedAt')
+      'payment.cancellationRefundId payment.cancellationRefundStatus payment.lateRefundInitiatedAt +fullRefundProcessingId updatedAt')
     .session(session).lean().maxTimeMS(3000);
-  if (!row?.payment?.paidAt || !row.payment.razorpayOrderId ||
+  const lateCancellation = row?.status === 'cancelled' && row.payment?.lateRefundInitiatedAt;
+  if ((!row?.payment?.paidAt && !lateCancellation) || !row.payment.razorpayOrderId ||
       !/^pay_[a-zA-Z0-9_]{1,80}$/.test(row.payment.razorpayPaymentId)) stop('No captured payment found for that order.');
   const returns = await Return.find({ orderId: row._id, 'refund.amountMinor': { $gt: 0 } })
     .select('refund.providerId refund.paymentId refund.amountMinor refund.currency status updatedAt')

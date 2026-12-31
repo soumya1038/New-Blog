@@ -526,7 +526,28 @@ html.dark .sd-topbar-store-icon,
   padding: 20px 16px 116px;
 }
 
-/* ── Mobile Bottom Tab Bar & Overflow Sheet (< 768px) ────────────────────── */
+/* Compact badges share the same color and dimensions on both navigation bars. */
+.sd-mobile-icon, .sd-rail-icon { position: relative; display: inline-flex; flex-shrink: 0; }
+.sd-rail-count, .sd-mobile-badge {
+  color: #fff;
+  background: color-mix(in srgb, var(--sd-danger) 38%, #b01c42);
+}
+.sd-mobile-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  font: 700 11px/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  border-radius: 99px;
+  box-shadow: 0 0 0 2px var(--sd-bg-surface);
+}
+.sd-mobile-icon .sd-mobile-badge { position: absolute; top: -6px; left: 70%; z-index: 1; }
+.sd-mobile-badge:empty { min-width: 9px; height: 9px; padding: 0; }
+.sd-mobile-icon .sd-mobile-badge:empty { top: -3px; }
+
+/* Mobile bottom navigation below 768px */
 .sd-mobile-tabs {
   position: fixed;
   left: 0;
@@ -540,6 +561,7 @@ html.dark .sd-topbar-store-icon,
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+.ss-tab,
 .sd-mobile-tab {
   min-height: 56px;
   display: flex;
@@ -558,6 +580,7 @@ html.dark .sd-topbar-store-icon,
   position: relative;
 }
 
+.ss-tab span,
 .sd-mobile-tab span {
   max-width: 100%;
   line-height: 1.12;
@@ -565,12 +588,14 @@ html.dark .sd-topbar-store-icon,
   text-wrap: balance;
 }
 
+.ss-tab[aria-current='page'],
 .sd-mobile-tab[aria-current='page'],
 .sd-mobile-tab--active {
   color: var(--sd-text-primary);
   font-weight: 600;
 }
 
+.ss-tab[aria-current='page']::before,
 .sd-mobile-tab[aria-current='page']::before,
 .sd-mobile-tab--active::before {
   content: '';
@@ -695,6 +720,19 @@ html.dark .sd-glass-panel,
     border-bottom: 1px solid var(--sd-border);
   }
 
+  .sd-rail-head .sd-icon-btn { width: 44px; height: 44px; flex-shrink: 0; }
+  .sd-rail-icon .sd-mobile-badge {
+    position: absolute;
+    top: -10px;
+    right: -13px;
+    pointer-events: none;
+  }
+  .sd-rail-icon .sd-mobile-badge:empty { top: -4px; right: -5px; }
+  .sd-rail-nav .sd-rail-link:focus-visible, .sd-rail-head .sd-icon-btn:focus-visible {
+    outline: 2px solid var(--sd-text-primary);
+    outline-offset: -2px;
+  }
+
   .sd-rail-brand {
     display: flex;
     align-items: center;
@@ -778,6 +816,7 @@ html.dark .sd-glass-panel,
   }
 
   .seller-workspace[data-rail-collapsed='true'] .sd-rail-link {
+    min-height: 44px;
     justify-content: center;
     padding: 0;
   }

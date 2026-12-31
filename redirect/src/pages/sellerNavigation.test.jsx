@@ -8,6 +8,8 @@ import { AuthContext } from '../context/AuthContext';
 import api from '../services/api';
 import AddProduct from './AddProduct';
 import { loadProductWorkingCopy, getProductWorkingCopyId } from './AddProduct/useProductWorkingCopy';
+import SellerEarnings from './SellerEarnings';
+import SellerEntry from './BecomeASeller';
 import SellerDashboard from './SellerDashboard';
 import { simulationSite } from '../utils/simulationSite';
 import StorePage from './StorePage';
@@ -17,7 +19,7 @@ import MobileAppNav from '../components/MobileAppNav';
 vi.mock('../context/AuthContext', async () => ({ AuthContext: (await import('react')).createContext(null) }));
 vi.mock('../context/ThemeContext', () => ({ useTheme: () => ({ isDark: false, toggleTheme: vi.fn() }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: text => text, i18n: { language: 'en' } }) }));
-vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), request: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), patch: vi.fn(), request: vi.fn() } }));
 vi.mock('../components/seller/LivingDotfield', () => ({ default: () => null }));
 vi.mock('./AddProduct/components/ListingPreviewStage', () => ({
   default: ({ activeType }) => <div data-type={activeType} />,
@@ -52,6 +54,8 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () { this.open = false; };
   Element.prototype.scrollIntoView = vi.fn();
   api.get.mockImplementation(async url => {
+    if (url === '/seller/dashboard/stats') return { data: { stats: { totalOrders: 1, pendingOrders: 0,
+      totalProducts: 1, activeProducts: 1, totalRevenue: 99, revenueByDay: { '2026-10-03': 99 } } } };
     if (url === '/catalog-pilot/availability') throw new Error('Pilot disabled');
     if (url === '/coupons/regions') return { data: { regions: [] } };
     return { data: url === '/seller/store/shop'
@@ -71,6 +75,8 @@ afterEach(async () => {
 
 async function mount(location = add, user = shop) {
   router = createMemoryRouter([
+    { path: '/seller/earnings', element: <SellerEarnings /> },
+    { path: '/become-seller', element: <SellerEntry /> },
     { path: add, element: <AddProduct /> },
     { path: '/seller/dashboard', element: <SellerDashboard /> },
     { path: '/store/:username', element: <>
@@ -178,6 +184,401 @@ it('defaults to Performance and ignores another seller’s shortcut', async () =
   expect(sessionStorage.getItem('lekhon.seller.mobile-shortcut.owner')).toBe('settings');
 });
 
+function settingsBackend(request = null) {
+  const approved = { status: 'approved', revision: 4, maskedPan: 'ABC****34F', maskedGstin: '19AB********1Z9', state: 'West Bengal', evidence: 'unlinked', payout: { method: 'upi' }, payoutMethod: { type: 'upi', upiId: 'x•••@bank' } };
+  api.get.mockImplementation(async url => ({ data: ({
+    '/seller/earnings?limit=50': { earnings: [], summary: null, total: 0 },
+    '/seller/application/status': { application: approved },
+    '/seller/application/status?change=1': { application: request },
+    '/seller/settings/details': { details: approved },
+    '/seller/settings/inventory': { inventory: { items: [] } },
+  })[url] || {} }));
+}
+
+it.each([
+  ['Verification', '/seller/dashboard?section=advertising'],
+  ['Payout details', '/seller/earnings'],
+  ['Inventory checks', '/seller/dashboard?section=listings'],
+])('navigates from %s with a single browser Back to the same panel', async (label, href) => {
+  vi.stubEnv('NODE_ENV', 'production');
+  settingsBackend();
+  await mount('/seller/dashboard?section=settings');
+  await click(button(label));
+  const from = router.state.location.search;
+  await click([...document.querySelectorAll('.ss-panel a')].find(a => a.getAttribute('href') === href));
+  expect(router.state.location.pathname + router.state.location.search).toBe(href);
+  await act(async () => router.navigate(-1));
+  expect(router.state.location.search).toBe(from);
+  expect(find('.ss-tab[aria-current]').textContent).toBe(label);
+});
+
+it.each([['Verification', 'PAN and proof'], ['Payout details', 'Payout destination']])('starts a private review inside %s', async (label, first) => {
+  settingsBackend();
+  await mount('/seller/dashboard?section=settings');
+  await click(button(label));
+  await click(find('.ss-help a'));
+  expect(router.state.location.pathname).toBe('/seller/dashboard');
+  expect(find('.ss-step-title h2').textContent).toBe(first);
+  expect(find('.ss-fields input').value).toBe('');
+  await act(async () => router.navigate(-1));
+  expect(find('.ss-tab[aria-current]').textContent).toBe(label);
+  expect(find('.ss-help a')).toBeTruthy();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+const typeValue = (name, value) => act(async () => {
+  const input = find('.ss-panel [name=' + name + ']');
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value').set.call(input, value);
+  input.dispatchEvent(new Event(input.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
+});
+
+it('shows the saved masked values, focuses bad input, and sends only the proposed phone and reason', async () => {
+  settingsBackend();
+  await mount('/seller/dashboard?section=settings&panel=details&review=1');
+  const summary = find('.ss-approved').textContent;
+  for (const value of ['ABC****34F', '19AB********1Z9', '@bank']) expect(summary).toContain(value);
+  expect(find('.ss-panel input[type=file]')).toBeNull();
+  await click(button('Submit for review'));
+  const phone = find('.ss-panel [name=phone]');
+  expect(document.activeElement).toBe(phone);
+  expect(phone.getAttribute('aria-invalid')).toBe('true');
+  await typeValue('phone', '9876543210');
+  expect(phone.getAttribute('aria-invalid')).toBe('false');
+  await typeValue('changeReason', 'Changed SIM');
+  await click(find('.ss-consent input'));
+  api.post.mockRejectedValueOnce({ response: { data: { field: 'phone', message: 'Check this number.' } } });
+  await click(button('Submit for review'));
+  expect(document.activeElement).toBe(phone);
+  expect(find('.ss-panel [role=alert]').textContent).toContain('Check this number');
+  await typeValue('phone', '9876543211');
+  await click(find('.ss-consent input'));
+  api.post.mockResolvedValueOnce({ data: { application: { attemptNumber: 1, status: 'submitted', changeScope: 'phone' } } });
+  await click(button('Submit for review'));
+  const [url, body] = api.post.mock.calls.at(-1);
+  expect(url).toBe('/seller/application/changes');
+  expect(Object.fromEntries(body)).toEqual({ changeScope: 'phone', phone: '9876543211', changeReason: 'Changed SIM',
+    previousAttempt: '0', baseRevision: '4', agreedToTerms: 'true' });
+  expect(find('.ss-panel h1').textContent).toBe('Request under review');
+});
+
+it('validates the state before sending GST, rejects large files and releases local previews', async () => {
+  settingsBackend();
+  const release = vi.fn();
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL() { return 'blob:local'; }
+    static revokeObjectURL = release;
+  });
+  await mount('/seller/dashboard?section=settings&panel=verification&review=1');
+  await typeValue('changeScope', 'gst');
+  await typeValue('state', 'Delhi');
+  await typeValue('gstin', '19ABCPD1234F1Z9');
+  await click(button('Submit for review'));
+  expect(document.activeElement.name).toBe('gstin');
+  expect(find('.ss-panel').textContent).toContain('start with 07');
+  await typeValue('state', 'West Bengal');
+  const input = find('.ss-upload input');
+  const upload = size => act(async () => {
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File([new Uint8Array(size)], 'proof.jpg', { type: 'image/jpeg' })] });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await upload(3145729);
+  expect(find('.ss-upload [role=alert]').textContent).toContain('3 MB');
+  await upload(3145728);
+  expect(find('.ss-upload img').src).toBe('blob:local');
+  await click(find('.ss-file-line button'));
+  expect(release).toHaveBeenCalledWith('blob:local');
+  expect(find('.ss-upload img')).toBeNull();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('lets a seller leave a legacy full draft for a targeted request only after confirmation', async () => {
+  settingsBackend({ status: 'draft', attemptNumber: 3, businessType: 'individual' });
+  await mount('/seller/dashboard?section=settings&panel=details&review=1');
+  expect(find('[name=changeScope]')).toBeNull();
+  await click(button('Withdraw and start over'));
+  await click(button('Keep request'));
+  expect(api.patch).not.toHaveBeenCalled();
+  await click(button('Withdraw and start over'));
+  api.patch.mockResolvedValueOnce({ data: { application: { status: 'withdrawn', attemptNumber: 3 } } });
+  await click(button('Confirm withdrawal'));
+  expect(find('[name=changeScope]').value).toBe('phone');
+  expect(find('input[name=panNumber]')).toBeNull();
+});
+
+it('sends just a replacement identity file and releases its PDF preview on submission', async () => {
+  settingsBackend();
+  const release = vi.fn();
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL() { return 'blob:pdf'; }
+    static revokeObjectURL = release;
+  });
+  await mount('/seller/dashboard?section=settings&panel=verification&review=1');
+  await typeValue('changeScope', 'identity');
+  expect(document.querySelectorAll('.ss-upload')).toHaveLength(1);
+  const file = new File(['%PDF-1.4'], 'document.pdf', { type: 'application/pdf' });
+  const input = find('input[name=id_proof]');
+  await act(async () => {
+    Object.defineProperty(input, 'files', { value: [file] });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await until(() => find('.ss-upload object'));
+  expect(api.post).not.toHaveBeenCalled();
+  api.post.mockResolvedValueOnce({ data: { application: { attemptNumber: 1, status: 'submitted', changeScope: 'identity' } } });
+  await click(find('.ss-consent input'));
+  await click(button('Submit for review'));
+  const body = api.post.mock.calls.at(-1)[1];
+  expect(body.get('id_proof').name).toBe('document.pdf');
+  expect(body.get('panNumber')).toBeNull();
+  expect(body.get('bank_proof')).toBeNull();
+  expect(release).toHaveBeenCalledWith('blob:pdf');
+});
+
+it('prevents sending malformed PAN and returns focus to the invalid field', async () => {
+  settingsBackend();
+  await mount('/seller/dashboard?section=settings&panel=verification&review=1');
+  await typeValue('panNumber', 'ABCDE1234F');
+  await click(button('Submit for review'));
+  expect(api.post).not.toHaveBeenCalled();
+  expect(document.activeElement.name).toBe('panNumber');
+  expect(document.activeElement.getAttribute('aria-invalid')).toBe('true');
+  await typeValue('panNumber', 'ABCPD1234F');
+  expect(find('input[name=panNumber]').getAttribute('aria-invalid')).toBe('false');
+});
+
+it('keeps files private until confirmation, stops on failed upload and threads revisions on retry', async () => {
+  settingsBackend({
+    status: 'needs_info', attemptNumber: 2, legalName: 'Local owner', businessType: 'individual',
+    phone: '9876543210', tier: 'small', tierDeclaredAt: '2026-01-01', city: 'Local',
+    bio: 'Local shop', categories: ['books'], maskedPan: '••••A', payoutMethod: { type: 'upi' },
+  });
+  await mount('/seller/dashboard?section=settings&panel=payout&review=1');
+  const enter = (name, value) => act(async () => {
+    const input = find('input[name=' + name + ']');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await enter('upiId', 'example@bank');
+  await click(button('Back to payout details'));
+  await click(button('Keep editing'));
+  expect(find('input[name=upiId]').value).toBe('example@bank');
+  await click(button('Continue'));
+  await enter('panNumber', 'ABCPD1234F');
+  await click(button('Continue'));
+  const uploads = document.querySelectorAll('.ss-proof input');
+  expect(uploads).toHaveLength(4);
+  for (const input of uploads) {
+    await act(async () => {
+      Object.defineProperty(input, 'files', { value: [new File(['test'], 'sample.jpg', { type: 'image/jpeg' })] });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  await click(button('Continue'));
+  expect(find('.ss-step-title h2').textContent).toBe('Review your request');
+  expect(find('.ss-panel').textContent).not.toMatch(/example@bank|ABCPD1234F/);
+  await click(find('.ss-consent input'));
+  expect(api.post).not.toHaveBeenCalled();
+  let offline = true;
+  api.post.mockImplementation(async (url, body) => {
+    if (url === '/seller/apply?change=1') return { data: { application: { status: 'needs_info', revision: 7, attemptNumber: 2 } } };
+    if (url === '/seller/application/documents?change=1') {
+      if (offline) throw new Error('offline');
+      return { data: { revision: Number(body.get('revision')) + 1 } };
+    }
+    return { data: { application: { status: 'pending', attemptNumber: 3 } } };
+  });
+  await click(button('Submit for review'));
+  expect(api.post).toHaveBeenCalledTimes(2);
+  expect(find('.ss-panel [role=alert]')).toBeTruthy();
+  offline = false;
+  await click(button('Submit for review'));
+  expect(api.post.mock.calls.slice(-5, -1).map(([, body]) => body.get('revision'))).toEqual(['7', '8', '9', '10']);
+  expect(api.post.mock.calls.at(-1).slice(0, 2)).toEqual(['/seller/application/submit?change=1', { attemptNumber: 3, revision: 11 }]);
+  expect(find('.ss-panel h1').textContent).toBe('Request under review');
+  expect(find('.ss-panel form')).toBeNull();
+});
+
+it('returns to the originating settings panel after discarding private edits', async () => {
+  settingsBackend();
+  await mount('/seller/dashboard?section=settings&panel=payout');
+  await click(find('.ss-help a'));
+  const input = find('input[name=upiId]');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'test@bank');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => router.navigate(-1));
+  await click(button('Discard and leave'));
+  await until(() => find('.ss-help a'));
+  expect(router.state.location.search).toBe('?section=settings&panel=payout');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it('publishes both storefront files together and leaves account metadata out', async () => {
+  const settings = { storeName: 'Books', storeTitle: 'Local', __v: 4, sellerId: 'private', socialLinks: { website: 'https://example.invalid' } };
+  api.get.mockImplementation(async url => ({ data: url === '/seller/store/settings' ? { settings } : {} }));
+  api.put.mockResolvedValue({ data: { settings } });
+  const release = vi.fn();
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL(file) { return 'blob:' + file.name; }
+    static revokeObjectURL = release;
+  });
+  await mount('/seller/dashboard?section=settings');
+  await click(button('Edit profile'));
+  for (const input of document.querySelectorAll('.ss-media input')) {
+    await act(async () => {
+      const file = new File(['test'], input.getAttribute('aria-label') + '.jpg', { type: 'image/jpeg' });
+      Object.defineProperty(input, 'files', { value: [file] });
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  expect(document.querySelectorAll('.ss-media img')).toHaveLength(2);
+  expect(api.put).not.toHaveBeenCalled();
+  await click(button('Save changes'));
+  const body = api.put.mock.calls[0][1];
+  expect(body.get('revision')).toBe('4');
+  expect(body.get('banner').name).toBe('banner.jpg');
+  expect(body.get('storeImage').name).toBe('store photo.jpg');
+  expect(body.get('socialLinks[website]')).toBe('https://example.invalid');
+  expect(body.has('sellerId')).toBe(false);
+  expect(release).toHaveBeenCalledTimes(2);
+});
+
+it('replaces the legacy change URL and requires a second action to withdraw a pending request', async () => {
+  settingsBackend({ status: 'pending', attemptNumber: 5 });
+  await mount('/become-seller?change=1');
+  expect(find('.ss-panel h1').textContent).toBe('Request under review');
+  await click(button('Withdraw request'));
+  await click(button('Keep request'));
+  expect(api.patch).not.toHaveBeenCalled();
+  await act(async () => router.navigate(-1));
+  expect(router.state.location.pathname + router.state.location.search).toBe(previous);
+});
+
+function resizeSellerWindow(initialWidth) {
+  let width = initialWidth;
+  const media = new Map();
+  vi.stubGlobal('matchMedia', query => {
+    if (!media.has(query)) {
+      const item = new EventTarget();
+      Object.defineProperty(item, 'matches', { get: () => query.includes('reduced-motion') ||
+        (query.includes('min-width') && width >= Number(query.match(/(\d+)px/)?.[1])) });
+      media.set(query, item);
+    }
+    return media.get(query);
+  });
+  return next => act(async () => {
+    width = next;
+    media.forEach(item => item.dispatchEvent(new Event('change')));
+  });
+}
+
+it('allows independent tablet and desktop toggles across breakpoints and navigation', async () => {
+  const resize = resizeSellerWindow(768);
+  settingsBackend();
+  await mount('/seller/dashboard?section=settings');
+  const toggle = () => find('.sd-rail-head button');
+  const expectExpanded = expanded => {
+    expect(toggle().getAttribute('aria-label')).toBe(expanded ? 'Collapse sidebar' : 'Expand sidebar');
+    expect(toggle().getAttribute('aria-expanded')).toBe(String(expanded));
+    expect(find('.seller-workspace').dataset.railCollapsed).toBe(String(!expanded));
+  };
+  expectExpanded(false);
+  await click(toggle());
+  expectExpanded(true);
+  await resize(1023);
+  expectExpanded(true);
+  await resize(1024);
+  expectExpanded(true);
+  await click(toggle());
+  expectExpanded(false);
+  await resize(1440);
+  expectExpanded(false);
+  await resize(800);
+  expectExpanded(true);
+  await click(find('.sd-rail-link[href="/seller/earnings"]'));
+  expectExpanded(true);
+  await click(toggle());
+  expectExpanded(false);
+  await resize(767);
+  expect(toggle()).toBeNull();
+  await resize(768);
+  expectExpanded(false);
+});
+
+it.each([0, 1, 10, 125])('shows %i pending orders in both rail states without changing counts', async pendingOrders => {
+  resizeSellerWindow(900);
+  api.get.mockImplementation(async url => ({ data: url === '/seller/dashboard/stats' ? { stats: { pendingOrders } }
+    : url === '/social/notifications/unread-count' ? { unreadCount: 3, sellerSections: { listings: 1, settings: 2 } } : {} }));
+  await mount('/seller/dashboard?section=settings');
+  const orders = find('.sd-rail-link[href*="orders"]');
+  const count = () => orders.querySelector('.sd-mobile-badge, .sd-rail-count');
+  expect(count()?.textContent).toBe(!pendingOrders ? undefined : pendingOrders === 1 ? '' : String(pendingOrders));
+  expect(find('.sd-rail-link[href*="listings"] .sd-mobile-badge').textContent).toBe('');
+  expect(find('.sd-rail-link[href*="settings"] .sd-mobile-badge').textContent).toBe('2');
+  expect(find('.ss-navigation .sd-mobile-badge')).toBeNull();
+  await click(find('.sd-rail-head button'));
+  expect(count()?.textContent).toBe(pendingOrders ? String(pendingOrders) : undefined);
+  expect(orders.querySelector('.sd-mobile-badge')).toBeNull();
+  expect(api.get.mock.calls.filter(([path]) => path === '/seller/dashboard/stats')).toHaveLength(1);
+});
+
+it.each([375, 820, 1366])('keeps the order badge on Earnings at %i px without a full revenue report', async width => {
+  resizeSellerWindow(width);
+  api.get.mockImplementation(async (url, options) => {
+    if (url === '/seller/earnings?limit=50') return { data: { earnings: [], summary: null, total: 0 } };
+    if (url === '/seller/dashboard/stats' && options?.params?.summary === 'pending') return { data: { stats: { pendingOrders: 10 } } };
+    return { data: {} };
+  });
+  await mount('/seller/earnings');
+  const selector = width < 768 ? '.sd-mobile-tab' : '.sd-rail-link';
+  const link = find(selector + '[href*="orders"]');
+  expect(link.querySelector('.sd-mobile-badge, .sd-rail-count').textContent).toBe('10');
+  expect(link.getAttribute('aria-label')).toContain('10 awaiting action');
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+it.each([0, 1, 10])('matches pending orders in the mobile tabs for %i actions', async pendingOrders => {
+  api.get.mockImplementation(async url => ({ data: url === '/seller/dashboard/stats' ? { stats: { pendingOrders } }
+    : url === '/social/notifications/unread-count' ? { unreadCount: 16, sellerSections: { listings: 1, payouts: 3, settings: 2 } } : {} }));
+  await mount('/seller/dashboard?section=settings');
+  const badge = find('.sd-mobile-tab[href*="orders"] .sd-mobile-badge');
+  if (!pendingOrders) expect(badge).toBeNull();
+  else expect(badge.textContent).toBe(pendingOrders === 1 ? '' : '10');
+  expect(find('.sd-mobile-tab[href*="listings"] .sd-mobile-badge').textContent).toBe('');
+  expect(find('.sd-mobile-tab[href*="settings"] .sd-mobile-badge').textContent).toBe('2');
+  expect(find('button.sd-mobile-tab .sd-mobile-badge').textContent).toBe('3');
+  expect(find('.ss-navigation .sd-mobile-badge')).toBeNull();
+});
+
+it('puts six settings controls below the top bar, previews the store and saves only public fields', async () => {
+  const profile = { storeName: 'My shop', __v: 3, stats: { totalSales: 2 }, sellerId: shop._id };
+  api.get.mockImplementation(async url => ({ data: url === '/seller/store/settings' ? { settings: profile } : {} }));
+  api.put.mockResolvedValue({ data: { settings: { ...profile, storeName: 'Updated shop', __v: 4 } } });
+  await mount('/seller/dashboard?section=settings');
+  const bar = find('.sd-topbar + nav[aria-label="Seller settings"]');
+  expect(bar.querySelectorAll('button')).toHaveLength(6);
+  expect(find('.ss-panel h1').textContent).toBe('My shop');
+  expect(find('#sd-store-name')).toBeNull();
+  await click(button('Edit profile'));
+  const update = async value => act(() => {
+    const name = find('#sd-store-name');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(name, value);
+    name.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await update('Discard me');
+  await click(button('Cancel'));
+  expect(find('.ss-panel h1').textContent).toBe('My shop');
+  expect(api.put).not.toHaveBeenCalled();
+  await click(button('Edit profile'));
+  await update('Updated shop');
+  await click(button('Save changes'));
+  expect(api.put.mock.calls[0][1]).toMatchObject({ storeName: 'Updated shop', revision: 3 });
+  expect(api.put.mock.calls[0][1]).not.toHaveProperty('stats');
+  expect(api.put.mock.calls[0][1]).not.toHaveProperty('sellerId');
+  expect(find('.ss-panel h1').textContent).toBe('Updated shop');
+  expect(find('#sd-store-name')).toBeNull();
+});
+
 it('keeps the last More destination beside Listings, including after Back and direct links', async () => {
   await mount('/seller/dashboard?section=coupons');
   const tabs = () => [...document.querySelectorAll('.sd-mobile-tab')].map(tab => tab.textContent);
@@ -204,7 +605,7 @@ it('keeps the last More destination beside Listings, including after Back and di
   expect(tabs()[3]).toBe('Pricing & Offers');
 });
 
-it('opens seller advertising, keeps Performance upcoming and Add listing on Listings', async () => {
+it('opens seller advertising and performance and keeps Add listing on Listings', async () => {
   vi.stubEnv('NODE_ENV', 'development');
   api.request.mockImplementation(async ({ url }) => ({ data: {
     simulation: true, servingEnabled: false, billingEnabled: false,
@@ -222,7 +623,7 @@ it('opens seller advertising, keeps Performance upcoming and Add listing on List
       expect(button('New campaign').disabled).toBe(true);
       expect(document.body.textContent).not.toContain('Coming soon');
     }
-    if (label === 'Performance') expect(document.body.textContent).toContain('Coming soon');
+    if (label === 'Performance') expect(document.body.textContent).toContain('Daily sales');
   }
   expect([...document.querySelectorAll('.sd-listing-actions a')].map(a => a.textContent.trim()))
     .toEqual(['Product verification', 'Add listing']);
@@ -299,7 +700,9 @@ it('preserves the form on invalid draft or unavailable device storage', async ()
 it.each([shop, { _id: 'buyer', username: 'shop' }, { _id: 'second', isSeller: true, username: 'other' }, null])('uses role-specific store navigation for %o', async user => {
   await mount({ pathname: '/store/shop', state: { fromSellerDashboard: true, returnTo: previous } }, user);
   expect(find('h1').textContent).toBe('My shop');
-  expect(Boolean(button('Add banner'))).toBe(user === shop);
+  expect(button('Add banner')).toBeUndefined();
+  expect(find('input[type=file]')).toBeNull();
+  expect(document.body.textContent).not.toContain('Store banner guide');
   const link = user?.isSeller ? '/seller/dashboard' : '/checkout';
   expect(find('.sd-store-bar a[href="' + link + '"]')).toBeTruthy();
   expect(find('.sd-store-tabs a[href="' + link + '"]')).toBeTruthy();

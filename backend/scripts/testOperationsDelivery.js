@@ -5,7 +5,7 @@ const { gunzipSync } = require('node:zlib');
 const { once } = require('node:events');
 const { createOperationsAlerts, recordCompletionDelay } = require('../jobs/operationsAlerts');
 
-test('operations alerts reach a loopback Sentry receiver once per transition', async () => {
+test('operations alerts reach a loopback Sentry receiver once per transition', async t => {
   assert.equal(process.env.NODE_ENV, 'test');
   const events = [];
   const receiver = http.createServer(async (req, res) => {
@@ -19,6 +19,8 @@ test('operations alerts reach a loopback Sentry receiver once per transition', a
     }
     res.end('{}');
   }).listen(0, '127.0.0.1');
+  // Also release the port when SDK import or shutdown fails.
+  t.after(() => { receiver.close(); });
   await once(receiver, 'listening');
   process.env.SENTRY_DSN = 'http://public@127.0.0.1:' + receiver.address().port + '/1';
   process.env.SENTRY_TRACES_SAMPLE_RATE = '0';
@@ -39,6 +41,5 @@ test('operations alerts reach a loopback Sentry receiver once per transition', a
     assert.ok(!JSON.stringify(events).includes(sentinel));
   } finally {
     await sdk.close(2000);
-    receiver.close();
   }
 });

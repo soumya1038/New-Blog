@@ -298,6 +298,25 @@ exports.getNotifications = async (req, res) => {
 // Get unread notification count
 exports.getUnreadCount = async (req, res) => {
   try {
+    if (req.query?.sellerSections === '1' && req.user.isSeller) {
+      // One recipient-scoped pass. Order actions come from the dashboard, never add duplicate alerts.
+      const [counts] = await Notification.aggregate([
+        { $match: { recipient: req.user._id, isRead: false } },
+        { $group: {
+          _id: null,
+          unreadCount: { $sum: 1 },
+          settings: { $sum: { $cond: [{ $in: ['$type', ['seller_approved', 'seller_rejected']] }, 1, 0] } },
+          listings: { $sum: { $cond: [{ $and: [
+            { $eq: ['$type', 'moderation'] }, { $eq: ['$moderationPath', '/seller/verification'] },
+          ] }, 1, 0] } },
+          payouts: { $sum: { $cond: [{ $eq: ['$type', 'payout_processed'] }, 1, 0] } },
+          performance: { $sum: { $cond: [{ $eq: ['$type', 'new_review'] }, 1, 0] } },
+        } },
+      ]).option({ maxTimeMS: NOTIFICATION_QUERY_MAX_TIME_MS });
+      const { unreadCount = 0, listings = 0, settings = 0, payouts = 0, performance = 0 } = counts || {};
+      res.set('Cache-Control', 'private, no-store');
+      return res.json({ success: true, unreadCount, sellerSections: { listings, settings, payouts, performance } });
+    }
     const unreadCount = await Notification.countDocuments({ 
       recipient: req.user._id, 
       isRead: false 

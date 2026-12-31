@@ -1,4 +1,5 @@
 ﻿const crypto = require('crypto');
+const orderSupport = require('./orderSupport');
 const SupportRequest = require('../models/SupportRequest');
 const mongoose = require('mongoose');
 const { sendContactEmail } = require('../utils/mailService');
@@ -133,6 +134,20 @@ const serializeSupportRequest = (request, { includeAdminFields = false } = {}) =
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
   };
+
+  if (item.productId) {
+    payload.productId = String(item.productId);
+    payload.reportedVariantId = item.reportedVariantId || '';
+    if (includeAdminFields) {
+      payload.reportedSellerId = String(item.reportedSellerId);
+      payload.revision = item.__v;
+    }
+  }
+
+  if (item.orderId) {
+    payload.orderId = String(item.orderId);
+    payload.thread = orderSupport.thread(item);
+  }
 
   if (includeAdminFields) {
     payload.adminNotes = item.adminNotes || '';
@@ -397,7 +412,13 @@ exports.updateAdminSupportRequest = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Support request not found.' });
     }
 
-    const { status, priority, adminNotes, assignToMe } = req.body;
+    const { status, priority, adminNotes, assignToMe, reply, revision } = req.body || {};
+    const text = orderSupport.message(reply);
+    const versioned = Boolean(request.orderId || request.productId);
+    if (versioned && request.__v !== revision) return orderSupport.conflict(res);
+    if (reply !== undefined && (!request.orderId || !text || (request.messages?.length || 0) >= orderSupport.maxMessages)) {
+      return res.status(400).json({ message: 'Check the case and enter a reply of up to 1,500 characters.' });
+    }
     const previous = {
       status: request.status,
       priority: request.priority,
@@ -415,7 +436,7 @@ exports.updateAdminSupportRequest = async (req, res) => {
 
     if (status !== undefined) {
       const normalizedStatus = cleanText(status, 40).toLowerCase();
-      if (!SUPPORT_STATUS_SET.has(normalizedStatus)) {
+      if (!SUPPORT_STATUS_SET.has(normalizedStatus) || (request.productId && normalizedStatus === 'waiting_for_user')) {
         return res.status(400).json({ success: false, message: 'Invalid status.' });
       }
       request.status = normalizedStatus;
@@ -452,7 +473,12 @@ exports.updateAdminSupportRequest = async (req, res) => {
       touchedFields.assignedTo = true;
     }
 
+    if (request.orderId && !text && touchedFields.status && request.status !== previous.status &&
+        ['waiting_for_user', 'resolved', 'closed'].includes(request.status)) {
+      return res.status(400).json({ message: 'Send a message explaining the next step or resolution.' });
+    }
     const changes = buildSupportAdminChanges(previous, request, touchedFields);
+    if (text) changes.replySent = true;
     const update = {};
     if (Object.keys(setUpdates).length > 0) {
       update.$set = setUpdates;
@@ -471,14 +497,17 @@ exports.updateAdminSupportRequest = async (req, res) => {
       };
     }
 
+    if (text) update.$push.messages = { from: 'support', text };
+    if (versioned && Object.keys(update).length) update.$inc = { __v: 1 };
     const updatedRequest = Object.keys(update).length > 0
       ? await SupportRequest.findOneAndUpdate(
-          { _id: request._id },
+          { _id: request._id, ...(versioned && { __v: revision }) },
           update,
           { returnDocument: 'after', runValidators: true }
         ).maxTimeMS(SUPPORT_QUERY_MAX_TIME_MS)
       : request;
 
+    if (!updatedRequest && versioned) return orderSupport.conflict(res);
     if (!updatedRequest) {
       return res.status(404).json({ success: false, message: 'Support request not found.' });
     }
@@ -492,6 +521,85 @@ exports.updateAdminSupportRequest = async (req, res) => {
       success: true,
       request: serializeSupportRequest(updatedRequest, { includeAdminFields: true }),
     });
+  } catch (error) {
+    return sendSupportServerError(res, error);
+  }
+};
+
+
+
+const reportReasons = new Map([
+  ['misleading', 'Incorrect listing information'],
+  ['unsafe', 'Unsafe or prohibited item'],
+  ['counterfeit', 'Suspected counterfeit'],
+  ['other', 'Other product issue'],
+]);
+
+// Persist a private ticket in the existing admin queue. Client text cannot
+// select the seller, reporter, priority or admin destination.
+exports.reportProduct = async (req, res) => {
+  const { parseVariantId, resolvePurchaseVariant } = require('../utils/purchaseVariant');
+  const userId = req.user._id;
+  const { requestId, reason, description } = req.body || {};
+  const variantId = parseVariantId(req.body?.variantId);
+  if (req.user.isGuest || req.user.role === 'guest' || !req.user.email) {
+    return res.status(403).json({ message: 'Sign in with a contact email to report this listing.' });
+  }
+  if (!mongoose.isObjectIdOrHexString(req.params.id) || variantId === null ||
+      typeof requestId !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(requestId) ||
+      !reportReasons.has(reason) || typeof description !== 'string' || description.trim().length < 20 ||
+      description.length > 1500 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(description)) {
+    return res.status(400).json({ message: 'Choose a reason and describe the problem in 20 to 1,500 characters.' });
+  }
+  const productId = req.params.id.toLowerCase();
+  const category = reportReasons.get(reason);
+  const referenceNumber = 'PRD-' + crypto.createHash('sha256').update(userId + ':' + requestId.toLowerCase()).digest('hex').slice(0, 24);
+  const read = () => SupportRequest.findOne({ userId, referenceNumber, type: 'report' })
+    .select('productId reportedVariantId category description status').readConcern('majority').lean().maxTimeMS(SUPPORT_QUERY_MAX_TIME_MS);
+  const replay = row => {
+    if (row && String(row.productId) === productId && row.reportedVariantId === variantId &&
+      row.category === category && row.description === description.trim()) {
+      return res.json({ success: true, referenceNumber, status: row.status });
+    }
+    return res.status(409).json({ message: 'The report changed. Reopen the form to submit a different issue.' });
+  };
+  try {
+    const previous = await read();
+    if (previous) return replay(previous);
+    const product = await require('../models/Product').findOne({ _id: productId, status: 'active' })
+      .select('sellerId slug title type variantListings.id variantListings.price variantListings.active')
+      .maxTimeMS(SUPPORT_QUERY_MAX_TIME_MS).lean();
+    if (!product?.sellerId || !product.slug || (variantId && !resolvePurchaseVariant(product, variantId))) {
+      return res.status(404).json({ message: 'This listing or option is no longer available.' });
+    }
+    const sourcePath = '/marketplace/' + encodeURIComponent(product.slug) +
+      (variantId ? '?variant=' + encodeURIComponent(variantId) : '');
+    await new SupportRequest({
+      userId, referenceNumber, type: 'report', category, productId, reportedVariantId: variantId,
+      reportedSellerId: product.sellerId, username: req.user.username, email: req.user.email,
+      priority: reason === 'unsafe' ? 'urgent' : 'high', description: description.trim(),
+      subject: ('Product report - ' + product.title).slice(0, 160),
+      reference: 'Product ' + productId + (variantId ? ' / Option ' + variantId : ''),
+      sourcePath: sourcePath.length <= 300 ? sourcePath : '/marketplace/' + encodeURIComponent(product.slug),
+    }).save({ w: 'majority' });
+    return res.status(201).json({ success: true, referenceNumber, status: 'open' });
+  } catch (error) {
+    if (error.code === 11000) {
+      try { return replay(await read()); } catch (failure) { return sendSupportServerError(res, failure); }
+    }
+    return sendSupportServerError(res, error);
+  }
+};
+
+exports.productReports = async (req, res) => {
+  if (!mongoose.isObjectIdOrHexString(req.params.id) || req.user.isGuest || req.user.role === 'guest') {
+    return res.status(404).json({ message: 'Listing not found.' });
+  }
+  try {
+    const reports = await SupportRequest.find({ userId: req.user._id, productId: req.params.id, type: 'report' })
+      .select('referenceNumber category status reportedVariantId createdAt -_id').sort({ createdAt: -1, _id: -1 })
+      .limit(5).lean().maxTimeMS(SUPPORT_QUERY_MAX_TIME_MS);
+    return res.json({ success: true, reports });
   } catch (error) {
     return sendSupportServerError(res, error);
   }

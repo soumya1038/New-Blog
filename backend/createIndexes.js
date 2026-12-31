@@ -89,6 +89,28 @@ const createIndexes = async () => {
     );
     console.log('User indexes created');
 
+    // Seller application verification history. These indexes support the bounded
+    // admin queue and owner-scoped evidence reads without exposing raw documents.
+    await db.collection('sellerapplications').createIndex(
+      { status: 1, createdAt: -1 },
+      { name: 'seller_application_review_queue_idx' }
+    );
+    await db.collection('sellerchangerequests').createIndex({ userId: 1 }, { unique: true });
+    await db.collection('sellerchangerequests').createIndex({ status: 1, createdAt: -1 });
+    await db.collection('sellerverificationdocuments').createIndex(
+      { applicationId: 1, attemptNumber: 1, docType: 1, createdAt: -1 },
+      { name: 'seller_verification_document_attempt_idx' }
+    );
+    await db.collection('sellerapplicationreviewevents').createIndex(
+      { applicationId: 1, attemptNumber: 1, createdAt: -1 },
+      { name: 'seller_application_review_event_timeline_idx' }
+    );
+    await db.collection('sellerapplicationreviewevents').createIndex(
+      { eventKey: 1 },
+      { unique: true, name: 'seller_application_review_event_key_unique' }
+    );
+    console.log('Seller application verification indexes created');
+
     // Status view receipts live outside User documents to avoid unbounded arrays.
     await db.collection('statusviews').createIndex(
       { statusOwnerId: 1, statusId: 1, viewerId: 1 },
@@ -1131,6 +1153,13 @@ const createIndexes = async () => {
       }
     );
     await db.collection('conversationpublicidentities').createIndex(
+      { conversation: 1, status: 1, redirectDisabled: 1 },
+      {
+        name: 'conversation_public_alias_retirement_idx',
+        partialFilterExpression: { status: 'redirect' }
+      }
+    );
+    await db.collection('conversationpublicidentities').createIndex(
       { status: 1, expiresAt: 1, _id: 1 },
       { name: 'conversation_public_redirect_expiry_idx' }
     );
@@ -1195,6 +1224,10 @@ const createIndexes = async () => {
       { name: 'group_report_reporter_timeline_idx' }
     );
     await db.collection('groupcontentreports').createIndex(
+      { reporter: 1, legacyGroup: 1, createdAt: -1, _id: -1 },
+      { name: 'group_report_own_group_timeline_idx' }
+    );
+    await db.collection('groupcontentreports').createIndex(
       { retentionReviewAt: 1, _id: 1 },
       { name: 'group_report_retention_review_idx' }
     );
@@ -1249,6 +1282,10 @@ const createIndexes = async () => {
     await db.collection('conversationtopics').createIndex(
       { conversation: 1, key: 1 },
       { unique: true, name: 'conversation_topic_key_unique' }
+    );
+    await db.collection('conversationtopics').createIndex(
+      { conversation: 1, createdBy: 1, creationRequestId: 1 },
+      { unique: true, name: 'conversation_topic_create_request_unique', partialFilterExpression: { creationRequestId: { $type: 'string' } } }
     );
     await db.collection('conversationtopics').createIndex(
       { conversation: 1, status: 1, lastMessageAt: -1, createdAt: -1, _id: -1 },
@@ -1699,6 +1736,7 @@ const createIndexes = async () => {
 
     // Marketplace indexes
     await db.collection('products').createIndex({ sellerId: 1 });
+    await db.collection('products').createIndex({ sellerId: 1, status: 1, type: 1, _id: 1 });
     await db.collection('products').createIndex({ sellerId: 1, status: 1, 'stats.sales': -1, createdAt: -1 });
     await db.collection('products').createIndex({ status: 1, type: 1 });
     console.log('Product indexes created');
@@ -1708,6 +1746,8 @@ const createIndexes = async () => {
 
     // Payment order and idempotency indexes
     await db.collection('orders').createIndex({ buyerId: 1, status: 1, createdAt: -1 });
+    await db.collection('orders').createIndex({ 'items.sellerId': 1, createdAt: -1, _id: -1 });
+    await db.collection('orders').createIndex({ 'items.sellerId': 1, status: 1, createdAt: -1, _id: -1 });
     await db.collection('orders').createIndex({ 'items.productId': 1, createdAt: -1 });
     await db.collection('orders').createIndex({ status: 1, 'payment.reservationExpiresAt': 1, 'payment.expiryCheckStartedAt': 1, _id: 1 });
     await db.collection('orders').createIndex(
@@ -1732,6 +1772,8 @@ const createIndexes = async () => {
     console.log('Seller earning and payout indexes created');
 
     // Support request indexes
+    await db.collection('orderreturns').createIndex({ sellerId: 1, _id: -1 });
+    await db.collection('supportrequests').createIndex({ referenceNumber: 1 }, { unique: true });
     await db.collection('supportrequests').createIndex({ userId: 1, createdAt: -1 });
     await db.collection('supportrequests').createIndex({ status: 1, createdAt: -1 });
     await db.collection('supportrequests').createIndex({ type: 1, status: 1, createdAt: -1 });

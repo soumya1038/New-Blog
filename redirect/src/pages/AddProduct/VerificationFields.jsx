@@ -29,6 +29,7 @@ export function declarationsFor(form, images) {
       const row = saved.rows?.find((r) => r.id === v.id);
       return {
         id: v.id,
+        ...(row?.categoryDetails && { categoryDetails: row.categoryDetails }),
         alt: (v.images || []).map((_, i) => row?.alt?.[i] || ''),
         itemMeasurements: row?.itemMeasurements || {},
         packageMeasurements: { ...packed, ...row?.packageMeasurements },
@@ -62,19 +63,27 @@ export function verificationError(form, images) {
   }
   return null;
 }
-export default function VerificationFields({ form, set, images }) {
+export default function VerificationFields({ form, set, images, lockOrigin = false }) {
   const [states, setStates] = React.useState([]);
+  const [rules, setRules] = React.useState({});
   React.useEffect(() => {
     const ctrl = new AbortController();
     api
       .get('/moderation/regions', { signal: ctrl.signal })
-      .then(({ data }) => setStates(data.states))
+      .then(({ data }) => {
+        if (ctrl.signal.aborted) return;
+        setStates(data.states);
+        setRules(data.categoryRules || {});
+      })
       .catch(() => {
         if (!ctrl.signal.aborted) setStates(null);
       });
     return () => ctrl.abort();
   }, []);
   const data = declarationsFor(form, images);
+  const category = form.category?.length === 1 && Object.keys(rules).find(name =>
+    name.toLowerCase() === form.category[0]?.trim().toLowerCase());
+  const rule = category && rules[category];
   const change = (fields) => set('verification', { ...data, ...fields });
   return (
     <section className={sectionCls} aria-labelledby="verification-heading">
@@ -91,6 +100,7 @@ export default function VerificationFields({ form, set, images }) {
           <input
             className={inputCls}
             value={form.countryOfOrigin || ''}
+            readOnly={lockOrigin}
             onChange={(e) => set('countryOfOrigin', e.target.value)}
           />
         </label>
@@ -222,6 +232,17 @@ export default function VerificationFields({ form, set, images }) {
             <legend className="pt-3 font-semibold">
               {variant ? Object.values(variant.values).join(' / ') : 'Item and package'}
             </legend>
+            {rule && <fieldset className="grid gap-4 sm:grid-cols-2">
+              <legend className="font-semibold">{category} details</legend>
+              <p className="sm:col-span-2">Use the markings and documentation for this exact item.</p>
+              {Object.entries(rule.fields).map(([key, label]) => <label key={key}>{label}
+                <input className={inputCls} value={row.categoryDetails?.[key] || ''} maxLength={240}
+                  required minLength={2} onChange={event => patch({
+                    categoryDetails: Object.fromEntries(Object.keys(rule.fields).map(k =>
+                      [k, k === key ? event.target.value : row.categoryDetails?.[k] || ''])),
+                  })} />
+              </label>)}
+            </fieldset>}
             {['itemMeasurements', 'packageMeasurements'].map((key) => (
               <fieldset key={key}>
                 <legend>{key === 'itemMeasurements' ? 'Item alone' : 'Packed for shipping'}</legend>

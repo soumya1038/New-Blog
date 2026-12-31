@@ -19,6 +19,16 @@ const target = entry === 'nodemon'
 const env = { ...process.env };
 const pathKey = Object.keys(env).find(key => key.toLowerCase() === 'path') ?? 'PATH';
 env[pathKey] = [path.dirname(node), env[pathKey]].filter(Boolean).join(path.delimiter);
+if (process.platform === 'win32' && entry === 'nodemon' && args[0] === 'server.js' &&
+    path.relative(path.resolve(__dirname, '../backend'), process.cwd()) === '' && existsSync('.env')) {
+  const { parse } = require(require.resolve('dotenv', { paths: [process.cwd()] }));
+  if (parse(require('node:fs').readFileSync('.env')).LOCAL_MARKETPLACE_SERVICES === 'true') {
+    const bootstrap = spawnSync(node, [path.join(__dirname, 'local-marketplace-services.js')],
+      { env, stdio: 'inherit', windowsHide: true, timeout: 60000 });
+    if (bootstrap.error) console.error('[marketplace-local] Bootstrap failed', bootstrap.error.code);
+    if (bootstrap.status !== 0) process.exit(1);
+  }
+}
 const result = spawnSync(node, [target, ...args], { env, stdio: 'inherit' });
 if (result.error) console.error(result.error.message);
 process.exitCode = result.status ?? 1;

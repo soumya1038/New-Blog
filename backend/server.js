@@ -745,7 +745,7 @@ mongoose.connect(process.env.MONGODB_URI, mongoConnectionOptions)
       console.log('✅ Status auto-cleanup scheduled');
       
       // Start Cloudinary cleanup cron job
-      operationsMonitor.start(require('./jobs/autoCompleteOrders').scheduleHealthy);
+      operationsMonitor.start(require('./jobs/autoCompleteOrders').schedulerProbe);
       const retentionCleanupScheduled = cleanupExpiredMessages();
       startChatMediaScanner();
       startChatMediaCleanup();

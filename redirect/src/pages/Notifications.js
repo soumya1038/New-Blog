@@ -10,10 +10,13 @@ import { getSafeImageUrl } from '../utils/safeMediaUrls';
 
 const getSenderAvatar = (sender) => getSafeImageUrl(sender?.profileImage) || 'https://via.placeholder.com/30';
 
+
+
 const Notifications = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
+  const seen = React.useRef(new Set());
   const [showModal, setShowModal] = useState(false);
 
   useEffect(() => {
@@ -33,11 +36,12 @@ const Notifications = () => {
   const fetchNotifications = async (suppressSound = false) => {
     try {
       const { data } = await api.get('/social/notifications');
-      const prevCount = notifications.length;
+      const audible = data.notifications.some(item => !item.silent && !item.isRead && !seen.current.has(item._id));
+      seen.current = new Set(data.notifications.map(item => item._id));
       setNotifications(data.notifications);
       
       // Play sound if new notification received
-      if (!suppressSound && data.notifications.length > prevCount) {
+      if (!suppressSound && audible) {
         soundManager.play('notification');
       }
     } catch (error) {
@@ -82,6 +86,7 @@ const Notifications = () => {
       case 'comment': return <FaComment className="text-blue-500" />;
       case 'follow': return <FaUserPlus className="text-green-500" />;
       case 'message': return <FiMessageCircle className="text-purple-500" />;
+      case 'review_reply':
       case 'back_in_stock': return <FaBell className="text-amber-500" aria-hidden="true" />;
       case 'seller_application_submitted':
       case 'seller_application_withdrawn':
@@ -169,7 +174,7 @@ const Notifications = () => {
                   />
                   <div className="flex-1 min-w-0 pr-4">
                     <p className="text-sm text-[var(--text-primary)]">
-                      {notification.type === 'moderation' ? <Link className="underline underline-offset-4" to={notificationTarget(notification)?.path || '/notifications'} onClick={()=>void markAsRead(notification._id)}>{notification.message}</Link> : notification.type?.startsWith('seller_') || notification.type === 'back_in_stock' ? (
+                      {notification.type === 'moderation' ? <Link className="underline underline-offset-4" to={notificationTarget(notification)?.path || '/notifications'} onClick={()=>void markAsRead(notification._id)}>{notification.message}</Link> : notification.type?.startsWith('seller_') || ['back_in_stock', 'new_review', 'review_reply'].includes(notification.type) ? (
                         notification.message
                       ) : (
                         <>
@@ -189,7 +194,7 @@ const Notifications = () => {
                       <Link to={getMarketplaceAlertPath(notification)} onClick={() => {
                         if (!notification.isRead) void markAsRead(notification._id);
                       }} className="text-xs font-semibold text-[var(--brand-primary)] underline">
-                        {t('View product')}
+                        {notification.type === 'new_review' && !notification.productSlug ? 'View performance' : t('View product')}
                       </Link>
                     )}
                     <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">{new Date(notification.createdAt).toLocaleString()}</p>

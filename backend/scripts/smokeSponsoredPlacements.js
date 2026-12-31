@@ -145,6 +145,7 @@ async function exercise(db, base) {
   console.log('PASS private fields withheld, restricted contexts rejected, seller revocation, stale prices and viewed product hold');
 
   const original = db.client.withSession;
+  const collection = db.collection;
   try {
     const { storefrontCards, quotePreview } = require('../services/adPreview');
     const context = { placement: 'search', query: 'mug', slots: 3 };
@@ -157,15 +158,17 @@ async function exercise(db, base) {
       throw Error('test outage');
     };
     // Hold the first snapshot open. Later calls cannot share that snapshot.
-    const first = storefrontCards(db, context);
+    const full = Array.from({ length: 64 }, () => storefrontCards(db, context));
+    await Promise.resolve();
+    assert.equal(sessions, 1, 'A full idle batch should start before the next event-loop turn');
     await started.promise;
-    const burst = [first, ...Array.from({ length: 101 }, () => storefrontCards(db, context))];
+    const burst = [...full, ...Array.from({ length: 101 }, () => storefrontCards(db, context))];
     const other = Array.from({ length: 96 }, () => storefrontCards(db, { ...context, query: 'cup' }));
     const overflow = quotePreview(db, context, []);
     resume.resolve();
     const results = await Promise.all(burst);
     assert.equal(results.filter(r => r.status === 'busy').length, 5);
-    assert.equal(results.filter(r => r.status === 'unavailable').length, 97);
+    assert.equal(results.filter(r => r.status === 'unavailable').length, 64 + 96);
     assert.ok((await Promise.all(other)).every(r => r.status === 'unavailable'));
     assert.equal((await overflow).status, 'busy');
     assert.equal(sessions, 2);
@@ -173,16 +176,30 @@ async function exercise(db, base) {
 
     db.client.withSession = async () => { throw Error('test outage'); };
     assert.deepEqual(await cards('search', 'mug'), []);
-    db.client.withSession = async () => { await wait(450); throw Error('test stall'); };
+    const outage = await fetch(base + '/marketplace?search=mug&limit=3');
+    assert.equal(outage.status, 500);
+    assert.equal((await outage.json()).products, undefined);
+    db.client.withSession = original;
+    // Both paths read snapshots. Stall only the sponsored inventory cursor.
+    let adReads = 0;
+    db.collection = function (name, ...args) {
+      if (name !== 'adPreviewCampaigns') return collection.call(this, name, ...args);
+      return { find() { return this; }, limit() { return this; }, async toArray() {
+        adReads++;
+        await wait(450);
+        throw Error('test stall');
+      } };
+    };
     const t = performance.now();
     const delayed = cards('search', 'mug');
     const page = await get('?search=mug&limit=3');
     assert.equal(page.total, 6);
     assert.deepEqual(await delayed, []);
+    assert.equal(adReads, 1);
     const elapsed = Math.ceil(performance.now() - t);
     assert.ok(elapsed >= 240 && elapsed < 450);
     console.log('PASS organic reads during injected auction outage and timeout', { elapsed });
-  } finally { db.client.withSession = original; }
+  } finally { db.client.withSession = original; db.collection = collection; }
   await wait(240);
   assert.equal((await cards('search', 'Mug'))[0].slug, 'item-2');
   process.env.NODE_ENV = 'production';

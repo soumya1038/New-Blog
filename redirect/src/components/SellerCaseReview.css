@@ -1,0 +1,95 @@
+.srq {
+  color: var(--sd-text-primary); font: 400 .9rem/1.55 var(--sd-font-sans);
+  display: grid; gap: 1rem; grid-template-columns: minmax(0,1fr); container-type: inline-size;
+  padding: clamp(.6rem, 2vw, 1.4rem); background: var(--sd-bg-page); border-radius: 1rem;
+  overflow-wrap: anywhere;
+}
+.srq h2, .srq h3 { font-weight: 650; line-height: 1.35; }
+.srq h2 { font-size: 1.25rem; }
+.srq h3 { font-size: 1.05rem; }
+.srq small, .srq p, .srq dt, .srq code, .srq-before { color: var(--sd-text-secondary); }
+.srq small, .srq dt, .srq code { font-size: .8rem; }
+.srq p[role=alert], .srq .srq-revoke button { color: var(--sd-danger); }
+.srq :is(button, summary, .srq-check) {
+  display: inline-flex; align-items: center; justify-content: center; gap: .5rem; cursor: pointer;
+  min-height: 44px; text-align: start; font-weight: 550;
+}
+.srq button {
+  color: inherit; border: 1px solid var(--sd-border-strong); border-radius: .65rem; padding: .5rem .9rem;
+  background: var(--sd-bg-surface); transition: background-color 140ms ease;
+}
+.srq button:hover:enabled { background: var(--sd-bg-surface-2); }
+.srq button:disabled { cursor: default; opacity: .5; }
+.srq :is(button, summary, textarea, input):focus-visible { outline: 2px solid var(--sd-text-primary); outline-offset: 2px; }
+.srq-tabs, .srq-tools, .srq-case-heading, .srq-options, .srq-filters {
+  display: flex; gap: .55rem; align-items: center; flex-wrap: wrap;
+}
+.srq-tools, .srq-case-heading { justify-content: space-between; }
+.srq-tabs { border-bottom: 1px solid var(--sd-border-strong); gap: 1.5rem; }
+.srq-tabs button, .srq-filters button, .srq-facts button {
+  border: 0; background: transparent; padding-inline: .55rem; font-size: .85rem;
+}
+.srq-tabs button { border-radius: 0; border-bottom: 3px solid transparent; padding-inline: 0; }
+.srq-tabs button[aria-pressed=true] { border-color: var(--sd-brand-primary); font-weight: 700; }
+.srq-filters { gap: .2rem; }
+.srq-filters [aria-pressed=true], .srq-options [aria-pressed=true] {
+  background: var(--sd-bg-surface-2); box-shadow: inset 0 0 0 1px var(--sd-border-strong);
+}
+.srq-case { border: 1px solid var(--sd-border); border-radius: .95rem; background: var(--sd-bg-surface); }
+.srq .srq-summary {
+  display: grid; width: 100%; border: 0; border-radius: .95rem;
+  grid-template-columns: 44px minmax(0,1fr) minmax(0,1fr) auto 20px;
+  padding: 1.1rem; gap: .9rem; font-weight: 400;
+}
+.srq-summary img { width: 44px; height: 44px; border-radius: 50%; object-fit: cover; }
+.srq-summary small { display: block; margin-top: .15rem; }
+.srq-summary[aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
+.srq-status { background: var(--sd-bg-page); border-radius: 1rem; padding: .25rem .65rem; font-size: .78rem; font-weight: 600; }
+.srq-status[data-status=approved], .srq [data-mode=approve] { color: var(--sd-success); }
+.srq-status[data-status=rejected], .srq [data-mode=reject] { color: var(--sd-danger); }
+.srq-body, .srq-decision, .srq-documents {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: .85rem; border-top: 1px solid var(--sd-border); padding-top: 1rem;
+}
+.srq-body { margin: 0 1.1rem; padding-bottom: 1rem; }
+.srq-facts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: 1rem;
+  background: var(--sd-bg-page); padding: 1rem; border-radius: .75rem; }
+.srq-facts dd { display: flex; gap: .45rem; align-items: center; flex-wrap: wrap; }
+.srq-facts button { text-decoration: underline; text-underline-offset: .2rem; }
+.srq-files { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%,25rem),1fr)); gap: 1rem; }
+.srq-files figure { min-width: 0; border: 1px solid var(--sd-border); border-radius: .7rem; overflow: hidden; }
+.srq-files figcaption, .srq-files p { padding: .75rem; }
+.srq-files figcaption { background: var(--sd-bg-page); font-weight: 600; display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.srq-files figure[data-expanded=true] { grid-column: 1 / -1; }
+.srq-files figure[data-expanded=true] img { height: auto; }
+.srq-files figure > div button { margin: 0 .75rem .75rem; }
+.srq-files :is(img,object) { width: 100%; display: block; height: clamp(17rem,50vh,35rem); object-fit: contain; }
+.srq-files figure:has(object) { grid-column: 1/-1; }
+.srq-files object { height: 65vh; }
+.srq-decision label { display: grid; gap: .45rem; }
+.srq-decision .srq-check { display: flex; justify-content: start; }
+.srq-decision input { width: 1.15rem; height: 1.15rem; accent-color: var(--sd-brand-primary); flex: none; }
+.srq-decision input[type=datetime-local] {
+  width: min(100%, 22rem); min-width: 0; height: 44px; background: var(--sd-bg-surface);
+  border: 1px solid var(--sd-border-strong); border-radius: .65rem; color: inherit; padding: .5rem;
+}
+.srq-decision textarea { min-width: 0; width: 100%; border: 1px solid var(--sd-border-strong); border-radius: .65rem;
+  padding: .8rem; background: var(--sd-bg-page); color: inherit; }
+.srq-decision .srq-primary, .srq-decision .srq-primary:hover:enabled { background: var(--sd-brand-primary); color: var(--sd-on-brand); }
+.srq summary { list-style: none; }
+.srq fieldset, .srq-decision label { min-width: 0; }
+.srq .srq-decision [data-mode=approve][aria-pressed=true] { border-color: var(--sd-success); }
+.srq .srq-decision [data-mode=reject][aria-pressed=true] { border-color: var(--sd-danger); }
+.srq summary::after { content: '+'; }
+.srq details[open] > summary::after { content: '−'; }
+.srq li { display: grid; padding-block: .65rem; border-top: 1px solid var(--sd-border); }
+@container (max-width: 660px) {
+  .srq .srq-summary { grid-template-columns: 36px minmax(0,1fr) auto; gap: .45rem .7rem; padding: .85rem; }
+  .srq-summary img { width: 36px; height: 36px; }
+  .srq-subject { grid-area: 2 / 2 / 3 / 4; }
+  .srq-summary > svg:last-child { display: none; }
+  .srq-status { max-width: 6rem; }
+  .srq-body { margin-inline: .85rem; }
+  .srq-options button { flex: 1 1 auto; }
+  .srq textarea { font-size: 1rem; }
+}
+@media (prefers-reduced-motion: reduce) { .srq button { transition: none; } }

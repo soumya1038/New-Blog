@@ -10,6 +10,7 @@ const { messageRetentionIndexes, assertNoMessageTtlIndexes } = require('../utils
 function definitions() {
   const entries = fulfillmentKeys().map(([model, key]) => [model.collection.name, key, { unique: true }]);
   entries.push(
+    ['orders', ...require('../utils/couponHistoryIndex')()],
     ['orders', { status: 1, 'shipping.shippedAt': 1, _id: 1 }],
     ['sellerearnings', { status: 1, holdUntil: 1, _id: 1 }],
     ['adPreviewCampaigns', { placement: 1, status: 1, endsAt: 1 }],

@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { matchesRule, categoryProof } = require('../utils/marketplaceCategoryQc');
 const User = require('../models/User');
 const SellerApplication = require('../models/SellerApplication');
 const Store = require('../models/StoreSettings');
@@ -150,7 +151,8 @@ async function prepare(flag, actor, body, session) {
       fail(400, 'Verify each category and select a pack photo from its gallery.');
     return {
       variantId: v.variantId,
-      ruleVersion: policy,
+      ruleVersion: flag.snapshot.categoryRule?.version || policy,
+      ...(flag.snapshot.categoryRule && categoryProof(flag.snapshot.categoryRule, confirmation)),
       categories: flag.snapshot.product.category,
       result: confirmation.result,
       packPhoto: photo.url,
@@ -205,7 +207,7 @@ async function currentEvidence(flag, session) {
       .lean());
   if (!record || String(record.proofId) !== String(flag.proofId) || record.answer !== flag.answer) return null;
   const { _id, __v, createdAt, updatedAt, evidenceHash, ...contents } = record;
-  if (canonicalHash(JSON.parse(JSON.stringify(contents))) !== evidenceHash) return null;
+  if (canonicalHash(JSON.parse(JSON.stringify(contents))) !== evidenceHash || !matchesRule(flag.snapshot, record)) return null;
   const account = await eligibility(flag.sellerId, session);
   if (!account.ready || record.eligibility.version !== account.version) return null;
   return record;

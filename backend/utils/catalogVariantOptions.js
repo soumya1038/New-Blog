@@ -42,7 +42,7 @@ const normalizeOption = (field, value) => {
 
 const identityValue = value => typeof value === 'string' ? value.toLowerCase().normalize('NFC') : value;
 
-const normalizeVariantAxes = (category, axes = [], templateKey) => {
+const normalizeVariantAxes = (category, axes = [], templateKey, marketplace = false) => {
   if (!Array.isArray(axes) || axes.length > MAX_VARIANT_AXES) {
     invalid(`Choose up to ${MAX_VARIANT_AXES} variant options.`);
   }
@@ -59,7 +59,7 @@ const normalizeVariantAxes = (category, axes = [], templateKey) => {
     const key = axis?.key;
     const custom = isCustomOptionKey(key);
     let field = allowed.find(option => option.key === key);
-    if (custom && isRolloutCategory(category)) {
+    if (custom && (isRolloutCategory(category) || marketplace)) {
       if (typeof axis.label !== 'string' || /[\x00-\x1f\x7f-\x9f]|[\uD800-\uDFFF]/u.test(axis.label)) {
         invalid('Enter a custom option name without control characters.');
       }

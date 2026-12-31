@@ -2,8 +2,12 @@ const mongoose = require('mongoose');
 
 const storeSettingsSchema = new mongoose.Schema({
   sellerId:  { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, unique: true },
+  storeTitle: { type: String, default: '', maxlength: 100 },
+  storeImage: { type: String, default: '' },
+  storeImagePublicId: { type: String, default: '' },
   storeName: { type: String, default: '' },
   bio:       { type: String, default: '', maxlength: 300 },
+  brandStory: { type: String, default: '', maxlength: 1200 },
   publicLocation: { type: String, default: '', trim: true, maxlength: 80 },
   bannerImage:   { type: String, default: '' },
   bannerPublicId:{ type: String, default: '' },
@@ -25,6 +29,6 @@ const storeSettingsSchema = new mongoose.Schema({
     averageRating:{ type: Number, default: 0 },
     ratingCount:  { type: Number, default: 0 },
   },
-}, { timestamps: true });
+}, { timestamps: true, optimisticConcurrency: true });
 
 module.exports = mongoose.model('StoreSettings', storeSettingsSchema);

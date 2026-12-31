@@ -452,11 +452,12 @@ const cleanupUserAccountData = async (userOrId, { deleteUser = false } = {}) => 
   await assertUserOwnsNoGroups({ userId });
   await assertUserOwnsNoChannels({ userId });
   await assertUserOwnsNoBots({ userId });
-  const storeSettings = await withAccountCleanupMaxTime(StoreSettings.findOne({ sellerId: userId }).select('bannerPublicId').lean());
+  const storeSettings = await withAccountCleanupMaxTime(StoreSettings.findOne({ sellerId: userId }).select('bannerPublicId storeImagePublicId').lean());
 
   await deleteCloudinaryPublicIds([
     getProfileImagePublicId(user.profileImage),
     storeSettings?.bannerPublicId,
+    storeSettings?.storeImagePublicId,
   ], { throwOnError: true });
   await deleteStatusMedia(user.statuses);
 

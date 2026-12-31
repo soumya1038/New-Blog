@@ -7,12 +7,11 @@ const Coupon          = require('../models/Coupon');
 const { HOLD_MS, transferHold } = require('../services/couponHolds');
 const { enterCouponBurst } = require('../services/couponBurst');
 const { reserveCoupons, captureOrder, releaseCoupons } = require('../services/couponReservations');
-const Cart            = require('../models/Cart');
 const cloudinary      = require('../utils/cloudinary');
 const { enqueueEmailJob } = require('../jobs/queueService');
 const { reverseEarningsForOrder } = require('./earningsController');
 const { enqueueOrderFulfillment } = require('../services/marketplaceFulfillmentService');
-const { readCodes, priceCheckout, sanitizeShippingAddress } = require('../services/checkoutPricing');
+const { readCodes, priceCheckout, sanitizeShippingAddress, validateDelivery } = require('../services/checkoutPricing');
 const { logError } = require('../utils/safeErrorLog');
 const { makeReturnPolicy } = require('../utils/orderReturnPolicy');
 const { reconcileRefundWebhook } = require('../services/orderReturnSettlement');
@@ -430,6 +429,7 @@ exports.createPaymentOrder = async (req, res) => {
     }
 
     // Resolve all terms before attempting any stock writes.
+    const delivery = validateDelivery(dbProducts, shippingAddress, sanitizedShippingAddress);
     const productsById = new Map(dbProducts.map(product => [String(product._id), product]));
     const orderItems = [];
     const floors = new Map();
@@ -455,6 +455,7 @@ exports.createPaymentOrder = async (req, res) => {
       }
       const price = variant.price ?? p.price;
       orderItems.push({
+        ...(p.type === 'physical' && delivery),
         ...binding,
         productId:  p._id,
         ...(variant.id && { variantId: variant.id }),
@@ -530,13 +531,13 @@ exports.createPaymentOrder = async (req, res) => {
     await order.save({ session });
     if (total === 0) {
       await require('../services/campaignEarnings').postCampaignEarnings(order, session);
+      await require('../services/couponReservations').removePurchasedLines(order, session);
       await require('../services/financialEvents').recordFulfillment(order, session);
     }
     await session.commitTransaction();
     finishBurst?.();
     if (total === 0) {
       await enqueueOrderFulfillment(order, { source: 'free-order' });
-      await Cart.findOneAndUpdate({ userId: req.user._id }, { items: [], couponCode: '' }).maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
       return res.json({ success: true, free: true, orderId: order._id, orderNumber: order.orderNumber });
     }
 
@@ -585,6 +586,8 @@ exports.createPaymentOrder = async (req, res) => {
     if (session.inTransaction()) {
       await session.abortTransaction();
     }
+    if (error?.deliveryField) return res.status(400).json({ success: false, code: 'INVALID_DELIVERY_ADDRESS',
+      field: error.deliveryField, message: error.message });
     if (error?.couponStatus) return res.status(error.couponStatus).json({ success: false, message: error.message,
       ...(error.couponStatus === 409 && { code: 'COUPON_CONFLICT' }) });
     if (error?.qcConflict) return res.status(409).json({success:false,message:error.message});
@@ -732,8 +735,6 @@ exports.verifyPayment = async (req, res) => {
     }
 
     await enqueueOrderFulfillment(paidOrder, { source: 'verify-payment' });
-    await Cart.findOneAndUpdate({ userId: req.user._id }, { items: [], couponCode: '' })
-      .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
 
     res.json({ success: true, orderNumber: paidOrder.orderNumber, orderId: paidOrder._id });
   } catch (error) {
@@ -925,10 +926,9 @@ exports.applyFinancialEvent = async (event, io) => {
     if (verifiedRefund?.id !== rzpRefundId || verifiedRefund.status !== 'processed' ||
         verifiedRefund.amount !== refundEntity.amount || verifiedRefund.currency !== order.currency ||
         !refundMatchesOrder(verifiedRefund, order)) return { status: 503, issue: 'provider_retry' };
-    if (order?.status === 'cancelled' && order.payment?.paidAt && (order.couponClaims?.length || order.eventDiscount) &&
-        refundMatchesOrder(refundEntity, order)) {
+    if (order.status === 'cancelled' && (order.payment.paidAt || order.payment.lateRefundInitiatedAt)) {
       await mongoose.connection.transaction(async session => {
-        if (order.eventDiscount || order.settlementVersion) {
+        if (order.payment.cancellationRefundStatus || order.eventDiscount || order.settlementVersion) {
           const changed = await Order.updateOne({ _id: order._id, status: 'cancelled',
             'payment.cancellationRefundStatus': 'pending',
             'payment.cancellationRefundId': { $in: [rzpRefundId, null] },

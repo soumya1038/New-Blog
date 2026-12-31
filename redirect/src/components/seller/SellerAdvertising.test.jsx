@@ -105,6 +105,8 @@ it('explains an active simulation that cannot bid and still allows a pause', asy
     startsAt: asOf, endsAt: asOf, dailyBudgetPaise: 1000, remainingPaise: 50 }];
   await mount();
   expect(text()).toContain('lowest bid of ₹1.25');
+  expect(text()).toContain('Manage discounts in Pricing & Offers');
+  expect(text()).toContain('Bidding needs a simulated balance');
   expect(text()).toContain('too little left');
   await click('Pause');
   expect(config.data).toEqual({ revision: 1, status: 'paused' });

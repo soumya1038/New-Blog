@@ -3,9 +3,8 @@ const mongoose = require('mongoose');
 const { createHash } = require('node:crypto');
 const { sellerAuth, adminAuth } = require('../middleware/auth');
 const { Campaign, Consent } = require('../models/OfferCampaign');
-const { ModerationFlag } = require('../models/marketplaceModeration');
-const Product = require('../models/Product');
-const { CatalogOffer } = require('../models/catalogFoundation');
+const { active } = require('../services/adPreview');
+const { inventoryRows, productFields } = require('../services/approvedInventory');
 const { promotionTerms } = require('../services/catalogPromotionService');
 const { discountAmount, basisPointsOf } = require('../utils/platformEventPricing');
 const { fee, rate } = require('../utils/sellerPricing');
@@ -85,46 +84,45 @@ function readPage(value = '1') {
 }
 
 async function sellerOffers(sellerId, session = null, approval, page = 1) {
-  const products = await Product.find({ sellerId, qcManaged: true, status: 'active', ...(approval && { qcApproval: approval }) })
-    .select('title qcApproval').sort({ _id: -1 }).skip((page - 1) * pageSize)
-    .limit(pageSize + 1).session(session).lean().maxTimeMS(5000);
+  if (!session) return transaction(tx => sellerOffers(sellerId, tx, approval, page));
+  const db = mongoose.connection.db;
+  const options = projection => ({ projection, session, maxTimeMS: 5000 });
+  const products = await db.collection('products').find({
+    ...active, sellerId, qcValidUntil: { $gt: new Date() },
+    ...(approval && { qcApproval: new mongoose.Types.ObjectId(approval) }),
+  }, options(productFields)).sort({ _id: -1 }).skip((page - 1) * pageSize).limit(pageSize + 1).toArray();
   const moreProducts = products.length > pageSize && page < 999;
-  products.splice(pageSize);
-  const flags = await ModerationFlag.find({ sellerId, outcome: 'approve', _id: { $in: products.map(p => p.qcApproval) } })
-    .select('productId snapshot.identities.variants').session(session).lean().maxTimeMS(5000);
-  const productMap = new Map(products.map(p => [String(p._id), p]));
-  const rows = [];
-  for (const flag of flags) {
-    const product = productMap.get(String(flag.productId));
-    if (!product || String(product.qcApproval) !== String(flag._id)) continue;
-    for (const variant of flag.snapshot.identities.variants) {
-      rows.push({ offerId: variant.offer._id, variantId: variant.id, title: product.title, approval: flag._id });
-    }
-  }
-  const offers = await CatalogOffer.find({ sellerId, _id: { $in: rows.map(row => row.offerId) } })
-    .select('sellingPricePaise floorPricePaise').session(session).lean().maxTimeMS(5000);
-  const byId = new Map(offers.map(o => [String(o._id), o]));
-  const items = rows.flatMap(row => {
-    const offer = byId.get(String(row.offerId));
-    return Number.isSafeInteger(offer?.floorPricePaise) ? [{ ...row, price: offer.sellingPricePaise, floor: offer.floorPricePaise }] : [];
-  });
+  const rows = await inventoryRows(db, sellerId, products.slice(0, pageSize), options);
+  const items = rows.filter(row => row.valid && Number.isSafeInteger(row.offer.floorPricePaise))
+    .map(({ product, variantId, offer }) => ({
+      offerId: offer._id, variantId, title: product.title, approval: product.qcApproval,
+      price: offer.sellingPricePaise, floor: offer.floorPricePaise,
+    }));
   return { items, moreProducts };
 }
 
+const groupInvitations = require('../utils/groupPendingReads')();
 router.get('/invitations', sellerAuth, handle(async req => {
   const page = readPage(req.query.page);
   const productPage = readPage(req.query.productPage);
+  const sellerId = req.user._id;
+  return groupInvitations(JSON.stringify([String(sellerId), page, productPage]),
+    () => invitations(sellerId, page, productPage));
+}));
+
+async function invitations(sellerId, page, productPage) {
   const events = await Campaign.find(open()).select('terms revision billable').sort({ 'terms.endsAt': 1, _id: 1 })
     .skip((page - 1) * pageSize).limit(pageSize + 1).lean().maxTimeMS(5000);
   const moreEvents = events.length > pageSize && page < 999;
   events.splice(pageSize);
-  const { items: offers, moreProducts } = await sellerOffers(req.user._id, null, null, productPage);
-  const accepted = await Consent.find({ sellerId: req.user._id, accepted: true, eventId: { $in: events.map(e => e._id) },
+  const { items: offers, moreProducts } = await sellerOffers(sellerId, null, null, productPage);
+  const accepted = !offers.length || !events.length ? [] : await Consent.find({ sellerId, accepted: true, eventId: { $in: events.map(e => e._id) },
     offerId: { $in: offers.map(o => o.offerId) } })
     .select('eventId revision offerId approval').lean().maxTimeMS(5000);
   return { events, offers, page, productPage, moreEvents, moreProducts, billingEnabled: enabled(),
-    accepted: accepted.filter(a => events.some(e => e._id.equals(a.eventId) && e.revision === a.revision)) };
-}));
+    accepted: accepted.filter(a => events.some(e => e._id.equals(a.eventId) && e.revision === a.revision) &&
+      offers.some(o => o.offerId === a.offerId && o.approval.equals(a.approval))) };
+}
 
 // Single-unit estimate for this event alone, before coupons and buyer-specific
 // costs. Acceptance recalculates it independently inside the write transaction.
@@ -163,12 +161,17 @@ router.post('/participation', sellerAuth, handle(async req => transaction(async 
       (event.billable && !enabled())))) stale();
   if (event.billable) await require('../services/offerCampaignPricing').serializeChanges(sellerId, session);
   const terms = event.terms;
-  const offer = (await sellerOffers(sellerId, session, approval)).items.find(row => row.offerId === offerId);
-  if (!offer) stale();
-  if (accept && !estimate(offer, terms).eligible) fail(409, 'This Offer cannot meet the campaign minimum or fees.');
+  // A seller may withdraw their exact consent before the event even if stock
+  // or pricing drift has since removed this Offer from new invitations.
+  const approvalId = new mongoose.Types.ObjectId(approval);
+  const id = [event._id, revision, sellerId, offerId, approvalId].join('/');
+  const current = await Consent.findOne({ _id: id, sellerId, offerId, approval: approvalId }).session(session).lean();
+  if (accept || !current) {
+    const offer = (await sellerOffers(sellerId, session, approvalId)).items.find(row => row.offerId === offerId);
+    if (!offer) stale();
+    if (accept && !estimate(offer, terms).eligible) fail(409, 'This Offer cannot meet the campaign minimum or fees.');
+  }
   if (!accept && terms.startsAt <= new Date()) fail(409, 'Participation is locked until the event ends.');
-  const id = [event._id, revision, sellerId, offerId, offer.approval].join('/');
-  const current = await Consent.findById(id).session(session).lean();
   if (current?.accepted === accept || (!current && !accept)) return {};
   await Consent.updateOne({ _id: id }, {
     $setOnInsert: { sellerId, eventId, revision, offerId, approval, terms, billable: !!event.billable },

@@ -44,6 +44,20 @@ async function reserveCoupons(order, session, units = 1) {
   }
 }
 
+// Run only at the paid transition. A replay must never clear a buyer's later cart.
+async function removePurchasedLines(order, session) {
+  if (!order.createdAt || !order.items?.length) return;
+  const selections = order.items.map(item => ({
+    productId: item.productId, variantId: item.variantId || { $in: [null, ''] },
+    qty: item.qty, addedAt: { $lte: order.createdAt },
+  }));
+  const purchased = { $or: selections };
+  await require('../models/Cart').updateOne(
+    { userId: order.buyerId, items: { $elemMatch: purchased } },
+    { $pull: { items: purchased }, $set: { couponCode: '' } }, { session }
+  ).maxTimeMS(timeout);
+}
+
 // Order status is the one-time transition guard shared by callbacks, webhooks and reconciliation.
 async function captureOrder(filter, update) {
   return mongoose.connection.transaction(async session => {
@@ -55,7 +69,10 @@ async function captureOrder(filter, update) {
       if (!result.modifiedCount) throw new Error('Missing coupon reservation at capture.');
     }
     await require('./campaignEarnings').postCampaignEarnings(order, session);
-    if (order) await require('./financialEvents').recordFulfillment(order, session);
+    if (order) {
+      await removePurchasedLines(order, session);
+      await require('./financialEvents').recordFulfillment(order, session);
+    }
     return order;
   }, { writeConcern: { w: 'majority' } });
 }
@@ -77,4 +94,4 @@ async function releaseCoupons(order, session) {
   }
 }
 
-module.exports = { checkCapacity, reserveCoupons, captureOrder, releaseCoupons, conflict };
+module.exports = { checkCapacity, reserveCoupons, captureOrder, removePurchasedLines, releaseCoupons, conflict };

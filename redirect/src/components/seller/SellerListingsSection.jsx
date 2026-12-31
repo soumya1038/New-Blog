@@ -25,6 +25,7 @@ import {
   getListingDisplayStatus,
   getListingStock,
   getMarketplaceListingPath,
+  publicationHold,
 } from '../../utils/sellerDashboardFormat';
 
 const LOW_STOCK_LIMIT = 5;
@@ -225,6 +226,11 @@ export default function SellerListingsSection({
           {filtered.map((product) => {
             const display = getListingDisplayStatus(product);
             const marketplacePath = getMarketplaceListingPath(product);
+            const hold = publicationHold(product);
+            const needsRevision = hold && hold !== 'Account hold';
+            const canToggle = !product.reviewOpen && (!product.qcManaged ||
+              (product.qcApproval && product.qcBlocked === false && !hold &&
+                (product.status === 'active' || (product.status === 'paused' && product.qcSellerPaused))));
             const img = getSafeImageUrl(product.thumbnail || product.images?.[0]);
             const stock = product.type === 'physical' ? getListingStock(product) : null;
             const reviewCount = product.reviewCount || 0;
@@ -264,7 +270,7 @@ export default function SellerListingsSection({
                       {product.variantListings?.length > 0 && (
                         <span>· {product.variantListings.length} variants</span>
                       )}
-                      {product.reviewStatus && process.env.NODE_ENV === 'development' && (
+                      {product.reviewStatus && (!hold || product.reviewOpen) && process.env.NODE_ENV === 'development' && (
                         <Link className="underline" to="/seller/verification">
                           {{
                             approve: 'Approved',
@@ -281,6 +287,13 @@ export default function SellerListingsSection({
                     </div>
                   </div>
 
+                  {hold && (
+                    <p className="text-xs" style={{ color: 'var(--sd-text-secondary)' }}>
+                      {product.reviewOpen ? 'Off sale until the new review is approved.'
+                        : needsRevision ? 'Off sale. Check the listing and submit it for a new quality review.'
+                        : 'Off sale. Check your seller verification or contact support.'}
+                    </p>
+                  )}
                   {display.key === 'rejected' && display.reason && (
                     <p
                       className="rounded-lg border px-2.5 py-1.5 text-xs leading-snug"
@@ -349,11 +362,11 @@ export default function SellerListingsSection({
                       onClick={() => triggerActionFeedback(product._id, 'edit')}
                       data-active={activeButtonKey === `${product._id}:edit` ? 'true' : undefined}
                       className="sd-card-action-btn sd-card-action-btn--primary"
-                      aria-label={`Edit ${product.title}`}
-                      title="Edit listing"
+                      aria-label={`${needsRevision ? 'Revise for QC' : 'Edit'} ${product.title}`}
+                      title={needsRevision ? 'Revise and submit for quality review' : 'Edit listing'}
                     >
                       <Edit2 size={13} aria-hidden="true" />
-                      <span>Edit</span>
+                      <span>{needsRevision ? 'Revise for QC' : 'Edit'}</span>
                     </Link>
                   )}
                   {!product.qcManaged && !product.reviewOpen && product.status === 'active' && (
@@ -390,8 +403,7 @@ export default function SellerListingsSection({
                       <span>Restock</span>
                     </button>
                   )}
-                  {!product.qcManaged &&
-                    !product.reviewOpen &&
+                  {canToggle &&
                     (product.status === 'active' ? (
                       <button
                         type="button"
@@ -417,7 +429,7 @@ export default function SellerListingsSection({
                           }}
                           data-active={activeButtonKey === `${product._id}:activate` ? 'true' : undefined}
                           className="sd-card-action-btn sd-card-action-btn--live"
-                          aria-label={`Publish ${product.title}`}
+                          aria-label={`${product.qcManaged ? 'Activate' : 'Publish'} ${product.title}`}
                           title="Activate listing"
                         >
                           <Play size={13} aria-hidden="true" />

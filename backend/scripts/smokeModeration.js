@@ -18,6 +18,7 @@ const {
   ModerationSample: Sample,
   ModerationSettings: Settings,
   ModerationEvidence: Evidence,
+  ModerationEvent: Audit,
 } = require('../models/marketplaceModeration');
 const { provision } = require('./provisionModeration');
 const { stage, stock } = require('../services/moderationListing');
@@ -26,6 +27,7 @@ const { closeRegistrar } = require('../services/moderationEvidence');
 const checkout = require('../services/moderationCheckout');
 const id = () => new mongoose.Types.ObjectId();
 const seller = id(),
+  secondSeller = id(),
   admin = id(),
   junior = id();
 const dimensions = { weightGrams: 150, lengthMm: 200, widthMm: 120, heightMm: 18 };
@@ -240,6 +242,7 @@ async function isolated(t) {
   await User.collection.insertMany(
     [
       [seller, 'user'],
+      [secondSeller, 'user'],
       [admin, 'admin'],
       [junior, 'user'],
     ].map(([_id, role]) => ({
@@ -247,7 +250,7 @@ async function isolated(t) {
       role,
       username: String(_id),
       isActive: true,
-      isSeller: _id === seller,
+      isSeller: _id === seller || _id === secondSeller,
       isVerified: true,
     }))
   );
@@ -275,6 +278,7 @@ async function isolated(t) {
       samples: await Sample.countDocuments(),
       notifications: await require('../models/Notification').countDocuments(),
       evidence: await Evidence.countDocuments(),
+      audit: await Audit.find({ flagId }).sort({ _id: 1 }).lean(),
     });
     const before = await inventory();
     const session = await mongoose.startSession();
@@ -365,7 +369,8 @@ test(
     assert.equal(await Sample.countDocuments(), 1);
     const live = await Product.findOne({ status: 'active' }).select('+searchKeywords');
     assert.equal(live.title, p.title);
-    const address = { country: 'India', pin: '110001', state: 'Delhi', city: 'Delhi' };
+    const address = { country: 'India', pin: '110001', state: 'Delhi', city: 'Delhi',
+      name: 'Test Buyer', phone: '9999900000', addressLine1: '1 Sample Lane' };
     const binding = await checkout.check(live, null, address, null);
     await assert.rejects(checkout.check(live, null, { ...address, state: 'Goa' }, null));
     await assert.rejects(checkout.check(live, null, { ...address, pin: '110002' }, null));
@@ -453,6 +458,14 @@ test(
     assert.equal(await CatalogListing.countDocuments(), committed + 2);
     const variantLive = await Product.findById(variantDoc.id);
     const order = await checkout.check(variantLive, 'Rose', address, null);
+    const estimate = pin => http.call(seller, 'marketplace/' + variantDoc.id +
+      '/delivery-estimate?variantId=Rose&pincode=' + pin);
+    const covered = (await estimate('110001')).estimate;
+    assert.equal(covered.serviceability, 'eligible');
+    assert.equal(covered.deliverable, null);
+    const outsideCoverage = (await estimate('700019')).estimate;
+    assert.equal(outsideCoverage.serviceability, 'unavailable');
+    assert.equal(outsideCoverage.deliverable, false);
     const payment = require('../controllers/paymentController');
     http.app.use('/api/coupons', require('../routes/couponRoutes'));
     await require('./sellerWorkflowFixture')({ http, seller, admin, junior, product: variantLive });
@@ -499,20 +512,41 @@ test(
     const created = await http.call(admin, 'coupons/admin/events', event, 201);
     assert.equal((await http.call(admin, 'coupons/admin/events', event, 201)).event._id, created.event._id);
     await http.call(admin, 'coupons/admin/events', { ...event, value: 3000 }, 409);
-    const offers = await http.call(seller, 'coupons/invitations');
+    // A burst must never share private floors or consent across sellers or pages.
+    const [offers, other, nextProducts, nextEvents] = await Promise.all([
+      http.call(seller, 'coupons/invitations'),
+      http.call(secondSeller, 'coupons/invitations'),
+      http.call(seller, 'coupons/invitations?productPage=2'),
+      http.call(seller, 'coupons/invitations?page=2'),
+      http.call(junior, 'coupons/invitations', undefined, 403),
+    ]);
+    assert.deepEqual(other.offers, []);
+    assert.deepEqual(other.accepted, []);
+    assert.equal(offers.events.length, 1);
     assert.equal(offers.productPage, 1);
     assert.equal(offers.billingEnabled, false);
     await http.call(seller, 'coupons/invitations?page=0', undefined, 400);
-    assert.equal((await http.call(seller, 'coupons/invitations?productPage=2')).offers.length, 0);
-    assert.equal((await http.call(seller, 'coupons/invitations?page=2')).events.length, 0);
+    assert.deepEqual(nextProducts.offers, []);
+    assert.deepEqual(nextEvents.events, []);
     const choice = offers.offers.find(row => row.variantId === 'Rose');
     assert.ok(choice);
     const join = { eventId: created.event._id, revision: 1, offerId: choice.offerId, approval: choice.approval, accept: true };
+    // A price drift must invalidate the old invitation as well as the ad target.
+    const changeRose = price => Product.updateOne({ _id: variantDoc.id, 'variantListings.id': 'Rose' },
+      { $set: { 'variantListings.$.price': price } });
+    await changeRose(202);
+    assert.equal((await http.call(seller, 'coupons/invitations')).offers.some(o => o.offerId === choice.offerId), false);
+    await http.call(seller, 'coupons/participation/quote', join, 409);
+    await http.call(seller, 'coupons/participation', join, 409);
+    await changeRose(201);
     await http.call(seller, 'coupons/participation', { ...join, revision: 2 }, 409);
     await http.call(seller, 'coupons/participation', join);
     await http.call(seller, 'coupons/participation', join);
     assert.equal((await http.call(seller, 'coupons/invitations')).accepted.length, 1);
+    await changeRose(202);
     await http.call(seller, 'coupons/participation', { ...join, accept: false });
+    await changeRose(201);
+    assert.equal((await http.call(seller, 'coupons/invitations')).accepted.length, 0);
     await http.call(seller, 'coupons/participation', join);
     const editEvent = 'coupons/admin/events/' + created.event._id;
     await http.call(admin, editEvent, { ...event, revision: 1, value: 2500 }, 200, false, 'PUT');
@@ -794,10 +828,11 @@ test(
     legacy.qcManaged = undefined;
     legacy.status = 'active';
     legacy.title = 'Legacy item';
+    legacy.physical.sku = 'legacy-paper';
     await legacy.save();
     const beforeLegacy = await Product.findById(legacy.id).lean();
     const unsupported = original();
-    unsupported.category = ['Electronics'];
+    unsupported.category = ['Other'];
     unsupported.title = 'Outside the rollout';
     const excluded = request();
     excluded.declarations.templateKey = '';
@@ -823,6 +858,76 @@ test(
     assert.equal(resubmitted.evidenceId, undefined);
     await sweep();
     assert.deepEqual(await Product.findById(legacy.id).lean(), beforeLegacy);
+    const legacyPath = 'moderation/seller/legacy/' + legacy.id;
+    await http.call(null, legacyPath, null, 401);
+    await http.call(admin, legacyPath, null, 403);
+    const initial = await http.call(seller, legacyPath);
+    assert.deepEqual(initial.blockers, []);
+    assert.equal(initial.product.price, legacy.price);
+    assert.deepEqual(initial.product.images, [...legacy.images]);
+    const submission = (state) => {
+      const { requestKey, declarations } = request();
+      return { confirmed: true, version: state.version, revision: state.revision, requestKey, declarations };
+    };
+    const firstReview = submission(initial);
+    await http.call(seller, legacyPath, { ...firstReview, price: 1 }, 400);
+    await http.call(seller, legacyPath, { ...firstReview, version: 'old' }, 409);
+    await http.call(seller, legacyPath, firstReview);
+    const queued = await http.call(seller, legacyPath);
+    assert.ok(queued.blockers.includes('in_review'));
+    assert.equal(queued.product, undefined);
+    assert.ok((await http.call(seller, legacyPath, firstReview)).replay);
+    await http.call(seller, legacyPath, submission(initial), 409);
+    assert.equal(await Flag.countDocuments({ productId: legacy._id }), 1);
+    assert.deepEqual(await Product.findById(legacy.id).lean(), beforeLegacy);
+    const reviewPath = async () => 'moderation/cases/' + (await http.call(admin,
+      'moderation/cases?q=' + legacy.id)).items[0]._id + '/decide';
+    const pendingReview = await reviewPath();
+    await http.call(admin, pendingReview, { ...approve, version: 0 }, 409, true);
+    await http.call(admin, pendingReview, { ...verify, version: 0 }, 200, true);
+    await Product.updateOne({ _id: legacy._id }, { $set: { price: 199 } });
+    await http.call(admin, pendingReview, { ...approve, version: 1 }, 409, true);
+    assert.equal((await Product.findById(legacy.id)).qcManaged, undefined);
+    await http.call(admin, pendingReview, { action: 'changes', version: 1, reasonCode: 'price',
+      message: 'Submit the current price.' }, 200, true);
+    await http.call(seller, legacyPath, submission(await http.call(seller, legacyPath)));
+    const correctedPath = await reviewPath();
+    await http.call(admin, correctedPath, { ...verify, version: 0 }, 200, true);
+    await http.call(admin, correctedPath, { ...approve, version: 1 }, 200, true);
+    const promoted = await Product.findById(legacy.id);
+    assert.equal(promoted.qcManaged, true);
+    assert.equal(promoted.price, 199);
+    assert.equal(promoted.status, 'active');
+    assert.equal(await Product.countDocuments({ slug: legacy.slug }), 1);
+    const approvedBinding = await checkout.check(promoted, null, address, null);
+    assert.equal((await CatalogOffer.findById(approvedBinding.qcOfferId)).sellingPricePaise, 19900);
+    assert.ok((await http.call(seller, legacyPath, firstReview)).replay);
+    console.log('PASS legacy QC, stale price rollback, same-product approval and checkout');
+    process.env.OFFER_CAMPAIGNS_ENABLED = 'false';
+    await require('./smokeMarketplaceCategories')({ seller, admin, original, request, http, verify, action, approve, address });
+    // A second listing must not take the seller's published SKU, even
+    // through a case-only change. The failed approval must be atomic.
+    const duplicate = original();
+    duplicate.title = 'Another ruled notebook';
+    duplicate.physical.sku = 'LEGACY-PAPER';
+    await stage(duplicate, request(), true);
+    const collision = await Flag.findOne({ productId: duplicate._id });
+    await action(admin, verify, collision);
+    const snapshot = async () => ({
+      decisions: await CatalogQcDecision.countDocuments(),
+      listings: await CatalogListing.countDocuments(),
+      offers: await CatalogOffer.countDocuments(),
+      audit: await Audit.find({ flagId: collision._id }).sort({ _id: 1 }).lean(),
+      review: await Flag.findById(collision._id).lean(),
+      notices: await require('../models/Notification').countDocuments(),
+    });
+    const prior = await snapshot();
+    assert.ok(prior.audit.length >= 2);
+    await assert.rejects(action(admin, approve, collision), require('../utils/catalogSellerSku').isSellerSkuConflict);
+    assert.deepEqual(await snapshot(), prior);
+    assert.equal(await Product.countDocuments({ _id: duplicate._id, status: 'active' }), 0);
+    assert.equal((await checkout.check(promoted, null, address, null)).qcOfferId, approvedBinding.qcOfferId);
+    console.log('PASS duplicate seller SKU keeps original Offer, review, audit, notices and publication intact');
     if (process.env.MODERATION_RECOVERY === 'true') {
       await interruptAndRecover(resubmitted._id);
       assert.equal((await http.call(admin, 'moderation/cases/' + resubmitted.id)).flag.status, 'pending');

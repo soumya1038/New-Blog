@@ -1,3 +1,4 @@
+import { marketplaceProductPath } from '../utils/marketplaceProductPath';
 import { useEffect, useMemo, useState } from 'react';
 import api from '../services/api';
 import {
@@ -47,8 +48,8 @@ const normalizeProduct = (item = {}) => {
     image: getImage(product),
     eyebrow: 'Product',
     subtitle: product.type || 'Marketplace',
-    meta: product.isFree ? 'Free' : formatPrice(product.price),
-    path: `/marketplace/${product.slug || id}`,
+    meta: product.soldOut ? 'Out of stock' : product.isFree ? 'Free' : formatPrice(product.price),
+    path: marketplaceProductPath({ ...product, slug: product.slug || id }),
   };
 };
 

@@ -11,6 +11,7 @@ import {
   FaUserShield,
 } from 'react-icons/fa';
 import { AuthContext } from '../context/AuthContext';
+import { Conversation, StaffReply } from './OrderSupport';
 import api from '../services/api';
 
 const typeConfig = {
@@ -47,6 +48,7 @@ const formatEventChanges = (event) => {
   if (changes.status) labels.push(`status ${changes.status.from} -> ${changes.status.to}`);
   if (changes.priority) labels.push(`priority ${changes.priority.from} -> ${changes.priority.to}`);
   if (changes.assignedTo) labels.push(changes.assignedTo.to ? 'assigned' : 'unassigned');
+  if (changes.replySent) labels.push('reply sent');
   if (changes.adminNotes) labels.push('notes updated');
   return labels.join(', ') || 'request updated';
 };
@@ -160,7 +162,8 @@ const AdminSupportRequests = ({ runAdminProtectedAction, adminStepUpConfig = () 
         setSaving(true);
         const { data } = await api.patch(
           `/support/admin/requests/${selected._id}`,
-          updates,
+          selected.thread || selected.productId
+            ? { ...updates, revision: selected.thread?.revision ?? selected.revision } : updates,
           adminStepUpConfig(tokens)
         );
         setRequests((current) =>
@@ -386,24 +389,34 @@ const AdminSupportRequests = ({ runAdminProtectedAction, adminStepUpConfig = () 
             {selected.reference ? (
               <div>
                 <p className="mb-1 text-xs font-black uppercase text-[var(--text-muted)]">
-                  User reference
+                  {selected.productId ? 'Reported listing' : 'User reference'}
                 </p>
                 <p className="m-0 break-words text-sm text-[var(--text-secondary)]">
                   {selected.reference}
+                  {selected.productId && <><br />Seller {selected.reportedSellerId}
+                    {selected.sourcePath?.startsWith('/marketplace/') && <><br />
+                      <a className="underline" href={selected.sourcePath}>Open reported listing</a>
+                    </>}
+                  </>}
                 </p>
               </div>
             ) : null}
 
+            {selected.thread && <div className="sd-theme space-y-4">
+              <Conversation thread={selected.thread} admin />
+              {isAdmin && <StaffReply key={selected._id + '-' + selected.thread.revision}
+                thread={selected.thread} saving={saving} onSend={updateRequest} />}
+            </div>}
             <div className="grid grid-cols-2 gap-3">
               <label className="grid gap-1 text-xs font-bold text-[var(--text-muted)]">
                 Status
                 <select
                   value={selected.status}
                   onChange={(event) => updateRequest({ status: event.target.value })}
-                  disabled={!isAdmin || saving}
+                  disabled={!isAdmin || saving || Boolean(selected.thread)}
                   className="rounded-lg border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] disabled:opacity-60"
                 >
-                  {statusOptions.map((status) => (
+                  {statusOptions.filter(status => !selected.productId || status !== 'waiting_for_user').map((status) => (
                     <option key={status} value={status}>
                       {status.replaceAll('_', ' ')}
                     </option>

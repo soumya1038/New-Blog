@@ -10,16 +10,17 @@ import SellerDashboardLayout, { normalizeSellerSection } from '../components/Sel
 import SellerRevenueTrend from '../components/SellerRevenueTrend';
 import SellerActionQueue from '../components/seller/SellerActionQueue';
 import SellerTodayTiles from '../components/seller/SellerTodayTiles';
+import SellerPerformance from '../components/seller/SellerPerformance';
 import SellerListingsSection from '../components/seller/SellerListingsSection';
 import SellerOrdersSection from '../components/seller/SellerOrdersSection';
 import SellerAdvertising from '../components/seller/SellerAdvertising';
-import SellerSettingsSection from '../components/seller/SellerSettingsSection';
+import SellerSettingsSection, { SettingsNavigation } from '../components/seller/SellerSettingsSection';
 import { formatInrExact } from '../utils/sellerDashboardFormat';
 
 import SellerPricingOffersSection from '../components/seller/SellerPricingOffersSection';
 import SellerDialog from '../components/seller/SellerDialog';
 
-const sellerOrdersPath = '/orders/seller/orders?limit=50';
+const sellerOrdersPath = '/orders/seller/orders?limit=5';
 
 const SellerDashboard = () => {
   const { user, loading: authLoading } = useContext(AuthContext);
@@ -49,6 +50,14 @@ const SellerDashboard = () => {
   const [coupons, setCoupons] = useState([]);
   const [priceRequests, setPriceRequests] = useState([]);
   const [settings, setSettings] = useState({});
+  const settingsDirty = useRef(false);
+  const savedProfile = useRef({});
+  const panel = searchParams.get('panel');
+  const settingsView = ['details', 'verification', 'payout', 'account', 'inventory'].includes(panel) ? panel : 'profile';
+  const setSettingsView = next => {
+    setSearchParams({ section: 'settings', panel: next }, { replace: true, preventScrollReset: true });
+  };
+  const [profileLoaded, setProfileLoaded] = useState(false);
   const [savedStoreName, setSavedStoreName] = useState(null);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -183,7 +192,10 @@ const SellerDashboard = () => {
         'Settings',
         '/seller/store/settings',
         (data) => {
-          setSettings(data.settings || {});
+          if (settingsDirty.current) return;
+          savedProfile.current = data.settings || {};
+          setSettings(savedProfile.current);
+          setProfileLoaded(true);
           setSavedStoreName(data.settings?.storeName || null);
         },
       ],
@@ -210,6 +222,15 @@ const SellerDashboard = () => {
     };
   }, [authLoading, isSeller, loadAll]);
 
+  useEffect(() => {
+    if (authLoading || !isSeller || section !== 'listings' || loading || refreshing || loadingPage) return;
+    const refreshListings = () => {
+      if (!document.hidden) loadAll({ silent: true, retry: ['Listings'] });
+    };
+    document.addEventListener('visibilitychange', refreshListings);
+    return () => document.removeEventListener('visibilitychange', refreshListings);
+  }, [authLoading, isSeller, section, loading, refreshing, loadingPage, loadAll]);
+
   const publishedProducts = useMemo(
     () => products.filter((p) => p.status === 'active' && !p.qcManaged && !p.reviewOpen),
     [products]
@@ -230,12 +251,22 @@ const SellerDashboard = () => {
   // ── Operational Handlers ──────────────────────────────────────────────────
   const changeProductStatus = async (id, nextStatus) => {
     try {
-      await api.put(`/marketplace/seller/products/${id}`, { status: nextStatus });
-      setProducts((prev) => prev.map((pr) => (pr._id === id ? { ...pr, status: nextStatus } : pr)));
+      const product = products.find(item => item._id === id);
+      const patch = { status: nextStatus };
+      if (product?.qcManaged) {
+        const { data } = await api.post(`/moderation/seller/publication/${id}`, {
+          status: nextStatus, approval: product.qcApproval, version: product.__v,
+        });
+        Object.assign(patch, { status: data.status, __v: data.version, qcSellerPaused: data.status === 'paused' });
+      } else {
+        await api.put(`/marketplace/seller/products/${id}`, patch);
+      }
+      setProducts(prev => prev.map(pr => pr._id === id ? { ...pr, ...patch } : pr));
       flashNotice('success', nextStatus === 'active' ? 'Listing is now live.' : 'Listing paused.');
       loadAll({ silent: true });
     } catch (e) {
       flashNotice('error', e.response?.data?.message || 'Unable to update listing status.');
+      if (e.response?.status === 409) loadAll({ silent: true });
     }
   };
 
@@ -268,11 +299,11 @@ const SellerDashboard = () => {
     }
     setShipping(true);
     try {
-      await api.patch(`/orders/seller/orders/${shipModal.orderId}/ship`, shipForm);
+      const { data } = await api.patch(`/orders/seller/orders/${shipModal.orderId}/ship`, shipForm);
       setOrders((prev) =>
         prev.map((ord) =>
           ord._id === shipModal.orderId
-            ? { ...ord, status: 'shipped', shipping: { ...ord.shipping, ...shipForm } }
+            ? { ...ord, status: data.order.status, shipping: data.order.shipping, canFulfill: false }
             : ord
         )
       );
@@ -289,8 +320,8 @@ const SellerDashboard = () => {
 
   const deliverServiceOrder = async (orderId) => {
     try {
-      await api.patch(`/orders/seller/orders/${orderId}/deliver`);
-      setOrders((prev) => prev.map((ord) => (ord._id === orderId ? { ...ord, status: 'delivered' } : ord)));
+      const { data } = await api.patch(`/orders/seller/orders/${orderId}/deliver`);
+      setOrders(prev => prev.map(ord => (ord._id === orderId ? { ...ord, status: data.order.status, canFulfill: false } : ord)));
       flashNotice('success', 'Service order marked as delivered.');
       loadAll({ silent: true });
     } catch (e) {
@@ -471,10 +502,32 @@ const SellerDashboard = () => {
     setSettingsSaving(true);
     setSettingsNotice(null);
     try {
-      const { data } = await api.put('/seller/store/settings', settings);
+      const { storeName, storeTitle, bio, publicLocation, socialLinks, brandStory, removeBanner, removeStoreImage } = settings;
+      let payload = {
+        storeName, storeTitle, bio, publicLocation, socialLinks, brandStory, revision: settings.__v ?? 0,
+        removeBanner, removeStoreImage,
+      };
+      if (settings.bannerFile || settings.photoFile) {
+        const body = new FormData();
+        for (const [key, value] of Object.entries(payload)) {
+          if (value == null) continue;
+          if (key === 'socialLinks') {
+            for (const platform of ['instagram', 'twitter', 'youtube', 'website']) {
+              body.append('socialLinks[' + platform + ']', value[platform] || '');
+            }
+          } else body.append(key, String(value));
+        }
+        if (settings.bannerFile) body.append('banner', settings.bannerFile);
+        if (settings.photoFile) body.append('storeImage', settings.photoFile);
+        payload = body;
+      }
+      const { data } = await api.put('/seller/store/settings', payload);
+      settingsDirty.current = false;
       setSavedStoreName(data.settings?.storeName ?? settings.storeName?.trim() ?? '');
-      if (data.settings) setSettings(data.settings);
-      setSettingsNotice({ type: 'success', text: 'Store settings saved.' });
+      savedProfile.current = data.settings || settings;
+      setSettings(savedProfile.current);
+      setSettingsNotice({ type: 'success', text: 'Store profile published.' });
+      return true;
     } catch (e) {
       setSettingsNotice({
         type: 'error',
@@ -514,15 +567,20 @@ const SellerDashboard = () => {
         ]
       : [];
   const orderActions = {
-    onOpenShipModal: (orderId) => {
+    onOpenShipModal: (orderId, order) => {
       setShipForm({ trackingNumber: '', courier: '' });
-      setShipModal({ open: true, orderId });
+      setShipModal({ open: true, orderId, order });
     },
-    onDeliverService: deliverServiceOrder,
+    onDeliverService: (orderId, orderNumber) => setConfirmDialog({
+      open: true, title: 'Confirm service delivery',
+      description: 'Have you completed all services for order ' + orderNumber + '? The buyer will see this order as delivered.',
+      confirmLabel: 'Confirm delivery', onConfirm: () => deliverServiceOrder(orderId),
+    }),
   };
   const priceTab =
     rawSection === 'price-changes' || filterParam === 'price-tokens' ? 'price-tokens' : filterParam === 'campaigns' ? 'campaigns' : 'coupons';
   const failedSection = {
+    performance: 'Sales',
     listings: 'Listings',
     orders: 'Orders',
     settings: 'Settings',
@@ -533,6 +591,9 @@ const SellerDashboard = () => {
   return (
     <SellerDashboardLayout
       section={section}
+      subNavigation={section === 'settings' && (
+        <SettingsNavigation section={settingsView} onSelect={setSettingsView} dirty={settingsDirty.current} />
+      )}
       wide={section === 'listings' || showAdvertising}
       user={user}
       savedStoreName={savedStoreName}
@@ -647,7 +708,12 @@ const SellerDashboard = () => {
             {section === 'orders' && (
               <SellerOrdersSection
                 orders={orders}
-                key={filterParam}
+                onFilterChange={filter => setSearchParams(prev => {
+                  const next = new URLSearchParams(prev);
+                  if (filter === 'all') next.delete('filter');
+                  else next.set('filter', filter);
+                  return next;
+                }, { replace: true })}
                 initialFilter={filterParam || 'all'}
                 refreshing={refreshing}
                 onRefresh={() => loadAll({ silent: true })}
@@ -683,19 +749,35 @@ const SellerDashboard = () => {
             )}
 
             {showAdvertising && <SellerAdvertising key={user._id || user.id} sellerId={user._id || user.id}/>}
-            {(section === 'performance' || (section === 'advertising' && !showAdvertising)) && (
+            {section === 'performance' && <SellerPerformance stats={stats} store={settings?.stats} onNavigate={navigateSection} />}
+            {section === 'advertising' && !showAdvertising && (
               <section className="sd-card p-6 space-y-3">
                 <span className="sd-soon">Coming soon</span>
-                <h1 className="sd-display text-2xl font-semibold">{section === 'advertising' ? 'Advertising' : 'Performance'}</h1>
+                <h1 className="sd-display text-2xl font-semibold">Advertising</h1>
                 <p className="text-sm text-[var(--sd-text-secondary)]">
-                  {section === 'advertising' ? 'You’ll be able to manage sponsored listings here.' : 'Seller ratings and performance reports will appear here.'}
+                  You’ll be able to manage sponsored listings here.
                 </p>
               </section>
             )}
             {section === 'settings' && (
               <SellerSettingsSection
                 settings={settings}
-                setSettings={setSettings}
+                view={settingsView}
+                onCancel={() => {
+                  settingsDirty.current = false;
+                  setSettingsNotice(null);
+                  setSettings(savedProfile.current);
+                }}
+                profileLoaded={profileLoaded}
+                dirty={settingsDirty.current}
+                username={user.username}
+                accountImage={user.profileImage}
+                reviewing={searchParams.get('review') === '1'}
+                setSettings={update => {
+                  settingsDirty.current = true;
+                  setSettingsNotice(null);
+                  setSettings(update);
+                }}
                 storeNameRef={storeNameRef}
                 saving={settingsSaving}
                 saveMessage={settingsNotice}
@@ -708,7 +790,7 @@ const SellerDashboard = () => {
 
       {shipModal.open && (
         <SellerDialog
-          onDismiss={() => setShipModal({ open: false, orderId: null })}
+          onDismiss={() => !shipping && setShipModal({ open: false, orderId: null })}
           className="sd-glass-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
@@ -725,6 +807,7 @@ const SellerDashboard = () => {
               <button
                 type="button"
                 className="sd-icon-btn"
+                disabled={shipping}
                 onClick={() => setShipModal({ open: false, orderId: null })}
                 aria-label="Close"
               >
@@ -732,6 +815,11 @@ const SellerDashboard = () => {
               </button>
             </div>
             <div className="space-y-3">
+              <p className="text-sm"><strong>{shipModal.order?.orderNumber}</strong>
+                {shipModal.order?.replacementForOrderId ? ' (no-charge replacement)' : ''}
+                <br />{shipModal.order?.items?.filter(item => item.type === 'physical').map(item => item.title + ' x ' + item.qty).join(', ')}
+              </p>
+              <p className="text-sm">Confirm only after the courier has collected all your items for this order. The buyer will see this tracking number.</p>
               <div>
                 <label
                   htmlFor="sd-action-1"
@@ -742,6 +830,7 @@ const SellerDashboard = () => {
                 </label>
                 <input
                   id="sd-action-1"
+                  maxLength={80} disabled={shipping}
                   value={shipForm.courier}
                   onChange={(e) => setShipForm((f) => ({ ...f, courier: e.target.value }))}
                   placeholder="e.g., Delhivery, BlueDart, India Post"
@@ -758,6 +847,7 @@ const SellerDashboard = () => {
                 </label>
                 <input
                   id="sd-action-2"
+                  maxLength={80} disabled={shipping}
                   value={shipForm.trackingNumber}
                   onChange={(e) => setShipForm((f) => ({ ...f, trackingNumber: e.target.value }))}
                   placeholder="Enter AWB / tracking code"
@@ -769,12 +859,13 @@ const SellerDashboard = () => {
               <button
                 type="button"
                 className="sd-btn-secondary"
+                disabled={shipping}
                 onClick={() => setShipModal({ open: false, orderId: null })}
               >
                 Cancel
               </button>
               <button type="button" className="sd-btn-primary" disabled={shipping} onClick={markShipped}>
-                Confirm dispatch
+                {shipping ? 'Confirming...' : 'Confirm dispatch'}
               </button>
             </div>
           </div>

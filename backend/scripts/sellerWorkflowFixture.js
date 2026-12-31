@@ -21,6 +21,8 @@ module.exports = async function sellerWorkflow({ http, seller, admin, junior, pr
   const marketplace = await call(null, 'marketplace');
   const published = marketplace.products.find(row => row._id === product.id);
   assert.ok(published);
+  const inventory = await require('../services/sellerSettings').inventory(seller);
+  assert.equal(inventory.items.find(item => String(item.id) === product.id)?.approvedOffers, 2);
   assert.equal(Object.hasOwn(published, 'searchKeywords'), false);
 
   const pricePath = 'price-changes/seller';

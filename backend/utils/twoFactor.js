@@ -41,7 +41,9 @@ const ACTION_LABELS = {
   admin_warn_user: 'send this account warning as an admin',
   admin_pre_delete_user: 'send this pre-deletion warning as an admin',
   admin_delete_content: 'delete this content as an admin',
+  admin_view_seller_application_documents: 'view private seller verification evidence',
   admin_review_seller_application: 'review this seller application as an admin',
+  admin_review_seller_advertising: 'review simulated advertising access as an admin',
   admin_mark_payout_paid: 'mark this payout as paid as an admin',
   review_finance: 'review financial discrepancies',
   admin_issue_item_return_refund: 'issue this item return refund',
@@ -311,7 +313,9 @@ const createVerifiedActionToken = async ({ userId, action, method = 'password', 
     expiresAt: { $gt: new Date() },
   });
 
-  const challenge = await TwoFactorChallenge.create({
+  // completeChallengeWithToken saves once with the token hash. An intermediate
+  // insert could be deleted by a concurrent password confirmation before save.
+  const challenge = new TwoFactorChallenge({
     user: userId,
     action,
     method,

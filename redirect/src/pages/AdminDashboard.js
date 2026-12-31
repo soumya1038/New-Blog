@@ -12,6 +12,7 @@ import { LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, L
 import { StatsCardSkeleton, TableRowSkeleton } from '../components/SkeletonLoader';
 import { BarLoader, PropagateLoader } from 'react-spinners';
 import OfferCampaigns from '../components/OfferCampaigns';
+import { simulationSite } from '../utils/simulationSite';
 import FinanceReview from '../components/FinanceReview';
 import AdminSellerApplications from '../components/AdminSellerApplications';
 import AdminSupportRequests from '../components/AdminSupportRequests';
@@ -1188,6 +1189,11 @@ const AdminDashboard = () => {
             <FaStore size={14} />
             {t('Sellers')}
           </button>
+          {isAdmin && simulationSite() && <button type="button" onClick={() => setActiveTab('advertising-access')}
+            aria-pressed={activeTab === 'advertising-access'}
+            className="px-3 py-2 font-semibold whitespace-nowrap text-sm md:text-base text-[var(--text-secondary)] aria-pressed:border-b-2 aria-pressed:border-[var(--brand-primary)]">
+            Advertising access
+          </button>}
           <button
             onClick={() => setActiveTab('payouts')}
             className={`px-3 py-2 font-semibold whitespace-nowrap text-sm md:text-base flex items-center gap-1.5 ${activeTab === 'payouts' ? 'border-b-2 border-[var(--brand-primary)] text-[var(--brand-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}
@@ -1208,7 +1214,7 @@ const AdminDashboard = () => {
           </button>}
           {isAdmin && <button onClick={() => setActiveTab('campaigns')} aria-pressed={activeTab === 'campaigns'}
             className="px-3 py-2 font-semibold whitespace-nowrap text-sm md:text-base text-[var(--text-secondary)] aria-pressed:border-b-2 aria-pressed:border-[var(--brand-primary)]">
-            Campaigns
+            Discount campaigns
           </button>}
           {isAdmin && (
             <button
@@ -2016,6 +2022,10 @@ const AdminDashboard = () => {
         )}
 
         {activeTab === 'campaigns' && isAdmin && <OfferCampaigns admin />}
+        {activeTab === 'advertising-access' && isAdmin && simulationSite() && (
+          <AdminSellerApplications advertisingOnly runAdminProtectedAction={runAdminProtectedAction}
+            adminStepUpConfig={adminStepUpConfig} />
+        )}
         {activeTab === 'finance' && isAdmin && <FinanceReview runAdminProtectedAction={runAdminProtectedAction}
           adminStepUpConfig={adminStepUpConfig} />}
         {activeTab === 'returns' && isAdmin && (

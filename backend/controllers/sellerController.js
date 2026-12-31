@@ -5,6 +5,8 @@ const Product          = require('../models/Product');
 const SellerEarning    = require('../models/SellerEarning');
 const Order            = require('../models/Order');
 const Notification     = require('../models/Notification');
+const { panError, gstError, registrationState } = require('../utils/sellerTax.mjs');
+const { planChange, commitChange } = require('../services/sellerChanges');
 const { encrypt }      = require('../utils/encryption');
 const { enqueueEmailJob } = require('../jobs/queueService');
 const cloudinary       = require('../utils/cloudinary');
@@ -12,6 +14,18 @@ const { getImageSignatureValidationError } = require('../utils/imageSignatures')
 const { normalizeHttpUrl } = require('../utils/safeUrls');
 const { logError, sendSafeServerError } = require('../utils/safeErrorLog');
 const mongoose         = require('mongoose');
+const crypto            = require('crypto');
+const SellerVerificationDocument = require('../models/SellerVerificationDocument');
+const SellerApplicationReviewEvent = require('../models/SellerApplicationReviewEvent');
+const SellerChangeRequest = require('../models/SellerChangeRequest');
+const applicationModel = req => req.query.change === '1' ? SellerChangeRequest : SellerApplication;
+const {
+  documentSummary, approvedDocuments, scopedChanges,
+  getDocuments,
+  recordUpload,
+  submitApplication,
+  reviewApplication,
+} = require('../services/sellerApplicationVerificationService');
 
 const sendSellerServerError = (res, error) =>
   sendSafeServerError(res, '[sellerController] request failed:', error, 'Unable to process seller request');
@@ -28,25 +42,9 @@ const SELLER_QUERY_MAX_TIME_MS = Math.max(100, Number(process.env.SELLER_QUERY_M
 const SELLER_APPLICATION_USER_SELECT = 'username name profileImage email isVerified createdAt';
 const STORE_BANNER_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const STORE_USERNAME_PATTERN = /^[a-zA-Z0-9_]{3,30}$/;
-const PUBLIC_STORE_PRODUCT_SELECT = 'title slug thumbnail price compareAtPrice type averageRating reviewCount stats createdAt';
-const SELLER_APPLICATION_STATUSES = new Set(['pending', 'approved', 'rejected', 'withdrawn']);
-
-const getSellerApprovalIneligibility = (user) => {
-  if (!user) return 'Applicant account no longer exists.';
-  if (user.isGuest || user.role === 'guest' || user.guestExpiresAt) {
-    return 'Guest accounts cannot be approved as sellers.';
-  }
-  if (!user.isVerified) {
-    return 'Applicant must still be verified before seller approval.';
-  }
-  if (user.isSeller) {
-    return 'Applicant is already approved as a seller.';
-  }
-  if (user.isActive === false || (user.suspendedUntil && new Date() < new Date(user.suspendedUntil))) {
-    return 'Suspended or inactive applicants cannot be approved as sellers.';
-  }
-  return '';
-};
+const { availableCard, cardStockFields } = require('../utils/purchaseVariant');
+const PUBLIC_STORE_PRODUCT_SELECT = cardStockFields + ' ' + 'title slug thumbnail price compareAtPrice type averageRating reviewCount stats createdAt';
+const SELLER_APPLICATION_STATUSES = new Set(['draft', 'pending', 'submitted', 'needs_info', 'approved', 'rejected', 'withdrawn']);
 
 const normalizePhone = (value = '') => String(value).replace(/[\s()-]/g, '');
 const normalizePan = (value = '') => String(value).trim().toUpperCase().replace(/\s+/g, '');
@@ -71,6 +69,12 @@ const maskPan = (value = '') => {
   return `${pan.slice(0, 3)}****${pan.slice(-3)}`;
 };
 
+const maskGstin = (value = '') => {
+  const gstin = String(value).trim().toUpperCase();
+  if (!gstin) return '';
+  return `${gstin.slice(0, 4)}********${gstin.slice(-3)}`;
+};
+
 const maskBankAccount = (value = '') => {
   const account = digitsOnly(value);
   if (!account) return '';
@@ -80,8 +84,8 @@ const maskBankAccount = (value = '') => {
 const maskUpi = (value = '') => {
   const upi = normalizeUpi(value);
   const [name, handle] = upi.split('@');
-  if (!name || !handle) return upi;
-  return `${name.slice(0, 2)}${name.length > 2 ? '***' : ''}@${handle}`;
+  if (!name || !handle) return '';
+  return (name.length > 2 ? name.slice(0, 2) : '') + '***@' + handle;
 };
 
 const check = (status, note = '', extra = {}) => ({
@@ -91,26 +95,18 @@ const check = (status, note = '', extra = {}) => ({
   ...extra,
 });
 
-const buildVerificationSummary = ({ payoutMethod, verificationProvider = 'manual' }) => {
-  const usesRazorpay = verificationProvider === 'razorpay';
-  return {
-  phone: usesRazorpay
-    ? check('verified', 'Phone/contact verification completed through Razorpay flow.')
-    : check('format_valid', 'Phone format passed. OTP/provider verification is still required.'),
-  pan: usesRazorpay
-    ? check('verified', 'Identity verification completed through Razorpay flow.')
-    : check('format_valid', 'PAN format passed. Provider verification is still required.'),
+// Local checks never establish identity, phone possession or account ownership.
+const buildVerificationSummary = ({ payoutMethod }) => ({
+  phone: check('format_valid', 'Phone format passed. Ownership still requires verification.'),
+  pan: check('format_valid', 'PAN format passed. Identity still requires verification.'),
   upi: payoutMethod?.type === 'upi'
-    ? check('format_valid', 'UPI format passed. Provider payout validation is still required.')
+    ? check('format_valid', 'UPI format passed. Account ownership still requires verification.')
     : check('not_started', 'UPI was not selected for payout.'),
   bank: payoutMethod?.type === 'bank'
-    ? check('format_valid', 'Bank account and IFSC format passed. Penny-drop verification is still required.')
+    ? check('format_valid', 'Bank format passed. Account ownership still requires verification.')
     : check('not_started', 'Bank payout was not selected.'),
-  digilocker: usesRazorpay
-    ? check('verified', 'Identity verification completed through Razorpay flow.')
-    : check('pending_provider', 'DigiLocker consent verification is provider-ready but not connected yet.'),
-  };
-};
+  digilocker: check('not_started', 'DigiLocker is not connected.'),
+});
 
 const validateSellerPayload = (payload = {}) => {
   const errors = [];
@@ -118,22 +114,22 @@ const validateSellerPayload = (payload = {}) => {
   const payoutMethod = payload.payoutMethod || {};
   const payoutType = payoutMethod.type || 'upi';
 
-  if (!String(payload.legalName || '').trim()) errors.push('Legal name is required.');
-  if (!['individual', 'company'].includes(payload.businessType)) errors.push('Business type is required.');
-  if (!String(payload.bio || '').trim()) errors.push('Please write a short bio about your store.');
-  if (!Array.isArray(payload.categories) || payload.categories.length === 0) errors.push('Select at least one product category.');
-  if (!isValidIndianPhone(payload.phone)) errors.push('Enter a valid Indian phone number.');
-  if (!String(payload.city || '').trim()) errors.push('City is required.');
-  if (!PAN_REGEX.test(panNumber)) errors.push('Enter a valid PAN number.');
+  if (!String(payload.legalName || '').trim()) errors.push({ field: 'legalName', message: 'Legal name is required.' });
+  if (!['individual', 'company'].includes(payload.businessType)) errors.push({ field: 'businessType', message: 'Business type is required.' });
+  if (!String(payload.bio || '').trim()) errors.push({ field: 'bio', message: 'Please write a short bio about your store.' });
+  if (!Array.isArray(payload.categories) || payload.categories.length === 0) errors.push({ field: 'categories', message: 'Select at least one product category.' });
+  if (!isValidIndianPhone(payload.phone)) errors.push({ field: 'phone', message: 'Enter a valid Indian phone number.' });
+  if (!String(payload.city || '').trim()) errors.push({ field: 'city', message: 'City is required.' });
+  if (!PAN_REGEX.test(panNumber)) errors.push({ field: 'panNumber', message: 'Enter a valid PAN number.' });
 
   if (!['upi', 'bank'].includes(payoutType)) {
-    errors.push('Select a valid payout method.');
+    errors.push({ field: 'payoutType', message: 'Select a valid payout method.' });
   } else if (payoutType === 'upi') {
-    if (!UPI_REGEX.test(normalizeUpi(payoutMethod.upiId))) errors.push('Enter a valid UPI ID.');
+    if (!UPI_REGEX.test(normalizeUpi(payoutMethod.upiId))) errors.push({ field: 'upiId', message: 'Enter a valid UPI ID.' });
   } else {
-    if (!String(payoutMethod.accountHolderName || '').trim()) errors.push('Account holder name is required.');
-    if (!isValidBankAccount(payoutMethod.bankAccount)) errors.push('Enter a valid bank account number.');
-    if (!IFSC_REGEX.test(normalizeIfsc(payoutMethod.ifsc))) errors.push('Enter a valid IFSC code.');
+    if (!String(payoutMethod.accountHolderName || '').trim()) errors.push({ field: 'accountHolderName', message: 'Account holder name is required.' });
+    if (!isValidBankAccount(payoutMethod.bankAccount)) errors.push({ field: 'bankAccount', message: 'Enter a valid bank account number.' });
+    if (!IFSC_REGEX.test(normalizeIfsc(payoutMethod.ifsc))) errors.push({ field: 'ifsc', message: 'Enter a valid IFSC code.' });
   }
 
   return errors;
@@ -163,13 +159,19 @@ const buildAttemptSnapshot = (application) => {
     payoutType,
     maskedPayout,
     verification: application.verification || {},
+    reviewItems: application.reviewItems || [],
+    faceMatchResult: application.faceMatchResult || null,
   };
 };
 
 const sanitizeApplication = (application) => {
   if (!application) return application;
   const obj = typeof application.toObject === 'function' ? application.toObject() : { ...application };
+  delete obj.evidenceAttempts;
+  delete obj.baseRevision;
+  delete obj.baseUpdatedAt;
   delete obj.panNumber;
+  delete obj.gstin;
   if (obj.payoutMethod) {
     if (obj.payoutMethod.upiId) obj.payoutMethod.upiId = maskUpi(obj.payoutMethod.upiId);
     delete obj.payoutMethod.bankAccount;
@@ -200,12 +202,11 @@ const sanitizeApplication = (application) => {
 const serializePublicStoreSettings = (settings) => {
   if (!settings) return null;
   const obj = typeof settings.toObject === 'function' ? settings.toObject() : { ...settings };
-  delete obj.sellerId;
-  delete obj.bannerPublicId;
-  delete obj.createdAt;
-  delete obj.updatedAt;
-  delete obj.__v;
-  return obj;
+  const { storeName, storeTitle, storeImage, bannerImage, bio, publicLocation, brandStory, theme, socialLinks, featuredProducts } = obj;
+  return {
+    storeName, storeTitle, storeImage, bannerImage, bio, publicLocation, brandStory, theme, socialLinks, featuredProducts,
+    stats: { averageRating: obj.stats?.averageRating, ratingCount: obj.stats?.ratingCount },
+  };
 };
 
 const notifyApplicant = async (userId, type, message) => {
@@ -237,17 +238,37 @@ exports.applyAsSeller = async (req, res) => {
       });
     }
 
-    if (req.user.isSeller) {
+    const change = req.query.change === '1';
+    if (change && !req.user.isSeller) return res.status(403).json({ message: 'Seller access required.' });
+    if (!change && req.user.isSeller) {
       return res.status(400).json({ success: false, message: 'You are already an approved seller.' });
     }
 
     const {
       legalName, businessName, businessType, categories, bio,
-      phone, city, state, country, panNumber, payoutMethod, verificationProvider, agreedToTerms,
+      phone, city, state, country, panNumber, gstin, tier, structureType, payoutMethod, verificationProvider, agreedToTerms,
     } = req.body;
 
-    if (!agreedToTerms) {
-      return res.status(400).json({ success: false, message: 'You must agree to the Seller Terms & Conditions.' });
+    const textFields = { legalName, businessName, bio, phone, city, state, country, panNumber, gstin,
+      upi: payoutMethod?.upiId, bank: payoutMethod?.bankAccount, ifsc: payoutMethod?.ifsc, holder: payoutMethod?.accountHolderName };
+    if (Object.values(textFields).some(value => value !== undefined &&
+        (typeof value !== 'string' || value.length > 500)) ||
+        !Array.isArray(categories) || categories.length > 50 ||
+        categories.some(category => typeof category !== 'string' || !category.trim() || category.length > 100)) {
+      return res.status(400).json({ message: 'Invalid seller details or categories.' });
+    }
+    if (req.body.status !== 'draft' || !['small', 'big'].includes(tier) || typeof agreedToTerms !== 'boolean') {
+      return res.status(400).json({ message: 'Save a draft with a seller tier before submitting evidence.' });
+    }
+    const selectedTier = tier;
+    const panIssue = panError(normalizePan(panNumber));
+    if (panIssue) return res.status(400).json({ message: panIssue, field: 'panNumber' });
+    const normalizedGstin = String(gstin || '').trim().toUpperCase();
+    if (tier === 'big' && !normalizedGstin) return res.status(400).json({ field: 'gstin', message: 'GSTIN is required for this tier.' });
+    if (normalizedGstin) {
+      if (!registrationState(state)) return res.status(400).json({ field: 'state', message: 'Select the state on your GST certificate.' });
+      const problem = gstError(normalizedGstin, state, normalizePan(panNumber));
+      if (problem) return res.status(400).json({ field: 'gstin', message: problem });
     }
 
     const normalizedPayoutMethod = {
@@ -273,16 +294,25 @@ exports.applyAsSeller = async (req, res) => {
     });
 
     if (validationErrors.length) {
-      return res.status(400).json({ success: false, message: validationErrors[0], errors: validationErrors });
+      return res.status(400).json({ success: false, ...validationErrors[0], errors: validationErrors.map(item => item.message) });
     }
 
-    const existing = await SellerApplication.findOne({ userId })
+    const base = change ? await SellerApplication.findOne({ userId, status: 'approved' })
+      .select('attemptNumber updatedAt __v maskedGstin').lean().maxTimeMS(SELLER_QUERY_MAX_TIME_MS) : null;
+    if (change && !base?.updatedAt) return res.status(409).json({ message: 'No current approval. Contact support.' });
+    if (base?.maskedGstin && !normalizedGstin) {
+      return res.status(400).json({ field: 'gstin', message: 'Include your current GSTIN in a full review.' });
+    }
+    const existing = await applicationModel(req).findOne({ userId })
       .maxTimeMS(SELLER_QUERY_MAX_TIME_MS);
     if (existing) {
-      if (existing.status === 'pending') {
+      if (existing.changeScope && existing.status === 'needs_info') {
+        return res.status(409).json({ message: 'Complete the requested correction in Settings.' });
+      }
+      if (['pending', 'submitted'].includes(existing.status)) {
         return res.status(400).json({ success: false, message: 'You already have a pending application.' });
       }
-      if (existing.status === 'approved') {
+      if (!change && existing.status === 'approved') {
         return res.status(400).json({ success: false, message: 'Your application was already approved.' });
       }
     }
@@ -299,12 +329,18 @@ exports.applyAsSeller = async (req, res) => {
       city: city || '',
       state: state || '',
       country: country || '',
-      status: 'pending',
-      agreedToTerms: true,
-      agreedAt: now,
-      lastSubmittedAt: now,
+      status: 'draft',
+      tier: selectedTier,
+      tierDeclaredAt: existing?.tierDeclaredAt || now,
+      reconciliationDueAt: existing?.reconciliationDueAt || new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000),
+      structureType: structureType === 'registered' ? 'registered' : businessType === 'company' ? 'registered' : 'individual',
+      agreedToTerms: Boolean(agreedToTerms),
+      agreedAt: agreedToTerms ? now : null,
+      lastSubmittedAt: null,
       panNumber: encrypt(normalizedPan),
       maskedPan: maskPan(normalizedPan),
+      gstin: normalizedGstin ? encrypt(normalizedGstin) : '',
+      maskedGstin: maskGstin(normalizedGstin),
       verificationProvider: selectedVerificationProvider,
       razorpayVerification: {
         status: verificationProvider === 'razorpay' ? 'pending_provider' : 'not_started',
@@ -329,35 +365,44 @@ exports.applyAsSeller = async (req, res) => {
     };
 
     let application;
-    let message = 'Application submitted! Team will review it shortly.';
+    let message = 'Application draft saved.';
 
-    if (existing && ['rejected', 'withdrawn'].includes(existing.status)) {
+    if (change && (!existing || ['approved', 'rejected', 'withdrawn'].includes(existing.status))) {
+      data.baseRevision = base.__v ?? 0;
+      data.baseUpdatedAt = base.updatedAt;
+      data._id = base._id;
+    }
+    if (existing && ['approved', 'rejected', 'withdrawn'].includes(existing.status)) {
       const priorAttempts = Array.isArray(existing.attemptHistory) ? existing.attemptHistory : [];
       existing.set({
         ...data,
-        attemptNumber: (existing.attemptNumber || 1) + 1,
+        ...(change && { changeScope: undefined, changeReason: undefined }),
+        attemptNumber: Math.max(existing.attemptNumber || 1, base?.attemptNumber || 0) + 1,
         reappliedAt: now,
         reviewedBy: null,
+        reviewItems: [],
+        faceMatchResult: { reviewerDecision: null },
         reviewNote: '',
         reviewedAt: null,
         attemptHistory: [...priorAttempts, buildAttemptSnapshot(existing)].slice(-10),
       });
       application = await existing.save();
-      message = `Application resubmitted as attempt #${application.attemptNumber}. Team will review it shortly.`;
+      message = 'New application draft saved.';
+    } else if (existing && existing.status === 'draft') {
+      existing.set(data);
+      application = await existing.save();
+      message = 'Seller application draft saved.';
+    } else if (existing && existing.status === 'needs_info') {
+      existing.set({ ...data, status: 'needs_info', lastSubmittedAt: existing.lastSubmittedAt });
+      application = await existing.save();
+      message = 'Application details updated. Upload the requested evidence and resubmit when ready.';
     } else {
-      application = await SellerApplication.create({
+      application = await applicationModel(req).create({
         ...data,
-        attemptNumber: 1,
+        attemptNumber: (base?.attemptNumber || 0) + 1,
         attemptHistory: [],
       });
     }
-
-    await User.findByIdAndUpdate(userId, { sellerAppliedAt: now });
-    await notifyApplicant(
-      userId,
-      'seller_application_submitted',
-      'Your seller application was submitted successfully. The Team will call and verify before you become a seller.'
-    );
 
     res.status(201).json({
       success: true,
@@ -365,23 +410,198 @@ exports.applyAsSeller = async (req, res) => {
       application: {
         _id: application._id,
         status: application.status,
+        revision: application.__v,
         attemptNumber: application.attemptNumber,
       },
     });
   } catch (error) {
+    if (error.name === 'VersionError' || error.code === 11000) return res.status(409).json({ message: 'Application changed. Refresh and retry.' });
     return sendSellerServerError(res, error);
   }
 };
 
 // GET /api/seller/application/status
 exports.getMyApplication = async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
   try {
-    const application = await SellerApplication.findOne({ userId: req.user._id })
+    const application = await applicationModel(req).findOne({ userId: req.user._id })
       .maxTimeMS(SELLER_QUERY_MAX_TIME_MS);
     if (!application) return res.json({ success: true, application: null });
 
-    res.json({ success: true, application: sanitizeApplication(application) });
+    const attempt = application.$isDefault('attemptNumber') ? null : application.attemptNumber;
+    const documents = attempt ? await approvedDocuments(application) : [];
+    res.json({ success: true, application: {
+      ...sanitizeApplication(application),
+      revision: application.__v ?? 0,
+      attemptNumber: attempt,
+      documents: attempt ? documentSummary(documents, application) : [],
+    } });
   } catch (error) {
+    return sendSellerServerError(res, error);
+  }
+};
+
+const allowedSellerVerificationMimes = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+const imageMimes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const validSellerVerificationBuffer = async (file) => {
+  const mime = String(file?.mimetype || '').toLowerCase();
+  if (!allowedSellerVerificationMimes.has(mime) || !Buffer.isBuffer(file?.buffer) || !file.buffer.length) return false;
+  if (mime === 'application/pdf') {
+    // Envelope check only. Treat PDFs as untrusted downloads even when well formed.
+    return /^%PDF-(1\.[0-7]|2\.0)[\r\n]/.test(file.buffer.subarray(0, 12).toString('latin1')) &&
+      /startxref\s+\d+\s+%%EOF\s*$/.test(file.buffer.subarray(-1024).toString('latin1'));
+  }
+  if (getImageSignatureValidationError(file, imageMimes)) return false;
+  try {
+    const input = require('sharp')(file.buffer, { limitInputPixels: 25_000_000, failOn: 'warning' });
+    const metadata = await input.metadata();
+    if ('image/' + metadata.format !== mime || metadata.pages > 1) return false;
+    // Decode to a small validation buffer. Upload and hash the original bytes.
+    await input.resize(1, 1, { fit: 'fill' }).raw().toBuffer();
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+async function uploadPrivateEvidence(file, docType, captureMethod) {
+  const resourceType = file.mimetype === 'application/pdf' ? 'raw' : 'image';
+  const storageType = resourceType === 'raw' ? 'authenticated_raw' : 'authenticated_image';
+  const result = await new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream({
+      public_id: 'lekhon/seller-verification/' + crypto.randomUUID() + (resourceType === 'raw' ? '.pdf' : ''),
+      overwrite: false,
+      timeout: 20000,
+      resource_type: resourceType,
+      type: 'authenticated',
+    }, (error, value) => error ? reject(error) : resolve(value));
+    stream.end(file.buffer);
+  });
+  return {
+    docType,
+    storageKey: result.public_id,
+    storageType,
+    // Do not persist filenames, which may contain legal names or identifiers.
+    mimeType: file.mimetype,
+    byteSize: file.size,
+    sha256: crypto.createHash('sha256').update(file.buffer).digest('hex'),
+    captureMethod,
+    capturedAt: captureMethod === 'camera' ? new Date() : null,
+  };
+}
+
+// One targeted request contains only the new value and its evidence.
+exports.submitSellerChange = async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const uploaded = [];
+  let committed = false;
+  try {
+    if (!req.is('multipart/form-data') || !req.body) return res.status(400).json({ message: 'Select a change and try again.' });
+    const plan = await planChange(req.user, req.body);
+    const required = scopedChanges[plan.scope].docs;
+    const files = req.files || {};
+    const extra = Object.keys(files).find(key => !required.includes(key));
+    if (extra) return res.status(400).json({ field: 'changeScope', message: 'Only attach files needed for this change.' });
+    for (const type of required) {
+      const file = files[type]?.[0];
+      if (!file || type === 'selfie' && file.mimetype === 'application/pdf' || !await validSellerVerificationBuffer(file)) {
+        return res.status(400).json({ field: type, message: 'Choose a valid still image or a supported document up to 3 MB.' });
+      }
+    }
+    for (const type of required) {
+      uploaded.push(await uploadPrivateEvidence(files[type][0], type, type === 'selfie' ? 'camera' : 'upload'));
+    }
+    const application = await commitChange(plan, uploaded);
+    committed = true;
+    return res.status(201).json({ success: true, application: sanitizeApplication(application) });
+  } catch (error) {
+    if (!committed && !error.hasErrorLabel?.('UnknownTransactionCommitResult')) {
+      for (const file of uploaded) {
+        await cloudinary.uploader.destroy(file.storageKey, { type: 'authenticated',
+          resource_type: file.storageType === 'authenticated_raw' ? 'raw' : 'image',
+        }).catch(() => console.warn('[seller-review] Private upload cleanup failed'));
+      }
+    }
+    if (error.sellerInput) return res.status(error.status).json({ field: error.field, message: error.message });
+    if (error.code === 11000 || error.name === 'VersionError') {
+      return res.status(409).json({ message: 'Your request changed. Reload its status before retrying.' });
+    }
+    return sendSellerServerError(res, error);
+  }
+};
+
+// POST /api/seller/application/documents
+exports.uploadSellerVerificationDocument = async (req, res) => {
+  let uploadedPublicId = '';
+  try {
+    const docType = String(req.body.docType || '').trim();
+    const captureMethod = req.body.captureMethod === 'camera' ? 'camera' : 'upload';
+    if (!['pan', 'id_proof', 'gst_certificate', 'bank_proof', 'selfie'].includes(docType)) {
+      return res.status(400).json({ success: false, message: 'Invalid verification document type.' });
+    }
+    if (!req.file || !allowedSellerVerificationMimes.has(req.file.mimetype)) {
+      return res.status(400).json({ success: false, message: 'Upload a valid JPG, PNG, WEBP or PDF document.' });
+    }
+    if (docType === 'selfie' && (!imageMimes.has(req.file.mimetype) || captureMethod !== 'camera')) {
+      return res.status(400).json({ success: false, message: 'Selfies must be captured with the live camera.' });
+    }
+
+    const application = await applicationModel(req).findOne({ userId: req.user._id })
+      .maxTimeMS(SELLER_QUERY_MAX_TIME_MS);
+    if (!application || !['draft', 'needs_info'].includes(application.status)) {
+      return res.status(409).json({ success: false, message: 'The application is not accepting verification evidence.' });
+    }
+    if (application.changeScope) return res.status(409).json({ message: 'Use the selected change workflow.' });
+    if (docType === 'gst_certificate' && application.tier !== 'big' && !application.maskedGstin) {
+      return res.status(400).json({ success: false, message: 'Add your GSTIN before uploading a GST certificate.' });
+    }
+
+    const attemptNumber = application.status === 'needs_info' ? application.attemptNumber + 1 : application.attemptNumber;
+    if (String(attemptNumber) !== req.body.attemptNumber || String(application.__v) !== req.body.revision) {
+      return res.status(409).json({ message: 'Application changed. Refresh before uploading.' });
+    }
+    if (!await validSellerVerificationBuffer(req.file)) {
+      return res.status(400).json({ message: 'The file is damaged or unsupported. Use a single image up to 25 megapixels or a PDF.' });
+    }
+    const metadata = await uploadPrivateEvidence(req.file, docType, captureMethod);
+    uploadedPublicId = metadata.storageKey;
+    const document = await recordUpload(application, metadata);
+    uploadedPublicId = '';
+    const documents = await getDocuments(application._id, attemptNumber);
+    return res.status(201).json({
+      success: true,
+      revision: application.__v + 1,
+      document: { _id: document._id, docType: document.docType, attemptNumber: document.attemptNumber, status: document.status },
+      documents: documentSummary(documents, application, attemptNumber),
+    });
+  } catch (error) {
+    // Preserve a file on uncertain commit rather than breaking a stored reference.
+    if (uploadedPublicId && !error.hasErrorLabel?.('UnknownTransactionCommitResult')) {
+      await cloudinary.uploader.destroy(uploadedPublicId, {
+        type: 'authenticated', resource_type: req.file?.mimetype === 'application/pdf' ? 'raw' : 'image',
+      }).catch(() => console.warn('[seller-review] Private upload cleanup failed'));
+    }
+    if (error.status === 409) return res.status(409).json({ message: error.message });
+    return sendSellerServerError(res, error);
+  }
+};
+
+// POST /api/seller/application/submit
+exports.submitMyApplication = async (req, res) => {
+  try {
+    const application = await applicationModel(req).findOne({ userId: req.user._id })
+      .maxTimeMS(SELLER_QUERY_MAX_TIME_MS);
+    if (!application) return res.status(404).json({ success: false, message: 'No seller application found.' });
+    const submitted = await submitApplication(application._id, req.user._id, req.body?.attemptNumber,
+      req.query.change === '1', req.body?.revision);
+    const documents = await getDocuments(submitted._id, submitted.attemptNumber);
+    res.json({ success: true, message: 'Seller application submitted for review.', application: {
+      ...sanitizeApplication(submitted),
+      documents: documentSummary(documents, submitted),
+    } });
+  } catch (error) {
+    const status = Number(error.status) || 500;
+    if (status !== 500) return res.status(status).json({ success: false, message: error.message });
     return sendSellerServerError(res, error);
   }
 };
@@ -392,6 +612,7 @@ exports.getMyApplication = async (req, res) => {
 
 // GET /api/seller/store/settings
 exports.getStoreSettings = async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
   try {
     if (req.query.summary === '1') {
       const [store, application] = await Promise.all([
@@ -406,7 +627,7 @@ exports.getStoreSettings = async (req, res) => {
     }
     let settings = await StoreSettings.findOne({ sellerId: req.user._id })
       .maxTimeMS(STORE_QUERY_MAX_TIME_MS);
-    if (!settings) settings = await StoreSettings.create({ sellerId: req.user._id });
+    if (!settings) settings = new StoreSettings({ sellerId: req.user._id });
     res.json({ success: true, settings });
   } catch (error) {
     return sendSellerServerError(res, error);
@@ -415,9 +636,33 @@ exports.getStoreSettings = async (req, res) => {
 
 // PUT /api/seller/store/settings
 exports.updateStoreSettings = async (req, res) => {
-  let uploadedBannerPublicId = '';
+  const uploaded = [];
+  const retired = [];
+  let saving = false;
+  const dispose = async ids => {
+    for (const id of ids) {
+      try { await cloudinary.uploader.destroy(id, { invalidate: true }); }
+      catch { console.warn('[store-settings] Image cleanup needs review'); }
+    }
+  };
   try {
-    const { storeName, bio, publicLocation, theme, socialLinks, featuredProducts } = req.body;
+    const { storeName, storeTitle, bio, brandStory, publicLocation, theme, socialLinks, featuredProducts } = req.body;
+    let revision = req.body.revision;
+    if (req.is('multipart/form-data') && typeof revision === 'string' && /^\d+$/.test(revision)) revision = Number(revision);
+    const assets = [
+      ['banner', 'bannerImage', 'bannerPublicId', 'removeBanner', 'store-banners', 1400, 420],
+      ['storeImage', 'storeImage', 'storeImagePublicId', 'removeStoreImage', 'store-photos', 640, 640],
+    ];
+    const remove = key => req.body[key] === true || req.body[key] === 'true';
+    if (assets.some(([key, , , flag]) => req.files?.[key] || remove(flag)) && !Number.isSafeInteger(revision)) {
+      return res.status(400).json({ message: 'Refresh your store before changing images.' });
+    }
+    for (const [field, limit] of Object.entries({ storeName: 80, storeTitle: 100, bio: 300, brandStory: 1200 })) {
+      const value = req.body[field];
+      if (value !== undefined && (typeof value !== 'string' || value.length > limit)) {
+        return res.status(400).json({ message: 'Invalid storefront text.' });
+      }
+    }
     if (publicLocation !== undefined &&
         (typeof publicLocation !== 'string' || publicLocation.trim().length > 80 || /[\x00-\x1f\x7f]/.test(publicLocation))) {
       return res.status(400).json({ success: false, message: 'Enter a public store location of up to 80 characters.' });
@@ -427,7 +672,12 @@ exports.updateStoreSettings = async (req, res) => {
       .maxTimeMS(STORE_QUERY_MAX_TIME_MS);
     if (!settings) settings = new StoreSettings({ sellerId: req.user._id });
 
-    if (storeName !== undefined) settings.storeName = String(storeName || '').trim().slice(0, 80);
+    if (revision !== undefined && revision !== (settings.__v ?? 0)) {
+      return res.status(409).json({ message: 'Store settings changed. Refresh before saving.' });
+    }
+    if (storeTitle !== undefined) settings.storeTitle = storeTitle.trim();
+    if (brandStory !== undefined) settings.brandStory = brandStory.trim();
+    if (storeName !== undefined) settings.storeName = storeName.trim();
     if (bio !== undefined) settings.bio = String(bio || '').trim().slice(0, 300);
     if (publicLocation !== undefined) settings.publicLocation = publicLocation.trim();
     if (theme !== undefined) {
@@ -441,7 +691,12 @@ exports.updateStoreSettings = async (req, res) => {
       const nextSocialLinks = { ...(settings.socialLinks?.toObject?.() || settings.socialLinks || {}) };
       for (const key of SOCIAL_LINK_KEYS) {
         if (Object.prototype.hasOwnProperty.call(incomingSocialLinks, key)) {
-          nextSocialLinks[key] = normalizeHttpUrl(incomingSocialLinks[key], { maxLength: 200 });
+          const value = incomingSocialLinks[key];
+          const url = typeof value === 'string' && value.length <= 200 ? normalizeHttpUrl(value, { maxLength: 2048 }) : '';
+          if (typeof value !== 'string' || (value.trim() && (!url || url.length > 200 || new URL(url).username || new URL(url).password))) {
+            return res.status(400).json({ message: 'Enter a valid public URL for ' + key + '.' });
+          }
+          nextSocialLinks[key] = url;
         }
       }
       settings.socialLinks = nextSocialLinks;
@@ -466,35 +721,51 @@ exports.updateStoreSettings = async (req, res) => {
       settings.featuredProducts = productIds;
     }
 
-    let previousBannerPublicId = '';
-    // Optional banner upload (multer single file via req.file)
-    if (req.file) {
-      const signatureError = getImageSignatureValidationError(req.file, STORE_BANNER_IMAGE_MIME_TYPES);
-      if (signatureError) {
-        return res.status(400).json({ success: false, message: signatureError });
+    // Validate both inputs before touching storage. Public derivatives contain no source metadata.
+    const prepared = [];
+    for (const [key, url, id, flag, folder, width, height] of assets) {
+      const file = req.files?.[key]?.[0];
+      if (!file && !remove(flag)) continue;
+      if (file && remove(flag)) return res.status(400).json({ message: 'Choose either replace or remove.' });
+      if (settings[id]) retired.push(settings[id]);
+      if (!file) {
+        settings[url] = '';
+        settings[id] = '';
+        continue;
       }
-      previousBannerPublicId = settings.bannerPublicId;
+      try {
+        if (getImageSignatureValidationError(file, STORE_BANNER_IMAGE_MIME_TYPES)) throw new Error('format');
+        const image = require('sharp')(file.buffer, { limitInputPixels: 25000000, failOn: 'warning' });
+        const meta = await image.metadata();
+        if (meta.pages > 1 || 'image/' + meta.format !== file.mimetype) throw new Error('format');
+        const bytes = await image.rotate().resize(width, height, { fit: 'cover' }).webp({ quality: 88 }).toBuffer();
+        prepared.push({ bytes, url, id, folder });
+      } catch {
+        return res.status(400).json({ message: 'Use a valid still image up to 25 megapixels.' });
+      }
+    }
+    for (const { bytes, url, id, folder } of prepared) {
       const result = await new Promise((resolve, reject) => {
-        const stream = cloudinary.uploader.upload_stream(
-          { folder: 'lekhon/store-banners', transformation: [{ width: 1400, crop: 'limit' }] },
-          (err, r) => (err ? reject(err) : resolve(r))
-        );
-        stream.end(req.file.buffer);
+        cloudinary.uploader.upload_stream(
+          { folder: 'lekhon/' + folder, overwrite: false, resource_type: 'image', timeout: 20000 },
+          (error, value) => error ? reject(error) : resolve(value)
+        ).end(bytes);
       });
-      uploadedBannerPublicId = result.public_id;
-      settings.bannerImage    = result.secure_url;
-      settings.bannerPublicId = result.public_id;
+      uploaded.push(result.public_id);
+      settings[url] = result.secure_url;
+      settings[id] = result.public_id;
     }
-
+    saving = true;
     await settings.save();
-    uploadedBannerPublicId = '';
-    if (previousBannerPublicId) {
-      await cloudinary.uploader.destroy(previousBannerPublicId).catch(() => {});
-    }
+    await dispose(retired);
     res.json({ success: true, settings });
   } catch (error) {
-    if (uploadedBannerPublicId) {
-      await cloudinary.uploader.destroy(uploadedBannerPublicId).catch(() => {});
+    // On an ambiguous write keep the new media until its references can be reconciled.
+    if (!saving || ['VersionError', 'ValidationError'].includes(error.name) || error.code === 11000) {
+      await dispose(uploaded);
+    } else if (uploaded.length) console.warn('[store-settings] Verify image references after uncertain save');
+    if (error.name === 'VersionError' || error.code === 11000) {
+      return res.status(409).json({ message: 'Store settings changed. Refresh before saving.' });
     }
     return sendSellerServerError(res, error);
   }
@@ -517,7 +788,7 @@ exports.getStoreByUsername = async (req, res) => {
     const settings = await StoreSettings.findOne({ sellerId: user._id })
       .populate({
         path: 'featuredProducts',
-        match: { status: 'active' },
+        match: { status: 'active', sellerId: user._id },
         select: PUBLIC_STORE_PRODUCT_SELECT,
         options: {
           sort: { 'stats.sales': -1, createdAt: -1 },
@@ -535,7 +806,9 @@ exports.getStoreByUsername = async (req, res) => {
       .maxTimeMS(STORE_QUERY_MAX_TIME_MS)
       .lean();
 
-    res.json({ success: true, seller: user, settings: serializePublicStoreSettings(settings), products });
+    if (settings?.featuredProducts) settings.featuredProducts = settings.featuredProducts.map(availableCard).filter(Boolean);
+    res.json({ success: true, seller: user, settings: serializePublicStoreSettings(settings),
+      products: products.map(availableCard).filter(Boolean) });
   } catch (error) {
     return sendSellerServerError(res, error);
   }
@@ -545,6 +818,12 @@ exports.getStoreByUsername = async (req, res) => {
 exports.getSellerStats = async (req, res) => {
   try {
     const sellerId = req.user._id;
+    const countPending = () => Order.countDocuments(require('../services/sellerDispatch').pendingFor(sellerId))
+      .maxTimeMS(SELLER_QUERY_MAX_TIME_MS);
+    if (req.query?.summary === 'pending') {
+      res.set('Cache-Control', 'private, no-store');
+      return res.json({ success: true, stats: { pendingOrders: await countPending() } });
+    }
     const sellerObjectId = new mongoose.Types.ObjectId(String(sellerId));
     const revenueStatuses = ['paid', 'processing', 'shipped', 'delivered', 'completed'];
     const revenueWindowEnd = new Date();
@@ -555,12 +834,9 @@ exports.getSellerStats = async (req, res) => {
         .maxTimeMS(SELLER_QUERY_MAX_TIME_MS),
       Product.countDocuments({ sellerId, status: 'active' })
         .maxTimeMS(SELLER_QUERY_MAX_TIME_MS),
-      Order.countDocuments({
-        'items.sellerId': sellerId,
-        status: { $in: ['paid', 'processing'] },
-      }).maxTimeMS(SELLER_QUERY_MAX_TIME_MS),
+      countPending(),
       Order.aggregate([
-        { $match: { 'items.sellerId': sellerObjectId, currency: 'INR', status: { $in: revenueStatuses } } },
+        { $match: { 'items.sellerId': sellerObjectId, currency: 'INR', replacementForOrderId: null, status: { $in: revenueStatuses } } },
         // One row per order. Use the booked seller gross on orders with return
         // cases, since only confirmed refunds change the earning.
         { $project: {
@@ -629,27 +905,49 @@ exports.getSellerStats = async (req, res) => {
 
 // GET /api/admin/seller-applications
 exports.getSellerApplications = async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
   try {
+    if (req.query.change === '1' && req.user.role !== 'admin') {
+      return res.status(403).json({ message: 'Admin access required for private seller changes.' });
+    }
     const { status = 'pending', page = 1, limit = 20 } = req.query;
     const normalizedStatus = String(status || 'pending').trim().toLowerCase();
     if (normalizedStatus !== 'all' && !SELLER_APPLICATION_STATUSES.has(normalizedStatus)) {
       return res.status(400).json({ success: false, message: 'Invalid seller application status.' });
     }
     const pagination = boundedPage({ page, limit }, MAX_SELLER_APP_PAGE_LIMIT);
-    const query = normalizedStatus === 'all' ? {} : { status: normalizedStatus };
+    const query = normalizedStatus === 'all'
+      ? {}
+      : normalizedStatus === 'pending'
+        ? { status: { $in: ['pending', 'submitted', 'needs_info'] } }
+        : { status: normalizedStatus };
 
     const [applications, total] = await Promise.all([
-      SellerApplication.find(query)
+      applicationModel(req).find(query)
         .populate('userId', SELLER_APPLICATION_USER_SELECT)
         .populate('reviewedBy', 'username name')
         .sort({ createdAt: -1 })
         .skip(pagination.skip)
         .limit(pagination.limit)
         .maxTimeMS(SELLER_QUERY_MAX_TIME_MS),
-      SellerApplication.countDocuments(query).maxTimeMS(SELLER_QUERY_MAX_TIME_MS),
+      applicationModel(req).countDocuments(query).maxTimeMS(SELLER_QUERY_MAX_TIME_MS),
     ]);
 
-    const safe = applications.map(sanitizeApplication);
+    res.set('Cache-Control', 'private, no-store');
+    const attempts = applications.filter(a => !a.$isDefault('attemptNumber'))
+      .map(a => ({ applicationId: a._id, userId: a.userId?._id,
+        attemptNumber: a.evidenceAttempts?.size && a.status === 'approved'
+          ? { $in: [...new Set(a.evidenceAttempts.values())] } : a.attemptNumber }));
+    const docs = attempts.length ? await SellerVerificationDocument.find({ $or: attempts, status: { $ne: 'superseded' } })
+      .select('applicationId userId attemptNumber docType status captureMethod createdAt reviewedAt validUntil')
+      .maxTimeMS(SELLER_QUERY_MAX_TIME_MS).lean() : [];
+    const safe = applications.map(application => {
+      const attemptNumber = application.$isDefault('attemptNumber') ? null : application.attemptNumber;
+      return {
+        ...sanitizeApplication(application), attemptNumber,
+        documents: attemptNumber ? documentSummary(docs.filter(d => d.applicationId.equals(application._id)), application) : [],
+      };
+    });
 
     res.json({ success: true, applications: safe, total, page: pagination.page });
   } catch (error) {
@@ -661,78 +959,64 @@ exports.getSellerApplications = async (req, res) => {
 // PUT /api/admin/seller-applications/:id/reject
 exports.reviewSellerApplication = async (req, res) => {
   try {
-    const action     = req.path.includes('approve') ? 'approved' : 'rejected';
-    const reviewNote = String(req.body.reviewNote || '').trim().slice(0, 1000);
+    const action = req.path.includes('approve') ? 'approved' : req.path.includes('needs-info') ? 'needs_info' : 'rejected';
+    if (req.body.reviewNote != null && (typeof req.body.reviewNote !== 'string' || req.body.reviewNote.length > 1000)) {
+      return res.status(400).json({ message: 'Write a review message of up to 1,000 characters.' });
+    }
+    const reviewNote = (req.body.reviewNote || '').trim();
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ success: false, message: 'Invalid application id.' });
     }
 
-    const application = await SellerApplication.findById(req.params.id)
-      .populate('userId', SELLER_APPLICATION_USER_SELECT)
+    const change = req.query.change === '1';
+    const reviewResult = await reviewApplication({
+      change, confirmed: req.body.confirmed,
+      applicationId: req.params.id,
+      reviewerId: req.user._id,
+      attemptNumber: req.body.attemptNumber,
+      action,
+      reason: reviewNote,
+      items: req.body.items,
+    });
+    const application = reviewResult.application;
+    if (change) {
+      return res.json({ success: true, message: 'Seller change ' + action + '.', application: sanitizeApplication(application) });
+    }
+    if (reviewResult.alreadyApplied) {
+      return res.json({ success: true, message: `Application ${action} already recorded.`, application: sanitizeApplication(application) });
+    }
+    const applicant = await User.findById(application.userId)
+      .select('username email')
       .maxTimeMS(SELLER_QUERY_MAX_TIME_MS);
-    if (!application) return res.status(404).json({ success: false, message: 'Application not found.' });
-    if (application.status !== 'pending') {
-      return res.status(400).json({ success: false, message: `Application already ${application.status}.` });
-    }
-
-    const applicantId = application.userId?._id || application.userId;
-    const applicant = applicantId
-      ? await User.findById(applicantId)
-        .select('username email isVerified isSeller isGuest role guestExpiresAt isActive suspendedUntil')
-        .maxTimeMS(SELLER_QUERY_MAX_TIME_MS)
-      : null;
-    if (!applicant) {
-      return res.status(409).json({ success: false, message: 'Applicant account no longer exists.' });
-    }
-
-    if (action === 'approved') {
-      const ineligibleReason = getSellerApprovalIneligibility(applicant);
-      if (ineligibleReason) {
-        return res.status(409).json({ success: false, message: ineligibleReason });
-      }
-    }
-
-    application.status     = action;
-    application.reviewedBy = req.user._id;
-    application.reviewNote = reviewNote;
-    application.reviewedAt = new Date();
-    await application.save();
-
-    if (action === 'approved') {
-      applicant.isSeller = true;
-      applicant.sellerApprovedAt = new Date();
-      await applicant.save();
-      // Ensure store settings document exists
-      await StoreSettings.findOneAndUpdate(
-        { sellerId: applicant._id },
-        {
-          $setOnInsert: {
-            sellerId:  applicant._id,
-            storeName: application.businessName || application.legalName,
-          },
-        },
-        { upsert: true, returnDocument: 'after' }
-      ).maxTimeMS(SELLER_QUERY_MAX_TIME_MS);
-    }
+    if (!applicant) return res.status(409).json({ success: false, message: 'Applicant account no longer exists.' });
 
     // Real-time socket notification
     const io        = req.app.get('io');
-    const socketEvt = action === 'approved' ? 'notification:seller_approved' : 'notification:seller_rejected';
+    const socketEvt = action === 'approved'
+      ? 'notification:seller_approved'
+      : action === 'needs_info' ? 'notification:seller_needs_info' : 'notification:seller_rejected';
     if (io) io.to(`user:${applicant._id}`).emit(socketEvt, {
       message: action === 'approved'
         ? 'Your seller application has been approved! You can now list products.'
-        : `Your seller application was not approved. ${reviewNote ? 'Reason: ' + reviewNote : 'Please contact support.'}`,
+        : action === 'needs_info'
+          ? `More information is needed for your seller application. ${reviewNote}`
+          : `Your seller application was not approved. ${reviewNote ? 'Reason: ' + reviewNote : 'Please contact support.'}`,
     });
 
     // Queue email (add cases to queueService switch — see patches/queueService.patch.js)
-    await enqueueEmailJob(action === 'approved' ? 'seller-approved' : 'seller-rejected', {
-      email:      applicant.email,
-      username:   applicant.username,
-      reviewNote,
-    });
+    if (action !== 'needs_info') {
+      await enqueueEmailJob(action === 'approved' ? 'seller-approved' : 'seller-rejected', {
+        email: applicant.email,
+        username: applicant.username,
+        reviewNote,
+      });
+    }
 
     res.json({ success: true, message: `Application ${action}.`, application: sanitizeApplication(application) });
   } catch (error) {
+    if (Number(error.status) >= 400 && Number(error.status) < 500) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
     return sendSellerServerError(res, error);
   }
 };
@@ -740,22 +1024,44 @@ exports.reviewSellerApplication = async (req, res) => {
 // PATCH /api/seller/application/withdraw
 exports.withdrawMyApplication = async (req, res) => {
   try {
-    const application = await SellerApplication.findOne({ userId: req.user._id })
+    const application = await applicationModel(req).findOne({ userId: req.user._id })
       .maxTimeMS(SELLER_QUERY_MAX_TIME_MS);
     if (!application) {
       return res.status(404).json({ success: false, message: 'No seller application found.' });
     }
-    if (application.status !== 'pending') {
-      return res.status(400).json({ success: false, message: `Only pending applications can be withdrawn. Current status: ${application.status}.` });
+    if (!['draft', 'pending', 'submitted', 'needs_info'].includes(application.status)) {
+      return res.status(400).json({ success: false, message: `Only an active application can be withdrawn. Current status: ${application.status}.` });
     }
 
+    if (req.body?.attemptNumber !== application.attemptNumber) {
+      return res.status(409).json({ message: 'Application changed. Refresh before withdrawing.' });
+    }
+    if (application.$isDefault('attemptNumber')) {
+      return res.status(409).json({ message: 'This older record needs manual review.' });
+    }
+    const reviewedAttempt = application.attemptNumber;
+    if (application.status === 'needs_info') application.attemptNumber++;
     application.status = 'withdrawn';
     application.reviewNote = 'Withdrawn by applicant.';
     application.reviewedAt = new Date();
-    await application.save();
+    await mongoose.connection.transaction(async session => {
+      await application.save({ session });
+      const change = req.query.change === '1';
+      if (!change) await User.updateOne({ _id: req.user._id }, { $set: { sellerAppliedAt: null } }, { session });
+      const submitted = await SellerApplicationReviewEvent.findOne({
+        eventKey: application._id + ':' + reviewedAttempt + ':submitted', userId: req.user._id, change,
+      }).select('caseReference').session(session).lean();
+      await SellerApplicationReviewEvent.create([{
+        caseReference: SellerApplicationReviewEvent.referenceFor(submitted) || undefined,
+        eventKey: application._id + ':' + application.attemptNumber + ':withdrawn',
+        applicationId: application._id, userId: req.user._id, attemptNumber: application.attemptNumber,
+        action: 'withdrawn', change, snapshot: { status: application.status, changeScope: application.changeScope },
+      }], { session });
+    });
 
-    await User.findByIdAndUpdate(req.user._id, { sellerAppliedAt: null })
-      .maxTimeMS(SELLER_QUERY_MAX_TIME_MS);
+    if (req.query.change === '1') {
+      return res.json({ success: true, message: 'Change withdrawn. Approved details are unchanged.', application: sanitizeApplication(application) });
+    }
     await notifyApplicant(
       req.user._id,
       'seller_application_withdrawn',

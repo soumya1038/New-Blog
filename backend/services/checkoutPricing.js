@@ -19,14 +19,64 @@ function readCodes(single, multiple, size) {
   return codes;
 }
 
-const clean = (value, limit) => String(value || '').replace(/\0/g, '').trim().slice(0, limit);
-const sanitizeShippingAddress = (address = {}) => ({
-  name: clean(address.name, 120), phone: clean(address.phone, 40),
-  addressLine1: clean(address.addressLine1, 220), addressLine2: clean(address.addressLine2, 220),
-  city: clean(address.city, 100),
-  ...(address.district && { district: clean(address.district, 100) }),
-  state: clean(address.state, 100), pin: clean(address.pin, 20), country: clean(address.country || 'India', 80),
-});
+const addressLimits = { name: 120, phone: 40, addressLine1: 220, addressLine2: 220, city: 100,
+  district: 100, state: 100, pin: 20, country: 80 };
+const clean = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
+function sanitizeShippingAddress(raw) {
+  const address = {};
+  for (const [key, limit] of Object.entries(addressLimits)) {
+    if (key !== 'district' || raw?.district) address[key] = clean(raw?.[key], limit);
+  }
+  address.country ||= 'India';
+  return address;
+}
+
+const badAddress = (field, message) => {
+  throw Object.assign(new Error(message), { deliveryField: field });
+};
+
+// The server-loaded product type determines whether delivery is required.
+// Check raw fields before accepting a normalized address in a paid or free order.
+function validateDelivery(products, raw, address) {
+  if (products.some(p => p.type === 'service') &&
+      products.some(p => p.type !== 'service' || String(p.sellerId) !== String(products[0].sellerId))) {
+    invalid('Check out services separately, one store at a time.');
+  }
+  const physical = products.filter(p => p.type === 'physical');
+  if (!physical.length) return null;
+  for (const [key, limit] of Object.entries(addressLimits)) {
+    const value = raw?.[key];
+    if (value === undefined && (key === 'addressLine2' || key === 'district')) continue;
+    if (typeof value !== 'string' || value.length > limit || /[\x00-\x1f\x7f]/.test(value)) {
+      badAddress(key, 'Check this delivery field and use up to ' + limit + ' characters.');
+    }
+    if (key !== 'addressLine2' && key !== 'district' && !value.trim()) {
+      badAddress(key, 'Complete this field for delivery.');
+    }
+  }
+  const domestic = /^(in|india)$/i.test(address.country);
+  if (!domestic && physical.some(p => p.qcManaged || !p.physical?.shippingZones?.includes('Worldwide'))) {
+    badAddress('country', 'One or more items can only be delivered within India.');
+  }
+  const phone = address.phone.replace(/[ ()-]/g, '');
+  if (!(domestic ? /^(?:\+?91|0)?[1-9]\d{9}$/ : /^\+?\d{7,15}$/).test(phone)) {
+    badAddress('phone', domestic ? 'Enter a 10-digit delivery phone number, optionally with +91.' : 'Check the delivery phone number.');
+  }
+  if (!domestic) return null;
+  if (!/^[1-9]\d{5}$/.test(address.pin)) badAddress('pin', 'Enter a six-digit delivery PIN.');
+  let region;
+  try {
+    region = resolveDeliveryRegion(address.pin, normalizeDistrict(address.district));
+  } catch (error) {
+    if (error.field === 'district') badAddress('district', 'Enter the postal district for this shared PIN.');
+    if (error.field === 'pincode') badAddress('pin', 'Check the delivery PIN against your postal address.');
+    throw error;
+  }
+  if (region.state.toLowerCase() !== address.state.toLowerCase()) {
+    badAddress('state', 'The state does not match this PIN and district.');
+  }
+  return { deliveryState: region.state, directoryVersion: region.directoryVersion };
+}
 
 // Preview and reservation both consume server-loaded products and exact variant prices.
 async function priceCheckout({ items, products, codes, buyerId, address, floors = new Map(), session = null }, batch) {
@@ -111,4 +161,4 @@ async function priceCheckout({ items, products, codes, buyerId, address, floors 
   return { claims, coupons, settlement, eligibleSubtotal: eligibleSubtotal / 100, breakdown, lines, couponQuote };
 }
 
-module.exports = { readCodes, sanitizeShippingAddress, priceCheckout };
+module.exports = { readCodes, sanitizeShippingAddress, validateDelivery, priceCheckout };

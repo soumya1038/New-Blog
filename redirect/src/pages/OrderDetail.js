@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useContext } from 'react';
-import { useParams, Link, useNavigate }      from 'react-router-dom';
+import { useParams, Link, useNavigate, useSearchParams }      from 'react-router-dom';
 import { AuthContext }          from '../context/AuthContext';
 import api                      from '../services/api';
 import { FaChevronDown, FaChevronUp, FaCommentDots, FaDownload, FaRedo, FaStar, FaTrash, FaTruck, FaUndoAlt, FaCheckCircle, FaTimesCircle, FaBoxOpen, FaReceipt } from 'react-icons/fa';
 import ReviewForm from '../components/ReviewForm';
+import OrderSupport from '../components/OrderSupport';
 import OrderReturns from '../components/OrderReturns';
 import '../components/SellerDashboardLayout.css';
 import { getSafeHttpUrl, getSafeImageUrl } from '../utils/safeMediaUrls';
@@ -22,19 +23,32 @@ const STATUS_LABELS = {
 };
 
 const OrderDetail = () => {
+  const { id } = useParams();
+  const { user } = useContext(AuthContext);
+  return <AccountOrder key={JSON.stringify([user?._id, id])} />;
+};
+
+const AccountOrder = () => {
   const { id }    = useParams();
   const navigate   = useNavigate();
+  const [params] = useSearchParams();
   const { user }  = useContext(AuthContext);
   const [order,   setOrder]   = useState(null);
   const [loading, setLoading] = useState(true);
   const [dlState, setDlState] = useState({});
   const [completing, setCompleting] = useState(false);
+  const [deliveryError, setDeliveryError] = useState('');
   const [cancelling, setCancelling] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [orderNotice, setOrderNotice] = useState('');
   const [deleting, setDeleting] = useState(false);
   const [reviewed, setReviewed] = useState({});
   const [reviewMode, setReviewMode] = useState(null);
   const [showDelivery, setShowDelivery] = useState(false);
   const [showPayment, setShowPayment] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [cartError, setCartError] = useState('');
+  const [selectedSeller, setSelectedSeller] = useState('');
   const [feedbackSubmitting, setFeedbackSubmitting] = useState(false);
   const [sellerFeedback, setSellerFeedback] = useState({
     rating: 0,
@@ -42,26 +56,15 @@ const OrderDetail = () => {
     asDescribed: '',
     comments: '',
   });
-  const [feedbackSubmitted, setFeedbackSubmitted] = useState(false);
   const [feedbackError, setFeedbackError] = useState('');
 
   useEffect(() => {
-    api.get(`/orders/${id}`)
-      .then(({ data }) => {
-        const nextOrder = data.order;
-        const sellerId = nextOrder?.items?.[0]?.sellerId?._id || nextOrder?.items?.[0]?.sellerId;
-        const hasSellerFeedback = Boolean(
-          sellerId && nextOrder?.sellerFeedbacks?.some(feedback => {
-            const feedbackSellerId = feedback.sellerId?._id || feedback.sellerId;
-            return feedbackSellerId?.toString() === sellerId?.toString();
-          })
-        );
-        setOrder(nextOrder);
-        setFeedbackSubmitted(hasSellerFeedback);
-        if (hasSellerFeedback) setReviewMode(null);
-      })
+    const controller = new AbortController();
+    api.get('/orders/' + id, { signal: controller.signal, timeout: 10000 })
+      .then(({ data }) => { if (!controller.signal.aborted) setOrder(data.order); })
       .catch(() => {})
-      .finally(() => setLoading(false));
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
   }, [id]);
 
   const downloadFile = async (productId) => {
@@ -84,34 +87,46 @@ const OrderDetail = () => {
     }
   };
 
+  const refreshOrder = async () => {
+    setChecking(true);
+    setOrderNotice('');
+    try {
+      const { data } = await api.get(`/orders/${id}`, { timeout: 10000 });
+      setOrder(data.order);
+    } catch {
+      setOrderNotice('Could not refresh this order. Check again in a moment.');
+    } finally { setChecking(false); }
+  };
+
   const confirmDelivery = async () => {
     setCompleting(true);
+    setDeliveryError('');
     try {
-      await api.patch(`/orders/${id}/complete`);
-      const res = await api.get(`/orders/${id}`);
-      setOrder(res.data.order);
-    } catch {}
+      const { data } = await api.patch(`/orders/${id}/complete`);
+      setOrder(current => ({ ...current, status: data.order.status, shipping: data.order.shipping }));
+    } catch (error) {
+      setDeliveryError(error.response?.data?.message || 'Could not confirm delivery. Check the order and try again.');
+    }
     setCompleting(false);
   };
 
   const cancelOrder = async () => {
     if (!window.confirm('Are you sure you want to cancel this order? A refund will be initiated if payment was made.')) return;
     setCancelling(true);
+    setOrderNotice('');
     try {
       const { data } = await api.patch(`/orders/${id}/cancel`, {
         reason: 'Cancelled by buyer',
       });
-      alert(data.message);
-      const res = await api.get(`/orders/${id}`);
-      setOrder(res.data.order);
+      setOrder(current => ({ ...current, status: data.order.status, payment: data.order.payment }));
     } catch (e) {
-      alert(e.response?.data?.message || 'Cancellation failed. Please contact support.');
+      setOrderNotice(e.response?.data?.message || 'Cancellation was not confirmed. Check the order before trying again.');
     }
     setCancelling(false);
   };
 
   const deleteOrder = async () => {
-    if (!window.confirm('Delete this cancelled order from your order history?')) return;
+    if (!window.confirm('Hide this cancelled order from your history? It will reappear if a late payment needs a refund.')) return;
     setDeleting(true);
     try {
       await api.delete(`/orders/${id}`);
@@ -123,18 +138,18 @@ const OrderDetail = () => {
   };
 
   const buyAgain = async () => {
+    setRestoring(true);
+    setCartError('');
     try {
-      await api.delete('/marketplace/cart');
-      await Promise.all((order.items || []).map(item => {
-        const productId = item.productId?._id || item.productId;
-        if (!productId || item.type === 'external') return null;
-        return api.post('/marketplace/cart/add', { productId, qty: item.qty || 1, variantId: item.variantId });
-      }).filter(Boolean));
+      const { data } = await api.post('/marketplace/cart/from-order/' + id, {}, { timeout: 12000 });
+      if (!data?.success || !data.cart?.items?.length) throw Error('Unconfirmed cart');
       window.dispatchEvent(new Event('cartUpdated'));
-      navigate('/checkout');
+      if (data.cart.items.some(item => item.unavailable)) {
+        setCartError('Your cart contains an unavailable item. Review the cart before checking out.');
+      } else navigate('/checkout');
     } catch (e) {
-      alert(e.response?.data?.message || 'Unable to add these items to your cart.');
-    }
+      setCartError(e.response?.data?.message || 'Unable to confirm the update. Check your cart or try again.');
+    } finally { setRestoring(false); }
   };
 
   const submitSellerFeedback = async () => {
@@ -142,7 +157,7 @@ const OrderDetail = () => {
       setFeedbackError('Please complete every seller feedback field.');
       return;
     }
-    const sellerId = order?.items?.[0]?.sellerId?._id || order?.items?.[0]?.sellerId;
+    const sellerId = activeSeller;
     if (!sellerId) {
       setFeedbackError('Seller information is missing for this order.');
       return;
@@ -157,7 +172,9 @@ const OrderDetail = () => {
         asDescribed: sellerFeedback.asDescribed,
         comments: sellerFeedback.comments,
       });
-      setFeedbackSubmitted(true);
+      setOrder(current => ({ ...current, sellerFeedbacks: [...(current.sellerFeedbacks || []), { sellerId }] }));
+      setSellerFeedback({ rating: 0, arrivedOnTime: '', asDescribed: '', comments: '' });
+      setSelectedSeller('');
       setReviewMode(null);
     } catch (error) {
       setFeedbackError(error.response?.data?.message || 'Could not submit seller feedback.');
@@ -191,10 +208,14 @@ const OrderDetail = () => {
     return sid?.toString() === user?._id?.toString();
   });
   const sellerHasPhysical = isSeller && order.items?.some(i => i.type === 'physical');
+  const parcels = order.shipping?.parcels?.length ? order.shipping.parcels :
+    order.shipping?.trackingNumber ? [order.shipping] : [];
+  const awaitingParcels = parcels.length > 0 && order.status === 'processing';
   const displayStatus = order.status === 'completed' ? 'delivered' : order.status;
   const stepIdx  = STATUS_STEPS.indexOf(displayStatus);
   const isFailed = ['failed', 'refunded', 'cancelled'].includes(order.status);
-  const canReview = isBuyer && ['completed', 'delivered'].includes(order.status);
+  const refund = isBuyer && order.payment?.cancellationRefundStatus;
+  const canReview = isBuyer && order.feedbackEligible !== false && ['completed', 'delivered'].includes(order.status);
   const reviewItemsByProduct = new Map();
   if (canReview && reviewMode === 'product') {
     for (const item of order.items || []) {
@@ -205,7 +226,12 @@ const OrderDetail = () => {
       reviewItemsByProduct.set(productId, items);
     }
   }
-  const sellerFeedbackItem = order.items?.[0];
+  const reviewedStores = new Set((order.sellerFeedbacks || []).map(row => row.sellerId?._id || row.sellerId));
+  const remainingStores = new Map((order.items || []).map(item => [item.sellerId?._id || item.sellerId, item])
+    .filter(([key]) => key && !reviewedStores.has(key) && key !== user?._id));
+  const feedbackSubmitted = remainingStores.size === 0;
+  const activeSeller = selectedSeller || remainingStores.keys().next().value;
+  const sellerFeedbackItem = remainingStores.get(activeSeller);
 
   return (
     <div className="lekhon-orders-page lekhon-order-detail-page min-h-screen bg-[var(--bg-primary)] py-8 px-4">
@@ -231,6 +257,19 @@ const OrderDetail = () => {
           </span>
         </div>
 
+        {(refund || orderNotice) && (
+          <div className="sd-theme text-sm text-[var(--sd-text-primary)]">
+            {refund && <p role="status">{refund === 'confirmed'
+              ? 'The payment provider confirmed your refund.' : 'Awaiting payment provider confirmation of your refund.'}</p>}
+            {orderNotice && <p role="alert">{orderNotice}</p>}
+            {(refund === 'pending' || orderNotice) && <div className="flex items-center gap-4">
+              <button type="button" className="min-h-11 underline" disabled={checking || cancelling}
+                onClick={refreshOrder}>{checking ? 'Checking...' : 'Check order status'}</button>
+              <Link className="underline" to={`/help/article/resolve-an-order-delivery-or-return-problem?reference=${encodeURIComponent(order.orderNumber || order._id)}`}>Get order help</Link>
+            </div>}
+          </div>
+        )}
+
         {isBuyer && (
           <div className="flex flex-wrap gap-2">
             {canReview && (
@@ -250,21 +289,30 @@ const OrderDetail = () => {
                 </button>
               </>
             )}
+            {['pending_payment', 'failed'].includes(order.status) && <div className="w-full">
+              <p>Check the payment status before placing another order. If you were charged, contact support before trying again.</p>
+              <button type="button" className="min-h-11 underline" onClick={() => { setShowPayment(true); document.getElementById('order-payment')?.focus(); }}
+                aria-controls="order-payment">View payment and cancellation options</button>
+            </div>}
+            {['cancelled', 'delivered', 'completed', 'refunded'].includes(order.status) && <div className="space-y-2">
+            <p className="text-sm">Keep your current cart and add these items at today's prices. Review all items before payment.</p>
             <button
-              type="button"
+              type="button" disabled={restoring}
               onClick={buyAgain}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-700 text-white text-sm font-medium transition-colors"
             >
-              <FaRedo size={13} /> Buy it again
+              <FaRedo size={13} /> {restoring ? 'Checking items...' : 'Buy it again'}
             </button>
-            {order.status === 'cancelled' && (
+            {cartError && <p role="alert">{cartError} <Link to="/marketplace" className="underline">Marketplace</Link></p>}
+            </div>}
+            {order.status === 'cancelled' && refund !== 'pending' && (
               <button
                 type="button"
                 onClick={deleteOrder}
                 disabled={deleting}
                 className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-red-200 text-red-600 hover:bg-red-50 dark:border-red-900/70 dark:hover:bg-red-900/20 text-sm font-medium transition-colors disabled:opacity-60"
               >
-                <FaTrash size={13} /> {deleting ? 'Deleting...' : 'Delete order'}
+                <FaTrash size={13} /> {deleting ? 'Hiding...' : 'Hide order'}
               </button>
             )}
           </div>
@@ -300,27 +348,25 @@ const OrderDetail = () => {
         )}
 
         {/* ── Shipping info (if shipped) ────────────────────────────────────── */}
-        {order.shipping?.trackingNumber && (
-          <div className="p-5 rounded-2xl border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-900/10">
-            <h2 className="font-bold text-blue-700 dark:text-blue-400 mb-2 flex items-center gap-2">
+        {parcels.length > 0 && (
+          <div className="sd-theme p-5 rounded-2xl border border-[var(--sd-border)] bg-[var(--sd-bg-surface)] text-[var(--sd-text-primary)]">
+            <h2 className="font-bold mb-2 flex items-center gap-2">
               <FaTruck /> Shipping Details
             </h2>
-            <div className="grid grid-cols-2 gap-2 text-sm">
-              <div>
-                <p className="text-xs text-[var(--text-muted)]">Courier</p>
-                <p className="font-medium text-[var(--text-primary)]">{order.shipping.courier}</p>
-              </div>
-              <div>
-                <p className="text-xs text-[var(--text-muted)]">Tracking Number</p>
-                <p className="font-medium text-[var(--text-primary)] font-mono">{order.shipping.trackingNumber}</p>
-              </div>
-              {order.shipping.shippedAt && (
-                <div>
-                  <p className="text-xs text-[var(--text-muted)]">Shipped on</p>
-                  <p className="font-medium text-[var(--text-primary)]">{new Date(order.shipping.shippedAt).toLocaleDateString('en-IN')}</p>
-                </div>
-              )}
-            </div>
+            {awaitingParcels && <p role="status" className="text-sm">Part of your order has shipped. You can confirm delivery once all parcels arrive.{' '}
+              <Link className="underline" to={`/help/article/resolve-an-order-delivery-or-return-problem?reference=${encodeURIComponent(order.orderNumber || order._id)}`}>Get order help</Link>
+            </p>}
+            {parcels.map((parcel, index) => (
+              <section key={parcel.sellerId || index} className="py-3 text-sm border-t border-[var(--sd-border)]">
+                <h3 className="font-semibold">Parcel {index + 1} · {parcel.courier}</h3>
+                {parcel.sellerId && <p className="break-words">{order.items.filter(item =>
+                  item.type === 'physical' && (item.sellerId?._id || item.sellerId) === parcel.sellerId
+                ).map(item => item.title).join(', ')}</p>}
+                <p>Tracking number <span className="font-mono break-all">{parcel.trackingNumber}</span></p>
+                {parcel.shippedAt && <p>Shipped on {new Date(parcel.shippedAt).toLocaleDateString('en-IN')}</p>}
+              </section>
+            ))}
+            {deliveryError && <p role="alert" className="text-sm">{deliveryError}</p>}
 
             {/* Buyer: confirm delivery */}
             {isBuyer && order.status === 'shipped' && (
@@ -330,7 +376,7 @@ const OrderDetail = () => {
                 className="mt-4 flex items-center gap-2 px-4 py-2 rounded-xl bg-green-600 hover:bg-green-700 text-white text-sm font-medium transition-colors disabled:opacity-60"
               >
                 <FaCheckCircle size={13} />
-                {completing ? 'Confirming...' : 'Confirm Delivery'}
+                {completing ? 'Confirming...' : parcels.length > 1 ? 'Confirm all parcels received' : 'Confirm Delivery'}
               </button>
             )}
           </div>
@@ -372,6 +418,7 @@ const OrderDetail = () => {
           </div>
         </div>
 
+        {!user?.isGuest && (isBuyer || (isSeller && user?.isSeller)) && <OrderSupport key={id + params.get('support')} orderId={id} initiallyOpen={params.get('support') === '1'} />}
         {order.replacementForOrderId && (
           <div className="p-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] text-[var(--text-primary)]">
             <p>This is a no-charge replacement order. <Link className="underline" to={`/order/${order.replacementForOrderId}`}>View the original order</Link>.</p>
@@ -413,13 +460,16 @@ const OrderDetail = () => {
               </p>
             )}
 
-            {reviewMode === 'product' && (
+            {reviewMode === 'product' && order.reviewStatusUnavailable && (
+              <p role="status">Review history is temporarily unavailable. Reopen this order to retry.</p>
+            )}
+            {reviewMode === 'product' && !order.reviewStatusUnavailable && (
               <div className="space-y-4">
                 {[...reviewItemsByProduct].map(([pid, items]) => {
                   const item = items[0];
                   const purchasedVariants = items.filter(line => line.variantId).map(line => ({ id: line.variantId, label: line.title }));
                   const reviewKey = `${order._id}:${pid}`;
-                  if (reviewed[reviewKey]) {
+                  if (reviewed[reviewKey] || order.reviewedProductIds?.includes(pid)) {
                     return (
                       <p key={pid} className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1.5">
                         <FaCheckCircle size={12} /> Review submitted for {item.productId?.title || item.title}
@@ -441,8 +491,20 @@ const OrderDetail = () => {
               </div>
             )}
 
-            {reviewMode === 'seller' && (
+            {reviewMode === 'seller' && !feedbackSubmitted && (
               <div className="space-y-4 pt-3 border-t border-[var(--border-color)]">
+                {remainingStores.size > 1 && <label className="block">Choose seller
+                  <select className="w-full min-h-11 rounded-xl border bg-[var(--bg-card)] px-3" value={activeSeller}
+                    disabled={feedbackSubmitting} onChange={e => {
+                      setSelectedSeller(e.target.value);
+                      setSellerFeedback({ rating: 0, arrivedOnTime: '', asDescribed: '', comments: '' });
+                      setFeedbackError('');
+                    }}>
+                    {[...remainingStores].map(([key, item]) => <option value={key} key={key}>
+                      {item.sellerId?.username || item.sellerId?.name || item.title}
+                    </option>)}
+                  </select>
+                </label>}
                 <div className="flex items-center gap-3">
                   <img
                     src={getSafeImageUrl(sellerFeedbackItem?.thumbnail || sellerFeedbackItem?.productId?.thumbnail) || '/image/lekhon_url.png'}
@@ -452,7 +514,7 @@ const OrderDetail = () => {
                   />
                   <p className="min-w-0 text-sm font-semibold text-[var(--text-primary)]">
                     <span className="block">Leave seller feedback</span>
-                    <span className="block font-normal text-[var(--text-muted)] truncate">{sellerFeedbackItem?.title}</span>
+                    <span className="block font-normal text-[var(--text-muted)] truncate">{sellerFeedbackItem?.sellerId?.username} {sellerFeedbackItem?.title}</span>
                   </p>
                 </div>
                 <div className="flex gap-1">
@@ -549,7 +611,7 @@ const OrderDetail = () => {
         <div className="p-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)]">
           <button
             type="button"
-            onClick={() => setShowPayment(value => !value)}
+            id="order-payment" onClick={() => setShowPayment(value => !value)}
             className="w-full flex items-center justify-between gap-3 text-left"
           >
             <h2 className="font-bold text-[var(--text-primary)] flex items-center gap-2">
@@ -578,17 +640,11 @@ const OrderDetail = () => {
                   <span>Rs. {order.total?.toLocaleString('en-IN')}</span>
                 </div>
               </div>
-              {isBuyer && order.payment?.cancellationRefundStatus && (
-                <p role="status" className="sd-theme text-sm mt-3" style={{ color: 'var(--sd-text-secondary)' }}>
-                  {order.payment.cancellationRefundStatus === 'confirmed'
-                    ? 'The payment provider confirmed your refund.' : 'Awaiting payment provider confirmation of your refund.'}
-                </p>
-              )}
-              {isBuyer && ['pending_payment', 'paid', 'processing'].includes(order.status) && (
+              {isBuyer && !order.replacementForOrderId && !parcels.length && ['pending_payment', 'failed', 'paid', 'processing'].includes(order.status) && (
                 <div className="pt-3 border-t border-[var(--border-color)] mt-3">
                   <button
                     onClick={cancelOrder}
-                    disabled={cancelling}
+                    disabled={cancelling || checking}
                     className="flex items-center gap-2 text-sm text-red-600 dark:text-red-400 hover:underline disabled:opacity-50"
                   >
                     <FaTimesCircle size={13} />
@@ -612,4 +668,9 @@ const OrderDetail = () => {
   );
 };
 
-export default OrderDetail;
+export default function BuyerOrderDetail() {
+  const { id } = useParams();
+  const { user, loading } = useContext(AuthContext);
+  if (loading) return <p role="status">Checking your session…</p>;
+  return <OrderDetail key={id + ':' + (user?._id || user?.id || 'visitor')} />;
+}

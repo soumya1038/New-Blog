@@ -79,6 +79,13 @@ const submitLimiter = rateLimit({
   ...(supportSubmitStore ? { store: supportSubmitStore } : {}),
 });
 
+router.use((req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
+const { orderConversation } = require('../controllers/orderSupport');
+router.get('/orders/:orderId', protect, orderConversation);
+router.post('/orders/:orderId', protect, submitLimiter, orderConversation);
+
+router.get('/products/:id/report', protect, require('../controllers/supportController').productReports);
+router.post('/products/:id/report', protect, submitLimiter, require('../controllers/supportController').reportProduct);
 router.post('/blogs/:id', protect, submitLimiter, require('../controllers/supportController').blogRequest);
 router.post('/requests', optionalAuth, submitLimiter, createSupportRequest);
 router.get('/requests/me', protect, getMySupportRequests);

@@ -22,7 +22,13 @@ function Verification({ account }) {
         {checks[key] ? <CheckCircle2 size={16} className="ads-ok"/> : <CircleDashed size={16}/>}
         {name}{checks[key] ? <span className="sr-only"> verified</span> : <span>pending</span>}
       </li>)}</ul>
-    {!checks.eligible && <p>Campaign creation needs current KYC, GST and advertising clearance for your approved seller account. Contact seller support if your checks are complete.</p>}
+    {!checks.eligible && <p>Seller approval and advertising clearance are separate. {{
+      advertising_review_required: 'Your store is approved. Ask seller support for an advertising review. Joining a discount campaign does not grant advertising access.',
+      approval_changed: 'Your seller details changed. Request another advertising review.',
+      clearance_expired: 'Your advertising review expired. Contact seller support to renew it.',
+      clearance_revoked: 'Advertising access was revoked. Contact seller support to review the decision.',
+      clearance_paused: 'Advertising access is paused. Contact seller support.',
+    }[checks.reason] || 'Pending means we couldn’t confirm a current check for this version of your seller details. It doesn’t mean your documents were rejected. Contact seller support for an advertising review.'}</p>}
   </section>;
 }
 
@@ -137,6 +143,7 @@ export default function SellerAdvertising({ sellerId }) {
     <header className="ads-header">
       <div><h1 ref={heading} tabIndex={-1}>Advertising</h1>
         <p><strong>Simulation only</strong> · No public ads or real charges.</p>
+        <p>Advertising leaves the buyer’s price unchanged. Manage discounts in Pricing &amp; Offers.</p>
       </div>
       {!editor && !report && <div className="ads-actions">
         <button type="button" className="sd-btn-secondary" disabled={busy} aria-label="Refresh advertising"
@@ -152,6 +159,8 @@ export default function SellerAdvertising({ sellerId }) {
         {busy && <p role="status">Updating campaigns…</p>}
         {account && <>
           <Verification account={account}/>
+          {eligible && account.availablePaise === 0 &&
+            <p>You can save campaigns now. Bidding needs a simulated balance.</p>}
           <section className="ads-campaigns">
             <div className="ads-header"><h2>Campaigns</h2>
               <p>Simulated balance <strong>{money(account.availablePaise)}</strong></p>

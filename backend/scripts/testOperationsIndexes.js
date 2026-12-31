@@ -29,7 +29,7 @@ test('inventory, conflict refusal, additive repair and repeat provisioning on a 
         if (['create', 'createIndexes', 'collMod', 'drop', 'dropIndexes'].includes(commandName)) ddl.push(commandName);
       });
       const empty = await provision(db);
-      assert.equal(empty.length, 11);
+      assert.equal(empty.length, 12);
       assert.ok(empty.every(row => row.status === 'missing'));
       assert.deepEqual(ddl, []);
       const orders = db.collection('orders');
@@ -42,7 +42,7 @@ test('inventory, conflict refusal, additive repair and repeat provisioning on a 
       ddl.length = 0;
       const applied = await provision(db, true);
       assert.deepEqual(applied.filter(row => row.status !== 'ready'), []);
-      assert.equal(ddl.length, 11);
+      assert.equal(ddl.length, 12);
       assert.ok(ddl.every(name => name === 'createIndexes'));
       ddl.length = 0;
       assert.deepEqual(await provision(db, true), applied);

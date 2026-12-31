@@ -9,10 +9,11 @@ import RazorpayButton from './RazorpayButton';
 import api from '../services/api';
 import { MemoryRouter } from 'react-router-dom';
 import Checkout from '../pages/Checkout';
+import { consumeRedirectAfterLogin } from '../utils/authRedirects';
 import { AuthContext } from '../context/AuthContext';
 import { getCheckoutAddressStorageKey, writeCheckoutAddresses } from '../utils/checkoutAddressStorage';
 
-vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
+vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn(), delete: vi.fn(), patch: vi.fn() } }));
 vi.mock('../context/AuthContext', async () => ({ AuthContext: (await import('react')).createContext(null) }));
 
 let root, host;
@@ -214,6 +215,79 @@ test('checkout waits for the server quote, displays the event on its line and re
   expect(host.textContent).not.toContain('Book sale');
   expect(host.textContent).toContain('TotalRs. 201');
   expect(pay().getAttribute('aria-disabled')).toBe('false');
+});
+
+test('direct checkout sign-in returns to explicit cart review without issuing any checkout requests', async () => {
+  await render(<MemoryRouter><AuthContext.Provider value={{ user: null }}><Checkout /></AuthContext.Provider></MemoryRouter>);
+  await click('Login');
+  expect(consumeRedirectAfterLogin()).toBe('/marketplace?cart=review');
+  expect(consumeRedirectAfterLogin()).toBe('');
+  expect(api.get).not.toHaveBeenCalled();
+  expect(api.post).not.toHaveBeenCalled();
+});
+
+const checkoutFor = _id => <MemoryRouter><AuthContext.Provider value={{ user: { _id } }}><Checkout /></AuthContext.Provider></MemoryRouter>;
+const deliveryCart = (qty = 1) => ({ data: { cart: { items: [
+  { productId: { _id: 'item', title: 'Notebook', price: 100, type: 'physical', physical: { stock: 3 } }, qty },
+] } } });
+const saveDelivery = _id => writeCheckoutAddresses(getCheckoutAddressStorageKey(_id), [{
+  id: 'address', name: 'Buyer', addressLine1: 'Private test street', phone: '9000000000', city: 'Rampur',
+  state: 'Uttar Pradesh', pin: '244923', country: 'India',
+}]);
+const validPrice = total => ({ data: { couponQuote: 'hash', lines: [], breakdown: { subtotal: total,
+  shippingFee: 0, platformFee: 0, total } } });
+const paymentDisabled = () => find('[aria-label="Slide to pay securely with Razorpay"]').getAttribute('aria-disabled');
+const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(450); });
+
+test('a saved address can be corrected by field and never follows the buyer into another account', async () => {
+  saveDelivery('district-buyer');
+  api.get.mockResolvedValue(deliveryCart());
+  api.post.mockRejectedValueOnce({ response: { data: { code: 'INVALID_DELIVERY_ADDRESS',
+    field: 'district', message: 'Confirm the delivery district.' } } }).mockResolvedValueOnce(validPrice(100));
+  await render(checkoutFor('district-buyer'));
+  await tick();
+  expect(paymentDisabled()).toBe('true');
+  await click('Fix delivery address');
+  const input = find('#delivery-district');
+  expect(document.activeElement).toBe(input);
+  expect(input.getAttribute('aria-invalid')).toBe('true');
+  expect(find('#delivery-field-error').textContent).toContain('district');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'Rampur');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  expect(input.hasAttribute('aria-invalid')).toBe(false);
+  await tick();
+  expect(api.post.mock.lastCall[1].shippingAddress.district).toBe('Rampur');
+  expect(paymentDisabled()).toBe('false');
+  await render(checkoutFor('new-buyer'));
+  await tick();
+  expect(find('#delivery-addressLine1').value).toBe('');
+  expect(host.textContent).not.toContain('Private test street');
+  expect(api.post).toHaveBeenCalledTimes(2);
+  expect(paymentDisabled()).toBe('true');
+});
+
+test('failed reads are recoverable and unconfirmed quantity changes cannot open payment', async () => {
+  saveDelivery('quantity-buyer');
+  api.get.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(deliveryCart())
+    .mockRejectedValueOnce(new Error('lost response')).mockResolvedValueOnce(deliveryCart(2));
+  api.post.mockResolvedValueOnce(validPrice(100)).mockResolvedValueOnce(validPrice(200));
+  api.patch.mockResolvedValueOnce({});
+  await render(checkoutFor('quantity-buyer'));
+  expect(host.textContent).not.toContain('Your cart is empty');
+  await click('Reload cart');
+  await tick();
+  expect(paymentDisabled()).toBe('false');
+  await act(async () => find('[title="Increase quantity"]').click());
+  expect(paymentDisabled()).toBe('true');
+  await tick();
+  expect(api.patch).toHaveBeenCalledTimes(1);
+  expect(api.post).toHaveBeenCalledTimes(1);
+  await click('Reload cart');
+  await tick();
+  expect(api.post.mock.lastCall[1].cartItems[0].qty).toBe(2);
+  expect(paymentDisabled()).toBe('false');
 });
 
 test('admin can open and cancel the regional invitation editor without saving', async () => {

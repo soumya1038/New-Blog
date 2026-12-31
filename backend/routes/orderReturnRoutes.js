@@ -2,7 +2,7 @@ const express = require('express');
 const multer = require('multer');
 const mongoose = require('mongoose');
 const { createHash } = require('node:crypto');
-const { protect, adminAuth } = require('../middleware/auth');
+const { protect, adminAuth, sellerAuth } = require('../middleware/auth');
 const { mediaUploadLimiter } = require('../middleware/uploadLimiters');
 const { detectImageMimeFromBuffer, getImageSignatureValidationError } = require('../utils/imageSignatures');
 const { returnOptions } = require('../utils/orderReturnPolicy');
@@ -204,6 +204,22 @@ router.post('/order/:orderId/item/:itemId', protect, member, handleEvidenceUploa
     if (error.code === 11000 && await replay()) return;
     throw error;
   }
+}));
+
+router.get('/seller/cases', sellerAuth, member, handle(async (req, res) => {
+  const { after } = req.query;
+  if (after !== undefined && (typeof after !== 'string' || !idPattern.test(after))) fail(400, 'Invalid returns page.');
+  const rows = await OrderReturn.find({ sellerId: req.user._id, ...(after && { _id: { $lt: after } }) })
+    .select('orderId orderNumber title status quantity createdAt resolution reason events.action replacementOrder.id')
+    .sort({ _id: -1 }).limit(caseLimit + 1).lean().maxTimeMS(queryTimeout);
+  const returns = rows.slice(0, caseLimit).map(row => ({
+    id: row._id, orderId: row.orderId, orderNumber: row.orderNumber, title: row.title,
+    quantity: row.quantity, status: row.status, resolution: effectiveResolution(row), createdAt: row.createdAt,
+    replacementId: row.replacementOrder?.id,
+    actionable: actionsFor(row, 'seller').length > 0 ||
+      (row.status === 'ready_for_resolution' && effectiveResolution(row) === 'replacement'),
+  }));
+  res.json({ success: true, returns, next: rows.length > caseLimit ? returns.at(-1).id : null });
 }));
 
 router.get('/admin/review', adminAuth, member, handle(async (req, res) => {

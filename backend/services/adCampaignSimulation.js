@@ -23,9 +23,20 @@ async function transaction(db, run) {
   return managementTransaction(db, run);
 }
 
-async function managementTransaction(db, run) {
+function checkManagementDatabase(db) {
   requireThat(isolated(db) || (process.env.NODE_ENV === 'development' &&
     db && db === require('mongoose').connection.db), 403, 'simulation_disabled');
+}
+
+// Read-only pages need a consistent point in time, without a write
+// transaction or commit round trip. Campaign writes still use transactions.
+async function managementSnapshot(db, read) {
+  checkManagementDatabase(db);
+  return db.client.withSession({ snapshot: true }, session => read(session, new Date()));
+}
+
+async function managementTransaction(db, run) {
+  checkManagementDatabase(db);
   // Retry a unique-key race against a fresh snapshot. Every event has a
   // deterministic identity. Other failures escape without a partial commit.
   for (let attempt = 0; ; attempt++) {
@@ -157,7 +168,7 @@ async function saveCampaign(db, sellerId, input, id) {
 
 async function campaignPage(db, sellerId, after) {
   requireThat(after === undefined || validId(after));
-  return managementTransaction(db, async (session, now) => {
+  return managementSnapshot(db, async (session, now) => {
     const query = { sellerId, ...(after && { _id: { $gt: after } }) };
     const campaigns = await db.collection('adPreviewCampaigns').find(query, { session, maxTimeMS: 1000 })
       .sort({ _id: 1 }).limit(51).toArray();
@@ -170,4 +181,4 @@ async function listCampaigns(db, sellerId, after) {
   return (await campaignPage(db, sellerId, after)).items;
 }
 
-module.exports = { requireThat, fields, transaction, managementTransaction, setup, saveCampaign, listCampaigns, campaignPage };
+module.exports = { requireThat, fields, transaction, managementTransaction, managementSnapshot, setup, saveCampaign, listCampaigns, campaignPage };

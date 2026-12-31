@@ -23,6 +23,7 @@ router.post('/seller/restock', sellerAuth, restockProduct);
 router.patch('/admin/seller-revoke/:userId', adminAuth, ...requireAdminStepUp('admin_revoke_seller'), revokeSeller);
 
 router.get('/', protect, getMyOrders);
+router.get('/buyer/activity/:view', protect, require('../services/buyerActivity'));
 router.get('/:id', protect, getOrderById);
 router.patch('/:id/complete', protect, completeOrder);
 router.post('/:id/seller-feedback', protect, submitSellerFeedback);

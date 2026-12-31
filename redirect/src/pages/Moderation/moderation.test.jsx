@@ -3,10 +3,19 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
 import { it, expect } from 'vitest';
 import { Queue } from './index';
-import { Inspection } from './Review';
+import { Actions, Inspection } from './Review';
 import VerificationFields, { declarationsFor } from '../AddProduct/VerificationFields';
 
 const render = (child) => renderToStaticMarkup(<MemoryRouter>{child}</MemoryRouter>);
+it('distinguishes an approved listing from a revoked approval', () => {
+  const show = state => render(<Actions data={{ flag: { _id: 'case', status: 'resolved', outcome: 'approve' },
+    tier: 'senior', seller: { ready: true }, blocks: [], ...state }} />);
+  expect(show({ published: true })).toContain('No further action is needed');
+  expect(show({ published: true })).toContain('Revoke approval');
+  expect(show({ published: true, sellerPaused: true })).toContain('seller has paused');
+  expect(show({ revoked: true })).toContain('Approval revoked');
+  expect(show({ revoked: true })).not.toContain('Revoke approval');
+});
 const row = {
   _id: 'ab',
   title: 'Indigo notebook',
@@ -75,4 +84,13 @@ it('shows gallery order and private terms and escapes seller markup', () => {
   expect(html).toContain('NB1');
   expect(html.indexOf('Blue cover')).toBeLessThan(html.indexOf('Page layout'));
   expect(html).not.toContain('<script>');
+  flag.snapshot.categoryRule = { fields: { model: 'Model identifier' } };
+  flag.snapshot.originalCategories = ['Technology', 'Other'];
+  flag.snapshot.product.category = ['Electronics'];
+  flag.snapshot.declarations.confirmElectronics = true;
+  listing.offers[0].categoryDetails = { model: 'Wired M100' };
+  const changed = render(<Inspection data={{ flag, seller: { store: 'Local' }, history: [] }} />);
+  expect(changed).toContain('Technology / Other');
+  expect(changed).toContain('Model identifier');
+  expect(changed).toContain('Wired M100');
 });

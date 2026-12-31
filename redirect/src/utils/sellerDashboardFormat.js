@@ -66,6 +66,14 @@ export function getListingStock(product) {
   return Number(product.physical?.stock ?? 0);
 }
 
+export function publicationHold(product) {
+  if (!product?.qcManaged || !product.qcApproval) return '';
+  if (product.qcBlocked) return 'QC hold';
+  if (!(Date.parse(product.qcValidUntil) > Date.now())) return 'QC expired';
+  if (product.status === 'paused' && !product.qcSellerPaused) return 'Account hold';
+  return '';
+}
+
 export function getListingDisplayStatus(product) {
   if (!product) return { key: 'draft', label: 'Draft' };
   if (product.reviewStatus === 'reject' || product.qcStatus === 'rejected') {
@@ -79,6 +87,8 @@ export function getListingDisplayStatus(product) {
   if (product.reviewOpen || product.qcStatus === 'under_review') {
     return { key: 'under_review', label: 'Under review' };
   }
+  const hold = publicationHold(product);
+  if (hold) return { key: 'paused', label: hold };
   if (product.status === 'draft') {
     return { key: 'draft', label: 'Draft' };
   }
@@ -96,7 +106,7 @@ export function getListingDisplayStatus(product) {
 
 export function canViewListingInMarketplace(product) {
   if (!product || !product.slug) return false;
-  if (product.status !== 'active') return false;
+  if (product.status !== 'active' || publicationHold(product)) return false;
   if (product.qcStatus === 'rejected' || product.qcStatus === 'under_review') return false;
   return true;
 }

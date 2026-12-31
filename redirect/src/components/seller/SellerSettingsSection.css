@@ -1,0 +1,157 @@
+.sd-header-stack { position: sticky; top: 0; z-index: 30; }
+.sd-header-stack .sd-topbar { position: relative; }
+.ss-navigation {
+  container-type: inline-size;
+  background: var(--sd-bg-surface);
+  border-bottom: 1px solid var(--sd-border);
+}
+.ss-navigation-items {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  max-width: 1120px;
+  margin-inline: auto;
+}
+.ss-navigation .ss-tab {
+  flex-direction: row;
+  gap: 7px;
+  min-height: 50px;
+  padding: 6px 2px;
+  font-size: .8125rem;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+.ss-navigation .ss-tab span { white-space: nowrap; }
+.ss-navigation .ss-tab:hover { background: var(--sd-bg-surface-2); }
+.ss-navigation .ss-tab[aria-current] { background: var(--sd-bg-page); }
+.ss-navigation .ss-tab[aria-current]::before { top: auto; bottom: 0; }
+.ss-navigation .ss-unsaved {
+  position: absolute; top: 6px; right: 12%; border-radius: 50%;
+  width: 6px; height: 6px; background: var(--sd-brand-primary);
+}
+@container (max-width: 995px) {
+  .ss-navigation-items { grid-template-columns: repeat(6, auto); }
+  .ss-navigation .ss-tab { font-size: .75rem; gap: 5px; }
+}
+@container (max-width: 775px) {
+  .ss-navigation-items { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .ss-navigation .ss-tab { min-height: 46px; }
+  .ss-navigation .ss-tab span { display: none; }
+}
+.ss-navigation button:focus-visible,
+.seller-settings :is(button, a, input, textarea):focus-visible {
+  outline: 2px solid var(--sd-text-primary);
+  outline-offset: -3px;
+}
+.seller-settings {
+  color: var(--sd-text-primary);
+  font-size: .875rem;
+  --ss-space: clamp(1rem, 3vw, 2rem);
+  overflow-wrap: anywhere;
+}
+.seller-settings .ss-panel {
+  background: var(--sd-bg-surface);
+  border: 1px solid var(--sd-border);
+  border-radius: 1rem;
+  overflow: clip;
+  container-type: inline-size;
+}
+.seller-settings .ss-banner { width: 100%; height: clamp(110px, 19vw, 208px); object-fit: cover; }
+.seller-settings .ss-title, .seller-settings .ss-footer, .seller-settings .ss-help, .seller-settings .ss-actions {
+  display: flex; align-items: center; gap: 1rem; flex-wrap: wrap;
+}
+.seller-settings .ss-title {
+  padding: var(--ss-space);
+  background: var(--sd-bg-surface-2);
+  border-bottom: 1px solid var(--sd-border);
+}
+.seller-settings .ss-title-copy { flex: 1 1 11rem; min-width: 0; }
+.seller-settings .ss-symbol {
+  width: 56px; height: 56px; display: grid; place-items: center; border-radius: 16px;
+  background: var(--sd-bg-surface); border: 1px solid var(--sd-border);
+}
+.seller-settings .ss-label { color: var(--sd-text-secondary); font-weight: 500; margin-bottom: 3px; }
+.seller-settings h1 { font-size: clamp(1.4rem, 3cqi, 2rem); line-height: 1.2; font-weight: 600; }
+.seller-settings :is(h2, h3) { font-size: 1rem; line-height: 1.4; font-weight: 600; }
+.seller-settings p, .seller-settings dt, .seller-settings .ss-row span {
+  color: var(--sd-text-secondary); line-height: 1.6;
+}
+.seller-settings .ss-body { padding: var(--ss-space); display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.3rem; }
+.seller-settings .ss-overview { display: grid; grid-template-columns: 2fr 3fr; gap: 2rem; }
+.seller-settings .ss-description { white-space: pre-line; margin-top: .55rem; }
+.seller-settings .ss-location, .seller-settings .ss-product, .seller-settings .ss-footer p,
+.seller-settings .ss-alert, .seller-settings .ss-inline { display: flex; align-items: center; gap: .5rem; }
+.seller-settings .ss-overview .ss-location { margin-top: .75rem; }
+.seller-settings .ss-links, .seller-settings .ss-footer, .seller-settings .ss-actions {
+  border-top: 1px solid var(--sd-border); padding-top: 1.2rem;
+}
+.seller-settings .ss-links { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.5rem; }
+.seller-settings .ss-links h2 { width: 100%; margin-bottom: .4rem; }
+.seller-settings .ss-inline { min-height: 44px; }
+.seller-settings .ss-inline:hover { text-decoration: underline; }
+.seller-settings svg { flex-shrink: 0; }
+.seller-settings .ss-row, .seller-settings .ss-destination {
+  display: flex; justify-content: space-between; gap: .75rem; align-items: center; padding-block: 1rem;
+}
+.seller-settings .ss-row + .ss-row, .seller-settings .ss-destination + .ss-destination { border-top: 1px solid var(--sd-border); }
+.seller-settings .ss-destination { padding-inline: .75rem; }
+.seller-settings .ss-destination:hover { background: var(--sd-bg-page); }
+.seller-settings .ss-destination div { flex: 1; }
+.seller-settings dd, .seller-settings .ss-row span { text-align: right; }
+.seller-settings dt { flex-shrink: 0; }
+.seller-settings .ss-alert, .seller-settings .ss-help { background: var(--sd-bg-page); padding: 1rem; border-radius: .65rem; }
+.seller-settings .ss-help div { flex: 1 1 16rem; }
+.seller-settings .ss-help p { margin-top: .25rem; }
+.seller-settings .ss-footer { justify-content: space-between; }
+.seller-settings .ss-actions { justify-content: flex-end; padding: 1rem var(--ss-space); }
+.seller-settings .ss-body > .sd-btn-secondary { justify-self: start; }
+.seller-settings :is(.sd-btn-secondary, .sd-btn-primary) { min-height: 44px; }
+.seller-settings .ss-photo { object-fit: cover; border-radius: 50%; }
+.ss-media { display: grid; grid-template-columns: minmax(11rem, 1fr) minmax(0, 2fr); gap: 1.2rem; }
+.ss-image-picker { display: grid; grid-template-rows: 8rem auto; align-items: center; justify-items: center; gap: .75rem; }
+.ss-image-frame {
+  display: grid; place-items: center; width: 8rem; aspect-ratio: 1;
+  background: var(--sd-bg-surface-2); color: var(--sd-text-secondary);
+  border: 1px solid var(--sd-border); border-radius: 50%; overflow: hidden;
+}
+.is-banner .ss-image-frame { width: min(100%, 26.66rem); aspect-ratio: 10 / 3; border-radius: .75rem; }
+.ss-image-frame img { width: 100%; height: 100%; min-height: 0; object-fit: cover; }
+.ss-image-controls { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .25rem .75rem; }
+.ss-image-guide { margin-top: .8rem; }
+.ss-guide summary, .ss-image-guide summary, .ss-text-action { min-height: 44px; padding: .7rem 0; cursor: pointer; font-weight: 600; }
+.ss-text-action { display: inline-block; text-decoration: underline; text-underline-offset: 3px; }
+.seller-settings [role=alert] { color: var(--sd-danger); }
+.ss-step-title { scroll-margin-top: 9rem; }
+.ss-step-title progress { height: 5px; width: 100%; accent-color: var(--sd-brand-primary); border: 0; }
+.ss-step-title progress::-webkit-progress-bar { background: var(--sd-bg-soft); }
+.ss-step-title progress::-webkit-progress-value { background: var(--sd-brand-primary); }
+.ss-exit { width: min(26rem, calc(100vw - 2rem)); padding: 1.25rem; margin: auto; }
+.ss-exit p { margin: .75rem 0 1rem; }
+.seller-settings .ss-exit .ss-actions { padding: 1rem 0 0; }
+.ss-guide { margin-block: -.65rem; }
+.ss-step-title h2 { scroll-margin-block: 9rem; }
+.ss-fields {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); min-width: 0;
+  gap: 1.2rem; padding: 1.2rem 0; border: 0;
+}
+.ss-fields label { display: grid; align-content: start; min-width: 0; gap: .45rem; font-weight: 500; }
+.ss-fields .ss-full { grid-column: 1 / -1; }
+.ss-fields .ss-consent { grid-template-columns: auto 1fr; cursor: pointer; gap: .75rem; }
+.ss-consent input { width: 1.15rem; height: 1.15rem; }
+.ss-proof { border: 1px solid var(--sd-border); border-radius: .75rem; padding: 1rem; }
+.ss-proof input { width: 100%; min-width: 0; padding-block: .75rem; }
+.ss-proof input::file-selector-button { cursor: pointer; margin-right: .5rem; font-weight: 600; }
+@container (max-width: 620px) {
+  .ss-media, .ss-fields { grid-template-columns: minmax(0, 1fr); }
+  .ss-image-picker { grid-template-rows: auto auto; }
+  .ss-image-picker:not(.is-banner) { display: flex; flex-wrap: wrap; justify-content: center; }
+  .ss-image-picker:not(.is-banner) .ss-image-frame { width: 4.5rem; }
+  .ss-image-controls { flex: 1; }
+  .seller-settings .ss-overview { grid-template-columns: minmax(0,1fr); gap: 1.3rem; }
+  .seller-settings li.ss-row { display: grid; gap: .25rem; }
+  .seller-settings li.ss-row span { text-align: left; }
+  .seller-settings .ss-symbol { width: 44px; height: 44px; border-radius: 12px; }
+  .seller-settings .ss-title { gap: .75rem; }
+  .seller-settings .sd-input { font-size: 1rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ss-navigation .ss-tab, .seller-settings :is(a, button, input, textarea) { transition: none; }
+}

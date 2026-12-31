@@ -58,7 +58,8 @@ export default function SellerVerification() {
                 {f.appealOf ? 'Appeal · ' : ''}Revision {f.revision} · {time(f.resolvedAt || f.updatedAt)}
               </small>
               <h2>{f.title}</h2>
-              <strong>{f.paused && f.outcome === 'approve' ? 'Publication paused' : status(f)}</strong>
+              <strong>{f.paused ? 'Approval revoked' : status(f)}</strong>
+              {f.current && f.paused && <p>Off sale. Submit a new revision for quality review.</p>}
               {f.message && <p className="notice">{f.message}</p>}
               <small>
                 {f.reasonCode && f.reasonCode + ' · '}
@@ -69,7 +70,7 @@ export default function SellerVerification() {
                   <Reply f={f} reload={reload} />
                   {f.status === 'resolved' && (
                     <Link to={'/seller/edit-product/' + f.productId}>
-                      {f.outcome === 'approve' ? 'Propose changes' : 'Correct and resubmit'}
+                      {f.paused ? 'Revise for QC' : f.outcome === 'approve' ? 'Propose changes' : 'Correct and resubmit'}
                     </Link>
                   )}
                 </>

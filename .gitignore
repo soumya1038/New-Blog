@@ -104,6 +104,8 @@ scripts/*
 !scripts/scan-tracked-secrets.js
 !scripts/sync-app-version.js
 !scripts/run-local-node.js
+!scripts/local-marketplace-services.js
+!scripts/local-marketplace-services.test.js
 !scripts/start-apie-local.ps1
 !scripts/start-apie-local.js
 !scripts/create-help-accessibility-verification-packet.js

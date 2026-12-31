@@ -17,6 +17,7 @@ const ReviewForm = ({ orderId, productId, productTitle, productImage, purchasedV
   const [variantId, setVariantId] = useState(purchasedVariants[0]?.id || '');
 
   const handleSubmit = async () => {
+    if (loading) return;
     if (!rating) { setError('Please select a star rating.'); return; }
     setLoading(true); setError('');
     try {
@@ -33,7 +34,10 @@ const ReviewForm = ({ orderId, productId, productTitle, productImage, purchasedV
       setDone(true);
       onSubmitted && onSubmitted();
     } catch (e) {
-      setError(e.response?.data?.message || 'Failed to submit review.');
+      if (e.response?.data?.code === 'ALREADY_REVIEWED') {
+        setDone(true);
+        onSubmitted?.();
+      } else setError(e.response?.data?.message || 'Could not confirm your review. Try again.');
     }
     setLoading(false);
   };
@@ -71,7 +75,7 @@ const ReviewForm = ({ orderId, productId, productTitle, productImage, purchasedV
       )}
 
       {/* Star picker */}
-      <div className="flex gap-1">
+      <div className="flex flex-wrap gap-1">
         {[1, 2, 3, 4, 5].map(star => (
           <button
             key={star}
@@ -81,7 +85,7 @@ const ReviewForm = ({ orderId, productId, productTitle, productImage, purchasedV
             onMouseEnter={() => setHovered(star)}
             onMouseLeave={() => setHovered(0)}
             onClick={() => setRating(star)}
-            className="transition-transform hover:scale-110"
+            disabled={loading} className="grid min-h-11 min-w-11 place-items-center motion-safe:transition-transform motion-safe:hover:scale-110"
           >
             {(hovered || rating) >= star
               ? <FaStar size={24} className="text-amber-400" />
@@ -99,12 +103,12 @@ const ReviewForm = ({ orderId, productId, productTitle, productImage, purchasedV
       <input
         value={title}
         onChange={e => setTitle(e.target.value)}
-        placeholder="Review title (optional)"
+        aria-label="Review title" placeholder="Review title (optional)"
         maxLength={100}
         className="w-full px-3 py-2 text-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-violet-500"
       />
 
-      <textarea
+      <textarea aria-label="Review details"
         value={body}
         onChange={e => setBody(e.target.value)}
         placeholder="Share your experience with this product..."
@@ -114,15 +118,26 @@ const ReviewForm = ({ orderId, productId, productTitle, productImage, purchasedV
       />
       <p className="text-xs text-[var(--text-muted)] text-right -mt-2">{body.length}/1000</p>
 
-      <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-[var(--border-color)] bg-[var(--bg-secondary)] text-sm text-[var(--text-secondary)] cursor-pointer hover:border-violet-400 transition-colors">
+      <label className="flex items-center gap-2 px-3 py-2 rounded-xl border border-dashed border-[var(--border-color)] bg-[var(--bg-secondary)] text-sm text-[var(--text-secondary)] cursor-pointer focus-within:ring-2 hover:border-violet-400 transition-colors">
         <FaImage className="text-violet-500" />
         <span>{images.length ? `${images.length} image${images.length > 1 ? 's' : ''} selected` : 'Upload product images'}</span>
         <input
           type="file"
           accept="image/*"
           multiple
-          className="hidden"
-          onChange={e => setImages(Array.from(e.target.files || []).slice(0, 4))}
+          className="sr-only"
+          disabled={loading}
+          onChange={e => {
+            const files = Array.from(e.target.files || []);
+            if (files.length > 4 || files.some(file => file.size > 4 * 1024 * 1024)) {
+              setError('Choose up to four photos, each 4 MB or smaller.');
+              e.target.value = '';
+              setImages([]);
+              return;
+            }
+            setError('');
+            setImages(files);
+          }}
         />
       </label>
       {images.length > 0 && (
@@ -131,7 +146,7 @@ const ReviewForm = ({ orderId, productId, productTitle, productImage, purchasedV
         </p>
       )}
 
-      {error && <p className="text-xs text-red-500">{error}</p>}
+      {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
 
       <button
         onClick={handleSubmit}

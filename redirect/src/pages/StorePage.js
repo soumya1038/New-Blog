@@ -1,12 +1,11 @@
-import React, { useContext, useRef, useState, useEffect } from 'react';
+import React, { useContext, useState, useEffect } from 'react';
 import { useLocation, useNavigate, useParams, Link } from 'react-router-dom';
-import { ArrowLeft, Globe, Image as ImageIcon, Info, Loader2, Store } from 'lucide-react';
+import { ArrowLeft, Globe, Loader2, Store } from 'lucide-react';
 import { MdVerified } from 'react-icons/md';
 import { FaInstagram, FaTwitter, FaYoutube } from 'react-icons/fa';
 import api from '../services/api';
 import { AuthContext } from '../context/AuthContext';
 import { useTheme } from '../context/ThemeContext';
-import SellerDialog from '../components/seller/SellerDialog';
 import ProductCard from '../components/ProductCard';
 import LivingDotfield from '../components/seller/LivingDotfield';
 import { isSellerUser } from '../utils/authRequired';
@@ -31,7 +30,6 @@ function PublicStore({ username }) {
   const navigate = useNavigate();
   const { user } = useContext(AuthContext);
   const { isDark } = useTheme();
-  const bannerInputRef = useRef(null);
 
   const [seller, setSeller] = useState(null);
   const [settings, setSettings] = useState(null);
@@ -39,10 +37,6 @@ function PublicStore({ username }) {
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const [bannerUploading, setBannerUploading] = useState(false);
-  const [bannerMessage, setBannerMessage] = useState('');
-  const [bannerInfoOpen, setBannerInfoOpen] = useState(false);
-
   const sellerSection = entryState?.sellerSection;
   const dashboardReturnPath = sellerSection === 'earnings'
     ? '/seller/earnings'
@@ -151,7 +145,7 @@ function PublicStore({ username }) {
   const hasSocialLinks = Boolean(social.instagram || social.twitter || social.website || social.youtube);
 
   const safeBannerImage = getSafeImageUrl(settings?.bannerImage);
-  const safeSellerProfileImage = getSafeImageUrl(seller.profileImage);
+  const safeSellerProfileImage = getSafeImageUrl(settings?.storeImage) || getSafeImageUrl(seller.profileImage);
   const storeTitle = settings?.storeName || seller.name || seller.username;
   const storeInitial = (storeTitle || 'S').charAt(0).toUpperCase();
   const bannerBackgroundStyle = safeBannerImage
@@ -166,39 +160,6 @@ function PublicStore({ username }) {
   const totalSales = products.reduce((s, p) => s + (p.stats?.sales || 0), 0);
   const ratingDisplay =
     settings?.stats?.averageRating > 0 ? `${settings.stats.averageRating}★` : '—';
-
-  const handleBannerFile = async (event) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file || !isStoreOwner || bannerUploading) return;
-
-    if (!file.type.startsWith('image/')) {
-      setBannerMessage('Please choose an image file.');
-      return;
-    }
-
-    if (file.size > 5 * 1024 * 1024) {
-      setBannerMessage('Banner image must be 5 MB or smaller.');
-      return;
-    }
-
-    const formData = new FormData();
-    formData.append('banner', file);
-    setBannerUploading(true);
-    setBannerMessage('');
-
-    try {
-      const { data } = await api.put('/seller/store/settings', formData, {
-        headers: { 'Content-Type': 'multipart/form-data' },
-      });
-      setSettings(previous => ({ ...previous, bannerImage: data.settings.bannerImage }));
-      setBannerMessage('Store banner updated.');
-    } catch (error) {
-      setBannerMessage(error.response?.data?.message || 'Could not upload the banner.');
-    } finally {
-      setBannerUploading(false);
-    }
-  };
 
   return (
     <div className="seller-workspace lekhon-store-page">
@@ -232,77 +193,6 @@ function PublicStore({ username }) {
               }}
             />
 
-            {isStoreOwner && (
-              <div className="absolute right-4 top-4 z-10 flex flex-col items-end gap-2 sm:right-5 sm:top-5">
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={bannerInputRef}
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={handleBannerFile}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => bannerInputRef.current?.click()}
-                    disabled={bannerUploading}
-                    className="inline-flex h-11 items-center gap-2 rounded-full border px-3.5 text-xs font-semibold text-white backdrop-blur-md transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-70"
-                    style={{
-                      borderColor: 'rgba(255, 255, 255, 0.28)',
-                      background: 'rgba(26, 28, 17, 0.58)',
-                    }}
-                  >
-                    {bannerUploading ? (
-                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                    ) : (
-                      <ImageIcon size={14} aria-hidden="true" />
-                    )}
-                    <span>{safeBannerImage ? 'Change banner' : 'Add banner'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBannerInfoOpen((open) => !open)}
-                    className="inline-flex h-11 w-11 items-center justify-center rounded-full border text-white backdrop-blur-md transition cursor-pointer"
-                    style={{
-                      borderColor: 'rgba(255, 255, 255, 0.28)',
-                      background: 'rgba(26, 28, 17, 0.58)',
-                    }}
-                    aria-expanded={bannerInfoOpen}
-                    aria-label="Store banner image guide"
-                  >
-                    <Info size={15} aria-hidden="true" />
-                  </button>
-                </div>
-
-                {bannerInfoOpen && (
-                  <SellerDialog onDismiss={() => setBannerInfoOpen(false)} aria-label="Store banner guide"
-                    className="sd-glass-dialog m-auto w-[min(88vw,320px)] p-4 text-left text-xs space-y-2">
-                    <p className="sd-display text-sm font-semibold" style={{ color: 'var(--sd-text-primary)' }}>
-                      Store banner guide
-                    </p>
-                    <ul className="space-y-1.5" style={{ color: 'var(--sd-text-secondary)' }}>
-                      <li>Recommended size: 1400 × 420 px or wider 10:3 ratio.</li>
-                      <li>Use JPG, PNG, or WebP under 5 MB.</li>
-                      <li>Best for brand visuals, seasonal offers, featured categories, or launch messages.</li>
-                      <li>Keep important text centered so edges stay clear on small screens.</li>
-                    </ul>
-                    <button type="button" className="sd-btn-secondary" onClick={() => setBannerInfoOpen(false)}>Close</button>
-                  </SellerDialog>
-                )}
-
-                {bannerMessage && (
-                  <p role="status"
-                    className="max-w-[280px] rounded-full border px-3 py-1 text-right text-xs font-medium text-white backdrop-blur-md"
-                    style={{
-                      borderColor: 'rgba(255, 255, 255, 0.24)',
-                      background: 'rgba(26, 28, 17, 0.68)',
-                    }}
-                  >
-                    {bannerMessage}
-                  </p>
-                )}
-              </div>
-            )}
           </div>
 
           <div className="px-5 sm:px-6 pb-5 pt-3.5 sm:pt-4">
@@ -362,10 +252,17 @@ function PublicStore({ username }) {
                   </p>
 
                   {settings?.publicLocation && <p className="break-words text-xs text-[var(--sd-text-secondary)]">{settings.publicLocation}</p>}
+                  {settings?.storeTitle && <p className="text-sm font-semibold break-words">{settings.storeTitle}</p>}
                   {settings?.bio && (
                     <p className="max-w-2xl break-words text-sm leading-relaxed pt-0.5" style={{ color: 'var(--sd-text-secondary)' }}>
                       {settings.bio}
                     </p>
+                  )}
+                  {settings?.brandStory && (
+                    <details className="max-w-2xl text-sm">
+                      <summary className="cursor-pointer py-2 font-semibold">Our story</summary>
+                      <p className="whitespace-pre-wrap break-words">{settings.brandStory}</p>
+                    </details>
                   )}
                 </div>
               </div>

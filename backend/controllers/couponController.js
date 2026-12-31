@@ -9,7 +9,7 @@ const {
   COUPON_CODE_MAX_LENGTH,
   COUPON_CODE_MIN_LENGTH,
 } = require('../utils/couponRules');
-const { readCodes, priceCheckout, sanitizeShippingAddress } = require('../services/checkoutPricing');
+const { readCodes, priceCheckout, sanitizeShippingAddress, validateDelivery } = require('../services/checkoutPricing');
 const { changeCoupon } = require('../services/offerCampaignPricing');
 const moderationCheckout = require('../services/moderationCheckout');
 const { deliveryStates } = require('../utils/catalogPostalDirectory');
@@ -226,6 +226,9 @@ async function quoteCoupons(req, res, reserve, cartOnly = false) {
     const productIds = [...new Set(cleanCartItems.map(item => item.productId))];
     const products = await Product.find({ _id: { $in: productIds }, status: 'active' })
       .maxTimeMS(COUPON_QUERY_MAX_TIME_MS);
+    // A non-reserving coupon estimate may precede entry of a street address.
+    const delivery = cartOnly || reserve || req.body.shippingAddress?.addressLine1 !== undefined
+      ? validateDelivery(products, req.body.shippingAddress, address) : null;
     const byId = new Map(products.map(product => [String(product._id), product]));
     for (const item of cleanCartItems) {
       const product = byId.get(item.productId);
@@ -241,7 +244,7 @@ async function quoteCoupons(req, res, reserve, cartOnly = false) {
       if (binding) floors.set(items.length, binding.floor);
       const price = variant.price ?? product.price;
       const qty = product.type === 'physical' ? item.qty : 1;
-      items.push({ ...binding, productId: product._id, sellerId: product.sellerId,
+      items.push({ ...(product.type === 'physical' && delivery), ...binding, productId: product._id, sellerId: product.sellerId,
         variantId: item.variantId, qty, price, subtotal: Math.round(price * qty * 100) / 100 });
     }
     const input = { items, products, codes, buyerId: userId, address, floors };
@@ -262,6 +265,8 @@ async function quoteCoupons(req, res, reserve, cartOnly = false) {
     if (error.code === 11000 || error.hasErrorLabel?.('TransientTransactionError')) {
       return res.status(409).json({ success: false, message: 'Coupon availability changed. Try again.' });
     }
+    if (error.deliveryField) return res.status(400).json({ success: false, code: 'INVALID_DELIVERY_ADDRESS',
+      field: error.deliveryField, message: error.message });
     if (error.couponStatus || error.qcConflict) return res.status(error.couponStatus || 409).json({ success: false, message: error.message });
     return sendCouponServerError(res, error);
   } finally {

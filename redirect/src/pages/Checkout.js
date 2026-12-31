@@ -2,9 +2,11 @@ import React, { useState, useEffect, useContext, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AuthContext }   from '../context/AuthContext';
 import api               from '../services/api';
+import { storeRedirectAfterLogin } from '../utils/authRedirects';
 import CheckoutCoupons, { CouponClock } from '../components/CheckoutCoupons';
 import RazorpayButton    from '../components/RazorpayButton';
 import {
+  checkoutAddressLimits,
   getCheckoutAddressStorageKey,
   readCheckoutAddresses,
   writeCheckoutAddresses,
@@ -15,7 +17,7 @@ import { FaCheck, FaChevronDown, FaChevronUp, FaMapMarkerAlt, FaPlus, FaShieldAl
 import { HiMinus, HiPlus } from 'react-icons/hi';
 
 const FREE_SHIPPING_THRESHOLD = 1000;
-const CART_QTY_SYNC_DELAY_MS = 2000;
+const CART_QTY_SYNC_DELAY_MS = 400;
 const ORDER_CONFIRM_ANIMATION_MS = 10000;
 
 const CheckoutConfirmationOverlay = () => (
@@ -44,7 +46,11 @@ const CheckoutConfirmationOverlay = () => (
 );
 
 const Checkout = () => {
-  const { user }   = useContext(AuthContext);
+  const { user } = useContext(AuthContext);
+  return <AccountCheckout key={user?._id || 'signed-out'} user={user} />;
+};
+
+const AccountCheckout = ({ user }) => {
   const navigate   = useNavigate();
   const { state } = useLocation();
   const suggestedCouponCode = /^[A-Z0-9][A-Z0-9_-]{2,79}$/.test(state?.couponCode || '') ? state.couponCode : '';
@@ -56,6 +62,10 @@ const Checkout = () => {
   const [expired, setExpired] = useState(false);
   const [error,    setError]    = useState('');
   const [cartUpdating, setCartUpdating] = useState('');
+  const [pendingLine, setPendingLine] = useState('');
+  const [cartReadFailed, setCartReadFailed] = useState(false);
+  const cartBusy = Boolean(cartUpdating || pendingLine || cartReadFailed);
+  const [focusField, setFocusField] = useState('');
   const [savedAddresses, setSavedAddresses] = useState([]);
   const [address,  setAddress]  = useState({
     name: user?.name || '', phone: user?.phone || '',
@@ -80,7 +90,7 @@ const Checkout = () => {
     }
     fetchCart()
       .finally(() => setLoading(false));
-  }, [user, navigate]);
+  }, [user?._id]);
 
   useEffect(() => {
     if (!addressStorageKey) return;
@@ -89,7 +99,7 @@ const Checkout = () => {
       setSavedAddresses(nextAddresses);
       if (nextAddresses.length > 0) {
         selectSavedAddress(nextAddresses[0], false);
-        setShowAddressForm(false);
+        setShowAddressForm(!hasAddress(nextAddresses[0]));
       } else {
         setSelectedAddressId('new');
         setShowAddressForm(true);
@@ -107,18 +117,39 @@ const Checkout = () => {
   }, []);
 
   const fetchCart = async () => {
-    const { data } = await api.get('/marketplace/cart');
-    setCart(data.cart || { items: [] });
+    try {
+      const { data } = await api.get('/marketplace/cart');
+      if (!Array.isArray(data?.cart?.items)) throw new Error('Missing cart');
+      setCart(data.cart);
+      setCartReadFailed(false);
+    } catch {
+      setCartReadFailed(true);
+    }
   };
 
-  const addressComplete = !hasPhysical || ['name', 'phone', 'addressLine1', 'city', 'state', 'pin', 'country']
-    .every(key => String(address[key] || '').trim());
+  function hasAddress(value) {
+    return ['name', 'phone', 'addressLine1', 'city', 'state', 'pin', 'country']
+      .every(key => String(value[key] || '').trim());
+  }
+  const addressComplete = !hasPhysical || hasAddress(address);
   const cartItems = cart.items.map(i => ({ productId: getCartProductId(i), variantId: i.variantId, qty: i.qty }));
   const cartKey = JSON.stringify([cartItems, hasPhysical ? address : {}, user?._id]);
   const [quote, setQuote] = useState(null);
   const [refresh, requestPrices] = useState(0);
-  const needsQuote = Boolean(hasPhysical && addressComplete && user && !coupon && !confirmingOrder);
+  const needsQuote = Boolean(hasPhysical && addressComplete && user && !coupon && !confirmingOrder && !cartBusy);
   const current = needsQuote && quote?.key === cartKey && quote.refresh === refresh ? quote : null;
+  const invalidField = current?.field;
+  function editDelivery(field) {
+    setDeliveryOpen(true);
+    setShowAddressForm(true);
+    setFocusField(field);
+  }
+  useEffect(() => {
+    if (focusField) {
+      document.getElementById('delivery-' + focusField)?.focus();
+      setFocusField('');
+    }
+  }, [focusField]);
   const pricing = coupon || current?.data;
   useEffect(() => {
     if (!needsQuote) {
@@ -132,8 +163,10 @@ const Checkout = () => {
         const { data } = await api.post('/coupons/quote', { cartItems: items, shippingAddress }, { signal: request.signal });
         if (!request.signal.aborted) setQuote({ key: cartKey, refresh, data });
       } catch (err) {
+        const issue = err.response?.data;
         if (!request.signal.aborted) setQuote({ key: cartKey, refresh,
-          error: err.response?.data?.message || 'Unable to check prices. Try again.' });
+          field: issue?.code === 'INVALID_DELIVERY_ADDRESS' ? issue.field : undefined,
+          error: issue?.message || 'Unable to check prices. Try again.' });
       }
     }, 400);
     return () => {
@@ -191,7 +224,7 @@ const Checkout = () => {
   function selectSavedAddress(saved, closeForm = true) {
     setSelectedAddressId(saved.id);
     setAddress(normalizeSavedAddress(saved));
-    if (closeForm) setShowAddressForm(false);
+    if (closeForm) setShowAddressForm(!hasAddress(saved));
   }
 
   function startNewAddress() {
@@ -213,14 +246,15 @@ const Checkout = () => {
       return;
     }
     setError('');
+    if (invalidField) return editDelivery(invalidField);
     const normalized = {
-      id: Date.now().toString(),
+      id: selectedAddressId === 'new' ? Date.now().toString() : selectedAddressId,
       label: `${address.name || 'Saved address'} - ${address.city || address.pin}`,
       ...address,
     };
     const next = [
       normalized,
-      ...savedAddresses.filter(saved => (
+      ...savedAddresses.filter(saved => saved.id !== normalized.id && (
         saved.addressLine1 !== address.addressLine1 ||
         saved.pin !== address.pin ||
         saved.phone !== address.phone
@@ -235,6 +269,7 @@ const Checkout = () => {
     const productId = getCartProductId(item);
     if (!productId) return;
     setCartUpdating(getCartLineKey(item));
+    setPendingLine('');
     setError('');
     try {
       await api.patch('/marketplace/cart/update', { productId, qty, variantId: item.variantId });
@@ -252,6 +287,7 @@ const Checkout = () => {
     if (!getCartProductId(item)) return;
     const lineKey = getCartLineKey(item);
     const normalizedQty = Math.max(parseInt(nextQty, 10) || 1, 1);
+    setPendingLine(lineKey);
     setError('');
     setCart(current => ({
       ...current,
@@ -271,6 +307,7 @@ const Checkout = () => {
     if (!productId) return;
     const lineKey = getCartLineKey(item);
     clearTimeout(qtyTimersRef.current[lineKey]);
+    setPendingLine('');
     setCartUpdating(lineKey);
     setError('');
     try {
@@ -279,6 +316,7 @@ const Checkout = () => {
       window.dispatchEvent(new Event('cartUpdated'));
     } catch (err) {
       setError(err.response?.data?.message || 'Unable to remove item from cart.');
+      await fetchCart();
     }
     setCartUpdating('');
   };
@@ -307,19 +345,22 @@ const Checkout = () => {
         <FaShoppingBag size={42} className="mx-auto text-violet-500" />
         <h1 className="mt-4 text-xl font-bold text-[var(--text-primary)]">Login to proceed further</h1>
         <p className="mt-2 text-sm text-[var(--text-muted)]">
-          Your cart is saved on this device. Log in to complete checkout securely.
+          Log in to review your cart and choose any items saved on this device.
         </p>
         <div className="mt-6 flex gap-2">
           <button
             type="button"
-            onClick={() => navigate('/marketplace')}
+            onClick={() => navigate('/marketplace?cart=review')}
             className="flex-1 rounded-xl border border-[var(--border-color)] px-4 py-2 text-sm font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)]"
           >
             Back to cart
           </button>
           <button
             type="button"
-            onClick={() => navigate('/login')}
+            onClick={() => {
+              storeRedirectAfterLogin('/marketplace?cart=review');
+              navigate('/login');
+            }}
             className="flex-1 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700"
           >
             Login
@@ -330,6 +371,16 @@ const Checkout = () => {
   );
 
   if (loading) return <div className="min-h-screen flex items-center justify-center text-[var(--text-muted)]">Loading...</div>;
+  if (cartReadFailed) return (
+    <div className="sd-theme min-h-screen flex flex-col items-center justify-center gap-4" role="alert">
+      <p>We couldn't check your cart. Reload it before paying.</p>
+      <button type="button" className="sd-btn-secondary" onClick={async () => {
+        setLoading(true);
+        await fetchCart();
+        setLoading(false);
+      }}>Reload cart</button>
+    </div>
+  );
   if (!cart.items.length) return (
     <div className="min-h-screen flex flex-col items-center justify-center gap-4">
       <FaShoppingBag size={48} className="text-[var(--text-muted)] opacity-40" />
@@ -402,6 +453,8 @@ const Checkout = () => {
                             </span>
                           </label>
                         ))}
+                        {selectedAddressId !== 'new' && !showAddressForm &&
+                          <button type="button" className="text-sm underline mr-3" onClick={() => editDelivery(invalidField || 'name')}>Edit address</button>}
                         <button
                           type="button"
                           onClick={startNewAddress}
@@ -433,16 +486,22 @@ const Checkout = () => {
                               <label htmlFor={'delivery-'+f.k} className="block text-xs text-[var(--text-muted)] mb-1">{f.label}</label>
                               <input
                                 id={'delivery-'+f.k}
+                                maxLength={checkoutAddressLimits[f.k]}
+                                aria-invalid={invalidField === f.k || undefined}
+                                aria-describedby={invalidField === f.k ? 'delivery-field-error' : undefined}
+                                inputMode={f.k === 'phone' ? 'tel' : undefined}
                                 value={address[f.k]}
                                 onChange={e => setAddr(f.k, e.target.value)}
-                                className="w-full px-3 py-2 text-sm rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-violet-500"
+                                className="w-full px-3 py-2 text-sm rounded-xl border border-[var(--border-color)] aria-invalid:border-red-500 bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-violet-500"
                               />
+                              {invalidField === f.k && <p className="text-xs mt-1" id="delivery-field-error">{current.error}</p>}
                             </div>
                           ))}
                         </div>
                         <button
                           type="button"
                           onClick={saveCurrentAddress}
+                          disabled={needsQuote && !current?.data}
                           className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[var(--border-color)] text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] transition-colors"
                         >
                           <FaMapMarkerAlt size={12} /> Save Address
@@ -466,7 +525,7 @@ const Checkout = () => {
                 items={cartItems} address={hasPhysical ? address : {}} coupon={coupon}
                 onChange={data => { setCoupon(data && { ...data, cartKey }); setExpired(false); setError(''); }}
                 busy={couponBusy} setBusy={setCouponBusy}
-                disabled={paymentBusy || !addressComplete || hasUnavailableItems || !!cartUpdating || !!coupon?.paymentStarted} />
+                disabled={paymentBusy || !addressComplete || hasUnavailableItems || cartBusy || !!invalidField || !!coupon?.paymentStarted} />
             </div>
           </div>
 
@@ -483,7 +542,7 @@ const Checkout = () => {
                   const isPhysical = product.type === 'physical';
                   const minQty = Math.max(parseInt(product.physical?.minimumOrderQuantity, 10) || 1, 1);
                   const maxQty = product.physical?.stock ?? 99;
-                  const updating = cartUpdating === lineKey || couponBusy || paymentBusy || coupon?.paymentStarted;
+                  const updating = !!cartUpdating || (!!pendingLine && pendingLine !== lineKey) || couponBusy || paymentBusy || coupon?.paymentStarted;
                   const saving = pricing?.lines.find(row => getCartLineKey(row) === lineKey);
                       return (
                         <div key={lineKey} className="flex gap-2 items-center">
@@ -609,10 +668,13 @@ const Checkout = () => {
               <p className="my-2">Apply again to check availability. If you already paid, check your orders before trying again.</p>
               <button className="sd-btn-secondary" type="button" onClick={() => setExpired(false)}>Continue without coupons</button>
             </div>}
+            {cartBusy && <p role="status" className="text-sm">Updating your cart…</p>}
             {needsQuote && !current && <p role="status" className="text-sm">Checking prices for your address…</p>}
             {current?.error && <div className="sd-theme text-sm" role="alert">
               <p>{current.error}</p>
-              <button type="button" className="sd-btn-secondary mt-2" onClick={() => requestPrices(n => n + 1)}>Check again</button>
+              {invalidField
+                ? <button type="button" className="sd-btn-secondary mt-2" onClick={() => editDelivery(invalidField)}>Fix delivery address</button>
+                : <button type="button" className="sd-btn-secondary mt-2" onClick={() => requestPrices(n => n + 1)}>Check again</button>}
             </div>}
             <RazorpayButton
               cartQuote={current?.data?.couponQuote}
@@ -626,7 +688,7 @@ const Checkout = () => {
               coupon={coupon}
               onBusyChange={setPaymentBusy}
               onReserved={() => setCoupon(current => current && { ...current, paymentStarted: true })}
-              disabled={(needsQuote && !current?.data) || expired || couponBusy || !addressComplete || Boolean(confirmingOrder) || hasUnavailableItems || !!cartUpdating}
+              disabled={(needsQuote && !current?.data) || expired || couponBusy || !addressComplete || Boolean(confirmingOrder) || hasUnavailableItems || cartBusy}
               onSuccess={handlePaymentSuccess}
               onFailure={(msg) => setError(msg)}
             />

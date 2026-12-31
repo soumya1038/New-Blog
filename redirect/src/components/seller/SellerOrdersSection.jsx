@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Check, RefreshCw, Truck } from 'lucide-react';
+import api from '../../services/api';
+import { statusLabels } from '../OrderReturns';
 import SellerStatusPill from './SellerStatusPill';
 import { formatInrExact } from '../../utils/sellerDashboardFormat';
 
@@ -9,6 +11,7 @@ const ORDER_FILTERS = [
   { id: 'to_dispatch', label: 'Pending' },
   { id: 'in_transit', label: 'In transit' },
   { id: 'delivered', label: 'Delivered' },
+  { id: 'returns', label: 'Returns' },
 ];
 
 export default function SellerOrdersSection({
@@ -17,29 +20,61 @@ export default function SellerOrdersSection({
   initialFilter = 'all',
   refreshing = false,
   onRefresh,
+  onFilterChange,
   onOpenShipModal,
   onDeliverService,
 }) {
-  const [filter, setFilter] = useState(initialFilter || 'all');
+  const [filter, setFilter] = useState(ORDER_FILTERS.some(tab => tab.id === initialFilter) ? initialFilter : 'all');
+  const [pages, setPages] = useState([null]);
+  useEffect(() => {
+    const next = ORDER_FILTERS.some(tab => tab.id === initialFilter) ? initialFilter : 'all';
+    setFilter(next);
+    setPages([null]);
+  }, [initialFilter]);
+  const [result, setResult] = useState(null);
+  const [failure, setFailure] = useState('');
+  const page = pages.length;
+  const cursor = pages[page - 1];
+  const cases = filter === 'returns';
+  const remote = !recent && Boolean(onRefresh);
+  useEffect(() => {
+    if (!remote || refreshing) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    setFailure('');
+    setResult(null);
+    const path = cases ? '/order-returns/seller/cases' : '/orders/seller/orders';
+    const params = cases ? (cursor ? { after: cursor } : {}) : { queue: filter, page, limit: 20 };
+    api.get(path, { params, signal, timeout: 10000 })
+      .then(({ data }) => {
+        if (signal.aborted) return;
+        if (page > 1 && !cases && data.total <= (page - 1) * 20) {
+          setPages(prev => prev.slice(0, -1));
+          return;
+        }
+        setResult(data);
+      })
+      .catch(() => { if (!signal.aborted) setFailure('Could not load this queue. Refresh to try again.'); });
+    return () => controller.abort();
+  }, [remote, cases, cursor, filter, page, refreshing]);
 
-  const queues = useMemo(
-    () => ({
-      all: orders,
-      to_dispatch: orders.filter((o) => ['paid', 'processing'].includes(o.status)),
-      in_transit: orders.filter((o) => o.status === 'shipped'),
-      delivered: orders.filter((o) => ['delivered', 'completed'].includes(o.status)),
-    }),
-    [orders]
-  );
-  const filteredOrders = ORDER_FILTERS.some((tab) => tab.id === filter) ? queues[filter] : orders;
-
+  const selectQueue = key => {
+    if (key === filter) return;
+    setResult(null);
+    setFailure('');
+    setPages([null]);
+    setFilter(key);
+    onFilterChange?.(key);
+  };
+  const filteredOrders = remote ? result?.orders || [] : orders;
+  const more = cases ? result?.next : page * 20 < result?.total;
   const canShipPhysical = (order) =>
-    ['paid', 'processing'].includes(order.status) &&
+    order.canFulfill !== false && ['paid', 'processing'].includes(order.status) &&
     order.items?.some((it) => it.type === 'physical') &&
     !order.items.some((it) => it.type === 'service');
 
   const canDeliverService = (order) =>
-    ['paid', 'processing'].includes(order.status) &&
+    order.canFulfill !== false && ['paid', 'processing'].includes(order.status) &&
     order.items?.length > 0 &&
     order.items.every((it) => it.type === 'service');
 
@@ -58,7 +93,7 @@ export default function SellerOrdersSection({
             <div>
               <h1 className="sd-display text-2xl font-semibold">Orders</h1>
               <p className="text-sm mt-1" style={{ color: 'var(--sd-text-secondary)' }}>
-                Manage shipments and services for your latest 50 orders.
+                Track dispatch, service delivery and returns across all your orders.
               </p>
             </div>
             <button
@@ -68,7 +103,7 @@ export default function SellerOrdersSection({
               className="sd-btn-secondary self-start sm:self-auto"
               style={{ minHeight: 38 }}
             >
-              <RefreshCw size={14} className={refreshing ? 'animate-spin' : ''} aria-hidden="true" />
+              <RefreshCw size={14} className={refreshing ? 'motion-safe:animate-spin' : ''} aria-hidden="true" />
               <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
             </button>
           </div>
@@ -83,7 +118,7 @@ export default function SellerOrdersSection({
                     key={tab.id}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => setFilter(tab.id)}
+                    onClick={() => selectQueue(tab.id)}
                     className="px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors sd-tabular"
                     style={{
                       borderColor: active ? 'var(--sd-border-strong)' : 'var(--sd-border)',
@@ -91,7 +126,7 @@ export default function SellerOrdersSection({
                       color: active ? 'var(--sd-text-primary)' : 'var(--sd-text-secondary)',
                     }}
                   >
-                    {tab.label} ({queues[tab.id].length})
+                    {tab.label}{active && result?.total != null ? ' (' + result.total + ')' : ''}
                   </button>
                 );
               })}
@@ -99,7 +134,26 @@ export default function SellerOrdersSection({
           </div>
         </>
       )}
-      {filteredOrders.length === 0 ? (
+      {remote && (refreshing || (!result && !failure)) ? <p role="status">Loading queue...</p> :
+        failure ? <p role="alert">{failure}</p> :
+        cases ? <div className="sd-card divide-y divide-[var(--sd-border)]">
+          {!result?.returns?.length && <p className="p-4">No return requests on this page.</p>}
+          {result?.returns?.map(row => (
+            <div key={row.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
+              <div>
+                <p className="text-xs text-[var(--sd-text-secondary)]">{row.orderNumber} &middot; {new Date(row.createdAt).toLocaleDateString('en-IN')}</p>
+                <h3 className="font-semibold">{row.title} &times; {row.quantity}</h3>
+                <p className="text-sm">{row.resolution === 'replacement' ? 'Replacement' : 'Refund'} &middot; {statusLabels[row.status] || row.status.replaceAll('_', ' ')}</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Link className={row.actionable ? 'sd-btn-primary' : 'sd-btn-secondary'} to={'/order/' + row.orderId}>
+                  {row.actionable ? 'Review return' : 'View request'}
+                </Link>
+                {row.replacementId && <Link className="sd-btn-secondary" to={'/order/' + row.replacementId}>View replacement</Link>}
+              </div>
+            </div>
+          ))}
+        </div> : filteredOrders.length === 0 ? (
         <div className="sd-card p-10 text-center">
           <p className="text-sm font-medium">No orders in this queue</p>
           <p className="text-xs mt-1" style={{ color: 'var(--sd-text-secondary)' }}>
@@ -163,6 +217,10 @@ export default function SellerOrdersSection({
                       >
                         {order.orderNumber}
                       </Link>
+                      {order.supportStatus && <Link to={'/order/' + order._id + '?support=1'} className="block text-xs underline">
+                        {order.supportStatus === 'waiting_for_user' ? 'Customer Care needs your reply' : 'Support update (' + order.supportStatus.replaceAll('_', ' ') + ')'}
+                      </Link>}
+                      {order.replacementForOrderId && <p className="text-xs">No-charge replacement</p>}
                       <p className="text-[11px] mt-0.5 sd-tabular" style={{ color: 'var(--sd-text-muted)' }}>
                         {new Date(order.createdAt).toLocaleDateString('en-IN')}
                       </p>
@@ -184,7 +242,7 @@ export default function SellerOrdersSection({
                         {canShipPhysical(order) && (
                           <button
                             type="button"
-                            onClick={() => onOpenShipModal(order._id)}
+                            onClick={() => onOpenShipModal(order._id, order)}
                             className="sd-btn-primary"
                             style={{ minHeight: 34, padding: '0 12px', fontSize: '0.75rem' }}
                           >
@@ -194,7 +252,7 @@ export default function SellerOrdersSection({
                         {canDeliverService(order) && (
                           <button
                             type="button"
-                            onClick={() => onDeliverService(order._id)}
+                            onClick={() => onDeliverService(order._id, order.orderNumber)}
                             className="sd-btn-secondary"
                             style={{ minHeight: 34, padding: '0 12px', fontSize: '0.75rem' }}
                           >
@@ -214,6 +272,13 @@ export default function SellerOrdersSection({
             </table>
           </div>
         </>
+      )}
+      {remote && result && !refreshing && (page > 1 || more) && (
+        <nav aria-label="Queue pages" className="flex items-center justify-between">
+          <button className="sd-btn-secondary" disabled={page === 1} onClick={() => setPages(p => p.slice(0, -1))}>Previous</button>
+          <span aria-live="polite">Page {page}</span>
+          <button className="sd-btn-secondary" disabled={!more} onClick={() => setPages(p => [...p, result.next || null])}>Next</button>
+        </nav>
       )}
     </div>
   );

@@ -4,9 +4,9 @@ const { protect, sellerAuth } = require('../middleware/auth');
 const { mediaUploadLimiter } = require('../middleware/uploadLimiters');
 const { requireSensitiveActionToken, requireTwoFactorForAction } = require('../utils/twoFactor');
 const { runCatalogTransaction: transaction } = require('../services/catalogFoundationService');
-const { enabled, blocks, settings, audit } = require('../services/moderationListing');
+const { enabled, blocks, settings, audit, legacyReview } = require('../services/moderationListing');
 const { eligibility, currentEvidence } = require('../services/moderationEvidence');
-const { role, staffCase, sellerAction, decide, invalidate, note } = require('../services/moderationService');
+const { role, staffCase, sellerAction, decide, invalidate, note, setPublication } = require('../services/moderationService');
 const { fail } = require('../utils/catalogSchemaRules');
 const {
   ModerationFlag: Flag,
@@ -37,6 +37,15 @@ const upload = multer({
 });
 const summary =
   'productId title source tier severity status outcome assignedTo createdAt updatedAt resolvedAt slaDeadline revision appealOf flagType';
+// Revocation is an append-only event. Preserve the decision and distinguish
+// the specific revoked revision even after a later revision is approved.
+async function revokedCases(items) {
+  const ids = items.filter(item => item.outcome === 'approve').map(item => item._id);
+  if (!ids.length) return new Set();
+  const events = await Event.find({ flagId: { $in: ids }, action: 'revoke' })
+    .select('flagId').lean().maxTimeMS(2000);
+  return new Set(events.map(event => String(event.flagId)));
+}
 router.use((req, res, next) => {
   res.set('Cache-Control', 'private, no-store');
   if (!enabled()) return res.sendStatus(404);
@@ -54,8 +63,12 @@ router.use(async (req, res, next) => {
 router.get(
   '/regions',
   sellerAuth,
-  handle(async () => ({ states: require('../utils/catalogPostalDirectory').deliveryStates }))
+  handle(async () => ({ states: require('../utils/catalogPostalDirectory').deliveryStates,
+    categoryRules: require('../utils/marketplaceCategoryQc').rules }))
 );
+router.post('/seller/publication/:id', sellerAuth, handle(req => setPublication(req.params.id, req.user._id, req.body)));
+router.get('/seller/legacy/:id', sellerAuth, handle(req => legacyReview(req.params.id, req.user._id)));
+router.post('/seller/legacy/:id', sellerAuth, handle(req => legacyReview(req.params.id, req.user._id, req.body || {})));
 router.get(
   '/seller',
   sellerAuth,
@@ -72,15 +85,13 @@ router.get(
     const current = await Work.find({ sellerId: req.user._id, current: { $in: items.map((f) => f._id) } })
       .select('current published')
       .lean();
-    const blocked = await Product.find({ _id: { $in: items.map((f) => f.productId) }, qcBlocked: true })
-      .select('_id')
-      .lean();
+    const revoked = await revokedCases(items);
     return {
       items: items.map((f) => ({
         ...f,
         reasonCode: f.status === 'hold' ? undefined : f.reasonCode,
         current: current.some((w) => w.current.equals(f._id)),
-        paused: blocked.some((p) => p._id.equals(f.productId)),
+        paused: revoked.has(String(f._id)),
       })),
     };
   })
@@ -148,8 +159,9 @@ router.get(
       Flag.countDocuments({ ...open, slaDeadline: { $lte: new Date() }, status: { $in: active } }),
       req.tier === 'senior' ? Flag.countDocuments({ ...open, tier: 'senior' }) : 0,
     ]);
+    const revoked = await revokedCases(items);
     return {
-      items,
+      items: items.map(f => ({ ...f, revoked: revoked.has(String(f._id)) })),
       tier: req.tier,
       pending,
       overdue,
@@ -190,9 +202,8 @@ router.get(
         .select('snapshot.product snapshot.declarations')
         .lean();
       const sample = tier === 'senior' && (await Sample.findById(f._id).session(session).lean());
-      const published = await Product.exists({ _id: f.productId, qcApproval: f._id, qcBlocked: false }).session(
-        session
-      );
+      const publication = await Product.findOne({ _id: f.productId, qcApproval: f._id })
+        .select('status qcBlocked qcValidUntil qcSellerPaused').session(session).lean();
       return {
         flag: f,
         tier,
@@ -200,9 +211,15 @@ router.get(
         history,
         previous: previous?.snapshot,
         sample,
-        published: Boolean(published),
+        published: Boolean(publication?.qcBlocked === false && publication.status !== 'archived' &&
+          publication.qcValidUntil > new Date()),
+        revoked: publication?.qcBlocked === true || (!publication && f.outcome === 'approve' &&
+          Boolean(await Event.exists({ flagId: f._id, action: 'revoke' }).session(session))),
+        sellerPaused: publication?.qcSellerPaused === true,
         blocks: blocks(f.snapshot),
-        evidence: proof && { checks: proof.checks, validUntil: proof.validUntil },
+        evidence: proof && { checks: proof.checks, validUntil: proof.validUntil,
+          categoryReviews: proof.verifiedOffers.map(({ variantId, ruleVersion, categoryReference }) =>
+            ({ variantId, ruleVersion, categoryReference })) },
         registrar: Boolean(process.env.MODERATION_REGISTRAR_URI),
       };
     })
@@ -241,6 +258,7 @@ router.post(
   ...step('moderate_listing'),
   handle(async (req) => {
     const { flag } = await staffCase(req.params.id, req.user._id);
+    if (req.body?.confirmRevoke !== true) fail(400, 'Confirm removal from sale and the need for a new review.');
     await invalidate(flag.productId, req.user._id, note(req.body.message), flag._id);
   })
 );

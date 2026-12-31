@@ -15,14 +15,15 @@ const { getDocumentFileSignatureValidationError } = require('../utils/documentSi
 const {
   getImageFileSignatureValidationError,
   getImageSignatureValidationError,
+  getImageListSignatureValidationError,
 } = require('../utils/imageSignatures');
 const { getMediaFileSignatureValidationError } = require('../utils/mediaSignatures');
 const { normalizeHttpUrl } = require('../utils/safeUrls');
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
-const { normalizeSearchTerm, productSearchRank } = require('../utils/productSearchRank');
+const { normalizeSearchTerm } = require('../utils/productSearchRank');
 const { logWarn, sendSafeServerError } = require('../utils/safeErrorLog');
 const { hasUserId } = require('../utils/userVisibility');
-const { parseVariantId, resolvePurchaseVariant } = require('../utils/purchaseVariant');
+const { availableCard, cardStockFields, parseVariantId, resolvePurchaseVariant } = require('../utils/purchaseVariant');
 const { MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 const { makeReturnPolicy } = require('../utils/orderReturnPolicy');
 const fs = require('fs');
@@ -38,7 +39,6 @@ const MARKETPLACE_SEARCH_MAX_PAGE = Math.max(1, Number(process.env.MARKETPLACE_S
 const MARKETPLACE_SEARCH_MAX_LENGTH = Math.max(1, Number(process.env.MARKETPLACE_SEARCH_MAX_LENGTH) || 120);
 const MARKETPLACE_FILTER_VALUE_MAX_LENGTH = Math.max(1, Number(process.env.MARKETPLACE_FILTER_VALUE_MAX_LENGTH) || 80);
 const MARKETPLACE_CATEGORY_FILTER_MAX = Math.max(1, Number(process.env.MARKETPLACE_CATEGORY_FILTER_MAX) || 10);
-const MARKETPLACE_SEARCH_FETCH_MAX = Math.max(50, Number(process.env.MARKETPLACE_SEARCH_FETCH_MAX) || 240);
 const MARKETPLACE_MAX_PRICE_FILTER = Math.max(1, Number(process.env.MARKETPLACE_MAX_PRICE_FILTER) || 10000000);
 const MARKETPLACE_QUERY_MAX_TIME_MS = Math.max(100, Number(process.env.MARKETPLACE_QUERY_MAX_TIME_MS) || 5000);
 const MAX_WISHLIST_ITEMS = Math.max(1, Number(process.env.MAX_WISHLIST_ITEMS) || 500);
@@ -359,16 +359,20 @@ const ensureUserCart = async (userId) => {
 
 const getPopulatedCartForUser = async (userId) => {
   const cart = await Cart.findOne({ userId })
-    .populate('items.productId', CART_PRODUCT_POPULATE_FIELDS+' qcManaged qcApproval qcBlocked qcValidUntil')
+    .populate({ path: 'items.productId', select: CART_PRODUCT_POPULATE_FIELDS+' qcManaged qcApproval qcBlocked qcValidUntil',
+      transform: (doc, id) => doc || { _id: id, status: 'deleted' } })
     .lean();
   if (!cart) return { items: [], couponCode: '' };
   for (const item of cart.items) {
     const product = item.productId;
-    if (!product) continue;
+    if (!product) { item.unavailable = true; continue; }
     const variant = resolvePurchaseVariant(product, item.variantId);
     const { variantListings, qcManaged, qcApproval, qcBlocked, qcValidUntil, ...publicProduct } = product;
     item.productId = publicProduct;
-    item.unavailable = !variant || product.status !== 'active' || Boolean(variant.id && variant.stock < item.qty) ||
+    const stock = variant?.id ? variant.stock : product.physical?.stock;
+    item.unavailable = !variant || product.status !== 'active' ||
+      (product.type === 'physical' && (!Number.isSafeInteger(stock) || stock < item.qty ||
+        item.qty < (product.physical?.minimumOrderQuantity || 1))) ||
       Boolean(qcManaged && (!qcApproval || qcBlocked || !(qcValidUntil>new Date())));
     if (variant?.id) {
       publicProduct.title = variant.title;
@@ -431,17 +435,16 @@ const buildMarketplaceSearchQuery = (baseQuery, search) => {
   const term = normalizeSearchTerm(search);
   if (!term) return baseQuery;
 
-  const exactRegex = new RegExp(`^${escapeRegex(term)}$`, 'i');
   const containsRegex = new RegExp(escapeRegex(term), 'i');
-  const tokenRegexes = term
+  // A substring match already covers exact matches. Ranking still gives
+  // exact titles and slugs precedence before pagination.
+  const tokenRegexes = [...new Set(term
     .split(' ')
-    .filter(token => token.length > 1)
-    .slice(0, 5)
+    .filter(token => token.length > 1 && token !== term)
+    .slice(0, 5))]
     .map(token => new RegExp(escapeRegex(token), 'i'));
 
   const searchOr = [
-    { title: exactRegex },
-    { slug: exactRegex },
     { title: containsRegex },
     { slug: containsRegex },
     { tags: containsRegex },
@@ -457,19 +460,6 @@ const buildMarketplaceSearchQuery = (baseQuery, search) => {
   return { ...baseQuery, $or: searchOr };
 };
 
-const sortProductsForSearch = (products, search) =>
-  [...products].sort((a, b) => {
-    const rankDiff = productSearchRank(b, search) - productSearchRank(a, search);
-    if (rankDiff) return rankDiff;
-
-    const salesDiff = (b.stats?.sales || 0) - (a.stats?.sales || 0);
-    if (salesDiff) return salesDiff;
-
-    const viewsDiff = (b.stats?.views || 0) - (a.stats?.views || 0);
-    if (viewsDiff) return viewsDiff;
-
-    return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
-  });
 
 const normalizeSignalList = (items = [], keyName, limit) =>
   [...items]
@@ -527,6 +517,7 @@ const bumpRecentProduct = (items = [], productId) => {
 
 const formatMarketplacePreferences = (preferences = {}) => ({
   recentProducts: (preferences.recentProducts || [])
+    .map(item => item?.productId?.type ? { ...item, productId: availableCard(item.productId) } : item)
     .filter(item => item?.productId)
     .map(item => {
       const product = item.productId;
@@ -534,6 +525,7 @@ const formatMarketplacePreferences = (preferences = {}) => ({
       return {
         id: String(isPopulated ? product._id : product),
         title: isPopulated ? product.title : '',
+        selectedVariantId: product.selectedVariantId,
         slug: isPopulated ? product.slug : '',
         thumbnail: isPopulated ? product.thumbnail : '',
         price: isPopulated ? product.price : 0,
@@ -553,6 +545,8 @@ const mapProductForMarketplaceCard = (product) => ({
   _id: product._id,
   title: product.title,
   slug: product.slug,
+  selectedVariantId: product.selectedVariantId,
+  minimumOrderQuantity: product.minimumOrderQuantity,
   thumbnail: product.thumbnail,
   price: product.price,
   compareAtPrice: product.compareAtPrice,
@@ -575,6 +569,7 @@ const sanitizePublicProduct = (product, { includeDigitalPreview = false } = {}) 
   delete obj.qcDraft;
   delete obj.qcDraftRevision;
   delete obj.qcBlocked;
+  delete obj.qcSellerPaused;
   delete obj.qcValidUntil;
   delete obj.transparentThumbnailPublicId;
   delete obj.backgroundRemovalStatus;
@@ -682,6 +677,7 @@ const normalizeProductBody = (body = {}) => ({
 
 // GET /api/marketplace
 exports.getProducts = async (req, res) => {
+  res.set?.('Cache-Control', 'private, no-store');
   try {
     const {
       type, category, minPrice, maxPrice, search,
@@ -697,16 +693,23 @@ exports.getProducts = async (req, res) => {
       });
     }
 
-    const parsedPage = parseBoundedInt(
-      page,
-      1,
-      1,
-      normalizedSearch ? MARKETPLACE_SEARCH_MAX_PAGE : MARKETPLACE_PRODUCT_MAX_PAGE
-    );
+    const maxPage = normalizedSearch ? MARKETPLACE_SEARCH_MAX_PAGE : MARKETPLACE_PRODUCT_MAX_PAGE;
+    if (Number.parseInt(page, 10) > maxPage) {
+      return res.status(400).json({ success: false, message: 'End of results. Narrow your search or change the filters.' });
+    }
+    const parsedPage = parseBoundedInt(page, 1, 1, maxPage);
     const parsedLimit = parseBoundedInt(limit, 20, 1, 50);
     const skip = (parsedPage - 1) * parsedLimit;
 
     const baseQuery = { status: 'active' };
+    const collection = req.query.collection;
+    if (collection !== undefined) {
+      if (!['deals', 'bestsellers', 'local'].includes(collection) || normalizedSearch || category) {
+        return res.status(400).json({ success: false, message: 'Choose a marketplace collection or search separately.' });
+      }
+      if (collection === 'bestsellers') baseQuery['stats.sales'] = { $gt: 0 };
+      if (collection === 'local') baseQuery.category = 'Handmade and local goods';
+    }
     if (type) {
       const normalizedType = String(type || '').trim().toLowerCase();
       if (!MARKETPLACE_PRODUCT_TYPES.has(normalizedType)) {
@@ -742,68 +745,14 @@ exports.getProducts = async (req, res) => {
     const sortObj = {};
     const normalizedSort = MARKETPLACE_SORT_FIELDS.has(String(sort)) ? String(sort) : 'createdAt';
     const normalizedOrder = order === 'asc' ? 'asc' : 'desc';
-    if (normalizedSort === 'price')    sortObj.price            = normalizedOrder === 'asc' ? 1 : -1;
+    if (collection === 'bestsellers') sortObj['stats.sales'] = -1;
+    else if (normalizedSort === 'price')    sortObj.price            = normalizedOrder === 'asc' ? 1 : -1;
     else if (normalizedSort === 'rating')   sortObj.averageRating = -1;
     else if (normalizedSort === 'popular')  sortObj['stats.sales'] = -1;
     else                          sortObj.createdAt      = -1;
-
-    let products;
-    let total;
-
-    if (normalizedSearch) {
-      const maxSearchFetch = Math.min(Math.max(skip + parsedLimit, 120), MARKETPLACE_SEARCH_FETCH_MAX);
-      const [matchedProducts, matchedCount] = await Promise.all([
-        Product.find(query)
-          .populate('sellerId', 'username name profileImage isSeller isVerified')
-          .sort({ createdAt: -1 })
-          .limit(maxSearchFetch)
-          .select('-digital.fileUrl -digital.filePublicId -digital.previewUrl')
-          .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
-          .lean(),
-        Product.countDocuments(query).maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS),
-      ]);
-
-      const matchedIds = matchedProducts.map(product => product._id);
-      const relatedCategories = compactUnique(matchedProducts.flatMap(product => product.category || []));
-      let categoryProducts = [];
-      let categoryCount = 0;
-
-      if (relatedCategories.length) {
-        const categoryQuery = {
-          ...baseQuery,
-          category: { $in: relatedCategories },
-          _id: { $nin: matchedIds },
-        };
-        [categoryProducts, categoryCount] = await Promise.all([
-          Product.find(categoryQuery)
-            .populate('sellerId', 'username name profileImage isSeller isVerified')
-            .sort({ 'stats.sales': -1, 'stats.views': -1, createdAt: -1 })
-            .limit(maxSearchFetch)
-            .select('-digital.fileUrl -digital.filePublicId -digital.previewUrl')
-            .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
-            .lean(),
-          Product.countDocuments(categoryQuery).maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS),
-        ]);
-      }
-
-      products = [
-        ...sortProductsForSearch(matchedProducts, normalizedSearch),
-        ...categoryProducts,
-      ].slice(skip, skip + parsedLimit);
-      total = matchedCount + categoryCount;
-    } else {
-      [products, total] = await Promise.all([
-        Product.find(query)
-          .populate('sellerId', 'username name profileImage isSeller isVerified')
-          .sort(sortObj)
-          .skip(skip)
-          .limit(parsedLimit)
-          .select('-digital.fileUrl -digital.filePublicId -digital.previewUrl') // never expose private URLs in listing
-          .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
-          .lean(),
-        Product.countDocuments(query).maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS),
-      ]);
-    }
+    const [products, total] = await require('../services/marketplaceDeals')(
+      query, sortObj, skip, parsedLimit, MARKETPLACE_QUERY_MAX_TIME_MS,
+      { deals: collection === 'deals', search: normalizedSort === 'createdAt' ? normalizedSearch : '' });
 
     res.json({
       success: true,
@@ -811,7 +760,8 @@ exports.getProducts = async (req, res) => {
       total,
       page:  parsedPage,
       limit: parsedLimit,
-      pages: Math.ceil(total / parsedLimit),
+      pages: Math.min(maxPage, Math.ceil(total / parsedLimit)),
+      truncated: total > parsedLimit * maxPage,
     });
   } catch (error) {
     const statusCode = error.statusCode && error.statusCode < 500 ? error.statusCode : 500;
@@ -824,6 +774,7 @@ exports.getProducts = async (req, res) => {
 
 // GET /api/marketplace/suggestions?q=
 exports.getProductSuggestions = async (req, res) => {
+  res.set?.('Cache-Control', 'private, no-store');
   try {
     const term = normalizeSearchTerm(req.query.q);
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 8, 4), 12);
@@ -840,14 +791,8 @@ exports.getProductSuggestions = async (req, res) => {
     }
 
     const query = buildMarketplaceSearchQuery({ status: 'active' }, term);
-    const products = await Product.find(query)
-      .select('title slug thumbnail price compareAtPrice isFree type category tags stats createdAt')
-      .sort({ createdAt: -1 })
-      .limit(Math.min(60, MARKETPLACE_SEARCH_FETCH_MAX))
-      .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
-      .lean();
-
-    const rankedProducts = sortProductsForSearch(products, term).slice(0, limit);
+    const [products] = await require('../services/marketplaceDeals')(query, { createdAt: -1 },
+      0, limit, MARKETPLACE_QUERY_MAX_TIME_MS, { deals: false, search: term, suggestions: true });
     const categoryCounts = new Map();
     const tagCounts = new Map();
 
@@ -864,8 +809,9 @@ exports.getProductSuggestions = async (req, res) => {
       });
     });
 
-    const productSuggestions = rankedProducts.map(product => ({
+    const productSuggestions = products.map(product => ({
       type: 'product',
+      selectedVariantId: product.selectedVariantId,
       label: product.title,
       value: product.title,
       slug: product.slug,
@@ -908,77 +854,103 @@ exports.getProductSuggestions = async (req, res) => {
   }
 };
 
+const groupPendingReads = require('../utils/groupPendingReads');
+const groupRecent = groupPendingReads();
+const groupPreferences = groupPendingReads();
+const recentFields = 'title slug thumbnail price isFree type category status ' + cardStockFields;
+
+// A guest's local history is a list of candidates, never proof of publication.
+exports.getRecentProducts = async (req, res) => {
+  res.set?.('Cache-Control', 'private, no-store');
+  const ids = req.body?.ids;
+  if (!Array.isArray(ids) || ids.length > 20 || ids.some(id => typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id))) {
+    return res.status(400).json({ success: false, message: 'Choose up to 20 products.' });
+  }
+  try {
+    const products = await groupRecent(JSON.stringify(ids), () =>
+      Product.find({ status: 'active', _id: { $in: ids } })
+        .select(recentFields).lean().maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS).exec());
+    const byId = new Map(products.map(product => [String(product._id), product]));
+    const recentProducts = [...new Set(ids)].map(id => ({ productId: byId.get(id) }));
+    return res.json({ success: true, ...formatMarketplacePreferences({ recentProducts }) });
+  } catch (error) {
+    return sendProductError(res, error);
+  }
+};
+
+async function readPersonalization(buyerId) {
+  const user = await User.findById(buyerId)
+    .select('marketplacePreferences').lean()
+    .populate({ path: 'marketplacePreferences.recentProducts.productId', select: recentFields, match: { status: 'active' } });
+
+  const prefs = user?.marketplacePreferences || {};
+  const filteredPrefs = {
+    ...prefs,
+    recentProducts: (prefs.recentProducts || []).filter(item => item.productId?.status === 'active'),
+  };
+  const formattedPrefs = formatMarketplacePreferences(filteredPrefs);
+  const recentProductIds = (prefs.recentProducts || [])
+    .map(item => item.productId?._id || item.productId)
+    .filter(Boolean);
+
+  const recentOrders = await Order.find({
+    buyerId,
+    status: { $in: ['paid', 'processing', 'shipped', 'delivered', 'completed'] },
+  })
+    .select('items.productId items.type')
+    .sort({ createdAt: -1 })
+    .limit(12).lean()
+    .populate('items.productId', 'category type');
+
+  const orderProductIds = compactUnique(recentOrders.flatMap(order =>
+    (order.items || []).map(item => item.productId?._id || item.productId)
+  ));
+  const orderCategories = compactUnique(recentOrders.flatMap(order =>
+    (order.items || []).flatMap(item => item.productId?.category || [])
+  ));
+  const orderTypes = compactUnique(recentOrders.flatMap(order =>
+    (order.items || []).map(item => item.productId?.type || item.type)
+  ));
+
+  const topCategories = compactUnique([
+    ...topCountKeys(formattedPrefs.categoryCounts, 6),
+    ...orderCategories,
+  ]).slice(0, 8);
+  const topTypes = compactUnique([
+    ...topCountKeys(formattedPrefs.typeCounts, 4),
+    ...orderTypes,
+  ]).slice(0, 4);
+
+  const recommendationOr = [];
+  if (topCategories.length) recommendationOr.push({ category: { $in: topCategories } });
+  if (topTypes.length) recommendationOr.push({ type: { $in: topTypes } });
+
+  let recommendedProducts = [];
+  if (recommendationOr.length) {
+    recommendedProducts = await Product.find({
+      status: 'active',
+      _id: { $nin: [...recentProductIds, ...orderProductIds] },
+      $or: recommendationOr,
+    })
+      .populate('sellerId', 'username name profileImage isSeller isVerified')
+      .sort({ 'stats.sales': -1, 'stats.views': -1, averageRating: -1, createdAt: -1 })
+      .limit(10)
+      .select(recentFields + ' compareAtPrice averageRating reviewCount sellerId stats').lean();
+  }
+
+  return {
+    ...formattedPrefs,
+    recommendedProducts: recommendedProducts.map(availableCard).filter(Boolean).map(mapProductForMarketplaceCard),
+  };
+}
+
 // GET /api/marketplace/personalization
 exports.getMarketplacePersonalization = async (req, res) => {
+  res.set?.('Cache-Control', 'private, no-store');
   try {
-    const user = await User.findById(req.user._id)
-      .select('marketplacePreferences')
-      .populate('marketplacePreferences.recentProducts.productId', 'title slug thumbnail price isFree type category status');
-
-    const prefs = user?.marketplacePreferences?.toObject
-      ? user.marketplacePreferences.toObject()
-      : user?.marketplacePreferences || {};
-    const filteredPrefs = {
-      ...prefs,
-      recentProducts: (prefs.recentProducts || []).filter(item => item.productId?.status !== 'archived'),
-    };
-    const formattedPrefs = formatMarketplacePreferences(filteredPrefs);
-    const recentProductIds = (prefs.recentProducts || [])
-      .map(item => item.productId?._id || item.productId)
-      .filter(Boolean);
-
-    const recentOrders = await Order.find({
-      buyerId: req.user._id,
-      status: { $in: ['paid', 'processing', 'shipped', 'delivered', 'completed'] },
-    })
-      .select('items.productId items.type')
-      .sort({ createdAt: -1 })
-      .limit(12)
-      .populate('items.productId', 'category type');
-
-    const orderProductIds = compactUnique(recentOrders.flatMap(order =>
-      (order.items || []).map(item => item.productId?._id || item.productId)
-    ));
-    const orderCategories = compactUnique(recentOrders.flatMap(order =>
-      (order.items || []).flatMap(item => item.productId?.category || [])
-    ));
-    const orderTypes = compactUnique(recentOrders.flatMap(order =>
-      (order.items || []).map(item => item.productId?.type || item.type)
-    ));
-
-    const topCategories = compactUnique([
-      ...topCountKeys(formattedPrefs.categoryCounts, 6),
-      ...orderCategories,
-    ]).slice(0, 8);
-    const topTypes = compactUnique([
-      ...topCountKeys(formattedPrefs.typeCounts, 4),
-      ...orderTypes,
-    ]).slice(0, 4);
-
-    const recommendationOr = [];
-    if (topCategories.length) recommendationOr.push({ category: { $in: topCategories } });
-    if (topTypes.length) recommendationOr.push({ type: { $in: topTypes } });
-
-    let recommendedProducts = [];
-    if (recommendationOr.length) {
-      recommendedProducts = await Product.find({
-        status: 'active',
-        _id: { $nin: [...recentProductIds, ...orderProductIds] },
-        $or: recommendationOr,
-      })
-        .populate('sellerId', 'username name profileImage isSeller isVerified')
-        .sort({ 'stats.sales': -1, 'stats.views': -1, averageRating: -1, createdAt: -1 })
-        .limit(10)
-        .select('-digital.fileUrl -digital.filePublicId -digital.previewUrl');
-    }
-
-    res.json({
-      success: true,
-      personalization: {
-        ...formattedPrefs,
-        recommendedProducts: recommendedProducts.map(mapProductForMarketplaceCard),
-      },
-    });
+    const buyerId = req.user._id;
+    const personalization = await groupPreferences(String(buyerId), () => readPersonalization(buyerId));
+    res.json({ success: true, personalization });
   } catch (error) {
     return sendProductError(res, error);
   }
@@ -1024,6 +996,7 @@ exports.recordMarketplaceProductView = async (req, res) => {
 
 // GET /api/marketplace/:slug
 exports.getProductBySlug = async (req, res) => {
+  res.set?.('Cache-Control', 'private, no-store');
   try {
     const slug = normalizeProductSlugParam(req.params.slug);
     if (!isValidProductSlug(slug)) {
@@ -1049,13 +1022,18 @@ exports.getProductBySlug = async (req, res) => {
     const reviews = await readPublicProductReviews({ productId: product._id });
 
     const ratingBuckets = await Review.aggregate([
-      { $match: { productId: product._id } },
+      { $match: { productId: product._id, isVerifiedPurchase: true } },
       { $group: { _id: '$rating', count: { $sum: 1 } } },
     ]).option({ maxTimeMS: MARKETPLACE_QUERY_MAX_TIME_MS });
     const distribution = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
     ratingBuckets.forEach(bucket => {
       distribution[bucket._id] = bucket.count;
     });
+
+    // Derive the headline and histogram from one aggregation, even during a concurrent rating.
+    product.reviewCount = ratingBuckets.reduce((n, row) => n + row.count, 0);
+    product.averageRating = product.reviewCount
+      ? Math.round(10 * ratingBuckets.reduce((n, row) => n + row._id * row.count, 0) / product.reviewCount) / 10 : 0;
 
     // Related products (same category, excluding this one)
     const related = product.category?.length
@@ -1064,7 +1042,7 @@ exports.getProductBySlug = async (req, res) => {
           _id:      { $ne: product._id },
           category: { $in: product.category },
         })
-          .select('title slug thumbnail price compareAtPrice type averageRating reviewCount')
+          .select('title slug thumbnail price compareAtPrice type averageRating reviewCount ' + cardStockFields)
           .limit(6)
           .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
           .lean()
@@ -1105,8 +1083,9 @@ exports.getProductBySlug = async (req, res) => {
     res.json({
       success: true,
       product: publicProduct,
-      reviews,
-      related,
+      reviews: reviews.slice(0, 10),
+      moreReviews: reviews.length > 10,
+      related: related.map(availableCard).filter(Boolean),
       ratingSummary: {
         average: product.averageRating || 0,
         total: product.reviewCount || 0,
@@ -1120,6 +1099,7 @@ exports.getProductBySlug = async (req, res) => {
 
 // GET /api/marketplace/:id/delivery-estimate?pincode=000000
 exports.getDeliveryEstimate = async (req, res) => {
+  res.set?.('Cache-Control', 'private, no-store');
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ success: false, message: 'Invalid product id.' });
@@ -1133,7 +1113,7 @@ exports.getDeliveryEstimate = async (req, res) => {
     const variantId = parseVariantId(req.query.variantId);
     if (variantId === null) return res.status(400).json({ success: false, message: 'Invalid product variant.' });
     const product = await Product.findOne({ _id: req.params.id, status: 'active' })
-      .select('type physical variantListings.id variantListings.active variantListings.price variantListings.stock')
+      .select('status sellerId currency price qcManaged qcApproval qcBlocked qcValidUntil type physical variantListings.id variantListings.active variantListings.price variantListings.stock')
       .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
       .lean();
 
@@ -1151,6 +1131,27 @@ exports.getDeliveryEstimate = async (req, res) => {
     if (!variant) return res.status(409).json({ success: false, message: 'Choose an available variant to check delivery.' });
     const stock = variant.stock ?? (Number(product.physical?.stock) || 0);
     const stockAvailable = stock >= physicalMinimumQty(product);
+    const { resolveDeliveryRegion, normalizeDistrict } = require('../utils/catalogPostalDirectory');
+    let region;
+    let serviceability = 'unverified';
+    try {
+      region = resolveDeliveryRegion(pincode, normalizeDistrict(req.query.district));
+    } catch (error) {
+      if (error.field === 'pincode') return res.status(400).json({ success: false, message: error.message });
+      if (error.field !== 'district') throw error;
+      serviceability = 'district_required';
+    }
+    if (region && product.qcManaged && stockAvailable) {
+      try {
+        await require('../services/moderationCheckout').check(product, variantId, {
+          country: 'India', pin: pincode, state: region.state, district: region.district || '',
+        }, null);
+        serviceability = 'eligible';
+      } catch (error) {
+        if (!error.qcConflict) throw error;
+        serviceability = 'unavailable';
+      }
+    }
 
     res.json({
       success: true,
@@ -1160,8 +1161,8 @@ exports.getDeliveryEstimate = async (req, res) => {
         estimatedDeliveryDays: Number.isFinite(estimatedDeliveryDays) && estimatedDeliveryDays > 0 ? estimatedDeliveryDays : null,
         shippingFee: Number.isFinite(shippingFee) && shippingFee >= 0 ? shippingFee : null,
         stockAvailable,
-        serviceability: 'unverified',
-        deliverable: stockAvailable ? null : false,
+        serviceability,
+        deliverable: stockAvailable && serviceability !== 'unavailable' ? null : false,
       },
     });
   } catch (error) {
@@ -1170,6 +1171,7 @@ exports.getDeliveryEstimate = async (req, res) => {
 };
 
 exports.getFrequentlyBoughtTogether = async (req, res) => {
+  res.set?.('Cache-Control', 'private, no-store');
   try {
     const { id } = req.params;
     if (!mongoose.isValidObjectId(id)) {
@@ -1199,7 +1201,7 @@ exports.getFrequentlyBoughtTogether = async (req, res) => {
     if (!pairs.length) return res.json({ success: true, products: [] });
 
     const products = await Product.find({ _id: { $in: pairs.map(pair => pair._id) }, type: 'physical', status: 'active' })
-      .select('title slug thumbnail price currency physical.stock physical.minimumOrderQuantity variantListings.active variantListings.price variantListings.stock')
+      .select('title slug thumbnail price type currency ' + cardStockFields)
       .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
       .lean();
     const byId = new Map(products.map(item => [String(item._id), item]));
@@ -1207,16 +1209,12 @@ exports.getFrequentlyBoughtTogether = async (req, res) => {
     for (const pair of pairs) {
       const item = byId.get(String(pair._id));
       if (!item?.slug || (item.currency || 'INR') !== (product.currency || 'INR')) continue;
-      const minimumQuantity = physicalMinimumQty(item);
-      const hasVariants = Boolean(item.variantListings?.length);
-      const prices = hasVariants
-        ? item.variantListings.filter(variant => variant.active !== false && variant.stock >= minimumQuantity).map(variant => variant.price)
-        : physicalStockQty(item) >= minimumQuantity ? [item.price] : [];
-      const availablePrices = prices.filter(price => Number.isFinite(price) && price >= 0);
-      if (!availablePrices.length) continue;
+      const card = availableCard(item);
+      if (!card || !Number.isFinite(card.price) || card.price < 0) continue;
       recommendations.push({
-        _id: item._id, title: item.title, slug: item.slug, thumbnail: item.thumbnail,
-        price: Math.min(...availablePrices), hasVariants, minimumQuantity,
+        _id: card._id, title: card.title, slug: card.slug, thumbnail: card.thumbnail,
+        price: card.price, hasVariants: Boolean(card.selectedVariantId), selectedVariantId: card.selectedVariantId,
+        minimumQuantity: physicalMinimumQty(item),
       });
       if (recommendations.length === 3) break;
     }
@@ -1529,6 +1527,8 @@ exports.updateProduct = async (req, res) => {
       product.backgroundRemovalSourceHash = '';
     }
 
+    // Do not let a legacy edit that began before publication overwrite a reviewed product.
+    product.$where = { qcManaged: { $ne: true } };
     await product.save();
     uploadedImagePublicIds = [];
     if (removedImageUrls.length || (thumbnailChanged && previousTransparentPublicId)) {
@@ -1566,13 +1566,14 @@ exports.archiveProduct = async (req, res) => {
       await moderation.archive(product);
       return res.json({success:true,message:'Archived.'});
     }
+    const deleted = await Product.deleteOne({ _id: product._id, sellerId: req.user._id, qcManaged: { $ne: true } });
+    if (!deleted.deletedCount) return res.status(409).json({ success: false, message: 'Listing changed. Refresh before archiving.' });
     const imageCleanup = await destroyCloudinaryAssets({
       imagePublicIds: getProductImagePublicIds(product),
       rawPublicIds: [product.digital?.filePublicId],
     });
 
     await Promise.all([
-      Product.deleteOne({ _id: product._id }),
       User.updateMany({ wishlist: product._id }, { $pull: { wishlist: product._id } }),
       Cart.updateMany({ 'items.productId': product._id }, { $pull: { items: { productId: product._id } } }),
     ]);
@@ -1630,6 +1631,7 @@ exports.getSellerProducts = async (req, res) => {
         if (current && String(current.productId) === product.id) {
           item.reviewStatus = current.outcome || current.status;
           item.reviewOpen = current.status !== 'resolved';
+          if (item.qcBlocked && String(current._id) === String(item.qcApproval)) item.reviewStatus = 'revoked';
         }
         // Keep a pending proposal's private floor separate from the published offer.
         const approved = flagsById.get(String(item.qcApproval));
@@ -1767,18 +1769,24 @@ exports.retryBackgroundRemoval = async (req, res) => {
 //  REVIEWS
 // ─────────────────────────────────────────────────────────────────────────────
 
-const readPublicProductReviews = (filter, sort = { createdAt: -1, _id: -1 }) => Review.find(filter)
-  .select('-orderId')
-  .populate('buyerId', 'username name profileImage')
-  .sort(sort)
-  .limit(10)
-  .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
-  .lean();
+const readPublicProductReviews = (filter, sort = { createdAt: -1, _id: -1 }, page = 1) =>
+  Review.find({ ...filter, isVerifiedPurchase: true })
+    .select('-orderId')
+    .populate('buyerId', 'username name profileImage')
+    .sort(sort)
+    .skip((page - 1) * 10)
+    .limit(11)
+    .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
+    .lean();
 
 exports.getProductReviews = async (req, res) => {
   try {
     const { id } = req.params;
-    const { rating, filter = 'all', sort = 'recent' } = req.query;
+    res.set?.('Cache-Control', 'no-store');
+    const { rating, filter = 'all', sort = 'recent', page = '1' } = req.query;
+    if (typeof page !== 'string' || !/^[1-9]\d{0,3}$/.test(page)) {
+      return res.status(400).json({ success: false, message: 'Invalid review page.' });
+    }
     const variantId = parseVariantId(req.query.variantId);
     if (!mongoose.isValidObjectId(id) || variantId === null
       || (rating !== undefined && !['1', '2', '3', '4', '5'].includes(rating))
@@ -1797,8 +1805,8 @@ exports.getProductReviews = async (req, res) => {
     if (filter === 'seller-reply') match.sellerReply = { $exists: true, $nin: ['', null] };
     if (filter === 'critical') match.rating = { ...(rating && { $eq: Number(rating) }), $lte: 3 };
     const order = sort === 'top' ? { rating: -1, createdAt: -1, _id: -1 } : { createdAt: -1, _id: -1 };
-    const reviews = await readPublicProductReviews(match, order);
-    return res.json({ success: true, reviews });
+    const reviews = await readPublicProductReviews(match, order, Number(page));
+    return res.json({ success: true, reviews: reviews.slice(0, 10), page: Number(page), moreReviews: reviews.length > 10 });
   } catch (error) {
     return sendProductError(res, error);
   }
@@ -1811,7 +1819,7 @@ exports.addReview = async (req, res) => {
     const { orderId, rating, title, body } = req.body;
     const productId = req.params.id;
     const variantId = parseVariantId(req.body.variantId);
-    const parsedRating = Number.parseInt(rating, 10);
+    const parsedRating = ['string', 'number'].includes(typeof rating) && /^[1-5]$/.test(String(rating)) ? Number(rating) : NaN;
 
     if (!mongoose.isValidObjectId(productId) || !mongoose.isValidObjectId(orderId)) {
       return res.status(400).json({ success: false, message: 'Invalid product or order id.' });
@@ -1828,9 +1836,9 @@ exports.addReview = async (req, res) => {
     const order = await Order.findOne({
       _id:      orderId,
       buyerId:  req.user._id,
-      'items.productId': productId,
+      'items.productId': productId, buyerHiddenAt: null, 'payment.paidAt': { $type: 'date' },
       status:   { $in: ['completed', 'delivered'] },
-    });
+    }).select('items.productId items.sellerId items.variantId items.title').lean().maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
     if (!order) {
       return res.status(403).json({ success: false, message: 'You can only review products you have purchased.' });
     }
@@ -1841,42 +1849,64 @@ exports.addReview = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Choose a variant purchased in this order.' });
     }
 
-    const exists = await Review.findOne({ orderId, productId });
-    if (exists) return res.status(400).json({ success: false, message: 'You have already reviewed this product for this order.' });
+    if (!purchase.sellerId || String(purchase.sellerId) === String(req.user._id)) {
+      return res.status(403).json({ success: false, message: 'You cannot review your own listing.' });
+    }
+    const exists = await Review.exists({ orderId, productId }).maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
+    if (exists) return res.status(400).json({ success: false, code: 'ALREADY_REVIEWED', message: 'You have already reviewed this product for this order.' });
 
-    const reviewImages = req.files?.length
-      ? await Promise.all(req.files.slice(0, 4).map(file => uploadBufferToCloudinary(file, 'lekhon/reviews')))
-      : [];
-    uploadedReviewPublicIds = reviewImages.map(result => result.public_id).filter(Boolean);
+    const files = req.files || [];
+    if (!Array.isArray(files) || files.length > 4) throw buildValidationError('Choose up to four review photos.');
+    const invalidPhoto = getImageListSignatureValidationError(files, PRODUCT_IMAGE_SIGNATURE_MIME_TYPES);
+    if (invalidPhoto) throw buildValidationError(invalidPhoto);
+    // Wait for late upload successes too, so a failed sibling cannot orphan them.
+    const results = await Promise.allSettled(files.map(file => uploadBufferToCloudinary(file, 'lekhon/reviews')));
+    const reviewImages = results.filter(row => row.status === 'fulfilled').map(row => row.value);
+    uploadedReviewPublicIds = reviewImages.map(result => result?.public_id).filter(Boolean);
+    if (reviewImages.length !== files.length || reviewImages.some(image => !image?.public_id || !image.secure_url)) {
+      throw new Error('Review image upload incomplete');
+    }
 
-    const review = await Review.create({
-      productId,
-      buyerId:            req.user._id,
-      orderId,
-      ...(purchase.variantId && { variantId: purchase.variantId, variantLabel: purchase.title }),
-      rating:             parsedRating,
-      title:              safeTitle,
-      body:               safeBody,
-      images:             reviewImages.map(result => result.secure_url),
-      isVerifiedPurchase: true,
+    // Upload once outside transaction retries. Recheck the purchased line at the write boundary.
+    const reviewId = new mongoose.Types.ObjectId();
+    const review = await mongoose.connection.transaction(async session => {
+      const sold = await Order.exists({ _id: orderId, buyerId: req.user._id,
+        buyerHiddenAt: null, 'payment.paidAt': { $type: 'date' },
+        status: { $in: ['completed', 'delivered'] },
+        items: { $elemMatch: { productId, sellerId: purchase.sellerId,
+          variantId: purchase.variantId || { $in: [null, ''] } } },
+      }).session(session).maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
+      if (!sold) throw buildValidationError('This purchase is no longer eligible for review.', 409);
+      const [entry] = await Review.create([{
+        _id: reviewId, productId, buyerId: req.user._id, orderId,
+        ...(purchase.variantId && { variantId: purchase.variantId, variantLabel: purchase.title }),
+        rating: parsedRating, title: safeTitle, body: safeBody,
+        images: reviewImages.map(result => result.secure_url), isVerifiedPurchase: true,
+      }], { session });
+      const [summary] = await Review.aggregate([
+        { $match: { productId: entry.productId, isVerifiedPurchase: true } },
+        { $group: { _id: null, average: { $avg: '$rating' }, count: { $sum: 1 } } },
+      ]).session(session).option({ maxTimeMS: MARKETPLACE_QUERY_MAX_TIME_MS });
+      const product = await Product.findOneAndUpdate({ _id: productId, sellerId: purchase.sellerId },
+        { averageRating: Math.round(summary.average * 10) / 10, reviewCount: summary.count },
+        { session, projection: { slug: 1 }, returnDocument: 'after' });
+      if (!product) throw buildValidationError('The original listing is unavailable.', 409);
+      await require('../models/Notification').create([{
+        recipient: purchase.sellerId, sender: req.user._id, type: 'new_review', productSlug: product.slug,
+        productVariantId: purchase.variantId, message: 'A buyer reviewed your product.',
+      }], { session });
+      return entry;
+    }).catch(async error => {
+      if (!error?.hasErrorLabel?.('UnknownTransactionCommitResult')) throw error;
+      // Never destroy a possibly committed photo. Only our exact insert can
+      // confirm success, even if another request reviewed the same order.
+      uploadedReviewPublicIds = [];
+      const persisted = await Review.findOne({ _id: reviewId, orderId, productId, buyerId: req.user._id })
+        .readConcern('majority').maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
+      if (persisted) return persisted;
+      throw error;
     });
     uploadedReviewPublicIds = [];
-
-    // Update product average rating
-    const [ratingStats] = await Review.aggregate([
-      { $match: { productId: new mongoose.Types.ObjectId(productId) } },
-      {
-        $group: {
-          _id: '$productId',
-          averageRating: { $avg: '$rating' },
-          reviewCount: { $sum: 1 }
-        }
-      }
-    ]);
-    await Product.findByIdAndUpdate(productId, {
-      averageRating: Math.round((ratingStats?.averageRating || 0) * 10) / 10,
-      reviewCount: ratingStats?.reviewCount || 0,
-    });
 
     await review.populate('buyerId', 'username name profileImage');
     const publicReview = review.toObject();
@@ -1884,10 +1914,11 @@ exports.addReview = async (req, res) => {
     res.status(201).json({ success: true, review: publicReview });
   } catch (error) {
     if (uploadedReviewPublicIds.length) {
-      await destroyCloudinaryAssets({ imagePublicIds: uploadedReviewPublicIds });
+      const cleanup = await destroyCloudinaryAssets({ imagePublicIds: uploadedReviewPublicIds });
+      if (cleanup.some(row => row.status === 'rejected')) console.warn('[reviews] Photo cleanup incomplete');
     }
     if (error?.code === 11000) {
-      return res.status(400).json({ success: false, message: 'You have already reviewed this product for this order.' });
+      return res.status(400).json({ success: false, code: 'ALREADY_REVIEWED', message: 'You have already reviewed this product for this order.' });
     }
     return sendProductError(res, error);
   }
@@ -1900,15 +1931,35 @@ exports.replyToReview = async (req, res) => {
       return res.status(400).json({ success: false, message: 'Invalid review id.' });
     }
 
-    const review  = await Review.findById(req.params.id).populate('productId', 'sellerId');
-    if (!review) return res.status(404).json({ success: false, message: 'Review not found.' });
-    if (review.productId.sellerId.toString() !== req.user._id.toString()) {
-      return res.status(403).json({ success: false, message: 'Not your product.' });
-    }
-    review.sellerReply    = normalizeBoundedOptionalText(req.body.reply, REVIEW_REPLY_MAX_LENGTH, 'Seller reply');
-    review.sellerRepliedAt= new Date();
-    await review.save();
-    res.json({ success: true, review });
+    const reply = normalizeBoundedOptionalText(req.body?.reply, REVIEW_REPLY_MAX_LENGTH, 'Seller reply');
+    if (!reply) return res.status(400).json({ success: false, message: 'Enter a reply.' });
+    const publicReply = await mongoose.connection.transaction(async session => {
+      const review = await Review.findById(req.params.id).session(session)
+        .populate('productId', 'sellerId slug').maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
+      if (!review?.productId) throw buildValidationError('Review not found.', 404);
+      if (String(review.productId.sellerId) !== String(req.user._id)) {
+        throw buildValidationError('Not your product.', 403);
+      }
+      // The review write serializes concurrent first replies. Retries and
+      // later edits must not generate more inbox notices.
+      if (review.sellerReply !== reply) {
+        const first = !review.sellerRepliedAt && !review.sellerReply;
+        review.sellerReply = reply;
+        review.sellerRepliedAt = new Date();
+        await review.save({ session });
+        if (first && !review.buyerId.equals(req.user._id)) {
+          await require('../models/Notification').create([{
+            recipient: review.buyerId, sender: req.user._id, type: 'review_reply', silent: true,
+            productSlug: review.productId.slug, productVariantId: review.variantId,
+            message: 'The seller replied to your product review.',
+          }], { session });
+        }
+      }
+      return review.toObject();
+    });
+    delete publicReply.orderId;
+    delete publicReply.productId.slug;
+    res.json({ success: true, review: publicReply });
   } catch (error) {
     return sendProductError(res, error);
   }
@@ -1918,22 +1969,35 @@ exports.replyToReview = async (req, res) => {
 //  WISHLIST
 // ─────────────────────────────────────────────────────────────────────────────
 
-// POST /api/marketplace/wishlist/:id
+// PUT saves and DELETE removes. POST preserves the legacy toggle contract.
+const wishlistAccount = (req, res) => {
+  res.set?.('Cache-Control', 'private, no-store');
+  if (req.user?._id && !req.user.isGuest && req.user.role !== 'guest') return true;
+  res.status(403).json({ success: false, message: 'Sign in to use your wishlist.' });
+  return false;
+};
 exports.toggleWishlist = async (req, res) => {
+  if (!wishlistAccount(req, res)) return;
   try {
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ success: false, message: 'Invalid product id.' });
+    }
+    if (req.method === 'DELETE') {
+      // Removal must still work after a QC hold or withdrawal.
+      await User.updateOne({ _id: req.user._id }, { $pull: { wishlist: req.params.id } })
+        .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
+      return res.json({ success: true, added: false });
     }
     const product = await Product.findOne({ _id: req.params.id, status: 'active' })
       .select('_id')
       .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
 
-    const removeResult = await User.updateOne(
+    const removeResult = req.method === 'PUT' ? null : await User.updateOne(
       { _id: req.user._id, wishlist: product._id },
       { $pull: { wishlist: product._id } }
     ).maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
-    if (removeResult.modifiedCount === 1) {
+    if (removeResult?.modifiedCount === 1) {
       return res.json({ success: true, added: false });
     }
 
@@ -1955,7 +2019,7 @@ exports.toggleWishlist = async (req, res) => {
     }
 
     const user = await User.findById(req.user._id)
-      .select({ wishlist: { $slice: MAX_WISHLIST_ITEMS + 1 } })
+      .select({ _id: 1, wishlist: { $slice: MAX_WISHLIST_ITEMS + 1 } })
       .lean()
       .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
     if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
@@ -1973,21 +2037,27 @@ exports.toggleWishlist = async (req, res) => {
 
 // GET /api/marketplace/wishlist
 exports.getWishlist = async (req, res) => {
+  if (!wishlistAccount(req, res)) return;
   try {
     const user = await User.findById(req.user._id)
-      .select({ wishlist: { $slice: MAX_WISHLIST_ITEMS } })
+      .select({ _id: 1, wishlist: { $slice: MAX_WISHLIST_ITEMS } })
       .lean()
       .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
     if (!user) return res.status(404).json({ success: false, message: 'User not found.' });
+    if (req.query?.summary === 'ids') return res.json({ success: true, ids: user.wishlist || [] });
     const products = await Product.find({
       _id:    { $in: user.wishlist || [] },
       status: 'active',
     })
-      .select('title slug thumbnail price compareAtPrice type averageRating reviewCount')
-      .limit(MAX_WISHLIST_ITEMS)
+      .select('title slug thumbnail price compareAtPrice type averageRating reviewCount isFree category ' + cardStockFields)
+      .limit(MAX_WISHLIST_ITEMS).lean()
       .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
 
-    res.json({ success: true, products, total: products.length });
+    const visible = products.map(product => availableCard(product) || {
+      _id: product._id, slug: product.slug, title: product.title, type: product.type, thumbnail: product.thumbnail,
+      soldOut: true, isWishlisted: true,
+    });
+    res.json({ success: true, products: visible, total: visible.length });
   } catch (error) {
     return sendProductError(res, error);
   }
@@ -2000,6 +2070,7 @@ exports.getWishlist = async (req, res) => {
 // GET /api/marketplace/cart
 exports.getCart = async (req, res) => {
   try {
+    res.set?.('Cache-Control', 'private, no-store');
     const cart = await getPopulatedCartForUser(req.user._id);
     res.json({ success: true, cart });
   } catch (error) {
@@ -2079,54 +2150,100 @@ exports.addToCart = async (req, res) => {
 };
 
 // This operation ensures quantities are in the cart, so a retry cannot increment them twice.
-exports.addCartSelection = async (req, res) => {
-  const { items } = req.body || {};
-  if (!Array.isArray(items) || items.length < 1 || items.length > 4) {
+exports.addCartSelection = (req, res) => saveCartSelection(req, res, false);
+exports.mergeGuestCart = (req, res) => saveCartSelection(req, res, true);
+
+async function saveCartSelection(req, res, fromGuest) {
+  const orderId = req.params?.orderId;
+  const items = req.body?.items;
+  if (fromGuest) {
+    res.set?.('Cache-Control', 'private, no-store');
+    // The displayed account is a stale-session check only. The authenticated
+    // principal remains the sole source of ownership.
+    if (!req.user?._id || req.user.isGuest || req.user.role === 'guest' ||
+        req.body?.accountId !== String(req.user._id)) {
+      return res.status(403).json({ success: false, message: 'Check the signed-in account and reopen the cart.' });
+    }
+    if (orderId || !Array.isArray(items) || !items.length || items.length > 50 ||
+        Object.keys(req.body).some(key => !['accountId', 'items'].includes(key)) ||
+        items.some(item => !item || typeof item.productId !== 'string' || !/^[a-f\d]{24}$/i.test(item.productId) ||
+          !Number.isSafeInteger(item.qty) || !['digital', 'physical'].includes(item.type) ||
+          Object.keys(item).some(key => !['productId', 'type', 'qty'].includes(key)))) {
+      return res.status(400).json({ success: false, message: 'Review the items saved on this device.' });
+    }
+  }
+  if (orderId && !mongoose.isValidObjectId(orderId)) {
+    return res.status(400).json({ success: false, message: 'Invalid order.' });
+  }
+  if (!fromGuest && !orderId && (!Array.isArray(items) || items.length < 1 || items.length > 4)) {
     return res.status(400).json({ success: false, message: 'Select between one and four items.' });
   }
-  const selections = items.map(item => ({
-    productId: item?.productId,
-    variantId: parseVariantId(item?.variantId),
-    qty: parseCartQuantity(item?.qty ?? 1),
-  }));
-  if (selections.some(item => !mongoose.isValidObjectId(item.productId) || item.variantId === null || !item.qty)) {
-    return res.status(400).json({ success: false, message: 'Invalid cart selection.' });
-  }
-  const ids = selections.map(item => String(item.productId).toLowerCase());
-  const keys = selections.map((item, index) => JSON.stringify([ids[index], item.variantId]));
-  if (new Set(keys).size !== selections.length) {
-    return res.status(400).json({ success: false, message: 'Each selection must be unique.' });
-  }
-
   try {
-    await ensureUserCart(req.user._id);
-    await mongoose.connection.transaction(async session => {
-      const products = await Product.find({ _id: { $in: ids }, status: 'active', type: 'physical' })
-        .session(session).maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
+    const merge = () => mongoose.connection.transaction(async session => {
+      let lines = items;
+      if (orderId) {
+        const order = await Order.findOne({ _id: orderId, buyerId: req.user._id, buyerHiddenAt: null })
+          .select('status items').session(session).maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS).lean();
+        if (!order) throw buildValidationError('Order unavailable.', 404);
+        if (!['completed', 'delivered', 'cancelled', 'refunded'].includes(order.status)) {
+          throw buildValidationError('Resolve the existing order before buying again.', 409);
+        }
+        lines = order.items;
+      }
+      const limit = Math.max(1, Number(process.env.MAX_PAYMENT_ITEMS || 100));
+      if (!lines?.length || lines.length > limit) throw buildValidationError('Check the number of items in this order.', 409);
+      const selections = lines.map(item => ({
+        productId: item?.productId, variantId: parseVariantId(item?.variantId), qty: parseCartQuantity(item?.qty ?? 1),
+      }));
+      if (selections.some(item => !mongoose.isValidObjectId(item.productId) || item.variantId === null || !item.qty)) {
+        throw buildValidationError('Invalid cart selection.');
+      }
+      const ids = selections.map(item => String(item.productId).toLowerCase());
+      const keys = selections.map((item, index) => JSON.stringify([ids[index], item.variantId]));
+      if (new Set(keys).size !== selections.length) throw buildValidationError('Each selection must be unique.');
+      const products = await Product.find({ _id: { $in: ids }, status: 'active',
+        type: fromGuest ? { $in: ['physical', 'digital'] } : orderId ? { $in: ['physical', 'digital', 'service'] } : 'physical' })
+        .select('type sellerId title price thumbnail physical.stock physical.minimumOrderQuantity variantListings.id variantListings.active variantListings.values variantListings.title variantListings.stock variantListings.images variantListings.price')
+        .session(session).lean().maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
       const byId = new Map(products.map(product => [String(product._id), product]));
-      const cart = await Cart.findOne({ userId: req.user._id }).session(session);
+      const cart = await Cart.findOne({ userId: req.user._id }).session(session) || new Cart({ userId: req.user._id });
 
       for (const [index, selection] of selections.entries()) {
         const product = byId.get(ids[index]);
+        if (fromGuest && (!product || product.type !== lines[index].type)) {
+          throw buildValidationError('A saved item changed or is unavailable. Deselect it and try again.', 409);
+        }
+        if (orderId && (!product || String(product.sellerId) !== String(lines[index].sellerId) || product.type !== lines[index].type)) {
+          throw buildValidationError('An original listing is no longer available. Your cart is unchanged.', 409);
+        }
         const variant = product && resolvePurchaseVariant(product, selection.variantId);
         if (!variant) throw buildValidationError('A selection is unavailable. Return to its product page to check your options.', 409);
         const existing = cart.items.find(item => String(item.productId) === ids[index] && (item.variantId || '') === selection.variantId);
-        const qty = Math.max(selection.qty, existing?.qty || 0);
-        const stock = Math.min(variant.stock ?? physicalStockQty(product), MAX_CART_ITEM_QTY);
-        if (qty > stock || qty < physicalMinimumQty(product)) {
+        const requested = fromGuest && product.type === 'digital' ? 1 : selection.qty;
+        const qty = Math.max(requested, existing?.qty || 0);
+        const stock = product.type === 'physical' ? Math.min(variant.stock ?? physicalStockQty(product), MAX_CART_ITEM_QTY) : 1;
+        if (qty > stock || (product.type === 'physical' && qty < physicalMinimumQty(product))) {
           throw buildValidationError(`Check the available quantity for "${variant.title || product.title}".`, 409);
         }
         const snapshot = buildCartItemSnapshot(product, qty, variant);
         if (existing) existing.set(snapshot);
         else cart.items.push(snapshot);
       }
+      if (cart.items.length > limit) throw buildValidationError('Make room in the cart before adding this order.', 409);
       await cart.save({ session });
     });
+    try { await merge(); }
+    catch (err) {
+      // Two tabs can simultaneously create the first cart. Retry once
+      // against the winning userId, only for that unique-key conflict.
+      if (err.code !== 11000 || !err.keyPattern?.userId) throw err;
+      await merge();
+    }
     return res.json({ success: true, cart: await getPopulatedCartForUser(req.user._id) });
   } catch (error) {
     return sendProductError(res, error);
   }
-};
+}
 
 // PATCH /api/marketplace/cart/update
 exports.updateCartItem = async (req, res) => {

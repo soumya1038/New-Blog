@@ -49,9 +49,19 @@ async function exercise(db, base) {
   for (const path of ['/clicks', '/impressions', '/fund', '/verify']) await call(owner, path, {}, 404);
   const info = await account();
   assert.ok(info.checks.eligible);
+  assert.equal(info.checks.reason, null);
   assert.ok(!/applicationId|attemptNumber|trustScore|sellerId|email|referenceId/.test(JSON.stringify(info)));
   const targets = await call(owner, '/offers');
   assert.equal(targets.items.length, 1);
+  const [first, second, pastEnd, invalid] = await Promise.all([
+    call(owner, '/offers'), call(other, '/offers'),
+    call(owner, '/offers?after=ffffffffffffffffffffffff'),
+    call(owner, '/offers?after=bad', null, 400),
+  ]);
+  assert.deepEqual(first, targets);
+  assert.deepEqual(second.items.map(o => o.productId), [String(b.products._id)]);
+  assert.deepEqual(pastEnd.items, []);
+  assert.equal(invalid, 400);
   const { productId, offerId, listingId } = targets.items[0];
   assert.equal(productId, String(a.products._id));
   const terms = { name: 'Kitchen launch', scope: [{ productId, offerId, listingId }],
@@ -62,20 +72,66 @@ async function exercise(db, base) {
   const post = (changes, status) => call(owner, '/campaigns', { ...create, terms: { ...terms, ...changes } }, status);
   const sellers = db.collection('adPreviewSellers');
   const applications = db.collection('sellerapplications');
+  const inventory = async () => (await require('../services/sellerSettings').inventory(owner)).items[0];
+  assert.equal((await inventory()).approvedOffers, 1);
+  for (const [name, patch] of [
+    ['cataloglistings', { 'verifiedDelivery.destinationPincodes': [] }],
+    ['catalogoffers', { floorPricePaise: 9100 }],
+    ['products', { 'physical.minimumOrderQuantity': 2 }],
+    ['moderationflags', { 'snapshot.identities.variants.1': a.moderationflags.snapshot.identities.variants[0] }],
+  ]) {
+    const query = { _id: a[name]._id };
+    await db.collection(name).updateOne(query, { $set: patch });
+    assert.equal((await inventory()).approvedOffers, 0);
+    assert.deepEqual((await call(owner, '/offers')).items, []);
+    await post({}, 403);
+    await db.collection(name).replaceOne(query, a[name]);
+  }
+  await sellers.deleteOne({ _id: owner });
+  assert.equal((await inventory()).approvedOffers, 1);
+  const pending = await account();
+  assert.equal(pending.checks.application, true);
+  assert.equal(pending.checks.reason, 'advertising_review_required');
+  assert.equal(pending.checks.eligible, false);
+  assert.equal(pending.availablePaise, null);
+  assert.deepEqual((await call(owner, '/offers')).items, []);
+  await post({}, 403);
+  const review = { _id: new mongoose.mongo.ObjectId(), userId: owner, reviewerId: other,
+    applicationId: a.sellerapplications._id, attemptNumber: 1, confirmed: true, action: 'advertising_approved',
+    snapshot: { kyc: true, gst: true, trust: true, validUntil: new Date(Date.now() + 3600000) } };
+  await applications.updateOne({ userId: owner }, { $set: { advertisingReviewId: review._id } });
+  assert.equal((await account()).checks.eligible, false);
+  const events = db.collection('sellerapplicationreviewevents');
+  await events.insertOne(review);
+  assert.equal((await account()).availablePaise, 0);
+  assert.deepEqual((await call(owner, '/offers')).items, targets.items);
+  await sellers.insertOne(a.adPreviewSellers);
+  const revoked = { ...review, _id: new mongoose.mongo.ObjectId(), action: 'advertising_revoked' };
+  await events.insertOne(revoked);
+  await applications.updateOne({ userId: owner }, { $set: { advertisingReviewId: revoked._id } });
+  assert.equal((await account()).checks.reason, 'clearance_revoked');
+  assert.deepEqual((await call(owner, '/offers')).items, []);
+  await post({}, 403);
+  await applications.updateOne({ userId: owner }, { $unset: { advertisingReviewId: '' } });
   await applications.updateOne({ userId: owner }, { $unset: { attemptNumber: '' } });
   await sellers.updateOne({ _id: owner }, { $unset: { attemptNumber: '' } });
   const legacy = await account();
   assert.equal(legacy.checks.application, true);
+  assert.equal(legacy.checks.reason, 'approval_unlinked');
   assert.equal(legacy.checks.eligible, false);
   assert.equal(legacy.availablePaise, null);
   assert.deepEqual((await call(owner, '/offers')).items, []);
   await post({}, 403);
   await applications.replaceOne({ userId: owner }, a.sellerapplications);
   await sellers.replaceOne({ _id: owner }, a.adPreviewSellers);
-  for (const patch of [{ attemptNumber: 2 }, { validUntil: new Date(0) }, { paused: true },
-    { kycVerified: false }, { gstVerified: 'true' }, { trustScore: 0 }]) {
+  for (const [patch, reason] of [[{ attemptNumber: 2 }, 'approval_changed'],
+    [{ validUntil: new Date(0) }, 'clearance_expired'], [{ paused: true }, 'clearance_paused'],
+    [{ kycVerified: false }, 'kyc_required'], [{ gstVerified: 'true' }, 'gst_required'],
+    [{ trustScore: 0 }, 'trust_required']]) {
     await sellers.updateOne({ _id: owner }, { $set: patch });
-    assert.equal((await account()).checks.eligible, false);
+    const { checks } = await account();
+    assert.equal(checks.eligible, false);
+    assert.equal(checks.reason, reason);
     assert.deepEqual((await call(owner, '/offers')).items, []);
     await post({}, 403);
     await sellers.replaceOne({ _id: owner }, a.adPreviewSellers);
@@ -141,17 +197,21 @@ async function exercise(db, base) {
     const clients = process.argv[2] === '--stress' ? [150, 200] : [1, 10, 50, 100];
     for (const concurrency of clients) {
       const start = performance.now(), cpu = process.cpuUsage(), times = [];
+      const samples = routes.map(() => []);
       await Promise.all(Array.from({ length: concurrency }, async () => {
-        for (const route of routes) {
+        for (const [i, route] of routes.entries()) {
           const t = performance.now();
           await call(owner, route);
           times.push(performance.now() - t);
+          samples[i].push(times.at(-1));
         }
       }));
       times.sort((a, b) => a - b);
       const used = process.cpuUsage(cpu);
       const stats = await db.admin().serverStatus();
       console.log(JSON.stringify({ concurrency, requests: times.length, elapsedMs: Math.ceil(performance.now() - start),
+        routeP95Ms: Object.fromEntries(samples.map((values, i) => [routes[i].split('/').at(-1),
+          Math.ceil(values.sort((a, b) => a - b)[Math.ceil(.95 * values.length) - 1])])),
         p95Ms: Math.ceil(times[Math.ceil(times.length * .95) - 1]), cpuMs: Math.ceil((used.user + used.system) / 1000),
         connections: stats.connections.current, rssMiB: Math.ceil(process.memoryUsage().rss / 1048576) }));
     }

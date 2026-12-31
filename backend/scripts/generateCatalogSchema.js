@@ -2,6 +2,7 @@ const { existsSync, readFileSync, writeFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const models = { ...require('../models/catalogFoundation'), ...require('../models/marketplaceModeration') };
 const { POLICY_VERSION, PILOT_POLICY_VERSION, ROLLOUT_CATEGORIES } = require('../utils/catalogQcPolicy');
+const { rules, missingCategoryValue } = require('../utils/marketplaceCategoryQc');
 
 const target = resolve(__dirname, '../../docs/catalog-schema.generated.json');
 const schema = {
@@ -11,6 +12,8 @@ const schema = {
   marketplacePolicyVersion: require('../services/moderationListing').policy,
   marketplaceProductExpiryIndex: {key:require('../services/moderationStorage').productIndex,partialFilterExpression:{qcManaged:true}},
   physicalRolloutCategories: ROLLOUT_CATEGORIES,
+  marketplaceCategoryRules: rules,
+  marketplaceMissingCategoryValue: { pattern: missingCategoryValue.source, flags: missingCategoryValue.flags },
   models: Object.fromEntries(Object.entries(models).map(([name, model]) => [name, {
     collection: model.collection.name,
     bsonSchema: model.schema.toJSONSchema({ useBsonType: true }),

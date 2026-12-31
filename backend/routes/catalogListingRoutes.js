@@ -62,7 +62,7 @@ const handle = (field, work) => async (req, res) => {
   }
 };
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_CATALOG_PHOTO_BYTES + 1,
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_CATALOG_PHOTO_BYTES,
   files: 1, fields: 2, fieldSize: 100 } }).single('photo');
 const receivePhoto = (req, res, next) => upload(req, res, error => {
   if (error) return res.status(400).json({ success: false, message: 'Choose one photo up to 4 MiB.' });

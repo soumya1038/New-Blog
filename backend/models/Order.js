@@ -91,6 +91,12 @@ const orderSchema = new mongoose.Schema({
   },
 
   shipping: {
+    parcels: { type: [new mongoose.Schema({
+      sellerId: { type: mongoose.Schema.Types.ObjectId, required: true },
+      trackingNumber: { type: String, maxlength: 80, required: true },
+      courier: { type: String, maxlength: 80, required: true },
+      shippedAt: { type: Date, required: true },
+    }, { _id: false })], default: undefined },
     name:           { type: String, default: '' },
     phone:          { type: String, default: '' },
     addressLine1:   { type: String, default: '' },
@@ -179,13 +185,14 @@ orderSchema.pre('save', async function () {
 });
 
 orderSchema.index({ buyerId: 1, createdAt: -1 });
+orderSchema.index(...require('../utils/couponHistoryIndex')());
 orderSchema.index({ 'couponClaims.couponId': 1, couponReleasedAt: 1 },
   { partialFilterExpression: { 'couponClaims.couponId': { $exists: true } } });
 orderSchema.index({ buyerId: 1, 'couponClaims.couponId': 1, couponReleasedAt: 1 },
   { partialFilterExpression: { 'couponClaims.couponId': { $exists: true } } });
-orderSchema.index({ 'items.sellerId': 1, createdAt: -1 });
+orderSchema.index({ 'items.sellerId': 1, createdAt: -1, _id: -1 });
 orderSchema.index({ buyerId: 1, status: 1, createdAt: -1 });
-orderSchema.index({ 'items.sellerId': 1, status: 1, createdAt: -1 });
+orderSchema.index({ 'items.sellerId': 1, status: 1, createdAt: -1, _id: -1 });
 orderSchema.index({ status: 1, createdAt: -1 });
 orderSchema.index({ 'items.productId': 1, createdAt: -1 });
 orderSchema.index({ status: 1, 'payment.reservationExpiresAt': 1, 'payment.expiryCheckStartedAt': 1, _id: 1 });

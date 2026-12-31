@@ -48,7 +48,7 @@ async function createReplacement(recordId, user, role, expectedRevision) {
       fail(409, 'This return is not ready for a replacement. Refresh the case.');
     }
     const { order, item } = await readPurchase(record, session);
-    const { name, phone, addressLine1, addressLine2, city, state, pin, country } = order.shipping || {};
+    const { name, phone, addressLine1, addressLine2, city, district, state, pin, country } = order.shipping || {};
     if (!addressLine1 || !city || !pin) fail(409, 'The original delivery address is incomplete. Ask Customer Care to review it.');
     const [filter, change] = inventoryMutation(item.productId, item.variantId, -record.quantity, item.qcOfferId);
     let binding;
@@ -79,7 +79,7 @@ async function createReplacement(recordId, user, role, expectedRevision) {
       }],
       status: 'paid', total: 0, currency: order.currency,
       payment: { method: 'replacement' },
-      shipping: { name, phone, addressLine1, addressLine2, city, state, pin, country },
+      shipping: { name, phone, addressLine1, addressLine2, city, district, state, pin, country },
     });
     await replacement.save({ session });
     return writeCase(record, { status: 'replacement_order_created', action: 'create_replacement', actorId: user._id, actorRole: role },

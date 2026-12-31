@@ -1,6 +1,6 @@
 const { createHmac, randomUUID, timingSafeEqual } = require('node:crypto');
 const { ObjectId } = require('mongoose').mongo;
-const { requireThat, fields, transaction, managementTransaction } = require('./adCampaignSimulation');
+const { requireThat, fields, transaction, managementSnapshot } = require('./adCampaignSimulation');
 const { quotePreview, eligibleScope } = require('./adPreview');
 const { validId } = require('./adAuction');
 const { debit } = require('./adSimulationLedger');
@@ -130,8 +130,9 @@ function simulations(db, secret) {
 
 async function analytics(db, sellerId, campaignId) {
   requireThat(validId(campaignId));
-  return managementTransaction(db, async session => {
-    const campaign = await db.collection('adPreviewCampaigns').findOne({ _id: campaignId, sellerId }, { session });
+  return managementSnapshot(db, async session => {
+    const campaign = await db.collection('adPreviewCampaigns').findOne({ _id: campaignId, sellerId },
+      { session, projection: { _id: 1 }, maxTimeMS: 1000 });
     requireThat(campaign, 404, 'campaign_missing');
     const opts = { session, maxTimeMS: 1000 };
     const impressions = await db.collection('adSimImpressions').countDocuments({ 'slots.campaignId': campaignId }, opts);

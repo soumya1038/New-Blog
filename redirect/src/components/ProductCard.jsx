@@ -1,3 +1,5 @@
+import useProductWishlist from '../hooks/useProductWishlist';
+import { marketplaceProductPath, needsProductSelection } from '../utils/marketplaceProductPath';
 import React, { useState, useContext, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FaHeart, FaRegHeart, FaShoppingBag, FaShoppingCart, FaExternalLinkAlt } from 'react-icons/fa';
@@ -18,12 +20,11 @@ const TYPE_LABELS = {
 
 const LONG_PRESS_PREVIEW_MS = 1000;
 const LONG_PRESS_CANCEL_DISTANCE = 28;
-const isProductWishlisted = (product = {}) => Boolean(product.isWishlisted || product.wishlisted || product.saved);
 
 const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, className = '' }) => {
   const { user }           = useContext(AuthContext);
   const navigate = useNavigate();
-  const [wishlisted, setWishlisted] = useState(() => isProductWishlisted(product));
+  const wishlist = useProductWishlist(user, product);
   const [cartLoading, setCartLoading] = useState(false);
   const longPressTimerRef = useRef(null);
   const pressStartRef = useRef({ x: 0, y: 0 });
@@ -33,27 +34,11 @@ const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, class
     ? Math.round(((product.compareAtPrice - product.price) / product.compareAtPrice) * 100)
     : 0;
 
-  useEffect(() => {
-    setWishlisted(isProductWishlisted(product));
-  }, [product._id, product.isWishlisted, product.wishlisted, product.saved]);
-
-  const handleWishlist = async (e) => {
-    e.preventDefault();
-    if (!user) return;
-    try {
-      const { data } = await api.post(`/marketplace/wishlist/${product._id}`);
-      setWishlisted(data.added);
-      window.dispatchEvent(new CustomEvent('lekhon:saved-items-updated', {
-        detail: { type: 'product', id: product._id, saved: data.added },
-      }));
-    } catch {}
-  };
-
   const handleAddToCart = async (e) => {
     e.preventDefault();
     if (product.type === 'external') return;
-    if (product.type === 'physical' && product.variantListings?.length) {
-      navigate(`/marketplace/${product.slug}`);
+    if (needsProductSelection(product)) {
+      navigate(marketplaceProductPath(product));
       return;
     }
     setCartLoading(true);
@@ -66,7 +51,7 @@ const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, class
       }
       onAddToCart && onAddToCart(product);
     } catch (error) {
-      if (error.response?.data?.code === 'VARIANT_REQUIRED') navigate(`/marketplace/${product.slug}`);
+      if (error.response?.data?.code === 'VARIANT_REQUIRED') navigate(marketplaceProductPath(product));
     }
     setCartLoading(false);
   };
@@ -161,7 +146,7 @@ const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, class
 
   return (
     <Link
-      to={`/marketplace/${product.slug}`}
+      to={marketplaceProductPath(product)}
       onClick={(event) => {
         if (Date.now() < suppressClickUntilRef.current) {
           event.preventDefault();
@@ -225,13 +210,14 @@ const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, class
         )}
 
         {/* Wishlist button */}
-        {user && (
-          <button
-            onClick={handleWishlist}
-            className="absolute bottom-2 right-2 p-1.5 rounded-full bg-[var(--surface-card)]/95 shadow hover:scale-110 transition-transform"
-            title={wishlisted ? 'Remove from wishlist' : 'Add to wishlist'}
+        {wishlist.signedIn && (
+          <button type="button" aria-pressed={Boolean(wishlist.saved)} aria-busy={Boolean(wishlist.busy)}
+            aria-label={wishlist.error || (wishlist.saved ? 'Remove from wishlist' : 'Add to wishlist')}
+            onClick={wishlist.toggle}
+            className="absolute bottom-2 right-2 p-2.5 rounded-full bg-[var(--surface-card)]/95 shadow motion-safe:hover:scale-110 motion-safe:transition-transform"
+            title={wishlist.saved ? 'Remove from wishlist' : 'Add to wishlist'}
           >
-            {wishlisted
+            {wishlist.saved
               ? <FaHeart size={13} className="text-red-500" />
               : <FaRegHeart size={13} className="text-gray-500" />
             }
@@ -261,10 +247,11 @@ const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, class
           <StarRating value={product.averageRating} count={product.reviewCount} size={11} />
         )}
 
+        {wishlist.error && <p role="alert" className="text-xs">{wishlist.error}</p>}
         {/* Price row */}
         <div className="flex items-center justify-between mt-auto pt-1.5 border-t border-[var(--border-color)]">
           <div className="flex items-baseline gap-1.5">
-            {product.isFree ? (
+            {product.soldOut ? <span className="text-xs font-semibold">Out of stock</span> : product.isFree ? (
               <span className="text-green-600 dark:text-green-400 font-bold text-sm">Free</span>
             ) : (
               <>
@@ -281,7 +268,7 @@ const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, class
           </div>
 
           {/* CTA button */}
-          {product.type === 'external' ? (
+          {product.soldOut ? <span className="text-xs underline">View alerts</span> : product.type === 'external' ? (
             <button
               onClick={handleExternalClick}
               className="flex items-center gap-1 text-xs px-2 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-medium transition-colors"

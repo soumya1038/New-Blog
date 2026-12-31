@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const { randomUUID } = require('node:crypto');
 const Order = require('../models/Order');
+const Shipment = require('../models/Shipment');
 const Earning = require('../models/SellerEarning');
 const { verifiedNetPaise } = require('../utils/sellerPricing');
 const { Report, completionOrders } = require('../services/offerReconciliation');
@@ -72,22 +73,42 @@ async function processGroup(ids, earningIds, cutoff, now, owner) {
   const shipped = earningIds === null;
   return mongoose.connection.transaction(async session => {
     const orders = await completionOrders(ids, session);
-    const valid = ids.filter(id => paid(orders.get(id)));
+    const valid = [];
+    for (const id of ids) {
+      const order = orders.get(id);
+      if (order?.replacementForOrderId) {
+        if (shipped && await require('../services/sellerDispatch').linkedReplacement(order, session)) valid.push(id);
+      } else if (paid(order) && !order.inventoryReleased) valid.push(id);
+    }
     // The standalone hold scan can also see the next page of shipped orders.
     // Only the transaction completing a due shipment may release those rows.
+    const waiting = [];
     const eligible = valid.filter(id => {
       const order = orders.get(id);
       const shipmentDue = order.status === 'shipped' && order.shipping?.shippedAt instanceof Date &&
         order.shipping.shippedAt <= cutoff;
-      return shipmentDue === shipped;
+      if (shipped || shipmentDue) return shipmentDue === shipped;
+      if (order.status === 'shipped' || (['paid', 'processing'].includes(order.status) &&
+          order.items.some(item => ['physical', 'service'].includes(item.type)))) {
+        waiting.push(id);
+        return false;
+      }
+      return true;
     });
+    // Keep waiting rows from crowding out later due work. Only defer expired
+    // holds and check again at the next scheduled boundary.
+    if (waiting.length) {
+      const next = new Date(+boundary(now) + interval);
+      await Earning.updateMany({ _id: { $in: earningIds }, orderId: { $in: waiting }, ...due(now) },
+        { $set: { holdUntil: next, availableAt: next } }, { session }).maxTimeMS(timeout);
+    }
     const rows = await Earning.find({ orderId: { $in: eligible }, ...due(now),
       ...(earningIds && { _id: { $in: earningIds } }) })
       .session(session).lean().maxTimeMS(timeout);
     const invalid = new Set();
     for (const row of rows) {
       const order = orders.get(String(row.orderId));
-      if (verifiedNetPaise(row) === null || order.currency !== row.currency ||
+      if (order.replacementForOrderId || verifiedNetPaise(row) === null || order.currency !== row.currency ||
           !order.items.some(item => String(item.sellerId) === String(row.sellerId))) {
         invalid.add(String(order._id));
       }
@@ -98,6 +119,8 @@ async function processGroup(ids, earningIds, cutoff, now, owner) {
         { _id: { $in: notices }, status: 'shipped', 'shipping.shippedAt': { $lte: cutoff } },
         { $set: { status: 'completed', 'shipping.deliveredAt': now } }, { session }).maxTimeMS(timeout);
       if (result.modifiedCount !== notices.length) throw Error('Order completion changed during scan');
+      await Shipment.updateMany({ orderId: { $in: notices }, status: 'in_transit' },
+        { $set: { status: 'delivered', deliveredAt: now } }, { session }).maxTimeMS(timeout);
     }
     const keys = rows.filter(row => !invalid.has(String(row.orderId))).map(row => row._id);
     const released = keys.length ? (await Earning.updateMany({ _id: { $in: keys }, ...due(now) },
@@ -106,7 +129,7 @@ async function processGroup(ids, earningIds, cutoff, now, owner) {
     await fence(owner, { $set: { leaseUntil: lease() },
       ...(notices.length && { $addToSet: { noticeOrders: { $each: notices } } }) }, session);
     return { notices, released, blocked: ids.length - valid.length + invalid.size,
-      deferred: !shipped && eligible.length < valid.length };
+      deferred: !shipped && eligible.length + waiting.length < valid.length };
   }, { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } });
 }
 

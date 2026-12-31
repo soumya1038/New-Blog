@@ -41,6 +41,7 @@ const returnSchema = new Schema({
     receivedQuantity: Number, confirmInspection: Boolean, confirmBuyerAgreement: Boolean, confirmCareReview: Boolean }],
 }, { timestamps: true });
 
+returnSchema.index({ sellerId: 1, _id: -1 });
 returnSchema.index({ orderId: 1, _id: 1 });
 returnSchema.index({ status: 1, _id: 1 });
 returnSchema.index({ buyerId: 1, createdAt: -1 });

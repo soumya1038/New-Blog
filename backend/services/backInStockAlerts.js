@@ -8,12 +8,13 @@ const { logWarn } = require('../utils/safeErrorLog');
 const CHECK_INTERVAL_MS = 60_000;
 const CHECK_BATCH = 40;
 const QUERY_TIMEOUT_MS = 5000;
-const PRODUCT_FIELDS = 'title slug sellerId status type physical.stock physical.minimumOrderQuantity variantListings.id variantListings.active variantListings.stock variantListings.price variantListings.title variantListings.values';
+const PRODUCT_FIELDS = 'title slug sellerId status type qcManaged qcBlocked qcApproval qcValidUntil physical.stock physical.minimumOrderQuantity variantListings.id variantListings.active variantListings.stock variantListings.price variantListings.title variantListings.values';
 
 const isSellable = (product, variant) =>
   (variant.stock ?? Number(product.physical?.stock || 0)) >= Math.max(1, Number(product.physical?.minimumOrderQuantity) || 1);
 
 const handleStockAlert = async (req, res) => {
+  res.set?.('Cache-Control', 'private, no-store');
   const productId = req.params.id;
   const variantId = parseVariantId(req.method === 'PUT' ? req.body?.variantId : req.query.variantId);
   if (!mongoose.isValidObjectId(productId) || variantId === null) {
@@ -55,7 +56,7 @@ const processStockAlerts = async (io, now = new Date()) => {
   const candidates = await BackInStockAlert.find(due).select('_id')
     .sort({ nextCheckAt: 1, _id: 1 }).limit(CHECK_BATCH).maxTimeMS(QUERY_TIMEOUT_MS).lean();
   let sent = 0;
-  let failed = 0;
+  const failedIds = [];
   for (const { _id } of candidates) {
     const alert = await mongoose.connection.transaction(async session => {
       const subscription = await BackInStockAlert.findOne({ _id, ...due }).session(session).maxTimeMS(QUERY_TIMEOUT_MS).lean();
@@ -63,11 +64,15 @@ const processStockAlerts = async (io, now = new Date()) => {
       const product = await Product.findById(subscription.productId).select(PRODUCT_FIELDS)
         .session(session).maxTimeMS(QUERY_TIMEOUT_MS).lean();
       const variant = product && resolvePurchaseVariant(product, subscription.variantId);
-      if (!variant || product.type !== 'physical' || product.status === 'archived') {
+      const pausedOption = subscription.variantId && product?.variantListings?.some(row =>
+        row.id === subscription.variantId && row.active === false);
+      if (!product || product.type !== 'physical' || product.status === 'archived' || (!variant && !pausedOption)) {
         await BackInStockAlert.deleteOne({ _id }, { session });
         return null;
       }
-      if (product.status !== 'active' || !product.slug || !isSellable(product, variant)) {
+      const onHold = product.qcManaged && (product.qcBlocked !== false ||
+        !(product.qcApproval instanceof mongoose.Types.ObjectId) || !(product.qcValidUntil > now && product.qcValidUntil > new Date()));
+      if (!variant || product.status !== 'active' || onHold || !product.slug || !isSellable(product, variant)) {
         await BackInStockAlert.updateOne({ _id }, { $set: { nextCheckAt: new Date(now.getTime() + CHECK_INTERVAL_MS) } }, { session });
         return null;
       }
@@ -83,17 +88,43 @@ const processStockAlerts = async (io, now = new Date()) => {
       }], { session });
       return subscription;
     }).catch(error => {
-      failed++;
-      logWarn('[back-in-stock] Could not process subscription:', error);
+      failedIds.push(_id);
+      if (failedIds.length === 1) logWarn('[back-in-stock] Could not process subscription:', error);
       return null;
     });
     if (alert) {
       sent++;
-      io?.to(`user:${alert.recipient}`).emit('notifications:updated', { silent: true });
+      try { io?.to(`user:${alert.recipient}`).emit('notifications:updated', { silent: true }); }
+      catch (error) { logWarn('[back-in-stock] Inbox saved, realtime delivery unavailable:', error); }
     }
   }
-  return { checked: candidates.length, sent, failed };
+  if (failedIds.length) {
+    // A failed batch must yield to older waiting alerts. The due check and
+    // original IDs exclude concurrent reschedules, successful sends and opt-outs.
+    // If this write fails the alerts remain due for the next sweep.
+    await BackInStockAlert.updateMany({ _id: { $in: failedIds }, ...due },
+      { $set: { nextCheckAt: new Date(now.getTime() + CHECK_INTERVAL_MS) } })
+      .maxTimeMS(QUERY_TIMEOUT_MS);
+    console.warn('[back-in-stock] Inbox retries pending', { failed: failedIds.length, checked: candidates.length });
+  }
+  return { checked: candidates.length, sent, failed: failedIds.length };
 };
+
+// Catch up after sleep without an unbounded restart spike. Reuse a single
+// cutoff so a subscription rescheduled in batch one cannot re-enter this run.
+async function drainStockAlerts(io) {
+  const now = new Date();
+  let checked = 0, sent = 0, failed = 0;
+  for (let batch = 0; batch < 5; batch++) {
+    const result = await processStockAlerts(io, now);
+    checked += result.checked;
+    sent += result.sent;
+    failed += result.failed;
+    if (result.checked < CHECK_BATCH || failed || Date.now() - now.getTime() > 20000) break;
+  }
+  if (checked) console.log('[back-in-stock] Sweep', { checked, sent, failed, durationMs: Date.now() - now.getTime() });
+  return { checked, sent, failed };
+}
 
 let worker;
 let running = false;
@@ -103,16 +134,16 @@ const startBackInStockAlerts = (io) => {
     if (running) return;
     running = true;
     try {
-      const result = await processStockAlerts(io);
-      if (result.sent) console.log('[back-in-stock] Notifications delivered:', result.sent);
+      await drainStockAlerts(io);
     } catch (error) {
       logWarn('[back-in-stock] Sweep failed:', error);
     } finally {
       running = false;
     }
   };
+  void tick();
   worker = setInterval(tick, CHECK_INTERVAL_MS);
   worker.unref?.();
 };
 
-module.exports = { handleStockAlert, processStockAlerts, startBackInStockAlerts };
+module.exports = { handleStockAlert, processStockAlerts, drainStockAlerts, startBackInStockAlerts };

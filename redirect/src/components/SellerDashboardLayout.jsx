@@ -28,13 +28,19 @@ import api from '../services/api';
 import LivingDotfield from './seller/LivingDotfield';
 import './SellerDashboardLayout.css';
 
+function SectionBadge({ count, expanded = false }) {
+  if (!Number.isSafeInteger(count) || count < 1) return null;
+  if (expanded) return <span aria-hidden="true" className="sd-rail-count sd-tabular text-[11px] font-semibold px-1.5 py-0.5 rounded-md">{count}</span>;
+  return <b className="sd-mobile-badge" aria-hidden="true">{count === 1 ? null : count}</b>;
+}
+
 export const sellerSections = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'listings', label: 'Listings', icon: Package },
   { id: 'orders', label: 'Orders', icon: ShoppingBag },
   { id: 'pricing', label: 'Pricing & Offers', icon: Tag },
   { id: 'advertising', label: 'Advertising', icon: Megaphone, upcoming: !simulationSite() },
-  { id: 'performance', label: 'Performance', icon: Award, upcoming: true },
+  { id: 'performance', label: 'Performance', icon: Award },
   { id: 'payouts', label: 'Payouts', icon: Wallet, link: '/seller/earnings' },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
@@ -71,11 +77,13 @@ const MOBILE_OVERFLOW_SECTIONS = sellerSections.filter(
 );
 
 const railStorageKey = 'lekhon.seller.rail-collapsed';
-function readRailCollapsed() {
+const mediumRailKey = railStorageKey + '.medium';
+function readRailCollapsed(key, fallback) {
   try {
-    return sessionStorage.getItem(railStorageKey) === 'true';
+    const saved = sessionStorage.getItem(key);
+    return saved === null ? fallback : saved === 'true';
   } catch {
-    return false;
+    return fallback;
   }
 }
 
@@ -99,7 +107,8 @@ export default function SellerDashboardLayout({
   wide = false,
   user,
   savedStoreName,
-  pendingOrdersCount = 0,
+  pendingOrdersCount,
+  subNavigation,
   children,
 }) {
   const { isDark, toggleTheme } = useTheme();
@@ -107,16 +116,26 @@ export default function SellerDashboardLayout({
   const isDesktop = useViewport('(min-width: 768px)');
   const isWide = useViewport('(min-width: 1024px)');
   const returnTo = `${location.pathname}${location.search}`;
-  const [railCollapsed, setRailCollapsed] = useState(() => {
-    const saved = readRailCollapsed();
-    return saved;
-  });
+  const [railPreferences, setRailPreferences] = useState(() => ({
+    [railStorageKey]: readRailCollapsed(railStorageKey, false),
+    [mediumRailKey]: readRailCollapsed(mediumRailKey, true),
+  }));
+  const activeRailKey = isWide ? railStorageKey : mediumRailKey;
+  const railCollapsed = isDesktop && railPreferences[activeRailKey];
   const [moreOpen, setMoreOpen] = useState(false);
   const [identity, setIdentity] = useState(null);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const userId = user?._id || user?.id;
+  const [notifications, setNotifications] = useState(null);
+  const unreadCount = notifications && notifications.owner === userId ? notifications.unreadCount : 0;
+  const [pendingSummary, setPendingSummary] = useState(null);
+  const needsSummary = pendingOrdersCount == null && user?.isSeller;
+  const counts = {
+    ...(notifications?.owner === userId && notifications?.sellerSections),
+    orders: pendingOrdersCount ?? (pendingSummary?.owner === userId ? pendingSummary?.count : 0),
+  };
+  const badgeCount = id => Number.isSafeInteger(counts[id]) && counts[id] > 0 ? counts[id] : 0;
 
   const normalizedSection = normalizeSellerSection(section);
-  const userId = user?._id || user?.id;
   const store = identity?.userId === userId ? identity : null;
   const storeName = (savedStoreName ?? store?.storeName) || user?.name || user?.username || 'My Store';
   const storePath = user?.username ? `/store/${encodeURIComponent(user.username)}` : null;
@@ -160,34 +179,50 @@ export default function SellerDashboardLayout({
 
   useEffect(() => {
     if (!userId) return undefined;
-    const controller = new AbortController();
-    api
-      .get('/social/notifications/unread-count', { signal: controller.signal })
-      .then(({ data }) => {
-        if (!controller.signal.aborted) {
-          setUnreadCount(Number(data?.unreadCount) || 0);
-        }
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [userId]);
+    let controller;
+    const refresh = () => {
+      controller?.abort();
+      controller = new AbortController();
+      const { signal } = controller;
+      if (needsSummary) {
+        api.get('/seller/dashboard/stats', { signal, params: { summary: 'pending' } })
+          .then(({ data }) => {
+            if (!signal.aborted) setPendingSummary({ owner: userId, count: data.stats?.pendingOrders });
+          }).catch(() => {});
+      }
+      api.get('/social/notifications/unread-count', { signal, params: { sellerSections: 1 } })
+        .then(({ data }) => {
+          if (!signal.aborted) setNotifications({ owner: userId, unreadCount: Number(data?.unreadCount) || 0, sellerSections: data?.sellerSections });
+        }).catch(() => {});
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener('focus', refresh);
+    };
+  }, [userId, needsSummary]);
 
   useEffect(() => {
     setMoreOpen(false);
   }, [normalizedSection, isDesktop]);
 
-  const effectiveCollapsed = isDesktop && (!isWide || railCollapsed);
+  const hiddenCount = MOBILE_OVERFLOW_SECTIONS.reduce((sum, item) =>
+    item.id === shortcut.id ? sum : sum + badgeCount(item.id), 0);
+  const sectionName = (id, label) => badgeCount(id)
+    ? label + ', ' + badgeCount(id) + (id === 'orders' ? ' awaiting action' : ' unread')
+    : label;
 
   const toggleRail = () => {
     const next = !railCollapsed;
-    setRailCollapsed(next);
+    setRailPreferences(current => ({ ...current, [activeRailKey]: next }));
     try {
-      sessionStorage.setItem(railStorageKey, String(next));
+      sessionStorage.setItem(activeRailKey, String(next));
     } catch {}
   };
 
   return (
-    <div className="seller-workspace" data-rail-collapsed={effectiveCollapsed ? 'true' : 'false'}>
+    <div className="seller-workspace" data-rail-collapsed={railCollapsed ? 'true' : 'false'}>
       <LivingDotfield isDark={isDark} />
       <div className="sd-shell">
         <aside className="sd-rail" aria-label="Seller console navigation">
@@ -196,11 +231,13 @@ export default function SellerDashboardLayout({
               <img src="/image/lekhon_url.png" alt="" />
               <span className="sd-rail-brand-text">Lekhon Seller</span>
             </Link>
-            {isWide && (
+            {isDesktop && (
               <button
                 type="button"
                 className="sd-icon-btn"
                 onClick={toggleRail}
+                aria-expanded={!railCollapsed}
+                aria-controls="seller-sections"
                 aria-label={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
                 title={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               >
@@ -213,7 +250,7 @@ export default function SellerDashboardLayout({
             )}
           </div>
 
-          <nav className="sd-rail-nav" aria-label="Seller sections">
+          <nav id="seller-sections" className="sd-rail-nav" aria-label="Seller sections">
             {sellerSections.map(({ id, label, icon: Icon, upcoming }) => {
               const isCurrent = normalizedSection === id;
               return (
@@ -221,26 +258,19 @@ export default function SellerDashboardLayout({
                   key={id}
                   to={sellerDashboardPath(id)}
                   className="sd-rail-link"
-                  aria-label={label}
+                  aria-label={sectionName(id, label)}
                   title={upcoming ? label + ' · Coming soon' : label}
                   aria-current={isCurrent ? 'page' : undefined}
                 >
-                  <Icon size={17} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0 }} />
+                  <span className="sd-rail-icon">
+                    <Icon size={17} strokeWidth={1.75} aria-hidden="true" />
+                    {railCollapsed && <SectionBadge count={badgeCount(id)} />}
+                  </span>
                   <span className="sd-rail-label" style={{ flex: 1 }}>
                     {label}
                   </span>
-                  {upcoming && !effectiveCollapsed && <small className="sd-soon">Soon</small>}
-                  {id === 'orders' && pendingOrdersCount > 0 && !effectiveCollapsed && (
-                    <span
-                      className="sd-tabular text-[11px] font-semibold px-1.5 py-0.5 rounded-md"
-                      style={{
-                        background: 'var(--sd-brand-soft)',
-                        color: 'var(--sd-text-primary)',
-                      }}
-                    >
-                      {pendingOrdersCount}
-                    </span>
-                  )}
+                  {upcoming && !railCollapsed && <small className="sd-soon">Soon</small>}
+                  {!railCollapsed && <SectionBadge count={badgeCount(id)} expanded />}
                 </Link>
               );
             })}
@@ -256,7 +286,7 @@ export default function SellerDashboardLayout({
                   returnTo,
                 }}
                 className="sd-rail-link"
-                title={effectiveCollapsed ? 'View public store' : undefined}
+                title={railCollapsed ? 'View public store' : undefined}
               >
                 <ExternalLink size={16} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0 }} />
                 <span className="sd-rail-footer-label">View public store</span>
@@ -265,7 +295,7 @@ export default function SellerDashboardLayout({
             <Link
               to="/help/article/manage-your-seller-dashboard"
               className="sd-rail-link"
-              title={effectiveCollapsed ? 'Seller help' : undefined}
+              title={railCollapsed ? 'Seller help' : undefined}
             >
               <HelpCircle size={16} strokeWidth={1.75} aria-hidden="true" style={{ flexShrink: 0 }} />
               <span className="sd-rail-footer-label">Seller guide</span>
@@ -276,6 +306,7 @@ export default function SellerDashboardLayout({
         {/* Main Column */}
         <div className="sd-main-column">
           {/* Calm Minimal Top Bar */}
+          <div className={subNavigation ? 'sd-header-stack' : 'contents'}>
           <header className="sd-topbar">
             <div className="sd-topbar-left">
               {!isDesktop && (
@@ -374,6 +405,8 @@ export default function SellerDashboardLayout({
               )}
             </div>
           </header>
+          {subNavigation}
+          </div>
 
           {/* Content Container */}
           <main className={`sd-content${wide ? ' sd-content--wide' : ''}`}>{children}</main>
@@ -387,10 +420,11 @@ export default function SellerDashboardLayout({
               key={id}
               to={sellerDashboardPath(id)}
               className="sd-mobile-tab"
+              aria-label={sectionName(id, label)}
               title={upcoming ? label + ' · Coming soon' : label}
               aria-current={isCurrent ? 'page' : undefined}
             >
-              <Icon size={19} strokeWidth={1.75} aria-hidden="true" />
+              <span className="sd-mobile-icon"><Icon size={19} strokeWidth={1.75} aria-hidden="true" /><SectionBadge count={badgeCount(id)} /></span>
               <span>{label}</span>
             </Link>
           );
@@ -399,10 +433,10 @@ export default function SellerDashboardLayout({
           type="button"
           className={`sd-mobile-tab${moreOpen ? ' sd-mobile-tab--active' : ''}`}
           aria-expanded={moreOpen}
-          aria-label="More seller sections"
+          aria-label={hiddenCount ? 'More seller sections, ' + hiddenCount + ' unread' : 'More seller sections'}
           onClick={() => setMoreOpen((v) => !v)}
         >
-          <MoreHorizontal size={19} strokeWidth={1.75} aria-hidden="true" />
+          <span className="sd-mobile-icon"><MoreHorizontal size={19} strokeWidth={1.75} aria-hidden="true" /><SectionBadge count={hiddenCount} /></span>
           <span>More</span>
         </button>
       </nav>
@@ -442,7 +476,7 @@ export default function SellerDashboardLayout({
                 >
                   <span className="flex items-center gap-3">
                     <Icon size={18} strokeWidth={1.75} style={{ color: 'var(--sd-text-secondary)' }} />
-                    <span>{label}</span>{upcoming && <small className="sd-soon">Soon</small>}
+                    <span>{label}</span>{badgeCount(id) > 0 && <span aria-label={badgeCount(id) + ' unread'}><SectionBadge count={badgeCount(id)} /></span>}{upcoming && <small className="sd-soon">Soon</small>}
                   </span>
                 </Link>
               ))}

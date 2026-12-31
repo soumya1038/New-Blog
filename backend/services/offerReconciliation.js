@@ -141,6 +141,9 @@ async function checkOrders(rows, session, flag) {
       if (Boolean(order.couponReleasedAt) !== released) issue('claim_release');
     }
     if (!paid) {
+      if (order.status === 'cancelled' && order.payment?.cancellationRefundStatus === 'pending' && overdue(order)) {
+        issue('refund_overdue');
+      }
       if (entries.length || !['pending_payment', 'failed', 'cancelled'].includes(order.status)) issue('unpaid');
       continue;
     }
@@ -332,7 +335,7 @@ async function recheck(report, session) {
 // Use the same receipt, claim and refund checks inside the release transaction.
 async function completionOrders(keys, session) {
   const orders = await Order.find({ _id: { $in: keys } })
-    .select(checks.order.fields + ' fullRefundProcessingId orderNumber shipping.shippedAt')
+    .select(checks.order.fields + ' fullRefundProcessingId orderNumber shipping.shippedAt items.type items.productId items.variantId replacementForOrderId inventoryReleased')
     .session(session).lean().maxTimeMS(timeout);
   const blocked = new Set();
   await checkOrders(orders, session, order => blocked.add(String(order._id)));

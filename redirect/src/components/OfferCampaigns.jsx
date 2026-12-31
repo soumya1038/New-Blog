@@ -254,7 +254,7 @@ export default function OfferCampaigns({ admin = false }) {
       {admin && !editor && data && <button className="sd-btn-primary" onClick={() => setEditor({})}><Plus size={16} />New campaign</button>}
     </div>
     {data && <p>{data.billingEnabled ? 'Billable campaigns apply to eligible purchases after seller approval. Planning invitations stay separate.' :
-      'Campaign pricing is disabled. New invitations are for planning only.'}</p>}
+      'Planning only. Joining does not change the marketplace price, apply a checkout discount or unlock advertising.'}</p>}
     {error && <div role="alert">{error} <button className="underline" onClick={() => {
       setError(''); setEditor(null); reload(n => n + 1);
     }}>Reload</button></div>}

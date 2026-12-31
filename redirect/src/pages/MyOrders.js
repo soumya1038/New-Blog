@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useContext } from 'react';
-import { Link, useNavigate }    from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import BuyerActivity, { HistoryLinks } from '../components/BuyerActivity';
 import { AuthContext }          from '../context/AuthContext';
 import api                      from '../services/api';
 import { getSafeHttpUrl, getSafeImageUrl } from '../utils/safeMediaUrls';
-import { FaBoxOpen, FaDownload, FaImage, FaRedo, FaSearch, FaStar, FaTag, FaTrash, FaTruck, FaUndoAlt } from 'react-icons/fa';
+import { FaBoxOpen, FaDownload, FaImage, FaSearch, FaStar, FaTag, FaTruck, FaUndoAlt } from 'react-icons/fa';
 
 const STATUS_CONFIG = {
   pending_payment: { label: 'Pending Payment', color: 'bg-gray-100   text-gray-600   dark:bg-gray-800      dark:text-gray-400'   },
@@ -13,6 +14,7 @@ const STATUS_CONFIG = {
   delivered:       { label: 'Delivered',        color: 'bg-green-100  text-green-700  dark:bg-green-900/30  dark:text-green-400'  },
   completed:       { label: 'Delivered',        color: 'bg-green-100  text-green-700  dark:bg-green-900/30  dark:text-green-400'  },
   failed:          { label: 'Failed',           color: 'bg-red-100    text-red-700    dark:bg-red-900/30    dark:text-red-400'    },
+  cancelled:       { label: 'Cancelled', color: 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400' },
   refunded:        { label: 'Refunded',         color: 'bg-gray-100   text-gray-500   dark:bg-gray-800      dark:text-gray-400'   },
 };
 
@@ -20,7 +22,8 @@ const TABS = [
   { key: 'all',       label: 'All Orders'  },
   { key: 'paid',      label: 'Active'      },
   { key: 'completed', label: 'Delivered'   },
-  { key: 'failed',    label: 'Failed'      },
+  { key: 'failed', label: 'Failed' },
+  { key: 'closed', label: 'Cancelled & refunded' },
 ];
 
 const MyOrders = () => {
@@ -31,19 +34,34 @@ const MyOrders = () => {
   const [tab,      setTab]      = useState('all');
   const [search,   setSearch]   = useState('');
   const [dlState,  setDlState]  = useState({});
-  const [orderAction, setOrderAction] = useState('');
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [failed, setFailed] = useState(false);
+  const [reload, setReload] = useState(0);
+  const buyerId = user?._id || user?.id;
 
   useEffect(() => {
-    if (!user) { navigate('/login'); return; }
-    api.get('/orders')
-      .then(({ data }) => setOrders(data.orders || []))
-      .catch(() => {})
-      .finally(() => setLoading(false));
-  }, [user, navigate]);
+    if (!buyerId) { navigate('/login'); return; }
+    const controller = new AbortController();
+    setFailed(false);
+    setLoading(true);
+    api.get('/orders', { params: { page }, signal: controller.signal, timeout: 10000 })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data?.orders)) throw Error('Missing order history');
+        setTotal(data.total ?? data.orders.length);
+        setOrders(prev => [...new Map([...(page === 1 ? [] : prev), ...data.orders].map(o => [o._id, o])).values()]);
+      })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [buyerId, navigate, page, reload]);
 
   const filtered = orders.filter(o => {
     const matchTab = tab === 'all' || o.status === tab ||
-      (tab === 'paid' && ['paid', 'processing', 'shipped', 'delivered'].includes(o.status));
+      (tab === 'paid' && ['pending_payment', 'paid', 'processing', 'shipped'].includes(o.status)) ||
+      (tab === 'closed' && ['cancelled', 'refunded'].includes(o.status)) ||
+      (tab === 'completed' && o.status === 'delivered');
     const matchSearch = !search ||
       o.orderNumber?.toLowerCase().includes(search.toLowerCase()) ||
       o.items?.some(i => i.title?.toLowerCase().includes(search.toLowerCase()));
@@ -67,39 +85,7 @@ const MyOrders = () => {
     }
   };
 
-  const deleteOrder = async (order) => {
-    if (!window.confirm('Delete this failed order?')) return;
-    setOrderAction(order._id);
-    try {
-      await api.delete(`/orders/${order._id}`);
-      setOrders(list => list.filter(o => o._id !== order._id));
-      window.dispatchEvent(new Event('cartUpdated'));
-    } catch (err) {
-      alert(err.response?.data?.message || 'Could not delete this order.');
-    }
-    setOrderAction('');
-  };
-
-  const retryPayment = async (order) => {
-    setOrderAction(order._id);
-    try {
-      await api.delete(`/orders/${order._id}`);
-      await api.delete('/marketplace/cart');
-      await Promise.all((order.items || []).map(item => {
-        const productId = item.productId?._id || item.productId;
-        if (!productId || item.type === 'external') return null;
-        return api.post('/marketplace/cart/add', { productId, qty: item.qty || 1, variantId: item.variantId });
-      }).filter(Boolean));
-      setOrders(list => list.filter(o => o._id !== order._id));
-      window.dispatchEvent(new Event('cartUpdated'));
-      navigate('/checkout');
-    } catch (err) {
-      alert(err.response?.data?.message || 'Could not retry this payment.');
-    }
-    setOrderAction('');
-  };
-
-  if (loading) return (
+  if (loading && page === 1) return (
     <div className="min-h-screen flex items-center justify-center">
       <div className="animate-spin w-8 h-8 border-2 border-violet-500 border-t-transparent rounded-full" />
     </div>
@@ -118,6 +104,8 @@ const MyOrders = () => {
             Browse Marketplace →
           </Link>
         </div>
+
+        {!user?.isGuest && user?.role !== 'guest' && <HistoryLinks />}
 
         {/* Search */}
         <div className="relative">
@@ -139,19 +127,21 @@ const MyOrders = () => {
                   ? 'bg-violet-600 text-white'
                   : 'bg-[var(--bg-secondary)] text-[var(--text-muted)] hover:bg-violet-100 dark:hover:bg-violet-900/30'}`}>
               {t.label}
-              {t.key === 'all' && ` (${orders.length})`}
+              {t.key === 'all' && ` (${total})`}
             </button>
           ))}
         </div>
 
         {/* Orders list */}
-        {filtered.length === 0 ? (
+        {failed && <p role="alert">Unable to load orders. <button className="underline" onClick={() => setReload(n => n + 1)}>Retry</button></p>}
+        {filtered.length === 0 && !failed ? (
           <div className="flex flex-col items-center justify-center py-20 gap-4 text-[var(--text-muted)]">
             <FaBoxOpen size={48} className="opacity-20" />
             <p className="text-lg font-medium">
-              {search ? 'No orders match your search' : 'No orders yet'}
+              {total > orders.length ? 'No matches in loaded orders' : search ? 'No orders match your search'
+                : tab === 'all' ? 'No orders yet' : 'No orders in this section'}
             </p>
-            {!search && (
+            {!search && total === 0 && (
               <Link to="/marketplace" className="px-5 py-2.5 rounded-xl bg-violet-600 text-white text-sm font-medium hover:bg-violet-700 transition-colors">
                 Start Shopping
               </Link>
@@ -171,11 +161,14 @@ const MyOrders = () => {
 
                   {/* Order header */}
                   <div className="px-4 py-3 bg-[var(--bg-secondary)] border-b border-[var(--border-color)] flex items-center justify-between gap-3 flex-wrap">
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-wrap items-center gap-3">
                       <span className="font-mono text-xs font-bold text-[var(--text-primary)]">{order.orderNumber}</span>
                       <span className={`px-2 py-0.5 rounded-full text-[10px] font-semibold ${statusCfg.color}`}>
                         {statusCfg.label}
                       </span>
+                      {order.supportStatus && <Link to={'/order/' + order._id + '?support=1'} className="block text-xs underline">
+                        {order.supportStatus === 'waiting_for_user' ? 'Customer Care needs your reply' : 'Support update (' + order.supportStatus.replaceAll('_', ' ') + ')'}
+                      </Link>}
                     </div>
                     <div className="flex items-center gap-3 text-xs text-[var(--text-muted)]">
                       <span>{new Date(order.createdAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
@@ -261,24 +254,7 @@ const MyOrders = () => {
 
                     <div className="ml-auto flex items-center gap-2">
                       {needsPaymentAction ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => retryPayment(order)}
-                            disabled={orderAction === order._id}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 disabled:opacity-60 text-white text-xs font-medium"
-                          >
-                            <FaRedo size={10} /> {orderAction === order._id ? 'Retrying...' : 'Retry Payment'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => deleteOrder(order)}
-                            disabled={orderAction === order._id}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-red-200 text-xs text-red-600 hover:bg-red-50 disabled:opacity-60 font-medium"
-                          >
-                            <FaTrash size={10} /> Delete
-                          </button>
-                        </>
+                        <Link to={'/order/' + order._id} className="underline font-medium text-sm">Review payment</Link>
                       ) : isDelivered ? (
                         <>
                           <Link
@@ -309,9 +285,21 @@ const MyOrders = () => {
             })}
           </div>
         )}
+        {!failed && total > orders.length && <button type="button" disabled={loading}
+          className="min-h-11 underline" onClick={() => setPage(n => n + 1)}>
+          {loading ? 'Loading orders...' : 'Load more orders (' + orders.length + ' of ' + total + ')'}
+        </button>}
       </div>
     </div>
   );
 };
 
-export default MyOrders;
+export default function BuyerHistory() {
+  const { user, loading } = useContext(AuthContext);
+  const [params] = useSearchParams();
+  if (loading) return <p role="status">Checking your session…</p>;
+  const id = user?._id || user?.id;
+  const view = params.get('view');
+  return id && !user.isGuest && user.role !== 'guest' && ['alerts', 'returns', 'coupons'].includes(view)
+    ? <BuyerActivity key={id + view} view={view} /> : <MyOrders key={id || 'guest'} />;
+}

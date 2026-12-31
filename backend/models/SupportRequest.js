@@ -4,6 +4,16 @@ const supportRequestSchema = new mongoose.Schema(
   {
     blogId: { type: mongoose.Schema.Types.ObjectId, ref: 'Blog', immutable: true },
     reportedAuthorId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', immutable: true },
+    productId: { type: mongoose.Schema.Types.ObjectId, ref: 'Product', immutable: true },
+    reportedSellerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', immutable: true },
+    reportedVariantId: { type: String, maxlength: 120, immutable: true },
+    orderId: { type: mongoose.Schema.Types.ObjectId, ref: 'Order', immutable: true },
+    orderRole: { type: String, enum: ['buyer', 'seller'], immutable: true },
+    messages: { type: [new mongoose.Schema({
+      from: { type: String, enum: ['requester', 'support'], required: true },
+      text: { type: String, required: true, maxlength: 1500 },
+      at: { type: Date, default: Date.now },
+    }, { _id: false })], default: undefined },
     referenceNumber: {
       type: String,
       required: true,

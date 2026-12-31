@@ -10,18 +10,20 @@ const getBrowserStorage = (type) => {
 const CHECKOUT_ADDRESS_STORAGE_VERSION = 2;
 const CHECKOUT_ADDRESS_TTL_MS = 24 * 60 * 60 * 1000;
 const CHECKOUT_ADDRESS_MAX_ITEMS = 5;
-const FIELD_LIMITS = {
+const FIELD_LIMITS = Object.freeze({
   id: 96,
   label: 120,
-  name: 80,
-  phone: 32,
-  addressLine1: 180,
-  addressLine2: 180,
-  city: 80,
-  state: 80,
-  pin: 24,
+  name: 120,
+  phone: 40,
+  addressLine1: 220,
+  addressLine2: 220,
+  city: 100,
+  district: 100,
+  state: 100,
+  pin: 20,
   country: 80,
-};
+});
+export { FIELD_LIMITS as checkoutAddressLimits };
 
 const cleanText = (value, maxLength) =>
   String(value || '')
@@ -40,7 +42,7 @@ const normalizeSavedAddress = (address = {}) => {
     addressLine1: cleanText(address.addressLine1, FIELD_LIMITS.addressLine1),
     addressLine2: cleanText(address.addressLine2, FIELD_LIMITS.addressLine2),
     city: cleanText(address.city, FIELD_LIMITS.city),
-    ...(address.district && {district: cleanText(address.district, 100)}),
+    ...(address.district && { district: cleanText(address.district, FIELD_LIMITS.district) }),
     state: cleanText(address.state, FIELD_LIMITS.state),
     pin: cleanText(address.pin, FIELD_LIMITS.pin),
     country: cleanText(address.country || 'India', FIELD_LIMITS.country) || 'India',

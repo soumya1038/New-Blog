@@ -3,7 +3,8 @@ const { compileListing } = require('./catalogListingCompiler');
 const { categoryPayload, canonicalHash, categories, fail } = require('../utils/catalogSchemaRules');
 const { validateCategoryAttributes, getPhysicalTemplate } = require('../utils/catalogCategoryAttributes');
 const { parseMeasurements } = require('../utils/catalogMeasurements');
-const { isRolloutCategory, MAX_OFFER_PINCODES, OFFER_PINCODE } = require('../utils/catalogQcPolicy');
+const { MIN_RETURN_WINDOW_DAYS, MAX_OFFER_PINCODES, OFFER_PINCODE } = require('../utils/catalogQcPolicy');
+const categoryQc = require('../utils/marketplaceCategoryQc');
 const { deliveryStates } = require('../utils/catalogPostalDirectory');
 const { normalizeSellerSku } = require('../utils/catalogSellerSku');
 const {
@@ -79,6 +80,7 @@ function declarations(raw) {
     fail(400, 'Invalid offer declarations.');
   const readRow = (row) => ({
     id: tidy(row.id, 120),
+    ...(row.categoryDetails != null && { categoryDetails: categoryQc.details(row.categoryDetails) }),
     itemMeasurements: measure(row.itemMeasurements),
     packageMeasurements: measure(row.packageMeasurements),
     floorPricePaise: paise(row.floor),
@@ -95,6 +97,7 @@ function declarations(raw) {
   const method = input.method === 'platform_partner' ? 'platform_partner' : 'seller_managed';
   return {
     templateKey: tidy(input.templateKey, 80),
+    ...(input.confirmElectronics === true && { confirmElectronics: true }),
     imported: tidy(input.imported, 12),
     method,
     dispatchPincode: tidy(input.dispatchPincode, 10),
@@ -144,7 +147,7 @@ function variantAxes(product, template, key) {
       values: field?.type === 'number' ? values.map(Number) : values,
     };
   });
-  if (isRolloutCategory(category)) normalizeVariantAxes(category, axes, key || undefined);
+  if (categoryQc.categoryPlan(product.category)) normalizeVariantAxes(category, axes, key || undefined, true);
   return axes;
 }
 function compile(productId, revision, p, d) {
@@ -159,6 +162,8 @@ function compile(productId, revision, p, d) {
     !/^[A-Z]{2}$/.test(d.dispatch)
   )
     fail(400, 'Complete origin, dispatch and package declarations.');
+  const plan = categoryQc.categoryPlan(p.category);
+  const rule = plan && categoryQc.rules[plan.category];
   const template = getPhysicalTemplate(p.category[0], d.templateKey || undefined);
   const categoryKey = [...categories].find(([, v]) => v.templateKey === d.templateKey)?.[0] || 'regular';
   const attrs = {};
@@ -185,6 +190,9 @@ function compile(productId, revision, p, d) {
   );
   const variants = rows(p);
   if (!variants.length || variants.length > 8) fail(400, 'Select one to eight enabled offers.');
+  if (rule && (new Set(d.rows.map(r => r.id)).size !== d.rows.length ||
+      new Set(variants.map(v => v.id)).size !== variants.length))
+    fail(400, 'Each category declaration must identify a unique offer.');
   const axes = variantAxes(p, template, d.templateKey);
   if (
     p.variantListings.length &&
@@ -202,6 +210,7 @@ function compile(productId, revision, p, d) {
   const photos = [];
   const offers = variants.map((v) => {
     const info = d.rows.find((r) => r.id === v.id);
+    if (rule) categoryQc.requireDetails(rule, info);
     if (!info || !v.images?.length || info.alt.length !== v.images.length || info.alt.some((a) => !a))
       fail(400, 'Give each enabled offer a photo and describe each photo.');
     v.images.forEach((url, i) => photos.push({ url, alt: info.alt[i], variantId: v.id }));
@@ -245,13 +254,14 @@ function compile(productId, revision, p, d) {
     listing,
   });
   if (!result.eligible) fail(400, result.diagnostics.map((v) => v.field + ' — ' + v.explanation).join(' '));
-  return { compilation: result.snapshot, schemaHash: schema.payloadHash, attrs };
+  return { compilation: result.snapshot, schemaHash: schema.payloadHash, attrs, ...(rule && { categoryRule: rule }) };
 }
 function blocks(snapshot) {
   const { product: p, declarations: d } = snapshot;
   const reasons = [];
   if (d.packageKind !== 'single') reasons.push('Only a verified single item can be approved in this rollout.');
-  if (!p.category.every(isRolloutCategory)) reasons.push('Category outside the approved rollout.');
+  if (!categoryQc.categoryPlan(p.category)) reasons.push('Category outside the approved rollout.');
+  else if (!categoryQc.matchesRule(snapshot)) reasons.push('Category rules changed. Request a revision.');
   if (!/^(india|in)$/i.test(p.countryOfOrigin) || d.imported !== 'no')
     reasons.push('Only India-made, non-imported goods are eligible.');
   if (!d.domestic || d.dispatch !== 'IN' || p.physical.shippingZones.some((z) => !/^(india|in)$/i.test(z)))
@@ -283,7 +293,82 @@ const audit = (f, actor, action, detail, session) =>
     fingerprint: f.fingerprint,
     detail,
   }).save({ session });
-async function stage(doc, body, creating, payloadHash) {
+// Legacy records remain live and unmanaged until the normal evidence-backed
+// publication transaction succeeds. Bind the proposal to the actual sale terms.
+const correctionFields = {
+  title_too_short: 'title', description_too_short: 'description', origin_required: 'countryOfOrigin',
+  search_keywords_required: 'searchKeywords', return_window_required: 'returnWindowDays',
+};
+function completeLegacy(p, check, corrections = {}) {
+  const allowed = check.blockers.map(key => correctionFields[key]);
+  if (!corrections || Object.getPrototypeOf(corrections) !== Object.prototype ||
+      Object.keys(corrections).some(key => !allowed.includes(key)))
+    fail(400, 'Only supply the requested listing corrections.');
+  if (allowed.some(key => !Object.hasOwn(corrections, key))) fail(409, 'Complete the missing listing details first.');
+  for (const key of allowed) {
+    const value = corrections[key];
+    if (key === 'searchKeywords') {
+      p.searchKeywords = require('../utils/productSearchKeywords').normalizeSearchKeywords(value);
+      if (!p.searchKeywords?.length) fail(400, 'Enter at least one search tag.');
+    } else if (key === 'returnWindowDays') {
+      if (!Number.isSafeInteger(value) || value < MIN_RETURN_WINDOW_DAYS)
+        fail(400, 'Enter a return window of at least seven whole days.');
+      p.physical.returnWindowDays = value;
+    } else {
+      const [min, max] = { title: [10, 200], description: [50, 6000], countryOfOrigin: [1, 100] }[key];
+      if (typeof value !== 'string' || value.trim().length < min || value.length > max)
+        fail(400, 'Check the requested ' + key + '.');
+      p[key] = value.trim();
+    }
+  }
+}
+
+function legacyCheck(doc) {
+  if (!doc || doc.type !== 'physical' || doc.status !== 'active' || doc.qcManaged ||
+      doc.qcApproval || doc.qcBlocked || doc.qcDraftRevision || doc.qcValidUntil)
+    fail(409, 'Only active, unreviewed physical products can enter this review.');
+  const p = snapshotFields(doc);
+  const blockers = [];
+  const plan = categoryQc.categoryPlan(p.category, true);
+  if (!plan) blockers.push('category_outside_rollout');
+  if (!p.title || p.title.trim().length < 10) blockers.push('title_too_short');
+  if (!p.description || p.description.trim().length < 50) blockers.push('description_too_short');
+  if (!p.countryOfOrigin) blockers.push('origin_required');
+  if (!p.searchKeywords?.length) blockers.push('search_keywords_required');
+  if (!Number.isSafeInteger(p.physical?.returnWindowDays) || p.physical.returnWindowDays < MIN_RETURN_WINDOW_DAYS)
+    blockers.push('return_window_required');
+  const photos = rows(p).flatMap(v => v.images || []);
+  if (new Set(photos).size < 2 || photos.length > 8) blockers.push('gallery_required');
+  return { blockers, category: plan?.category, reclassify: !!plan?.reclassify,
+    version: canonicalHash([doc.id, String(doc.sellerId), p]) };
+}
+
+async function legacyReview(id, sellerId, body) {
+  if (!enabled()) fail(409, 'Marketplace review is unavailable.');
+  const product = await Product.findOne({ _id: id, sellerId }).select('+searchKeywords');
+  if (!product) fail(404, 'Product not found.');
+  if (body === undefined) {
+    const check = legacyCheck(product);
+    const work = await Work.findOne({ _id: id, sellerId }).select('current revision').lean();
+    const review = work?.current && await Flag.findById(work.current).select('status').lean();
+    if (review && review.status !== 'resolved') check.blockers.push('in_review');
+    if (check.blockers.some(key => !correctionFields[key])) return { ...check, revision: work?.revision || 0 };
+    const { title, description, countryOfOrigin, images, variantListings, price, physical } = snapshotFields(product);
+    return { ...check, revision: work?.revision || 0,
+      corrections: check.blockers.map(key => correctionFields[key]),
+      product: { title, description, countryOfOrigin, images, price, stock: physical.stock, returnWindowDays: physical.returnWindowDays,
+        variants: variantListings.filter(v => v.active !== false).map(v => pick(v, ['id', 'values', 'images', 'price', 'stock'])) } };
+  }
+  if (!body || body.confirmed !== true || typeof body.version !== 'string' ||
+      !Number.isSafeInteger(body.revision) || body.revision < 0 || typeof body.requestKey !== 'string' ||
+      Object.keys(body).some(k => !['confirmed', 'requestKey', 'revision', 'version', 'declarations', 'corrections'].includes(k)))
+    fail(400, 'Confirm the current product and include only its QC declarations.');
+  const result = await stage(product, { ...body, status: 'submitted' }, false,
+    canonicalHash({ legacy: id, body }), true);
+  return { submitted: true, replay: !!result.replay };
+}
+
+async function stage(doc, body, creating, payloadHash, legacy = false) {
   if (!enabled()) fail(409, 'Marketplace review is unavailable.');
   const submit = ['submitted', 'active'].includes(body.status);
   if (!submit && body.status !== 'draft') fail(400, 'Save a draft or submit for QC.');
@@ -345,9 +430,22 @@ async function stage(doc, body, creating, payloadHash) {
         submitted: submit,
       };
     }
-    const live = creating ? doc : await Product.findById(doc._id).session(session);
+    const live = creating ? doc : await Product.findById(doc._id).select('+searchKeywords').session(session);
     let work = !creating && (await Work.findOne({ _id: doc._id, sellerId: doc.sellerId }).session(session));
-    if (creating) {
+    if (legacy) {
+      const check = legacyCheck(live);
+      if (check.blockers.some(key => !correctionFields[key]) || check.version !== body.version || legacyCheck(doc).version !== body.version ||
+          work?.published || (work?.revision || 0) !== body.revision)
+        fail(409, 'Resolve the inventory checks and reload the latest product before submitting.');
+      completeLegacy(p, check, body.corrections);
+      if (!(await require('./moderationEvidence').eligibility(doc.sellerId, session)).ready)
+        fail(409, 'Complete seller verification and payout details before submitting.');
+      if (check.reclassify) {
+        if (!d.confirmElectronics) fail(400, 'Confirm this is an electronic product before requesting reclassification.');
+        p.category = [check.category];
+      }
+      work ||= new Work({ _id: doc._id, sellerId: doc.sellerId, revision: 0 });
+    } else if (creating) {
       work = new Work({ _id: doc._id, sellerId: doc.sellerId, revision: 0 });
     } else if (
       !work &&
@@ -364,7 +462,7 @@ async function stage(doc, body, creating, payloadHash) {
       fail(409, 'Listing changed. Reload it before editing.');
     const old = work.current && (await Flag.findById(work.current).session(session));
     if (old && old.status !== 'resolved') fail(409, 'This revision is already in review.');
-    if (!live?.qcManaged || live.status === 'archived') fail(409, 'Listing unavailable.');
+    if ((!legacy && !live?.qcManaged) || live.status === 'archived') fail(409, 'Listing unavailable.');
     if (!creating && work.published && JSON.stringify(stock(live)) !== body.baseStock)
       fail(409, 'Stock changed. Reload current stock before saving.');
     if (p.variantListings?.length) {
@@ -379,7 +477,7 @@ async function stage(doc, body, creating, payloadHash) {
     work.proposal = p;
     work.baseStock = stock(live);
     work.current = undefined;
-    if (!work.published) {
+    if (!work.published && !legacy) {
       live.set(p);
       live.status = 'draft';
       await live.save({ session });
@@ -402,6 +500,7 @@ async function stage(doc, body, creating, payloadHash) {
       work.markModified('identities');
       const snapshot = {
         id: live.id,
+        ...(legacy && { legacyVersion: body.version, originalCategories: [...live.category] }),
         revision: work.revision,
         product: p,
         declarations: d,
@@ -425,7 +524,7 @@ async function stage(doc, body, creating, payloadHash) {
         slaDeadline: await deadline('medium', session),
       }).save({ session });
       work.current = flag._id;
-      await audit(flag, live.sellerId, 'submitted', {}, session);
+      await audit(flag, live.sellerId, 'submitted', legacy ? { legacy: true } : {}, session);
     }
     await work.save({ session });
     await new Event({
@@ -443,7 +542,19 @@ async function stage(doc, body, creating, payloadHash) {
 
 async function publish(f, work, decision, evidence, session) {
   const { product: p, declarations: d, identities: ids, compilation, attrs, baseStock } = f.snapshot;
-  const live = await Product.findById(f.productId).session(session);
+  let live = await Product.findById(f.productId).select('+searchKeywords').session(session);
+  if (f.snapshot.legacyVersion) {
+    if (work.published || !live?.sellerId.equals(f.sellerId) || legacyCheck(live).version !== f.snapshot.legacyVersion)
+      fail(409, 'Legacy listing changed. Request a fresh submission.');
+    // qcManaged is immutable for normal edits. Only promote the same record here,
+    // inside the transaction that creates the first approved Offer and Listing.
+    const promoted = await Product.collection.updateOne(
+      { _id: live._id, sellerId: f.sellerId, status: 'active', qcManaged: { $ne: true } },
+      { $set: { qcManaged: true }, $inc: { __v: 1 } }, { session }
+    );
+    if (promoted.modifiedCount !== 1) fail(409, 'Legacy listing changed.');
+    live = await Product.findById(f.productId).select('+searchKeywords').session(session);
+  }
   if (
     !live?.qcManaged ||
     live.status === 'archived' ||
@@ -537,6 +648,7 @@ async function publish(f, work, decision, evidence, session) {
   live.qcApproval = f._id;
   live.qcValidUntil = evidence.validUntil;
   live.qcBlocked = false;
+  live.qcSellerPaused = undefined;
   live.transparentThumbnail = '';
   live.backgroundRemovalStatus = 'skipped';
   await live.save({ session });
@@ -570,6 +682,7 @@ async function archive(product) {
   });
 }
 module.exports = {
+  legacyReview,
   enabled,
   settings,
   deadline,

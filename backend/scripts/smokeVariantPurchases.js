@@ -66,7 +66,12 @@ function check(name, value) {
   assert.ok(value, name);
   console.log('PASS ' + name);
 }
+const testAddress = { name: 'Test Buyer', phone: '+91 99999 00000', addressLine1: '1 Sample Lane',
+  country: 'India', pin: '110001', city: 'Delhi', state: 'Delhi' };
 async function action(controller, req = {}) {
+  if ([payments.createPaymentOrder, coupons.quoteCart, coupons.validateCoupon, coupons.holdCoupons].includes(controller)) {
+    req = { ...req, body: { shippingAddress: testAddress, ...req.body } };
+  }
   const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
   await controller({ body: {}, query: {}, params: {}, app: { get: () => null }, get: () => '', ...req }, res);
   return res;
@@ -135,8 +140,84 @@ async function run() {
     { id: 'hidden', title: 'Hidden mug', active: false, price: 100, stock: 5 },
   ] });
   const base = await create('base', {});
+  const browse = query => action(cart.getProducts, { query });
+  const goods = { compareAtPrice: 1400, category: ['Handmade and local goods'], stats: { sales: 8 } };
+  const deal = await create('deal', goods);
+  const popular = await create('popular', { stats: { sales: 10 } });
+  await create('paused', { ...goods, status: 'paused' });
+  await create('sold-out', { ...goods, physical: { stock: 0 } });
+  await create('blocked', { ...goods, qcManaged: true, qcBlocked: true });
+  for (const collection of ['local', 'deals', 'bestsellers']) {
+    const result = await browse({ collection });
+    assert.equal(result.statusCode, 200);
+    assert.deepEqual(result.body.products.map(row => String(row._id)),
+      collection === 'bestsellers' ? [popular.id, deal.id] : [deal.id]);
+  }
+  assert.equal((await browse({ collection: 'deals', minPrice: '1000' })).body.total, 0);
+  assert.equal((await browse({ collection: 'invalid' })).statusCode, 400);
+  assert.equal((await browse({ collection: 'deals', search: 'mug' })).statusCode, 400);
+  const dealOptions = [
+    { id: 'disabled', price: 1, compareAtPrice: 99, stock: 20, active: false },
+    { id: 'short', price: 2, compareAtPrice: 99, stock: 1 },
+    { id: 'regular', price: 10, stock: 5 },
+    { id: 'sand', price: 250, compareAtPrice: 299, stock: 5 },
+    { id: 'ocean blue', title: 'Blue mug', price: 125, compareAtPrice: 169, stock: 3,
+      images: ['/blue.png'], imagePublicIds: ['private'] },
+  ];
+  const variantDeal = await create('deal-options', { compareAtPrice: 5000, variantListings: dealOptions,
+    physical: { minimumOrderQuantity: 2, stock: 34 } });
+  await create('ambiguous', { variantListings: [dealOptions[3], dealOptions[3]] });
+  await create('false-discount', { compareAtPrice: 5000, variantListings: [dealOptions[2]] });
+  const firstDeal = (await browse({ collection: 'deals', sort: 'price', order: 'asc', limit: '1' })).body;
+  assert.equal(firstDeal.total, 2);
+  assert.equal(firstDeal.pages, 2);
+  const [card] = firstDeal.products;
+  assert.equal(String(card._id), variantDeal.id);
+  assert.deepEqual([card.dealVariantId, card.title, card.price, card.compareAtPrice, card.thumbnail, card.physical.stock],
+    ['ocean blue', 'Blue mug', 125, 169, '/blue.png', 3]);
+  assert.equal(card.variantListings.at(-1).imagePublicIds, undefined);
+  assert.equal(card.qcDraft, undefined);
+  assert.equal((await browse({ collection: 'deals', maxPrice: '124' })).body.total, 0);
+  assert.equal((await browse({ collection: 'deals', isFree: 'true' })).body.total, 0);
+  const ranged = await browse({ collection: 'deals', minPrice: '200', maxPrice: '300' });
+  assert.equal(ranged.body.products[0].dealVariantId, 'sand');
+  await Product.updateOne({ _id: variantDeal._id }, { $set: { 'variantListings.4.stock': 0 } });
+  assert.equal((await browse({ collection: 'deals', maxPrice: '300' })).body.products[0].dealVariantId, 'sand');
+  await Product.updateOne({ _id: variantDeal._id }, { $set: { status: 'paused' } });
+  assert.equal((await browse({ collection: 'deals' })).body.total, 1);
+  check('discovery respects price, stock, publication, QC holds and actual sales', true);
   const productId = String(product._id);
   const baseId = String(base._id);
+  const importer = { _id: new mongoose.Types.ObjectId() };
+  const download = await create('guest-download', { type: 'digital', price: 30 });
+  const saved = [{ productId: baseId, type: 'physical', qty: 2 }, { productId: download.id, type: 'digital', qty: 2 }];
+  const merge = (items, extra = {}, buyer = importer) => action(cart.mergeGuestCart, {
+    user: buyer, body: { accountId: String(importer._id), items, ...extra },
+  });
+  assert.equal((await merge(saved, {}, user)).statusCode, 403);
+  assert.equal((await merge(saved, {}, { ...importer, role: 'guest' })).statusCode, 403);
+  assert.equal((await merge(saved, { couponCode: 'DEVICE' })).statusCode, 400);
+  assert.equal((await merge([{ ...saved[0], price: 1 }])).statusCode, 400);
+  assert.equal((await merge([{ ...saved[0], qty: [1] }])).statusCode, 400);
+  assert.equal((await merge([saved[0], saved[0]])).statusCode, 400);
+  assert.equal((await merge([saved[0], { ...saved[1], type: 'physical' }])).statusCode, 409);
+  assert.equal((await merge([{ ...saved[0], productId }])).statusCode, 409);
+  assert.equal(await Cart.countDocuments({ userId: importer._id }), 0);
+  const merged = await Promise.all([merge(saved), merge(saved)]);
+  assert.deepEqual(merged.map(row => row.statusCode), [200, 200]);
+  const storedCart = () => Cart.findOne({ userId: importer._id }).lean();
+  assert.deepEqual((await storedCart()).items.map(i => [i.qty, i.priceSnapshot]), [[2, 999], [1, 30]]);
+  await Cart.updateOne({ userId: importer._id }, { $set: { couponCode: 'EXISTING', 'items.0.qty': 4 } });
+  await Product.updateOne({ _id: base._id }, { $set: { price: 995 } });
+  assert.equal((await merge(saved)).statusCode, 200);
+  const afterMerge = await storedCart();
+  assert.equal(afterMerge.couponCode, 'EXISTING');
+  assert.deepEqual(afterMerge.items.map(i => [i.qty, i.priceSnapshot]), [[4, 995], [1, 30]]);
+  await Product.updateOne({ _id: base._id }, { $set: { price: 999 } });
+  await Product.updateOne({ _id: download._id }, { $set: { status: 'paused' } });
+  assert.equal((await merge([{ ...saved[0], qty: 7 }, saved[1]])).statusCode, 409);
+  assert.deepEqual(await storedCart(), afterMerge);
+  check('guest import is account-bound, repriced, atomic and replay safe across two tabs', true);
   const add = (id, variantId, qty = 1, buyer = user) => action(cart.addToCart, { user: buyer, body: { productId: id, variantId, qty } });
   const checkout = (lines, key, buyer = user) => action(payments.createPaymentOrder, { user: buyer, body: { items: lines }, get: () => key.padEnd(20, '0') });
   const stock = async () => {
@@ -151,6 +232,43 @@ async function run() {
   const current = (await action(cart.getCart, { user })).body.cart.items;
   check('variant and legacy cart rows keep separate prices, quantities, and photos', current.length === 3 && current.find(i => i.variantId === 'sand').qty === 2 && current.find(i => i.variantId === 'sand').productId.price === 125 && current.find(i => i.variantId === 'blue').productId.thumbnail === '/blue.png' && current.find(i => !i.variantId).qty === 2);
   check('cart enforces selected stock', (await add(productId, 'sand', 4)).statusCode === 409);
+  await Product.updateOne({ _id: baseId }, { $set: { 'physical.stock': 1 } });
+  const missingId = new mongoose.Types.ObjectId();
+  await Cart.updateOne({ userId: user._id }, { $push: { items: { productId: missingId, qty: 1 } } });
+  const stale = (await action(cart.getCart, { user })).body.cart.items;
+  check('insufficient base stock and deleted products block checkout', stale.filter(i => i.unavailable).length === 2 &&
+    stale.some(i => i.unavailable && String(i.productId._id) === baseId) &&
+    stale.some(i => i.unavailable && String(i.productId._id) === String(missingId)));
+  await Product.updateOne({ _id: baseId }, { $set: { 'physical.stock': 50 } });
+  const restored = await action(cart.removeFromCart, { user, params: { productId: String(missingId) }, query: {} });
+  check('only the deleted product is removed', restored.body.cart.items.length === 3 &&
+    restored.body.cart.items.every(i => !i.unavailable));
+  const past = new mongoose.Types.ObjectId();
+  const pastBuyer = { _id: new mongoose.Types.ObjectId() };
+  const previous = mongoose.connection.db.collection('orders');
+  await previous.insertOne({ _id: past, buyerId: pastBuyer._id, orderNumber: 'REPEAT-TEST', status: 'pending_payment',
+    items: [{ productId: base._id, sellerId, qty: 2, type: 'physical', price: 1 },
+      { productId: new mongoose.Types.ObjectId(productId), sellerId, qty: 1, type: 'physical', variantId: 'blue' }] });
+  await Cart.create({ userId: pastBuyer._id, items: [{ productId: popular._id, qty: 3 }] });
+  const restoreOrder = (buyer = pastBuyer) => action(cart.addCartSelection, { user: buyer,
+    params: { orderId: String(past) }, body: { items: [{ productId: popular.id, qty: 8 }] } });
+  assert.equal((await restoreOrder(user)).statusCode, 404);
+  assert.equal((await restoreOrder()).statusCode, 409);
+  await previous.updateOne({ _id: past }, { $set: { status: 'cancelled', 'items.1.variantId': 'hidden' } });
+  assert.equal((await restoreOrder()).statusCode, 409);
+  assert.equal((await Cart.findOne({ userId: pastBuyer._id })).items.length, 1);
+  await previous.updateOne({ _id: past }, { $set: { 'items.1.variantId': 'blue' } });
+  for (const result of await Promise.all([restoreOrder(), restoreOrder()])) {
+    assert.equal(result.statusCode, 200);
+    const rows = result.body.cart.items;
+    assert.equal(rows.length, 3);
+    assert.equal(rows.find(i => String(i.productId._id) === popular.id).qty, 3);
+    assert.equal(rows.find(i => String(i.productId._id) === baseId).priceSnapshot, 999);
+    assert.equal(rows.find(i => i.variantId === 'blue').qty, 1);
+  }
+  assert.equal((await previous.findOne({ _id: past })).status, 'cancelled');
+  await previous.deleteOne({ _id: past });
+  check('buyer-only repeat orders preserve the cart and history, refresh prices and roll back unavailable selections', true);
   const updated = await action(cart.updateCartItem, { user, body: { productId, variantId: 'blue', qty: 2 } });
   check('quantity edit targets one variant', updated.body.cart.items.find(i => i.variantId === 'blue').qty === 2 && updated.body.cart.items.find(i => i.variantId === 'sand').qty === 2);
   const removed = await action(cart.removeFromCart, { user, params: { productId }, query: { variantId: 'blue' } });
@@ -212,6 +330,33 @@ async function run() {
   assert.equal((await issue(otherSeller, 'OTHER10', [a._id])).statusCode, 403);
   assert.equal((await issue(sellerId, 'MUGA10', [a._id])).statusCode, 201);
   assert.equal((await issue(otherSeller, 'MUGB10', [])).statusCode, 201);
+  const callsBeforeAddress = providerCalls;
+  const cartItems = [line(a)];
+  for (const [field, shippingAddress] of [
+    ['name', undefined], ['name', null], ['name', { ...testAddress, name: { bad: true } }],
+    ['phone', { ...testAddress, phone: 'not a phone' }],
+    ['addressLine1', { ...testAddress, addressLine1: ' ' }],
+    ['city', { ...testAddress, city: 'x'.repeat(101) }],
+    ['pin', { ...testAddress, pin: '123' }], ['state', { ...testAddress, state: 'Goa' }],
+    ['district', { ...testAddress, pin: '244923', state: 'Uttar Pradesh' }],
+    ['country', { ...testAddress, country: 'Canada' }],
+  ]) {
+    for (const [controller, body] of [[coupons.quoteCart, { cartItems }],
+      [coupons.holdCoupons, { cartItems, codes: ['MUGA10'] }], [payments.createPaymentOrder, { items: cartItems }]]) {
+      const result = await action(controller, { user: buyer, body: { ...body, shippingAddress }, get: () => randomUUID() });
+      assert.equal(result.statusCode, 400, controller.name + ' rejected ' + field);
+      assert.equal(result.body.code, 'INVALID_DELIVERY_ADDRESS');
+      assert.equal(result.body.field, field);
+      assert.ok(!JSON.stringify(result.body).includes(testAddress.phone));
+    }
+  }
+  assert.equal(providerCalls, callsBeforeAddress);
+  assert.equal(await load('./models/CouponHold').countDocuments({ _id: buyer._id }), 0);
+  assert.equal(await Order.countDocuments({ buyerId: buyer._id }), 0);
+  assert.equal((await Product.findById(a._id)).variantListings[0].stock, 3);
+  assert.equal((await action(coupons.quoteCart, { user: buyer, body: { cartItems,
+    shippingAddress: { ...testAddress, pin: '244923', district: 'Rampur', state: 'Uttar Pradesh' } } })).statusCode, 200);
+  check('invalid deliveries never open payments, reserve inventory or hold seller coupons', true);
   const preview = (code, cartItems) => action(coupons.validateCoupon, { user: buyer, body: { code, cartItems } });
   assert.equal((await preview('MUGA10', [line(a)])).body.discount, 10);
   assert.equal((await preview('MUGA10', [{ productId: baseId, qty: 1 }])).statusCode, 400);
@@ -230,6 +375,7 @@ async function run() {
   const mixed = await place([line(b), line(a)], 'MUGA10', 'mixed-sellers');
   assert.equal(mixed.statusCode, 200, JSON.stringify(mixed.body));
   const receipt = await Order.findById(mixed.body.orderId);
+  assert.ok(receipt.items.every(row => row.deliveryState === 'Delhi' && row.directoryVersion));
   assert.equal(receipt.couponDiscount, 10);
   assert.deepEqual(receipt.items.map(item => [String(item.sellerId), item.couponDiscountMinor]),
     [[String(otherSeller), 0], [String(sellerId), 1000]]);
@@ -401,7 +547,7 @@ async function run() {
     get: () => key.padEnd(20, '0'),
   });
   const quoteId = priced.body.couponQuote;
-  assert.equal((await payBoth(quoteId, 'changed', { shippingAddress: { city: 'New town' } })).statusCode, 409);
+  assert.equal((await payBoth(quoteId, 'changed', { shippingAddress: { ...testAddress, city: 'New town' } })).statusCode, 409);
   assert.equal((await payBoth(quoteId, 'changed', { couponCodes: ['MUGA10'] })).statusCode, 409);
   const change = (codes, holdId) => action(coupons.holdCoupons, {
     user: mixedBuyer, body: { cartItems: both, codes, holdId },
@@ -729,6 +875,19 @@ async function run() {
       assert.equal(errors, count / seconds > 34 ? conflicts : 0);
     }
   }
+  const deliveryCheckout = (item, key, shippingAddress) => action(payments.createPaymentOrder, {
+    user: { _id: new mongoose.Types.ObjectId() }, body: { items: [{ productId: item.id, qty: 1 }], shippingAddress },
+    get: () => key.padEnd(20, 'x'),
+  });
+  const digitalOnly = await create('delivery-digital', { type: 'digital', price: 10 });
+  assert.equal((await deliveryCheckout(digitalOnly, 'digital-only', undefined)).statusCode, 200);
+  const worldwide = await create('delivery-export', { physical: { stock: 2, shippingZones: ['Worldwide'] } });
+  const overseas = { ...testAddress, city: 'Toronto', state: 'Ontario', country: 'Canada', phone: '+1 416 555 0123', pin: 'M5V 1A1' };
+  assert.equal((await deliveryCheckout(worldwide, 'international', overseas)).statusCode, 200);
+  const mixedDelivery = await action(coupons.quoteCart, { user: buyer,
+    body: { cartItems: [...cartItems, { productId: worldwide.id, qty: 1 }], shippingAddress: overseas } });
+  assert.equal(mixedDelivery.body.field, 'country');
+  check('digital checkout needs no address and every physical item must support international shipping', true);
   console.log('All isolated variant purchase checks passed.');
 }
 const main = process.send && process.env.COUPON_RACE_DB ? raceWorker : run;

@@ -76,54 +76,55 @@ const prepareShipmentsForOrder = async (orderId) => {
     handler: async session => {
       const order = await lockPaidOrder({ _id: orderId }, session, 'orderNumber buyerId shipping items couponClaims');
 
-      const physicalItems = order.items.filter((item) => item.type === 'physical');
-      if (!physicalItems.length) return;
-
-      const productIds = physicalItems.map((item) => item.productId);
-      const products = await Product.find({ _id: { $in: productIds } })
-        .select('physical.weight').session(session).lean()
-        .maxTimeMS(SHIPMENT_QUERY_MAX_TIME_MS);
-      const productMap = new Map(products.map((product) => [toId(product._id), product]));
-      if (productIds.some(productId => !productMap.has(toId(productId)))) {
-        throw Error('Product missing during shipment preparation.');
-      }
-      const bySeller = groupPhysicalItemsBySeller(order, productMap);
-      const providerConfigured = isShiprocketConfigured();
-
-      for (const [sellerId, items] of bySeller.entries()) {
-        const status = providerConfigured ? 'queued' : 'credentials_required';
-        await Shipment.updateOne(
-          {
-            orderId: order._id,
-            sellerId,
-            provider: 'shiprocket'
-          },
-          {
-            $setOnInsert: {
-              orderId: order._id,
-              orderNumber: order.orderNumber,
-              buyerId: order.buyerId,
-              sellerId,
-              provider: 'shiprocket',
-              paymentMode: 'prepaid',
-              deliveryAddressSnapshot: toPlainObject(order.shipping),
-              packageSnapshot: buildPackageSnapshot(items),
-              items,
-              status,
-              lastError: providerConfigured ? '' : 'Shiprocket credentials are not configured yet.'
-            }
-          },
-          {
-            upsert: true,
-            session
-          }
-        ).maxTimeMS(SHIPMENT_QUERY_MAX_TIME_MS);
-      }
+      await prepareParcels(order, session);
     }
   });
 };
 
-module.exports = {
-  PAID_ORDER_STATUSES, lockPaidOrder,
-  prepareShipmentsForOrder
-};
+async function prepareParcels(order, session) {
+  const physicalItems = order.items.filter((item) => item.type === 'physical');
+  if (!physicalItems.length) return;
+
+  const productIds = physicalItems.map((item) => item.productId);
+  const products = await Product.find({ _id: { $in: productIds } })
+    .select('physical.weight').session(session).lean()
+    .maxTimeMS(SHIPMENT_QUERY_MAX_TIME_MS);
+  const productMap = new Map(products.map((product) => [toId(product._id), product]));
+  if (productIds.some(productId => !productMap.has(toId(productId)))) {
+    throw Error('Product missing during shipment preparation.');
+  }
+  const bySeller = groupPhysicalItemsBySeller(order, productMap);
+  const providerConfigured = isShiprocketConfigured();
+
+  for (const [sellerId, items] of bySeller.entries()) {
+    const status = providerConfigured ? 'queued' : 'credentials_required';
+    await Shipment.updateOne(
+      {
+        orderId: order._id,
+        sellerId,
+        provider: 'shiprocket'
+      },
+      {
+        $setOnInsert: {
+          orderId: order._id,
+          orderNumber: order.orderNumber,
+          buyerId: order.buyerId,
+          sellerId,
+          provider: 'shiprocket',
+          paymentMode: 'prepaid',
+          deliveryAddressSnapshot: toPlainObject(order.shipping),
+          packageSnapshot: buildPackageSnapshot(items),
+          items,
+          status,
+          lastError: providerConfigured ? '' : 'Shiprocket credentials are not configured yet.'
+        }
+      },
+      {
+        upsert: true,
+        session
+      }
+    ).maxTimeMS(SHIPMENT_QUERY_MAX_TIME_MS);
+  }
+}
+
+module.exports = { PAID_ORDER_STATUSES, lockPaidOrder, prepareShipmentsForOrder, prepareParcels };
