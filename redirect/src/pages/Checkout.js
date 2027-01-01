@@ -1,10 +1,28 @@
 import React, { useState, useEffect, useContext, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { AuthContext }   from '../context/AuthContext';
-import api               from '../services/api';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BadgeCheck,
+  Check,
+  HelpCircle,
+  Loader2,
+  Lock,
+  MapPin,
+  Minus,
+  Plus,
+  ShoppingBag,
+  Star,
+  Tag,
+  Trash2,
+  Zap,
+} from 'lucide-react';
+import { AuthContext } from '../context/AuthContext';
+import api from '../services/api';
 import { storeRedirectAfterLogin } from '../utils/authRedirects';
 import CheckoutCoupons, { CouponClock } from '../components/CheckoutCoupons';
-import RazorpayButton    from '../components/RazorpayButton';
+import RazorpayButton from '../components/RazorpayButton';
+import LivingDotfield from '../components/seller/LivingDotfield';
 import {
   checkoutAddressLimits,
   getCheckoutAddressStorageKey,
@@ -13,12 +31,49 @@ import {
 } from '../utils/checkoutAddressStorage';
 import { getSafeImageUrl } from '../utils/safeMediaUrls';
 import { getCartProductId, getCartLineKey } from '../utils/cartLine';
-import { FaCheck, FaChevronDown, FaChevronUp, FaMapMarkerAlt, FaPlus, FaShieldAlt, FaShoppingBag, FaTrash } from 'react-icons/fa';
-import { HiMinus, HiPlus } from 'react-icons/hi';
+import '../components/SellerDashboardLayout.css';
+import './Home.css';
+import './Checkout.css';
 
 const FREE_SHIPPING_THRESHOLD = 1000;
 const CART_QTY_SYNC_DELAY_MS = 400;
 const ORDER_CONFIRM_ANIMATION_MS = 10000;
+
+const REQUIRED_ADDRESS_FIELDS = [
+  { key: 'name', label: 'Full name' },
+  { key: 'phone', label: 'Phone' },
+  { key: 'addressLine1', label: 'Address line 1' },
+  { key: 'city', label: 'City' },
+  { key: 'state', label: 'State' },
+  { key: 'pin', label: 'PIN code' },
+  { key: 'country', label: 'Country' },
+];
+
+const formatPriceParts = (amount) => {
+  const num = Number(amount);
+  if (!Number.isFinite(num)) return { whole: '0', paise: '' };
+  const [intPart, decPart] = num.toFixed(2).split('.');
+  return {
+    whole: Number(intPart).toLocaleString('en-IN'),
+    paise: decPart === '00' ? '' : decPart,
+  };
+};
+
+const formatFileSize = (bytes) => {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+  return `${n} B`;
+};
+
+const formatVariantLabel = (variant) => {
+  if (!variant?.values || typeof variant.values !== 'object') return '';
+  return Object.entries(variant.values)
+    .filter(([, value]) => value !== undefined && value !== null && String(value).trim())
+    .map(([key, value]) => `${key}: ${value}`)
+    .join(' · ');
+};
 
 const CheckoutConfirmationOverlay = () => (
   <div className="checkout-confirm-overlay" role="status" aria-live="polite" aria-label="Order placed">
@@ -27,7 +82,7 @@ const CheckoutConfirmationOverlay = () => (
         <span className="checkout-confirm-default">Confirming Order</span>
         <span className="checkout-confirm-success">
           Order Placed
-          <FaCheck size={8} />
+          <Check size={10} strokeWidth={3} aria-hidden="true" />
         </span>
         <span className="checkout-confirm-box" />
         <span className="checkout-confirm-truck">
@@ -51,33 +106,42 @@ const Checkout = () => {
 };
 
 const AccountCheckout = ({ user }) => {
-  const navigate   = useNavigate();
+  const navigate = useNavigate();
   const { state } = useLocation();
   const suggestedCouponCode = /^[A-Z0-9][A-Z0-9_-]{2,79}$/.test(state?.couponCode || '') ? state.couponCode : '';
-  const [cart,     setCart]     = useState({ items: [] });
-  const [loading,  setLoading]  = useState(true);
-  const [coupon,   setCoupon]   = useState(null);
+  const [cart, setCart] = useState({ items: [] });
+  const [loading, setLoading] = useState(true);
+  const [coupon, setCoupon] = useState(null);
   const [couponBusy, setCouponBusy] = useState(false);
   const [paymentBusy, setPaymentBusy] = useState(false);
   const [expired, setExpired] = useState(false);
-  const [error,    setError]    = useState('');
+  const [error, setError] = useState('');
   const [cartUpdating, setCartUpdating] = useState('');
   const [pendingLine, setPendingLine] = useState('');
   const [cartReadFailed, setCartReadFailed] = useState(false);
   const cartBusy = Boolean(cartUpdating || pendingLine || cartReadFailed);
   const [focusField, setFocusField] = useState('');
   const [savedAddresses, setSavedAddresses] = useState([]);
-  const [address,  setAddress]  = useState({
+  const [address, setAddress] = useState({
     name: user?.name || '', phone: user?.phone || '',
     addressLine1: '', addressLine2: '', city: '', district: '', state: '', pin: '', country: 'India',
   });
-  const [deliveryOpen, setDeliveryOpen] = useState(true);
+  const [deliveryOpen, setDeliveryOpen] = useState(false);
   const [selectedAddressId, setSelectedAddressId] = useState('');
   const [showAddressForm, setShowAddressForm] = useState(false);
   const [confirmingOrder, setConfirmingOrder] = useState(null);
   const [loginPromptOpen, setLoginPromptOpen] = useState(false);
+  const [isDark, setIsDark] = useState(false);
   const qtyTimersRef = useRef({});
   const confirmationTimerRef = useRef(null);
+
+  useEffect(() => {
+    const checkTheme = () => setIsDark(document.documentElement.classList.contains('dark'));
+    checkTheme();
+    const observer = new MutationObserver(checkTheme);
+    observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+    return () => observer.disconnect();
+  }, []);
 
   const hasPhysical = cart.items.some(i => i.productId?.type === 'physical');
   const addressStorageKey = getCheckoutAddressStorageKey(user?._id);
@@ -98,16 +162,20 @@ const AccountCheckout = ({ user }) => {
       const nextAddresses = readCheckoutAddresses(addressStorageKey);
       setSavedAddresses(nextAddresses);
       if (nextAddresses.length > 0) {
+        const firstComplete = hasAddress(nextAddresses[0]);
         selectSavedAddress(nextAddresses[0], false);
-        setShowAddressForm(!hasAddress(nextAddresses[0]));
+        setShowAddressForm(!firstComplete);
+        setDeliveryOpen(!firstComplete);
       } else {
         setSelectedAddressId('new');
         setShowAddressForm(true);
+        setDeliveryOpen(true);
       }
     } catch {
       setSavedAddresses([]);
       setSelectedAddressId('new');
       setShowAddressForm(true);
+      setDeliveryOpen(true);
     }
   }, [addressStorageKey]);
 
@@ -128,10 +196,12 @@ const AccountCheckout = ({ user }) => {
   };
 
   function hasAddress(value) {
-    return ['name', 'phone', 'addressLine1', 'city', 'state', 'pin', 'country']
-      .every(key => String(value[key] || '').trim());
+    return REQUIRED_ADDRESS_FIELDS.every(field => String(value[field.key] || '').trim());
   }
-  const addressComplete = !hasPhysical || hasAddress(address);
+  const missingAddressFields = hasPhysical
+    ? REQUIRED_ADDRESS_FIELDS.filter(field => !String(address[field.key] || '').trim())
+    : [];
+  const addressComplete = missingAddressFields.length === 0;
   const cartItems = cart.items.map(i => ({ productId: getCartProductId(i), variantId: i.variantId, qty: i.qty }));
   const cartKey = JSON.stringify([cartItems, hasPhysical ? address : {}, user?._id]);
   const [quote, setQuote] = useState(null);
@@ -146,11 +216,14 @@ const AccountCheckout = ({ user }) => {
   }
   useEffect(() => {
     if (focusField) {
-      document.getElementById('delivery-' + focusField)?.focus();
+      const input = document.getElementById('delivery-' + focusField);
+      input?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      input?.focus?.();
       setFocusField('');
     }
   }, [focusField]);
   const pricing = coupon || current?.data;
+
   useEffect(() => {
     if (!needsQuote) {
       setQuote(null);
@@ -164,9 +237,14 @@ const AccountCheckout = ({ user }) => {
         if (!request.signal.aborted) setQuote({ key: cartKey, refresh, data });
       } catch (err) {
         const issue = err.response?.data;
-        if (!request.signal.aborted) setQuote({ key: cartKey, refresh,
-          field: issue?.code === 'INVALID_DELIVERY_ADDRESS' ? issue.field : undefined,
-          error: issue?.message || 'Unable to check prices. Try again.' });
+        if (!request.signal.aborted) {
+          setQuote({
+            key: cartKey,
+            refresh,
+            field: issue?.code === 'INVALID_DELIVERY_ADDRESS' ? issue.field : undefined,
+            error: issue?.message || 'Unable to check prices. Try again.',
+          });
+        }
       }
     }, 400);
     return () => {
@@ -175,21 +253,22 @@ const AccountCheckout = ({ user }) => {
     };
   }, [cartKey, needsQuote, refresh]);
 
-  const subtotal    = pricing?.breakdown.subtotal ?? cart.items.reduce((s, i) => s + (i.productId?.price ?? i.priceSnapshot ?? 0) * i.qty, 0);
+  const subtotal = pricing?.breakdown.subtotal ?? cart.items.reduce((s, i) => s + (i.productId?.price ?? i.priceSnapshot ?? 0) * i.qty, 0);
   const physicalProducts = new Map(cart.items.filter(i => i.productId?.type === 'physical').map(i => [getCartProductId(i), i.productId]));
   const shippingFee = [...physicalProducts.values()].reduce((sum, product) => sum + (product.physical?.shippingFee || 0), 0);
   const hasUnavailableItems = cart.items.some(item => item.unavailable || !getCartProductId(item));
   const eventDiscount = pricing?.breakdown.eventDiscount || 0;
-  const discount    = pricing?.discount || 0;
+  const discount = pricing?.discount || 0;
   const thresholdFreeShip = hasPhysical && subtotal >= FREE_SHIPPING_THRESHOLD;
-  const finalShip   = pricing?.breakdown.shippingFee ?? (thresholdFreeShip ? 0 : shippingFee);
-  const freeShip    = finalShip === 0;
+  const finalShip = pricing?.breakdown.shippingFee ?? (thresholdFreeShip ? 0 : shippingFee);
+  const freeShip = finalShip === 0;
   const remainingForFreeShipping = Math.max(FREE_SHIPPING_THRESHOLD - subtotal, 0);
+  const freeShippingProgress = freeShip ? 100 : Math.min(100, (subtotal / FREE_SHIPPING_THRESHOLD) * 100);
   const amountBeforePlatformFee = Math.max(0, subtotal - discount - eventDiscount + finalShip);
   const platformFee = pricing?.breakdown.platformFee ?? (amountBeforePlatformFee > 0
     ? parseFloat(process.env.REACT_APP_PLATFORM_TRANSACTION_FEE || '0')
     : 0);
-  const total       = pricing?.breakdown.total ?? Math.max(0, amountBeforePlatformFee + platformFee);
+  const total = pricing?.breakdown.total ?? Math.max(0, amountBeforePlatformFee + platformFee);
 
   const setAddr = (k, v) => setAddress(a => ({ ...a, [k]: v }));
 
@@ -224,7 +303,11 @@ const AccountCheckout = ({ user }) => {
   function selectSavedAddress(saved, closeForm = true) {
     setSelectedAddressId(saved.id);
     setAddress(normalizeSavedAddress(saved));
-    if (closeForm) setShowAddressForm(!hasAddress(saved));
+    if (closeForm) {
+      const complete = hasAddress(saved);
+      setShowAddressForm(!complete);
+      setDeliveryOpen(!complete);
+    }
   }
 
   function startNewAddress() {
@@ -238,6 +321,21 @@ const AccountCheckout = ({ user }) => {
     const nextAddresses = writeCheckoutAddresses(addressStorageKey, addresses);
     setSavedAddresses(nextAddresses);
     return nextAddresses;
+  };
+
+  const removeSavedAddress = (targetId) => {
+    const next = savedAddresses.filter(saved => saved.id !== targetId);
+    const persisted = persistAddresses(next);
+    if (selectedAddressId === targetId) {
+      if (persisted.length > 0) {
+        const firstComplete = hasAddress(persisted[0]);
+        selectSavedAddress(persisted[0], false);
+        setShowAddressForm(!firstComplete);
+        setDeliveryOpen(!firstComplete);
+      } else {
+        startNewAddress();
+      }
+    }
   };
 
   const saveCurrentAddress = () => {
@@ -263,6 +361,7 @@ const AccountCheckout = ({ user }) => {
     const persisted = persistAddresses(next);
     setSelectedAddressId(persisted[0]?.id || normalized.id);
     setShowAddressForm(false);
+    setDeliveryOpen(false);
   };
 
   const syncQty = async (item, qty) => {
@@ -289,9 +388,9 @@ const AccountCheckout = ({ user }) => {
     const normalizedQty = Math.max(parseInt(nextQty, 10) || 1, 1);
     setPendingLine(lineKey);
     setError('');
-    setCart(current => ({
-      ...current,
-      items: current.items.map(cartItem => (
+    setCart(currentCart => ({
+      ...currentCart,
+      items: currentCart.items.map(cartItem => (
         getCartLineKey(cartItem) === lineKey ? { ...cartItem, qty: normalizedQty } : cartItem
       )),
     }));
@@ -339,372 +438,867 @@ const AccountCheckout = ({ user }) => {
     }, ORDER_CONFIRM_ANIMATION_MS);
   };
 
+  const itemCount = cart.items.reduce((sum, item) => sum + (Number(item.qty) || 0), 0);
+  const addressLocked = Boolean(couponBusy || paymentBusy || coupon?.paymentStarted);
+  const maxEtaDays = cart.items.reduce((max, item) => {
+    const days = Number(item.productId?.physical?.estimatedDeliveryDays);
+    return Number.isFinite(days) && days > max ? days : max;
+  }, 0);
+
   if (!user && loginPromptOpen) return (
-    <div className="min-h-screen flex items-center justify-center bg-[var(--bg-primary)] px-4">
-      <div className="w-full max-w-sm rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] p-6 text-center shadow-2xl">
-        <FaShoppingBag size={42} className="mx-auto text-violet-500" />
-        <h1 className="mt-4 text-xl font-bold text-[var(--text-primary)]">Login to proceed further</h1>
-        <p className="mt-2 text-sm text-[var(--text-muted)]">
-          Log in to review your cart and choose any items saved on this device.
-        </p>
-        <div className="mt-6 flex gap-2">
+    <div className="sd-theme lekhon-checkout-page lekhon-checkout-workspace">
+      <LivingDotfield isDark={isDark} />
+      <div className="co-center">
+        <div className="co-state-card">
+          <div className="sd-home-modal-icon-badge mx-auto mb-4">
+            <ShoppingBag size={20} strokeWidth={1.75} aria-hidden="true" />
+          </div>
+          <h1 className="co-title text-xl">Login to proceed further</h1>
+          <p className="mt-2 mb-6 text-sm" style={{ color: 'var(--sd-text-secondary)' }}>
+            Log in to review your cart and choose any items saved on this device.
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => navigate('/marketplace?cart=review')}
+              className="sd-home-btn-secondary flex-1"
+            >
+              Back to cart
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                storeRedirectAfterLogin('/marketplace?cart=review');
+                navigate('/login');
+              }}
+              className="sd-home-btn-primary flex-1"
+            >
+              Login
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (loading) return (
+    <div className="sd-theme lekhon-checkout-page lekhon-checkout-workspace" aria-busy="true">
+      <LivingDotfield isDark={isDark} />
+      <div className="co-shell">
+        <div className="sd-skeleton h-8 w-44 mb-5" aria-hidden="true" />
+        <div className="co-grid">
+          <div className="co-main-col">
+            <div className="co-panel co-section-pad space-y-2.5" aria-hidden="true">
+              <div className="sd-skeleton h-4 w-48" />
+              <div className="sd-skeleton h-3.5 w-72 max-w-full" />
+            </div>
+            <div className="co-panel co-section-pad flex gap-4" aria-hidden="true">
+              <div className="sd-skeleton w-24 h-24 rounded-[10px] shrink-0" />
+              <div className="flex-1 space-y-2.5">
+                <div className="sd-skeleton h-4 w-full" />
+                <div className="sd-skeleton h-4 w-2/3" />
+                <div className="sd-skeleton h-5 w-24" />
+                <div className="sd-skeleton h-3.5 w-40" />
+              </div>
+            </div>
+          </div>
+          <div className="co-summary-col">
+            <div className="co-panel co-summary" aria-hidden="true">
+              <div className="sd-skeleton h-4 w-32" />
+              <div className="sd-skeleton h-3.5 w-full" />
+              <div className="sd-skeleton h-3.5 w-full" />
+              <div className="sd-skeleton h-12 w-full rounded-full mt-2" />
+            </div>
+          </div>
+        </div>
+        <span className="sr-only">Loading...</span>
+      </div>
+    </div>
+  );
+
+  if (cartReadFailed) return (
+    <div className="sd-theme lekhon-checkout-page lekhon-checkout-workspace">
+      <LivingDotfield isDark={isDark} />
+      <div className="co-center">
+        <div className="co-state-card" role="alert">
+          <div className="sd-home-state-icon mx-auto mb-4">
+            <AlertTriangle size={20} strokeWidth={1.75} aria-hidden="true" />
+          </div>
+          <p className="mt-2 mb-6 text-sm" style={{ color: 'var(--sd-text-secondary)' }}>
+            We couldn't check your cart. Reload it before paying.
+          </p>
           <button
             type="button"
-            onClick={() => navigate('/marketplace?cart=review')}
-            className="flex-1 rounded-xl border border-[var(--border-color)] px-4 py-2 text-sm font-semibold text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)]"
-          >
-            Back to cart
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              storeRedirectAfterLogin('/marketplace?cart=review');
-              navigate('/login');
+            className="sd-home-btn-secondary"
+            onClick={async () => {
+              setLoading(true);
+              await fetchCart();
+              setLoading(false);
             }}
-            className="flex-1 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700"
           >
-            Login
+            Reload cart
           </button>
         </div>
       </div>
     </div>
   );
 
-  if (loading) return <div className="min-h-screen flex items-center justify-center text-[var(--text-muted)]">Loading...</div>;
-  if (cartReadFailed) return (
-    <div className="sd-theme min-h-screen flex flex-col items-center justify-center gap-4" role="alert">
-      <p>We couldn't check your cart. Reload it before paying.</p>
-      <button type="button" className="sd-btn-secondary" onClick={async () => {
-        setLoading(true);
-        await fetchCart();
-        setLoading(false);
-      }}>Reload cart</button>
-    </div>
-  );
   if (!cart.items.length) return (
-    <div className="min-h-screen flex flex-col items-center justify-center gap-4">
-      <FaShoppingBag size={48} className="text-[var(--text-muted)] opacity-40" />
-      <p className="text-[var(--text-muted)]">Your cart is empty</p>
-      <button onClick={() => navigate('/marketplace')} className="px-6 py-2.5 rounded-xl bg-violet-600 text-white font-medium">Browse Marketplace</button>
+    <div className="sd-theme lekhon-checkout-page lekhon-checkout-workspace">
+      <LivingDotfield isDark={isDark} />
+      <div className="co-center">
+        <div className="co-state-card">
+          <div className="sd-home-state-icon mx-auto mb-4">
+            <ShoppingBag size={20} strokeWidth={1.75} aria-hidden="true" />
+          </div>
+          <h1 className="co-title text-xl">Your cart is empty</h1>
+          <p className="mt-2 mb-6 text-sm" style={{ color: 'var(--sd-text-secondary)' }}>
+            Browse goods and digital kits from creators on Lekhon.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate('/marketplace')}
+            className="sd-home-btn-primary"
+          >
+            Browse Marketplace
+          </button>
+        </div>
+      </div>
     </div>
   );
-
   return (
-    <div className="lekhon-checkout-page min-h-screen bg-[var(--bg-primary)] py-8 px-4">
-      <div className="lekhon-checkout-shell max-w-4xl mx-auto">
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-          <h1 className="m-0 text-2xl font-bold text-[var(--text-primary)]">Checkout</h1>
-          <Link
-            to="/help/article/checkout-and-payment"
-            className="text-xs font-bold text-[var(--brand-primary)] no-underline"
-          >
-            Payment and checkout help
+    <div className="sd-theme lekhon-checkout-page lekhon-checkout-workspace">
+      <LivingDotfield isDark={isDark} />
+      <div className="co-shell">
+        <header className="co-header">
+          <div className="co-header__left">
+            <button type="button" onClick={() => navigate(-1)} className="co-back" aria-label="Go back">
+              <ArrowLeft size={15} strokeWidth={1.9} aria-hidden="true" />
+              <span>Back</span>
+            </button>
+            <h1 className="co-title">Checkout</h1>
+            <span className="co-count">{itemCount} {itemCount === 1 ? 'item' : 'items'}</span>
+          </div>
+          <Link to="/help/article/checkout-and-payment" className="co-help-link">
+            <HelpCircle size={14} strokeWidth={1.8} aria-hidden="true" />
+            <span>Help</span>
           </Link>
-        </div>
-        <div className="lekhon-checkout-grid grid grid-cols-1 lg:grid-cols-5 gap-6">
+        </header>
 
-          {/* ── Left: Address + Coupon ──────────────────────────────────────── */}
-          <div className="lg:col-span-3 space-y-5">
-            {hasPhysical && (
-              <fieldset disabled={couponBusy || paymentBusy || coupon?.paymentStarted} className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)] overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setDeliveryOpen(open => !open)}
-                  className="w-full flex items-center justify-between gap-3 p-5 text-left"
-                >
-                  <span>
-                    <span className="block font-bold text-[var(--text-primary)]">Delivery Address</span>
-                    <span className="mt-1 block text-xs text-[var(--text-muted)]">
-                      {addressComplete ? `${address.city || 'Address selected'}${address.pin ? ` - ${address.pin}` : ''}` : 'Choose or add an address'}
-                    </span>
-                  </span>
-                  {deliveryOpen ? <FaChevronUp className="text-[var(--text-muted)]" /> : <FaChevronDown className="text-[var(--text-muted)]" />}
-                </button>
-
-                {deliveryOpen && (
-                  <div className="px-5 pb-5 space-y-4">
-                    {savedAddresses.length > 0 && (
-                      <div className="space-y-2">
-                        <p className="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-wide">Saved Addresses</p>
-                        {savedAddresses.map(saved => (
-                          <label
-                            key={saved.id}
-                            className={`flex items-start gap-3 px-3 py-2.5 rounded-xl border cursor-pointer transition-colors ${
-                              selectedAddressId === saved.id
-                                ? 'border-violet-400 bg-violet-50 dark:bg-violet-900/20'
-                                : 'border-[var(--border-color)] hover:border-violet-300 hover:bg-[var(--bg-secondary)]'
-                            }`}
-                          >
-                            <input
-                              type="radio"
-                              name="checkoutAddress"
-                              checked={selectedAddressId === saved.id}
-                              onChange={() => selectSavedAddress(saved)}
-                              className="mt-1 accent-violet-600"
-                            />
-                            <span className="flex items-start gap-2 text-sm text-[var(--text-primary)] min-w-0">
-                              <FaMapMarkerAlt className="mt-0.5 text-violet-500 shrink-0" />
-                              <span className="min-w-0">
-                                <span className="block font-medium truncate">{saved.label}</span>
-                                <span className="block text-xs text-[var(--text-muted)] truncate">
-                                  {saved.addressLine1}, {saved.city} - {saved.pin}
-                                </span>
-                              </span>
-                            </span>
-                          </label>
-                        ))}
-                        {selectedAddressId !== 'new' && !showAddressForm &&
-                          <button type="button" className="text-sm underline mr-3" onClick={() => editDelivery(invalidField || 'name')}>Edit address</button>}
+        <div className="lekhon-checkout-grid co-grid">
+          {/* ── Left Column: Compact Address + Rich Product Showcase ──────── */}
+          <div className="co-main-col">
+            {hasPhysical ? (
+              <fieldset disabled={addressLocked} className="co-panel" aria-label="Delivery address">
+                {addressComplete && !deliveryOpen ? (
+                  <div className="co-addr-summary">
+                    <div className="co-addr-summary__body">
+                      <p className="co-addr-summary__title">
+                        <MapPin size={15} strokeWidth={2} className="co-addr-summary__title-icon" aria-hidden="true" />
+                        <span>Delivering to {address.name}</span>
+                      </p>
+                      <p className="co-addr-summary__line">
+                        {address.addressLine1}
+                        {address.addressLine2 ? `, ${address.addressLine2}` : ''}
+                        , {address.city}
+                        {address.district ? `, ${address.district}` : ''}
+                        , {address.state} {address.pin}
+                        {address.country ? `, ${address.country}` : ''}
+                        {address.phone ? ` · ${address.phone}` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="co-text-btn"
+                      onClick={() => setDeliveryOpen(true)}
+                      disabled={addressLocked}
+                    >
+                      Change
+                    </button>
+                  </div>
+                ) : (
+                  <div className="co-addr-drawer">
+                    <div className="co-addr-drawer__bar">
+                      <p className="co-subhead flex items-center gap-1.5">
+                        <MapPin size={14} strokeWidth={2} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                        <span>{savedAddresses.length > 0 && !showAddressForm ? 'Choose a delivery address' : 'Delivery address'}</span>
+                      </p>
+                      {addressComplete && (
                         <button
                           type="button"
-                          onClick={startNewAddress}
-                          className="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-[var(--border-color)] text-xs font-semibold text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] transition-colors"
+                          className="co-text-btn co-text-btn--muted"
+                          onClick={() => {
+                            setDeliveryOpen(false);
+                            setShowAddressForm(false);
+                          }}
                         >
-                          <FaPlus size={11} /> Add new address
+                          Done
                         </button>
-                      </div>
-                    )}
+                      )}
+                    </div>
 
-                    {(showAddressForm || savedAddresses.length === 0) && (
-                      <div className="space-y-4">
-                        {savedAddresses.length === 0 && (
-                          <p className="text-xs text-[var(--text-muted)]">No saved addresses yet. Add one to continue.</p>
-                        )}
-                        <div className="grid grid-cols-2 gap-3">
-                          {[
-                            { k: 'name',         label: 'Full Name',       span: 1 },
-                            { k: 'phone',        label: 'Phone',           span: 1 },
-                            { k: 'addressLine1', label: 'Address Line 1',  span: 2 },
-                            { k: 'addressLine2', label: 'Address Line 2 (optional)', span: 2 },
-                            { k: 'city',         label: 'City',            span: 1 },
-                            { k: 'district',     label: 'District (for PINs shared by states)', span: 1 },
-                            { k: 'state',        label: 'State',           span: 1 },
-                            { k: 'pin',          label: 'PIN Code',        span: 1 },
-                            { k: 'country',      label: 'Country',         span: 1 },
-                          ].map(f => (
-                            <div key={f.k} className={f.span === 2 ? 'col-span-2' : ''}>
-                              <label htmlFor={'delivery-'+f.k} className="block text-xs text-[var(--text-muted)] mb-1">{f.label}</label>
-                              <input
-                                id={'delivery-'+f.k}
-                                maxLength={checkoutAddressLimits[f.k]}
-                                aria-invalid={invalidField === f.k || undefined}
-                                aria-describedby={invalidField === f.k ? 'delivery-field-error' : undefined}
-                                inputMode={f.k === 'phone' ? 'tel' : undefined}
-                                value={address[f.k]}
-                                onChange={e => setAddr(f.k, e.target.value)}
-                                className="w-full px-3 py-2 text-sm rounded-xl border border-[var(--border-color)] aria-invalid:border-red-500 bg-[var(--bg-secondary)] text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-violet-500"
-                              />
-                              {invalidField === f.k && <p className="text-xs mt-1" id="delivery-field-error">{current.error}</p>}
+                    {savedAddresses.length > 0 && (
+                      <>
+                        <div className="co-saved-list">
+                          {savedAddresses.map(saved => (
+                            <div key={saved.id} className="co-saved-item">
+                              <label className="co-saved-radio">
+                                <input
+                                  type="radio"
+                                  name="checkoutAddress"
+                                  checked={selectedAddressId === saved.id}
+                                  onChange={() => selectSavedAddress(saved)}
+                                />
+                                <span className="min-w-0">
+                                  <span className="co-saved-radio__name">{saved.name || saved.label}</span>
+                                  <span className="co-saved-radio__meta">
+                                    {saved.addressLine1}, {saved.city}, {saved.state} {saved.pin} · {saved.phone}
+                                  </span>
+                                </span>
+                              </label>
+                              <button
+                                type="button"
+                                className="co-icon-ghost"
+                                onClick={() => removeSavedAddress(saved.id)}
+                                disabled={addressLocked}
+                                title="Remove saved address"
+                                aria-label={`Remove saved address ${saved.label}`}
+                              >
+                                <Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />
+                              </button>
                             </div>
                           ))}
                         </div>
-                        <button
-                          type="button"
-                          onClick={saveCurrentAddress}
-                          disabled={needsQuote && !current?.data}
-                          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl border border-[var(--border-color)] text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-secondary)] transition-colors"
-                        >
-                          <FaMapMarkerAlt size={12} /> Save Address
-                        </button>
+                        <div className="flex flex-wrap items-center gap-4 pt-3">
+                          <button type="button" className="co-text-btn" onClick={startNewAddress}>
+                            <Plus size={13} strokeWidth={2.2} aria-hidden="true" />
+                            <span>Add new address</span>
+                          </button>
+                          {selectedAddressId !== 'new' && !showAddressForm && (
+                            <button type="button" className="co-text-btn co-text-btn--muted" onClick={() => editDelivery(invalidField || 'name')}>
+                              Edit address
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+
+                    {(showAddressForm || savedAddresses.length === 0) && (
+                      <div className="co-form-grid">
+                        <div>
+                          <label htmlFor="delivery-name" className="co-label">Full name</label>
+                          <input
+                            id="delivery-name"
+                            autoComplete="name"
+                            placeholder="Recipient name"
+                            maxLength={checkoutAddressLimits.name}
+                            aria-invalid={invalidField === 'name' || undefined}
+                            aria-describedby={invalidField === 'name' ? 'delivery-field-error' : undefined}
+                            value={address.name}
+                            onChange={e => setAddr('name', e.target.value)}
+                            className={`co-input${!String(address.name || '').trim() ? ' is-missing' : ''}`}
+                            style={invalidField === 'name' ? { borderColor: 'var(--sd-danger)' } : undefined}
+                          />
+                          {invalidField === 'name' && <p className="co-hint" style={{ color: 'var(--sd-danger)' }} id="delivery-field-error">{current.error}</p>}
+                        </div>
+                        <div>
+                          <label htmlFor="delivery-phone" className="co-label">Phone</label>
+                          <input
+                            id="delivery-phone"
+                            type="tel"
+                            inputMode="tel"
+                            autoComplete="tel"
+                            placeholder="10-digit mobile"
+                            maxLength={checkoutAddressLimits.phone}
+                            aria-invalid={invalidField === 'phone' || undefined}
+                            aria-describedby={invalidField === 'phone' ? 'delivery-field-error' : undefined}
+                            value={address.phone}
+                            onChange={e => setAddr('phone', e.target.value)}
+                            className={`co-input${!String(address.phone || '').trim() ? ' is-missing' : ''}`}
+                            style={invalidField === 'phone' ? { borderColor: 'var(--sd-danger)' } : undefined}
+                          />
+                          {invalidField === 'phone' && <p className="co-hint" style={{ color: 'var(--sd-danger)' }} id="delivery-field-error">{current.error}</p>}
+                        </div>
+                        <div className="co-form-span-2">
+                          <label htmlFor="delivery-addressLine1" className="co-label">Address line 1</label>
+                          <input
+                            id="delivery-addressLine1"
+                            autoComplete="street-address"
+                            placeholder="House / flat no., building, street"
+                            maxLength={checkoutAddressLimits.addressLine1}
+                            aria-invalid={invalidField === 'addressLine1' || undefined}
+                            aria-describedby={invalidField === 'addressLine1' ? 'delivery-field-error' : undefined}
+                            value={address.addressLine1}
+                            onChange={e => setAddr('addressLine1', e.target.value)}
+                            className={`co-input${!String(address.addressLine1 || '').trim() ? ' is-missing' : ''}`}
+                            style={invalidField === 'addressLine1' ? { borderColor: 'var(--sd-danger)' } : undefined}
+                          />
+                          {invalidField === 'addressLine1' && <p className="co-hint" style={{ color: 'var(--sd-danger)' }} id="delivery-field-error">{current.error}</p>}
+                        </div>
+                        <div className="co-form-span-2">
+                          <label htmlFor="delivery-addressLine2" className="co-label">Address line 2 (optional)</label>
+                          <input
+                            id="delivery-addressLine2"
+                            autoComplete="address-line2"
+                            placeholder="Apartment, floor, or landmark"
+                            maxLength={checkoutAddressLimits.addressLine2}
+                            aria-invalid={invalidField === 'addressLine2' || undefined}
+                            aria-describedby={invalidField === 'addressLine2' ? 'delivery-field-error' : undefined}
+                            value={address.addressLine2}
+                            onChange={e => setAddr('addressLine2', e.target.value)}
+                            className="co-input"
+                            style={invalidField === 'addressLine2' ? { borderColor: 'var(--sd-danger)' } : undefined}
+                          />
+                          {invalidField === 'addressLine2' && <p className="co-hint" style={{ color: 'var(--sd-danger)' }} id="delivery-field-error">{current.error}</p>}
+                        </div>
+                        <div>
+                          <label htmlFor="delivery-city" className="co-label">City</label>
+                          <input
+                            id="delivery-city"
+                            autoComplete="address-level2"
+                            maxLength={checkoutAddressLimits.city}
+                            aria-invalid={invalidField === 'city' || undefined}
+                            aria-describedby={invalidField === 'city' ? 'delivery-field-error' : undefined}
+                            value={address.city}
+                            onChange={e => setAddr('city', e.target.value)}
+                            className={`co-input${!String(address.city || '').trim() ? ' is-missing' : ''}`}
+                            style={invalidField === 'city' ? { borderColor: 'var(--sd-danger)' } : undefined}
+                          />
+                          {invalidField === 'city' && <p className="co-hint" style={{ color: 'var(--sd-danger)' }} id="delivery-field-error">{current.error}</p>}
+                        </div>
+                        <div>
+                          <label htmlFor="delivery-state" className="co-label">State</label>
+                          <input
+                            id="delivery-state"
+                            autoComplete="address-level1"
+                            maxLength={checkoutAddressLimits.state}
+                            aria-invalid={invalidField === 'state' || undefined}
+                            aria-describedby={invalidField === 'state' ? 'delivery-field-error' : undefined}
+                            value={address.state}
+                            onChange={e => setAddr('state', e.target.value)}
+                            className={`co-input${!String(address.state || '').trim() ? ' is-missing' : ''}`}
+                            style={invalidField === 'state' ? { borderColor: 'var(--sd-danger)' } : undefined}
+                          />
+                          {invalidField === 'state' && <p className="co-hint" style={{ color: 'var(--sd-danger)' }} id="delivery-field-error">{current.error}</p>}
+                        </div>
+                        <div>
+                          <label htmlFor="delivery-pin" className="co-label">PIN code</label>
+                          <input
+                            id="delivery-pin"
+                            inputMode="numeric"
+                            autoComplete="postal-code"
+                            placeholder="6-digit PIN"
+                            maxLength={checkoutAddressLimits.pin}
+                            aria-invalid={invalidField === 'pin' || undefined}
+                            aria-describedby={invalidField === 'pin' ? 'delivery-field-error' : undefined}
+                            value={address.pin}
+                            onChange={e => setAddr('pin', e.target.value)}
+                            className={`co-input${!String(address.pin || '').trim() ? ' is-missing' : ''}`}
+                            style={invalidField === 'pin' ? { borderColor: 'var(--sd-danger)' } : undefined}
+                          />
+                          {invalidField === 'pin' && <p className="co-hint" style={{ color: 'var(--sd-danger)' }} id="delivery-field-error">{current.error}</p>}
+                        </div>
+                        <div>
+                          <label htmlFor="delivery-country" className="co-label">Country</label>
+                          <input
+                            id="delivery-country"
+                            autoComplete="country-name"
+                            maxLength={checkoutAddressLimits.country}
+                            aria-invalid={invalidField === 'country' || undefined}
+                            aria-describedby={invalidField === 'country' ? 'delivery-field-error' : undefined}
+                            value={address.country}
+                            onChange={e => setAddr('country', e.target.value)}
+                            className={`co-input${!String(address.country || '').trim() ? ' is-missing' : ''}`}
+                            style={invalidField === 'country' ? { borderColor: 'var(--sd-danger)' } : undefined}
+                          />
+                          {invalidField === 'country' && <p className="co-hint" style={{ color: 'var(--sd-danger)' }} id="delivery-field-error">{current.error}</p>}
+                        </div>
+                        <div className="co-form-span-2">
+                          <label htmlFor="delivery-district" className="co-label">District (for PINs shared by states)</label>
+                          <input
+                            id="delivery-district"
+                            placeholder="Optional — only if your PIN spans two states"
+                            maxLength={checkoutAddressLimits.district}
+                            aria-invalid={invalidField === 'district' || undefined}
+                            aria-describedby={invalidField === 'district' ? 'delivery-field-error' : undefined}
+                            value={address.district}
+                            onChange={e => setAddr('district', e.target.value)}
+                            className="co-input"
+                            style={invalidField === 'district' ? { borderColor: 'var(--sd-danger)' } : undefined}
+                          />
+                          {invalidField === 'district' && <p className="co-hint" style={{ color: 'var(--sd-danger)' }} id="delivery-field-error">{current.error}</p>}
+                          <p className="co-hint">Only needed when India Post shares a PIN across state borders.</p>
+                        </div>
+                        <div className="co-form-span-2 flex flex-wrap items-center gap-3 pt-1">
+                          <button
+                            type="button"
+                            onClick={saveCurrentAddress}
+                            disabled={needsQuote && !current?.data}
+                            className="sd-home-btn-primary"
+                          >
+                            Save Address
+                          </button>
+                          {savedAddresses.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => selectSavedAddress(savedAddresses.find(s => s.id === selectedAddressId) || savedAddresses[0], true)}
+                              className="co-text-btn co-text-btn--muted"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
                 )}
               </fieldset>
+            ) : (
+              <div className="co-panel co-digital-note" aria-label="Digital delivery">
+                <Zap size={16} strokeWidth={1.9} style={{ color: 'var(--sd-success)', flexShrink: 0 }} aria-hidden="true" />
+                <span>No shipping needed — digital items unlock in <strong>My Orders</strong> right after payment.</span>
+              </div>
             )}
 
-            <div className="p-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)]">
-              <h2 className="font-bold text-[var(--text-primary)] mb-3">Coupon Code</h2>
-              {coupon && <div className="mb-3"><CouponClock deadline={coupon.deadline} onExpire={() => {
-                setCoupon(null);
-                setExpired(true);
-                setError('');
-              }} /></div>}
-              {suggestedCouponCode && !coupon && <p className="mb-2 text-sm text-[var(--text-secondary)]">Apply the suggested code to check it against your cart.</p>}
-              <CheckoutCoupons key={cartKey} initialCode={suggestedCouponCode}
-                items={cartItems} address={hasPhysical ? address : {}} coupon={coupon}
-                onChange={data => { setCoupon(data && { ...data, cartKey }); setExpired(false); setError(''); }}
-                busy={couponBusy} setBusy={setCouponBusy}
-                disabled={paymentBusy || !addressComplete || hasUnavailableItems || cartBusy || !!invalidField || !!coupon?.paymentStarted} />
-            </div>
-          </div>
+            {/* ── Amazon-Caliber Product Showcase ─────────────────────────── */}
+            <section className="co-panel" aria-label="Order items">
+              <div className="co-items-head">
+                <h2 className="co-items-head__title">Review items</h2>
+                {hasPhysical && maxEtaDays > 0 ? (
+                  <span className="co-items-head__eta">Estimated delivery: ~{maxEtaDays} days</span>
+                ) : !hasPhysical ? (
+                  <span className="co-items-head__eta">Instant download</span>
+                ) : null}
+              </div>
 
-          {/* ── Right: Order summary + Pay ──────────────────────────────────── */}
-          <div className="lg:col-span-2 space-y-4">
-            <div className="p-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-card)]">
-              <h2 className="font-bold text-[var(--text-primary)] mb-4">Order Summary</h2>
-              <div className="space-y-3 mb-4">
+              <div>
                 {cart.items.map(item => {
                   const product = item.productId || {};
+                  const matchedVariant = item.variantId && Array.isArray(product.variantListings)
+                    ? product.variantListings.find(v => String(v.id) === String(item.variantId))
+                    : null;
+
                   const lineKey = getCartLineKey(item);
+                  const title = product.title || item.titleSnapshot || 'Cart item';
                   const price = product.price ?? item.priceSnapshot ?? 0;
-                  const safeThumbnail = getSafeImageUrl(product.thumbnail || item.thumbnailSnapshot);
+                  const compareAt = Number(matchedVariant?.compareAtPrice ?? product.compareAtPrice);
+                  const hasDiscount = Number.isFinite(compareAt) && compareAt > price && price > 0;
+                  const discountPct = hasDiscount ? Math.round(((compareAt - price) / compareAt) * 100) : 0;
+                  const priceParts = formatPriceParts(price);
+
+                  const preferredThumbnail = !item.variantId && product.transparentThumbnail
+                    ? product.transparentThumbnail
+                    : (product.thumbnail || item.thumbnailSnapshot);
+                  const safeThumbnail = getSafeImageUrl(preferredThumbnail);
                   const isPhysical = product.type === 'physical';
                   const minQty = Math.max(parseInt(product.physical?.minimumOrderQuantity, 10) || 1, 1);
                   const maxQty = product.physical?.stock ?? 99;
                   const updating = !!cartUpdating || (!!pendingLine && pendingLine !== lineKey) || couponBusy || paymentBusy || coupon?.paymentStarted;
                   const saving = pricing?.lines.find(row => getCartLineKey(row) === lineKey);
-                      return (
-                        <div key={lineKey} className="flex gap-2 items-center">
-                          <img
-                        src={safeThumbnail || '/image/lekhon_url.png'}
-                        alt={product.title || item.titleSnapshot || "Cart item"}
-                        className="w-10 h-10 rounded-lg object-cover bg-[var(--bg-secondary)] shrink-0"
-                        referrerPolicy="no-referrer"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-[var(--text-primary)] truncate">
-                          {product.title || item.titleSnapshot}
-                        </p>
-                        {saving?.code && (
-                          <p className="sd-theme text-xs font-semibold mt-1 break-all" style={{ color: 'var(--sd-success)' }}>
-                            {saving.code} · −₹{((saving.discountPaise + saving.shippingDiscountPaise) / 100).toLocaleString('en-IN')}
-                            {saving.shippingDiscountPaise > 0 && ' shipping'}
-                          </p>
-                        )}
-                        {saving?.eventDiscountPaise > 0 && (
-                          <p className="sd-theme text-xs font-semibold mt-1" style={{ color: 'var(--sd-success)' }}>
-                            {saving.eventName} · −₹{(saving.eventDiscountPaise / 100).toLocaleString('en-IN')}
-                          </p>
-                        )}
-                        {item.unavailable && <p className="text-xs text-red-600 dark:text-red-400">Selection or quantity unavailable. Adjust or remove this item.</p>}
-                        {isPhysical ? (
-                          <div className="flex items-center gap-2 mt-1.5">
-                            <button
-                              type="button"
-                              onClick={() => updateQty(item, Math.min(item.qty - 1, maxQty))}
-                              disabled={updating || item.qty <= minQty || maxQty < minQty}
-                              className="p-0.5 rounded-md border border-[var(--border-color)] hover:bg-[var(--bg-secondary)] disabled:opacity-40"
-                              title="Decrease quantity"
-                            >
-                              <HiMinus size={12} />
-                            </button>
-                            <span className="text-xs w-5 text-center text-[var(--text-secondary)]">{item.qty}</span>
-                            <button
-                              type="button"
-                              onClick={() => updateQty(item, item.qty + 1)}
-                              disabled={updating || item.unavailable || item.qty >= maxQty}
-                              className="p-0.5 rounded-md border border-[var(--border-color)] hover:bg-[var(--bg-secondary)] disabled:opacity-40"
-                              title="Increase quantity"
-                            >
-                              <HiPlus size={12} />
-                            </button>
-                            {minQty > 1 && <span className="text-[10px] text-[var(--text-muted)]">Min {minQty}</span>}
+                  const seller = product.sellerId && typeof product.sellerId === 'object' ? product.sellerId : null;
+                  const sellerName = seller?.storeName || seller?.name || seller?.username || '';
+                  const variantLabel = formatVariantLabel(matchedVariant);
+                  const itemShippingFee = product.physical?.shippingFee ?? 0;
+                  const itemEtaDays = Number(product.physical?.estimatedDeliveryDays);
+                  const returnWindowDays = Number(product.returnPolicy?.windowDays);
+                  const ratingAvg = Number(product.averageRating);
+                  const ratingCount = Number(product.reviewCount);
+                  const fileFormat = product.digital?.fileFormat ? String(product.digital.fileFormat).toUpperCase() : '';
+                  const fileSize = formatFileSize(product.digital?.fileSize);
+                  const maxDownloads = Number(product.digital?.maxDownloads);
+                  const productHref = product.slug ? `/marketplace/${product.slug}` : '';
+
+                  const hasItemActions = !isPhysical || (isPhysical && minQty > 1) || item.qty > minQty || item.unavailable || item.qty > 1;
+
+                  return (
+                    <article key={lineKey} className={`co-item${item.unavailable ? ' is-unavailable' : ''}`}>
+                      <div className={`co-item__grid${isPhysical ? '' : ' co-item__grid--digital'}`}>
+                        {/* Product image */}
+                        <div className="co-item__media">
+                          {productHref ? (
+                            <Link to={productHref} className="co-item__img-link" aria-label={title}>
+                              <img
+                                src={safeThumbnail || '/image/lekhon_url.png'}
+                                alt={title}
+                                className="co-item__img"
+                                referrerPolicy="no-referrer"
+                              />
+                            </Link>
+                          ) : (
+                            <div className="co-item__img-link">
+                              <img
+                                src={safeThumbnail || '/image/lekhon_url.png'}
+                                alt={title}
+                                className="co-item__img"
+                                referrerPolicy="no-referrer"
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Rich Product Details */}
+                        <div className="co-item__body">
+                          {productHref ? (
+                            <Link to={productHref} className="co-item__title">{title}</Link>
+                          ) : (
+                            <p className="co-item__title">{title}</p>
+                          )}
+
+                          {variantLabel && <p className="co-item__variant">{variantLabel}</p>}
+
+                          <div className="co-item__price-row">
+                            {hasDiscount && discountPct > 0 && (
+                              <span className="co-item__discount">-{discountPct}%</span>
+                            )}
+                            <span className="co-item__price" aria-label={`₹${Number(price).toLocaleString('en-IN')}`}>
+                              <span className="co-item__currency" aria-hidden="true">₹</span>
+                              <span aria-hidden="true">{priceParts.whole}</span>
+                              {priceParts.paise && <span className="co-item__paise" aria-hidden="true">{priceParts.paise}</span>}
+                            </span>
+                            {hasDiscount && (
+                              <p className="co-item__mrp">
+                                M.R.P.:<s>₹{compareAt.toLocaleString('en-IN')}</s>
+                              </p>
+                            )}
                           </div>
-                        ) : (
-                          <p className="text-xs text-[var(--text-muted)] mt-0.5">Qty {item.qty}</p>
+
+                          {ratingCount > 0 && ratingAvg > 0 && (
+                            <span className="co-item__rating">
+                              <Star size={12} fill="currentColor" strokeWidth={1.5} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                              <span>{ratingAvg.toFixed(1)} ({ratingCount.toLocaleString('en-IN')})</span>
+                            </span>
+                          )}
+
+                          <div className="co-item__meta-list">
+                            {item.unavailable ? (
+                              <p className="co-item__stock--out">Selection or quantity unavailable. Adjust or remove this item.</p>
+                            ) : isPhysical ? (
+                              <p className={maxQty <= 5 ? 'co-item__stock--low' : 'co-item__stock--in'}>
+                                {maxQty <= 0 ? 'Out of stock' : maxQty <= 5 ? `Only ${maxQty} left in stock` : 'In stock'}
+                              </p>
+                            ) : (
+                              <p className="co-item__stock--in">
+                                Instant digital download
+                                {fileFormat ? ` · ${fileFormat}` : ''}
+                                {fileSize ? ` (${fileSize})` : ''}
+                              </p>
+                            )}
+
+                            {sellerName && (
+                              <p>
+                                Sold by{' '}
+                                {seller?.username ? (
+                                  <Link to={`/store/${seller.username}`} className="co-item__seller-link">
+                                    {sellerName}
+                                  </Link>
+                                ) : (
+                                  <span>{sellerName}</span>
+                                )}
+                                {seller?.isVerified && (
+                                  <span className="co-item__verified" title="Verified seller" aria-label="Verified seller">
+                                    <BadgeCheck size={13} strokeWidth={2} />
+                                  </span>
+                                )}
+                              </p>
+                            )}
+
+                            {isPhysical && (
+                              <p>
+                                {freeShip || itemShippingFee === 0
+                                  ? 'Free shipping'
+                                  : `Shipping ₹${itemShippingFee.toLocaleString('en-IN')}`}
+                                {itemEtaDays > 0 ? ` · Est. ${itemEtaDays} days` : ''}
+                                {returnWindowDays > 0 ? ` · ${returnWindowDays}-day returns` : ''}
+                              </p>
+                            )}
+
+                            {!isPhysical && maxDownloads > 0 && (
+                              <p>Up to {maxDownloads} downloads after purchase</p>
+                            )}
+                          </div>
+
+                          {saving?.code && (
+                            <p className="co-item__saving">
+                              {saving.code} · −₹{((saving.discountPaise + saving.shippingDiscountPaise) / 100).toLocaleString('en-IN')}
+                              {saving.shippingDiscountPaise > 0 && ' shipping'}
+                            </p>
+                          )}
+                          {saving?.eventDiscountPaise > 0 && (
+                            <p className="co-item__saving">
+                              {saving.eventName} · −₹{(saving.eventDiscountPaise / 100).toLocaleString('en-IN')}
+                            </p>
+                          )}
+                        </div>
+
+                        {/* Quantity pill — sits beneath thumbnail on >= 640px, bottom row on mobile */}
+                        {isPhysical && (
+                          <div className="co-item__qty-wrap">
+                            <div className="co-qty" role="group" aria-label={`Quantity for ${title}`}>
+                              {item.qty <= minQty && !item.unavailable ? (
+                                <button
+                                  type="button"
+                                  className="co-qty__btn"
+                                  onClick={() => removeItem(item)}
+                                  disabled={updating}
+                                  title="Remove item"
+                                  aria-label="Remove item"
+                                >
+                                  <Trash2 size={13} strokeWidth={1.9} aria-hidden="true" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="co-qty__btn"
+                                  onClick={() => updateQty(item, Math.min(item.qty - 1, maxQty))}
+                                  disabled={updating || item.qty <= minQty || maxQty < minQty}
+                                  title="Decrease quantity"
+                                  aria-label="Decrease quantity"
+                                >
+                                  <Minus size={13} strokeWidth={2.2} aria-hidden="true" />
+                                </button>
+                              )}
+                              <span className="co-qty__divider" aria-hidden="true" />
+                              <span className="co-qty__val">{item.qty}</span>
+                              <span className="co-qty__divider" aria-hidden="true" />
+                              <button
+                                type="button"
+                                className="co-qty__btn"
+                                onClick={() => updateQty(item, item.qty + 1)}
+                                disabled={updating || item.unavailable || item.qty >= maxQty}
+                                title="Increase quantity"
+                                aria-label="Increase quantity"
+                              >
+                                <Plus size={13} strokeWidth={2.2} aria-hidden="true" />
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {hasItemActions && (
+                          <div className="co-item__actions">
+                            {!isPhysical && <span>Qty {item.qty}</span>}
+                            {isPhysical && minQty > 1 && <span>Min order {minQty}</span>}
+                            {(item.qty > minQty || !isPhysical || item.unavailable) && (
+                              <button
+                                type="button"
+                                className="co-item__action-btn"
+                                onClick={() => removeItem(item)}
+                                disabled={updating}
+                                aria-label="Remove item"
+                              >
+                                Remove
+                              </button>
+                            )}
+                            {item.qty > 1 && (
+                              <span className="co-item__line-total">
+                                Item subtotal: Rs. {(price * item.qty).toLocaleString('en-IN')}
+                              </span>
+                            )}
+                          </div>
                         )}
                       </div>
-                      <div className="text-right shrink-0">
-                        <span className="block text-xs font-semibold text-[var(--text-primary)]">
-                          Rs. {(price * item.qty).toLocaleString('en-IN')}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => removeItem(item)}
-                          disabled={updating}
-                          className="mt-1 inline-flex text-[var(--text-muted)] hover:text-red-500 disabled:opacity-40"
-                          title="Remove item"
-                        >
-                          <FaTrash size={11} />
-                        </button>
-                      </div>
-                    </div>
+                    </article>
                   );
                 })}
               </div>
+            </section>
+          </div>
 
-              <div className="space-y-2 pt-3 border-t border-[var(--border-color)] text-sm">
-                <div className="flex justify-between text-[var(--text-secondary)]">
-                  <span>Subtotal</span>
+          {/* ── Right Column: Clean Order Summary + Promo Code + Pay ──────── */}
+          <aside className="co-summary-col">
+            <section className="co-panel co-summary" aria-label="Order summary">
+              <h2 className="co-summary__title">Order Summary</h2>
+
+              <div className="co-summary__rows">
+                <div className="co-summary__row">
+                  <span>Items ({itemCount})</span>
                   <span>Rs. {subtotal.toLocaleString('en-IN')}</span>
                 </div>
                 {eventDiscount > 0 && (
-                  <div className="sd-theme flex justify-between" style={{ color: 'var(--sd-success)' }}>
+                  <div className="co-summary__row co-summary__row--saving">
                     <span>Campaign savings</span>
                     <span>−₹{eventDiscount.toLocaleString('en-IN')}</span>
                   </div>
                 )}
                 {discount > 0 && (
-                  <div className="flex justify-between text-green-600 dark:text-green-400">
+                  <div className="co-summary__row co-summary__row--saving">
                     <span>Coupon savings</span>
                     <span>-Rs. {discount.toLocaleString('en-IN')}</span>
                   </div>
                 )}
                 {hasPhysical && (
                   <>
-                    <div className="flex justify-between text-[var(--text-secondary)]">
+                    <div className="co-summary__row">
                       <span>Shipping</span>
-                      <span>{freeShip ? <span className="text-green-500">Free</span> : `Rs. ${finalShip.toLocaleString('en-IN')}`}</span>
+                      <span>
+                        {freeShip
+                          ? <span style={{ color: 'var(--sd-success)', fontWeight: 600 }}>Free</span>
+                          : `Rs. ${finalShip.toLocaleString('en-IN')}`}
+                      </span>
                     </div>
                     {!freeShip && (
-                      <p className="text-xs text-[var(--text-muted)]">
-                        Add Rs. {remainingForFreeShipping.toLocaleString('en-IN')} more out of Rs. {FREE_SHIPPING_THRESHOLD.toLocaleString('en-IN')} to be eligible for free shipping.
-                      </p>
+                      <div className="co-ship-progress">
+                        <p className="co-ship-progress__text">
+                          Add Rs. {remainingForFreeShipping.toLocaleString('en-IN')} more for free shipping (orders Rs. {FREE_SHIPPING_THRESHOLD.toLocaleString('en-IN')}+).
+                        </p>
+                        <div className="co-ship-progress__track" aria-hidden="true">
+                          <div className="co-ship-progress__fill" style={{ width: `${freeShippingProgress}%` }} />
+                        </div>
+                      </div>
                     )}
                   </>
                 )}
                 {platformFee > 0 && (
-                  <div className="flex justify-between text-[var(--text-secondary)]">
+                  <div className="co-summary__row">
                     <span>Platform fee</span>
                     <span>Rs. {platformFee.toLocaleString('en-IN')}</span>
                   </div>
                 )}
-                <div className="flex justify-between font-bold text-[var(--text-primary)] pt-2 border-t border-[var(--border-color)]">
-                  <span>Total</span>
-                  <span>Rs. {total.toLocaleString('en-IN')}</span>
+              </div>
+
+              <div className="co-summary__total">
+                <span>Total</span>
+                <span className="co-summary__total-val">Rs. {total.toLocaleString('en-IN')}</span>
+              </div>
+
+              {missingAddressFields.length > 0 && (
+                <div className="co-blocker" role="status">
+                  <span>Complete delivery address to unlock payment:</span>
+                  <div className="co-blocker__links">
+                    {missingAddressFields.map(field => (
+                      <button
+                        key={field.key}
+                        type="button"
+                        className="co-blocker__btn"
+                        disabled={addressLocked}
+                        onClick={() => editDelivery(field.key)}
+                      >
+                        {field.label}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
-            </div>
+              )}
 
-            {error && (
-              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-600 text-sm">
-                {error}
-              </div>
-            )}
+              {error && (
+                <div className="co-alert" role="alert">
+                  <AlertTriangle size={14} strokeWidth={1.9} className="mt-0.5 shrink-0" aria-hidden="true" />
+                  <span>{error}</span>
+                </div>
+              )}
 
-            {expired && <div className="sd-theme sd-card p-3 text-sm" role="alert">
-              <strong>Your coupon time has ended.</strong>
-              <p className="my-2">Apply again to check availability. If you already paid, check your orders before trying again.</p>
-              <button className="sd-btn-secondary" type="button" onClick={() => setExpired(false)}>Continue without coupons</button>
-            </div>}
-            {cartBusy && <p role="status" className="text-sm">Updating your cart…</p>}
-            {needsQuote && !current && <p role="status" className="text-sm">Checking prices for your address…</p>}
-            {current?.error && <div className="sd-theme text-sm" role="alert">
-              <p>{current.error}</p>
-              {invalidField
-                ? <button type="button" className="sd-btn-secondary mt-2" onClick={() => editDelivery(invalidField)}>Fix delivery address</button>
-                : <button type="button" className="sd-btn-secondary mt-2" onClick={() => requestPrices(n => n + 1)}>Check again</button>}
-            </div>}
-            <RazorpayButton
-              cartQuote={current?.data?.couponQuote}
-              onPriceChange={() => {
-                if (coupon) api.delete('/coupons/hold/' + coupon.holdId).catch(() => {});
-                setCoupon(null);
-                requestPrices(n => n + 1);
-              }}
-              items={cartItems}
-              shippingAddress={hasPhysical ? address : {}}
-              coupon={coupon}
-              onBusyChange={setPaymentBusy}
-              onReserved={() => setCoupon(current => current && { ...current, paymentStarted: true })}
-              disabled={(needsQuote && !current?.data) || expired || couponBusy || !addressComplete || Boolean(confirmingOrder) || hasUnavailableItems || cartBusy}
-              onSuccess={handlePaymentSuccess}
-              onFailure={(msg) => setError(msg)}
-            />
-            {!addressComplete && (
-              <p className="text-center text-xs text-red-500">
-                Complete the delivery address to continue.
+              {expired && (
+                <div className="co-notice" role="alert">
+                  <strong>Your coupon time has ended.</strong>
+                  <p className="my-1.5" style={{ color: 'var(--sd-text-secondary)' }}>
+                    Apply again to check availability. If you already paid, check your orders first.
+                  </p>
+                  <button className="sd-home-btn-secondary sd-home-btn-xs" type="button" onClick={() => setExpired(false)}>
+                    Continue without coupons
+                  </button>
+                </div>
+              )}
+
+              {cartBusy && (
+                <p role="status" className="co-status m-0">
+                  <Loader2 size={13} className="animate-spin shrink-0" aria-hidden="true" />
+                  <span>Updating your cart…</span>
+                </p>
+              )}
+
+              {needsQuote && !current && (
+                <p role="status" className="co-status m-0">
+                  <Loader2 size={13} className="animate-spin shrink-0" aria-hidden="true" />
+                  <span>Checking prices for your address…</span>
+                </p>
+              )}
+
+              {current?.error && (
+                <div className="co-alert flex-col" role="alert">
+                  <p className="m-0">{current.error}</p>
+                  {invalidField ? (
+                    <button type="button" className="sd-home-btn-secondary sd-home-btn-xs" onClick={() => editDelivery(invalidField)}>
+                      Fix delivery address
+                    </button>
+                  ) : (
+                    <button type="button" className="sd-home-btn-secondary sd-home-btn-xs" onClick={() => requestPrices(n => n + 1)}>
+                      Check again
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <RazorpayButton
+                knobSize={26}
+                trackPadding={3}
+                cartQuote={current?.data?.couponQuote}
+                onPriceChange={() => {
+                  if (coupon) api.delete('/coupons/hold/' + coupon.holdId).catch(() => {});
+                  setCoupon(null);
+                  requestPrices(n => n + 1);
+                }}
+                items={cartItems}
+                shippingAddress={hasPhysical ? address : {}}
+                coupon={coupon}
+                onBusyChange={setPaymentBusy}
+                onReserved={() => setCoupon(currentCoupon => currentCoupon && { ...currentCoupon, paymentStarted: true })}
+                disabled={(needsQuote && !current?.data) || expired || couponBusy || !addressComplete || Boolean(confirmingOrder) || hasUnavailableItems || cartBusy}
+                onSuccess={handlePaymentSuccess}
+                onFailure={(msg) => setError(msg)}
+              />
+
+              <div className="co-promo">
+                <div className="co-promo__head">
+                  <h3 className="co-promo__title">
+                    <Tag size={13} strokeWidth={1.9} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
+                    <span>Promo code</span>
+                  </h3>
+                  {coupon?.coupons?.length > 0 && (
+                    <span className="sd-pill sd-pill--live">
+                      <span className="sd-pill-dot" aria-hidden="true" />
+                      {coupon.coupons.length} applied
+                    </span>
+                  )}
+                </div>
+                {coupon && (
+                  <div className="mb-2.5">
+                    <CouponClock
+                      deadline={coupon.deadline}
+                      onExpire={() => {
+                        setCoupon(null);
+                        setExpired(true);
+                        setError('');
+                      }}
+                    />
+                  </div>
+                )}
+                {suggestedCouponCode && !coupon && (
+                  <p className="mb-2 text-xs" style={{ color: 'var(--sd-text-secondary)' }}>
+                    Apply the suggested code to check it against your cart.
+                  </p>
+                )}
+                <CheckoutCoupons
+                  key={cartKey}
+                  initialCode={suggestedCouponCode}
+                  items={cartItems}
+                  address={hasPhysical ? address : {}}
+                  coupon={coupon}
+                  onChange={data => { setCoupon(data && { ...data, cartKey }); setExpired(false); setError(''); }}
+                  busy={couponBusy}
+                  setBusy={setCouponBusy}
+                  disabled={paymentBusy || !addressComplete || hasUnavailableItems || cartBusy || !!invalidField || !!coupon?.paymentStarted}
+                />
+              </div>
+
+              <p className="co-secure-line">
+                <Lock size={11} strokeWidth={2} aria-hidden="true" />
+                <span>Secured by Razorpay</span>
               </p>
-            )}
-
-            <p className="text-center text-xs text-[var(--text-muted)] flex items-center justify-center gap-1">
-              <FaShieldAlt size={10} className="text-green-500" />
-              Secured by Razorpay - 256-bit SSL encryption
-            </p>
-          </div>
+            </section>
+          </aside>
         </div>
       </div>
+
       {confirmingOrder && <CheckoutConfirmationOverlay />}
     </div>
   );

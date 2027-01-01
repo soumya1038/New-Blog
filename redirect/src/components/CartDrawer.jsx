@@ -8,8 +8,8 @@ import { getGuestCart, saveGuestCart, removeGuestCartItem, updateGuestCartItem }
 import { storeRedirectAfterLogin } from '../utils/authRedirects';
 import { getSafeImageUrl } from '../utils/safeMediaUrls';
 import { getCartProductId, getCartLineKey } from '../utils/cartLine';
-
 import './SellerDashboardLayout.css';
+import '../pages/Home.css';
 import { catalogOptions } from './CatalogPilotLink';
 const testCartProfiles = [
   { option: 'pilot', path: '/catalog-pilot/buyer-preview/cart', checkout: '/checkout/offer-pilot', label: 'Test Offer' },
@@ -186,34 +186,49 @@ function OpenCart({ user, onClose }) {
     <div className="sd-theme text-[var(--sd-text-primary)]">
       {/* Backdrop */}
       <div
-          className="fixed inset-0 bg-black/40 z-40 transition-opacity"
-          onClick={onClose}
-        />
+        className="sd-theme sd-home-notif-backdrop fixed inset-0 z-[55] transition-opacity"
+        onClick={onClose}
+      />
 
       {/* Drawer */}
       <div
-        ref={dialog} aria-hidden={loginPromptOpen || undefined} role="dialog" aria-modal="true" aria-label="Shopping cart" onKeyDown={handleKey}
-        className={`fixed top-0 right-0 h-full w-full max-w-sm z-50 flex flex-col
-          bg-[var(--sd-bg-surface)] border-l border-[var(--sd-border)] shadow-2xl
-          `}
+        ref={dialog}
+        aria-hidden={loginPromptOpen || undefined}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Shopping cart"
+        onKeyDown={handleKey}
+        className="sd-theme fixed top-0 right-0 h-full w-full max-w-sm z-[60] flex flex-col border-l transform transition-transform duration-300 ease-in-out translate-x-0"
+        style={{
+          background: 'var(--sd-bg-surface)',
+          borderColor: 'var(--sd-border-strong)',
+          color: 'var(--sd-text-primary)',
+        }}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-4 border-b border-[var(--sd-border)]">
-          <h2 className="font-bold text-[var(--sd-text-primary)] flex items-center gap-2">
-            <FaShoppingBag className="text-[var(--sd-text-secondary)]" /> Cart
-            <span className="text-xs bg-[var(--sd-bg-soft)] text-[var(--sd-text-primary)] px-1.5 py-0.5 rounded-full font-semibold">
+        <div className="flex items-center justify-between px-4 py-3.5 border-b" style={{ borderColor: 'var(--sd-border)' }}>
+          <h2 className="sd-display text-base font-bold flex items-center gap-2" style={{ color: 'var(--sd-text-primary)', margin: 0 }}>
+            <FaShoppingBag style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" /> Cart
+            <span
+              className="sd-tabular text-[11px] px-1.5 py-0.5 rounded-full font-semibold"
+              style={{
+                background: 'var(--sd-bg-surface-2)',
+                color: 'var(--sd-text-primary)',
+                border: '1px solid var(--sd-border)',
+              }}
+            >
               {reading || readError ? '…' : cart.items.length + testCarts.length}
             </span>
           </h2>
-          <button ref={closeButton} aria-label="Close cart" onClick={onClose} className="p-1.5 rounded-lg hover:bg-[var(--sd-bg-surface-2)] text-[var(--sd-text-secondary)]">
-            <FaTimes size={16} />
+          <button ref={closeButton} type="button" onClick={onClose} className="sd-icon-btn" aria-label="Close cart">
+            <FaTimes size={15} aria-hidden="true" />
           </button>
         </div>
 
         {/* Items */}
         <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
           {testCarts.map(({ path, checkout, label, cart: testCart }) => <section key={path} aria-label={label}
-            className="space-y-2 rounded-lg border border-[var(--sd-border)] p-3">
+            className="space-y-2 rounded-xl border p-3" style={{ borderColor: 'var(--sd-border-strong)', background: 'var(--sd-bg-surface-2)' }}>
             <h3 className="text-sm font-semibold">{label}</h3>
             <p className="break-words">{testCart.title}</p>
             <p className="text-sm">{testCart.quantity} units · {testCartMoney.format(testCart.quantity * testCart.unitPricePaise / 100)}</p>
@@ -222,17 +237,22 @@ function OpenCart({ user, onClose }) {
               <button type="button" className="min-h-11 underline" onClick={() => removeTestCart({ path, cart: testCart })}>Remove test Offer</button>
             </div>
           </section>)}
-          {testCartError && <p role="alert" className="text-sm">{testCartError}</p>}
-          {writeError && <p role="alert">{writeError}</p>}
-          {notice && <p role="status" className="text-sm">{notice}</p>}
+          {testCartError && <p role="alert" className="text-sm m-0" style={{ color: 'var(--sd-danger)' }}>{testCartError}</p>}
+          {writeError && <p role="alert" className="text-sm m-0" style={{ color: 'var(--sd-danger)' }}>{writeError}</p>}
+          {notice && <p role="status" className="text-sm m-0" style={{ color: 'var(--sd-text-secondary)' }}>{notice}</p>}
           {!reading && !readError && device.length > 0 && (
-            <section className="border-b border-[var(--sd-border)] pb-3 text-sm" aria-label="Guest cart">
-              <button type="button" aria-expanded={reviewing} disabled={loading}
-                className="sd-btn-secondary min-h-11 w-full" onClick={() => setReviewing(value => !value)}>
+            <section className="border-b pb-3 text-sm" style={{ borderColor: 'var(--sd-border)' }} aria-label="Guest cart">
+              <button
+                type="button"
+                aria-expanded={reviewing}
+                disabled={loading}
+                className="sd-home-btn-secondary min-h-11 w-full justify-center disabled:opacity-50"
+                onClick={() => setReviewing(value => !value)}
+              >
                 {reviewing ? 'Hide device items' : 'Review items saved on this device'} ({device.length})
               </button>
               {reviewing && <div className="pt-3 space-y-2">
-                <p>Choose what to add to {user.username ? '@' + user.username : 'your account'}.
+                <p className="m-0" style={{ color: 'var(--sd-text-secondary)' }}>Choose what to add to {user.username ? '@' + user.username : 'your account'}.
                   Matching items keep the higher quantity. Current prices apply. Coupons stay on this device.</p>
                 {device.map(row => {
                   const id = getCartProductId(row);
@@ -245,21 +265,33 @@ function OpenCart({ user, onClose }) {
                     <span className="min-w-0 break-words">{row.productId.title || 'Saved item'} × {row.productId.type === 'digital' ? 1 : row.qty}</span>
                   </label>;
                 })}
-                <button className="sd-btn-primary min-h-11 w-full" type="button" onClick={importSelected}
-                  disabled={loading || !selected.length}>Add selected items ({selected.length})</button>
+                <button
+                  className="sd-home-btn-primary min-h-11 w-full justify-center disabled:opacity-50"
+                  type="button"
+                  onClick={importSelected}
+                  disabled={loading || !selected.length}
+                >
+                  Add selected items ({selected.length})
+                </button>
               </div>}
             </section>
           )}
-          {reading ? <p role="status">Loading cart…</p> : readError ? (
-            <div role="alert">Could not load your cart. <button type="button" className="underline" onClick={() => setRetry(n => n + 1)}>Retry</button></div>
+          {reading ? (
+            <p role="status" className="text-sm m-0" style={{ color: 'var(--sd-text-secondary)' }}>Loading cart…</p>
+          ) : readError ? (
+            <div role="alert" className="text-sm" style={{ color: 'var(--sd-danger)' }}>
+              Could not load your cart. <button type="button" className="underline" style={{ color: 'var(--sd-text-primary)' }} onClick={() => setRetry(n => n + 1)}>Retry</button>
+            </div>
           ) : cart.items.length === 0 && !testCarts.length ? (
-            <div className="flex flex-col items-center justify-center h-full gap-3 text-[var(--sd-text-secondary)]">
-              <FaShoppingBag size={44} className="opacity-30" />
-              <p className="text-sm">Your cart is empty</p>
+            <div className="flex flex-col items-center justify-center h-full gap-3" style={{ color: 'var(--sd-text-secondary)' }}>
+              <div className="sd-home-state-icon">
+                <FaShoppingBag size={20} aria-hidden="true" />
+              </div>
+              <p className="text-sm font-medium m-0">Your cart is empty</p>
               <Link
                 to="/marketplace"
                 onClick={onClose}
-                className="text-sm text-[var(--sd-text-secondary)] hover:underline"
+                className="sd-home-btn-secondary sd-home-btn-xs"
               >
                 Browse Marketplace
               </Link>
@@ -275,57 +307,64 @@ function OpenCart({ user, onClose }) {
               const name = p.title || item.titleSnapshot || 'item';
               const safeThumbnail = getSafeImageUrl(p.thumbnail || item.thumbnailSnapshot);
               return (
-                <div key={lineKey} className="flex gap-3">
+                <div key={lineKey} className="flex gap-3 pb-3 border-b last:border-b-0" style={{ borderColor: 'var(--sd-border)' }}>
                   <img
                     src={safeThumbnail || '/image/lekhon_url.png'}
-                    alt={p.title || item.titleSnapshot || "Unavailable product"}
-                    className="w-16 h-16 rounded-xl object-cover bg-[var(--sd-bg-surface-2)] shrink-0"
+                    alt={p.title || item.titleSnapshot || 'Unavailable product'}
+                    className="w-16 h-16 rounded-xl object-cover shrink-0 border"
+                    style={{ background: 'var(--sd-bg-surface-2)', borderColor: 'var(--sd-border)' }}
                     referrerPolicy="no-referrer"
                   />
                   <div className="flex-1 min-w-0">
-                    <p className="text-sm font-medium text-[var(--sd-text-primary)] truncate">
+                    <p className="text-sm font-medium truncate m-0" style={{ color: 'var(--sd-text-primary)' }}>
                       {p.title || item.titleSnapshot}
                     </p>
-                    <p className="text-sm font-bold text-[var(--sd-text-secondary)] mt-0.5">
+                    <p className="text-sm font-semibold mt-0.5 mb-0" style={{ color: 'var(--sd-text-primary)' }}>
                       Rs. {price.toLocaleString('en-IN')}
                     </p>
-                    {item.unavailable && <p className="text-xs text-red-600 dark:text-red-400">Selection or quantity unavailable.</p>}
+                    {item.unavailable && <p className="text-xs mt-0.5 mb-0" style={{ color: 'var(--sd-danger)' }}>Selection or quantity unavailable.</p>}
 
                     {/* Qty controls - physical only */}
                     {p.type === 'physical' && (
                       <div className="flex items-center gap-2 mt-1.5">
                         <button
+                          type="button"
                           aria-label={'Decrease quantity for ' + name}
                           onClick={() => change(item, Math.min(item.qty - 1, maxQty))}
                           disabled={loading || item.qty <= minQty || maxQty < minQty}
-                          className="inline-grid place-items-center min-w-8 min-h-8 rounded-md border border-[var(--sd-border)] hover:bg-[var(--sd-bg-surface-2)] disabled:opacity-40"
+                          className="inline-grid place-items-center min-w-8 min-h-8 rounded-md border disabled:opacity-40"
+                          style={{ borderColor: 'var(--sd-border-strong)', background: 'var(--sd-bg-surface-2)', color: 'var(--sd-text-primary)' }}
                         >
-                          <HiMinus size={12} />
+                          <HiMinus size={12} aria-hidden="true" />
                         </button>
-                        <span className="text-sm w-4 text-center">{item.qty}</span>
+                        <span className="sd-tabular text-sm w-4 text-center">{item.qty}</span>
                         <button
+                          type="button"
                           aria-label={'Increase quantity for ' + name}
                           onClick={() => change(item, item.qty + 1)}
                           disabled={loading || item.unavailable || item.qty >= maxQty}
-                          className="inline-grid place-items-center min-w-8 min-h-8 rounded-md border border-[var(--sd-border)] hover:bg-[var(--sd-bg-surface-2)] disabled:opacity-40"
+                          className="inline-grid place-items-center min-w-8 min-h-8 rounded-md border disabled:opacity-40"
+                          style={{ borderColor: 'var(--sd-border-strong)', background: 'var(--sd-bg-surface-2)', color: 'var(--sd-text-primary)' }}
                         >
-                          <HiPlus size={12} />
+                          <HiPlus size={12} aria-hidden="true" />
                         </button>
-                        {minQty > 1 && <span className="text-[10px] text-[var(--sd-text-secondary)]">Min {minQty}</span>}
+                        {minQty > 1 && <span className="text-[10px]" style={{ color: 'var(--sd-text-muted)' }}>Min {minQty}</span>}
                       </div>
                     )}
                   </div>
                   <div className="shrink-0 text-right">
-                    <p className="text-xs font-bold text-[var(--sd-text-primary)]">
+                    <p className="sd-tabular text-xs font-semibold m-0" style={{ color: 'var(--sd-text-primary)' }}>
                       Rs. {itemTotal.toLocaleString('en-IN')}
                     </p>
                     <button
+                      type="button"
                       aria-label={'Remove ' + name + ' from cart'}
                       onClick={() => change(item)}
                       disabled={loading}
-                      className="mt-1 inline-flex p-1.5 text-[var(--sd-text-secondary)] hover:text-red-500 transition-colors disabled:opacity-40"
+                      className="mt-1 inline-flex p-1.5 rounded-md transition-opacity hover:opacity-80 disabled:opacity-40"
+                      style={{ color: 'var(--sd-danger)' }}
                     >
-                      <FaTrash size={12} />
+                      <FaTrash size={12} aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -336,20 +375,30 @@ function OpenCart({ user, onClose }) {
 
         {/* Footer */}
         {!reading && !readError && cart.items.length > 0 && (
-          <div className="px-4 py-4 border-t border-[var(--sd-border)] space-y-3">
+          <div className="px-4 py-4 border-t space-y-3" style={{ borderColor: 'var(--sd-border)' }}>
             <div className="flex justify-between text-sm">
-              <span className="text-[var(--sd-text-secondary)]">Subtotal</span>
-              <span className="font-bold text-[var(--sd-text-primary)]">
+              <span style={{ color: 'var(--sd-text-secondary)' }}>Subtotal</span>
+              <span className="sd-tabular font-bold" style={{ color: 'var(--sd-text-primary)' }}>
                 Rs. {subtotal.toLocaleString('en-IN')}
               </span>
             </div>
-            {hasPhysical && <p className="text-xs text-[var(--sd-text-secondary)]">Shipping and discounts are confirmed at checkout.</p>}
-            {blocked && <p role="alert">Update or remove unavailable items before checkout.</p>}
+            {hasPhysical && (
+              <p className="text-xs m-0" style={{ color: 'var(--sd-text-secondary)' }}>
+                Shipping and discounts are confirmed at checkout.
+              </p>
+            )}
+            {blocked && (
+              <p role="alert" className="text-xs m-0" style={{ color: 'var(--sd-danger)' }}>
+                Update or remove unavailable items before checkout.
+              </p>
+            )}
             <button
               type="button"
-              ref={proceed} disabled={loading || blocked}
+              ref={proceed}
+              disabled={loading || blocked}
               onClick={proceedToCheckout}
-              className="w-full block text-center py-3 rounded-xl bg-[var(--sd-brand-primary)] hover:bg-[var(--sd-brand-primary-hover)] text-[var(--sd-on-brand)] disabled:opacity-50 font-semibold transition-colors"
+              className="sd-home-btn-primary w-full justify-center disabled:opacity-50"
+              style={{ minHeight: 40 }}
             >
               Proceed to Checkout
             </button>
@@ -357,25 +406,39 @@ function OpenCart({ user, onClose }) {
         )}
       </div>
       {loginPromptOpen && (
-        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-4">
-          <div role="dialog" aria-modal="true" aria-label="Sign in to check out" onKeyDown={e => {
-            if (e.key === 'Escape') guestClose.current.click();
-            if (e.key === 'Tab') {
-              e.preventDefault();
-              const first = guestClose.current;
-              (document.activeElement === first ? first.nextElementSibling : first).focus();
-            }
-          }} className="w-full max-w-sm rounded-2xl border border-[var(--sd-border)] bg-[var(--sd-bg-surface)] p-5 text-center shadow-2xl">
-            <FaShoppingBag size={34} className="mx-auto text-[var(--sd-text-secondary)]" />
-            <h3 className="mt-3 text-lg font-bold text-[var(--sd-text-primary)]">Login to proceed further</h3>
-            <p className="mt-2 text-sm text-[var(--sd-text-secondary)]">
+        <div
+          className="sd-theme sd-home-modal-backdrop fixed inset-0 z-[70] flex items-center justify-center px-4"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) guestClose.current?.click();
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Sign in to check out"
+            onKeyDown={e => {
+              if (e.key === 'Escape') guestClose.current?.click();
+              if (e.key === 'Tab') {
+                e.preventDefault();
+                const first = guestClose.current;
+                (document.activeElement === first ? first.nextElementSibling : first)?.focus();
+              }
+            }}
+            className="sd-home-modal-card w-full max-w-sm text-center"
+          >
+            <div className="sd-home-modal-icon-badge mx-auto mb-3">
+              <FaShoppingBag size={18} aria-hidden="true" />
+            </div>
+            <h3 className="sd-display text-lg font-bold m-0" style={{ color: 'var(--sd-text-primary)' }}>Login to proceed further</h3>
+            <p className="mt-2 text-sm mb-0" style={{ color: 'var(--sd-text-secondary)' }}>
               Your cart is saved on this device. Log in to place the order securely.
             </p>
             <div className="mt-5 flex gap-2">
               <button
                 type="button"
-                ref={guestClose} onClick={() => { setLoginPromptOpen(false); proceed.current?.focus(); }}
-                className="flex-1 rounded-xl border border-[var(--sd-border)] px-4 py-2 text-sm font-semibold text-[var(--sd-text-secondary)] hover:bg-[var(--sd-bg-surface-2)]"
+                ref={guestClose}
+                onClick={() => { setLoginPromptOpen(false); proceed.current?.focus(); }}
+                className="sd-home-btn-secondary flex-1 justify-center"
               >
                 Continue shopping
               </button>
@@ -387,7 +450,7 @@ function OpenCart({ user, onClose }) {
                   storeRedirectAfterLogin('/marketplace?cart=review');
                   navigate('/login');
                 }}
-                className="flex-1 rounded-xl bg-violet-600 px-4 py-2 text-sm font-semibold text-white hover:bg-violet-700"
+                className="sd-home-btn-primary flex-1 justify-center"
               >
                 Login
               </button>

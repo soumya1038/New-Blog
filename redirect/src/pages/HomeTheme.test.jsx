@@ -195,7 +195,6 @@ it('renders /home with seller console theme, dotfield, previous cards, filters, 
   expect(find('.sd-notched-wrap')).toBeNull();
   expect(findAll('.sd-connected-btn').length).toBe(4);
   expect(find('.sd-search-pill input')).toBeTruthy();
-  expect(find('.sd-home-bar__store-pill')?.textContent).toContain('My Store');
   expect(find('.sd-home-bar__badge')?.textContent).toBe('3');
 
   // Filter to articles only via connected radio group
@@ -252,10 +251,12 @@ it('applies seller bottom-nav styling, animated PlusIcon, and user avatar when h
   expect(nav.classList.contains('sd-home-bottom-tabs')).toBe(true);
   expect(find('.mobile-app-bottom-nav__item[aria-current="page"]')?.textContent).toContain('Home');
   expect(findAll('.mobile-app-bottom-nav__item').length).toBe(5);
-  // Custom animated PlusIcon SVG on Create tab, HomeIcon on Home tab, MessageSquareIcon on Chat tab
-  expect(find('a[href="/create"] path[d="M5 12h14"]')).toBeTruthy();
-  expect(find('a[href="/create"] path[d="M12 5v14"]')).toBeTruthy();
+  // Custom animated SquarePenIcon SVG on Create tab, HomeIcon on Home tab, MessageSquareIcon on Chat tab
+  expect(find('.mobile-app-bottom-nav a[href="/create"] path[d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"]')).toBeTruthy();
+  expect(find('.sd-home-bar__center a[href="/create"] path[d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"]')).toBeTruthy();
   expect(find('a[href="/home"] path[d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"]')).toBeTruthy();
+  expect(find('.mobile-app-bottom-nav a[href="/marketplace"] path[d="M4 12.006A1 1 0 0 1 4.994 11H19a1 1 0 0 1 1 1v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"]')).toBeTruthy();
+  expect(find('.sd-home-bar__center a[href="/marketplace"] path[d="M4 12.006A1 1 0 0 1 4.994 11H19a1 1 0 0 1 1 1v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"]')).toBeTruthy();
   expect(find('a[href="/chat"] path[d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"]')).toBeTruthy();
   // Custom animated BellIcon SVG on desktop and mobile navbar notification buttons
   expect(findAll('button[aria-label^="Notifications"] path[d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"]')).toHaveLength(2);
@@ -332,12 +333,15 @@ it('opens HomeNavbar user dropdown and triggers theme toggle and logout handler'
   expect(profileMenu).toBeTruthy();
   expect(profileMenu.querySelector('a[href="/admin"]')).toBeTruthy();
   expect(profileMenu.querySelector('a[href="/profile"]')).toBeTruthy();
+  expect(profileMenu.querySelector('a[href="/news"]')).toBeTruthy();
+  expect(profileMenu.querySelector('a[href="/drafts"]')).toBeTruthy();
+  expect(profileMenu.querySelector('a[href="/seller/dashboard"]')).toBeTruthy();
   expect(profileMenu.querySelector('a[href="/chat"]')).toBeTruthy();
   expect(profileMenu.querySelector('.sd-dropdown-item--danger')?.textContent).toContain('Logout');
 
-  // Verify centered 3-zone navbar order: Marketplace, News, Create Post, My Drafts, My Store
+  // Verify centered 3-zone navbar matches /home bottom nav tabs: Home, Market, Create, Chat
   const centerLinks = [...find('.sd-home-bar__center').children].map((el) => el.getAttribute('href'));
-  expect(centerLinks).toEqual(['/marketplace', '/news', '/create', '/drafts', '/seller/dashboard']);
+  expect(centerLinks).toEqual(['/home', '/marketplace', '/create', '/chat']);
 
   await act(async () => profileMenu.querySelector('.sd-dropdown-item--danger').click());
   expect(onOpenLogout).toHaveBeenCalledTimes(1);
@@ -375,21 +379,22 @@ it('loads notifications inside the glassmorphism popup when signed in without na
   await until(() => find('.sd-home-bar .hidden.md\\:flex button[aria-haspopup="dialog"]'));
 
   await act(async () => find('.sd-home-bar .hidden.md\\:flex button[aria-haspopup="dialog"]').click());
-  await until(() => find('.sd-home-notif-item'));
-  expect(find('.sd-home-notif-item')?.textContent).toContain('meera');
+  await until(() => find('.sd-notif-grouped .sd-notif-group-row'));
+  expect(find('.sd-notif-group-row')?.textContent).toContain('meera');
   expect(find('.sd-home-notif-clear-all-btn')).toBeTruthy();
   expect(router.state.location.pathname).toBe('/home');
 
-  await act(async () => find('.sd-home-notif-item').click());
+  await act(async () => find('.sd-notif-group-row').click());
   expect(api.put).toHaveBeenCalledWith('/social/notifications/notif-1/read');
   expect(router.state.location.pathname).toBe('/home');
 
   // Clearing notification removes immediately and displays Undo bar at bottom; clicking Undo restores it without DELETE
   await act(async () => find('button[aria-label="Clear notification"]').click());
-  expect(find('.sd-home-notif-item')).toBeNull();
+  await until(() => !find('.sd-notif-group-row'));
+  expect(find('.sd-notif-group-row')).toBeNull();
   expect(find('.sd-home-notif-undo')?.textContent).toContain('Undo');
   await act(async () => find('.sd-home-notif-undo button').click());
-  expect(find('.sd-home-notif-item')).toBeTruthy();
+  expect(find('.sd-notif-group-row')).toBeTruthy();
   expect(api.delete).not.toHaveBeenCalled();
 
   // Dismissing and closing popup flushes DELETE immediately
@@ -488,8 +493,8 @@ it('opens a notification target by keyboard without deleting the alert', async (
   api.put.mockResolvedValue({data:{success:true}});
   await mountHome({ homeShell:true, user:sampleUser });
   await act(async () => find('.sd-home-bar button[aria-haspopup="dialog"]').click());
-  await until(() => find('.sd-home-notif-item'));
-  await act(async () => find('.sd-home-notif-item').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true})));
+  await until(() => find('.sd-notif-grouped .sd-notif-group-row'));
+  await act(async () => find('.sd-notif-group-row').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true})));
   expect(router.state.location.pathname).toBe('/blog/b-1');
   expect(api.put).toHaveBeenCalledWith('/social/notifications/n-1/read');
   expect(api.delete).not.toHaveBeenCalled();

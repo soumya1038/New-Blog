@@ -3,11 +3,13 @@ import React, { useContext, useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AuthContext } from '../context/AuthContext';
-import { FaBell, FaSignOutAlt, FaChevronDown, FaBars, FaTimes, FaComments, FaMoon, FaSun, FaStickyNote, FaUserCircle, FaBolt, FaStore, FaNewspaper, FaPlusCircle } from 'react-icons/fa';
+import { FaBell, FaSignOutAlt, FaChevronDown, FaBars, FaTimes, FaComments, FaMoon, FaSun, FaStickyNote, FaUserCircle, FaBolt, FaStore, FaNewspaper } from 'react-icons/fa';
 import LanguageSelector from './LanguageSelector';
 import Avatar from './Avatar';
 import AnimatedLogo from './AnimatedLogo';
 import CatalogSellerNavbar from './CatalogSellerNavbar';
+import { SquarePenIcon } from './icons/SquarePenIcon';
+import { StoreIcon } from './icons/StoreIcon';
 import { useTheme } from '../context/ThemeContext';
 import { getAuthToken } from '../utils/authSession';
 import { buildApiUrl } from '../utils/apiBaseUrl';
@@ -195,7 +197,7 @@ const Navbar = ({ compactSellerListing = false, storefront = false, homeShell = 
                   className="px-5 py-2 rounded-xl font-bold uppercase tracking-[0.05em] transition hover:scale-105 hover:opacity-90 shadow-lg flex items-center gap-1.5"
                   style={{ background: 'linear-gradient(135deg, var(--brand-primary), var(--brand-primary-hover))', color: isDark ? '#ffffff' : '#17130a' }}
                 >
-                  <FaPlusCircle size={14} />
+                  <SquarePenIcon size={14} strokeWidth={2} aria-hidden="true" />
                   {t('Create Post')}
                 </Link>
                 <Link
@@ -228,7 +230,7 @@ const Navbar = ({ compactSellerListing = false, storefront = false, homeShell = 
                     to="/seller/dashboard"
                     className="px-4 py-2 rounded-xl font-semibold text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/30 hover:opacity-90 transition flex items-center gap-1.5 text-sm"
                   >
-                    <FaStore size={14} />
+                    <StoreIcon size={14} strokeWidth={2} aria-hidden="true" />
                     {t('My Store')}
                   </Link>
                 )}
@@ -332,10 +334,10 @@ const Navbar = ({ compactSellerListing = false, storefront = false, homeShell = 
               <>
                 <Link to="/marketplace" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105" title={t('Marketplace')}><FaStore size={16} /></Link>
                 <Link to="/news" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105" title={t('News')}><FaNewspaper size={16} /></Link>
-                <Link to="/create" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105 text-[var(--brand-primary)]" title={t('Create Post')}><FaPlusCircle size={16} /></Link>
+                <Link to="/create" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105 text-[var(--brand-primary)]" title={t('Create Post')}><SquarePenIcon size={16} strokeWidth={2} aria-hidden="true" /></Link>
                 <Link to="/drafts" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105" title={t('My Drafts')}><FaStickyNote size={16} /></Link>
                 {user.isSeller && (
-                  <Link to="/seller/dashboard" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105 text-amber-700 dark:text-amber-300" title={t('My Store')}><FaStore size={16} /></Link>
+                  <Link to="/seller/dashboard" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105 text-amber-700 dark:text-amber-300" title={t('My Store')}><StoreIcon size={16} strokeWidth={2} aria-hidden="true" /></Link>
                 )}
                 <button
                   onClick={toggleTheme}
@@ -427,10 +429,10 @@ const Navbar = ({ compactSellerListing = false, storefront = false, homeShell = 
               <>
                 <Link to="/marketplace" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105" title={t('Marketplace')}><FaStore size={16} /></Link>
                 <Link to="/news" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105" title={t('News')}><FaNewspaper size={16} /></Link>
-                <Link to="/create" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105 text-[var(--brand-primary)]" title={t('Create Post')}><FaPlusCircle size={16} /></Link>
+                <Link to="/create" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105 text-[var(--brand-primary)]" title={t('Create Post')}><SquarePenIcon size={16} strokeWidth={2} aria-hidden="true" /></Link>
                 <Link to="/drafts" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105" title={t('My Drafts')}><FaStickyNote size={16} /></Link>
                 {user.isSeller && (
-                  <Link to="/seller/dashboard" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105 text-amber-700 dark:text-amber-300" title={t('My Store')}><FaStore size={16} /></Link>
+                  <Link to="/seller/dashboard" className="p-2 rounded-xl hover:bg-white/20 backdrop-blur-sm transition-all duration-300 hover:scale-105 text-amber-700 dark:text-amber-300" title={t('My Store')}><StoreIcon size={16} strokeWidth={2} aria-hidden="true" /></Link>
                 )}
                 <button
                   onClick={toggleTheme}

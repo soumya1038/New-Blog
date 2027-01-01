@@ -9,7 +9,6 @@ import {
   FaPlusCircle,
   FaRegBookmark,
   FaRegCommentDots,
-  FaShoppingCart,
   FaShare,
   FaStore,
   FaRetweet,
@@ -17,73 +16,61 @@ import {
   FaWallet,
 } from 'react-icons/fa';
 import {
-  Store,
   User as UserIcon,
+  Wallet,
 } from 'lucide-react';
 import { AuthContext } from '../context/AuthContext';
 import { isRegisteredUser, isSellerUser, requestLoginRequired } from '../utils/authRequired';
 import { getSafeImageUrl } from '../utils/safeMediaUrls';
+import { CartIcon } from './icons/CartIcon';
+import { GroceryIcon } from './icons/GroceryIcon';
 import { HomeIcon } from './icons/HomeIcon';
+import { LayoutDashboardIcon } from './icons/LayoutDashboardIcon';
 import { MessageSquareIcon } from './icons/MessageSquareIcon';
-import { PlusIcon } from './icons/PlusIcon';
+import { PackageIcon } from './icons/PackageIcon';
+import { PackagePlusIcon } from './icons/PackagePlusIcon';
+import { SquarePenIcon } from './icons/SquarePenIcon';
+import { StoreIcon } from './icons/StoreIcon';
+import {
+  MARKETPLACE_TAB_MATCHES,
+  buildHomeTabs,
+  buildMarketplaceTabs as buildMarketplaceNavTabs,
+  normalizeNavPath,
+  pathMatches,
+} from '../utils/navTabs';
 import './SellerDashboardLayout.css';
 import '../pages/Home.css';
 
+const LEGACY_ICON_MAP = {
+  home: FaHome,
+  store: GroceryIcon,
+  'my-store': StoreIcon,
+  create: SquarePenIcon,
+  chat: FaComments,
+  profile: FaUserCircle,
+  cart: CartIcon,
+  orders: PackageIcon,
+  dashboard: LayoutDashboardIcon,
+  earnings: FaWallet,
+};
+
+const attachLegacyIcons = (items) =>
+  items.map((item) => ({ ...item, icon: LEGACY_ICON_MAP[item.iconKey] || FaStore }));
+
 const HOME_OUTLINE_ICON_MAP = {
   '/home': HomeIcon,
-  '/marketplace': Store,
-  '/create': PlusIcon,
+  '/marketplace': GroceryIcon,
+  '/checkout': CartIcon,
+  '/my-orders': PackageIcon,
+  '/seller/dashboard': LayoutDashboardIcon,
+  '/seller/add-product': PackagePlusIcon,
+  '/seller/earnings': Wallet,
+  '/create': SquarePenIcon,
   '/chat': MessageSquareIcon,
   '/profile': UserIcon,
 };
 
-const tabs = [
-  {
-    label: 'Home',
-    ariaLabel: 'Open home workspace',
-    to: '/home',
-    icon: FaHome,
-    matches: ['/home', '/news', '/blog', '/article', '/shorts', '/short-blogs'],
-  },
-  {
-    label: 'Market',
-    ariaLabel: 'Open marketplace',
-    to: '/marketplace',
-    icon: FaStore,
-    matches: ['/marketplace', '/store', '/become-seller', '/seller', '/checkout', '/my-orders', '/order'],
-  },
-  {
-    label: 'Create',
-    ariaLabel: 'Create content',
-    to: '/create',
-    icon: FaPlusCircle,
-    matches: ['/create', '/edit', '/drafts'],
-    primary: true,
-    requiresAuth: true,
-    authMessage: 'Login to create and manage your posts.',
-  },
-  {
-    label: 'Chat',
-    ariaLabel: 'Open chat',
-    to: '/chat',
-    icon: FaComments,
-    matches: ['/chat', '/join-group'],
-    requiresAuth: true,
-    authMessage: 'Login to open chat.',
-  },
-  {
-    label: 'Profile',
-    ariaLabel: 'Open profile',
-    to: '/profile',
-    icon: FaUserCircle,
-    matches: ['/profile', '/user', '/notifications', '/admin'],
-    requiresAuth: true,
-    authMessage: 'Login to access your profile.',
-  },
-];
-
-const pathMatches = (pathname, prefixes) =>
-  prefixes.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
+const tabs = attachLegacyIcons(buildHomeTabs());
 
 const compactCount = (value) => {
   const count = Number(value);
@@ -144,102 +131,18 @@ const buildContentTabs = (pathname) => {
   ];
 };
 
-const buildMarketplaceTabs = (user) => {
-  const username = user?.username ? encodeURIComponent(user.username) : '';
-
-  if (isRegisteredUser(user) && isSellerUser(user)) {
-    return [
-      {
-        label: 'Browse',
-        ariaLabel: 'Browse marketplace products',
-        to: '/marketplace',
-        icon: FaStore,
-        matches: ['/marketplace'],
-      },
-      {
-        label: 'My Store',
-        ariaLabel: 'Open seller store',
-        to: username ? `/store/${username}` : '/seller/dashboard',
-        icon: FaStore,
-        matches: username ? ['/store/' + username] : [],
-      },
-      {
-        label: 'Add',
-        ariaLabel: 'Add marketplace product',
-        to: '/seller/add-product',
-        icon: FaPlusCircle,
-        matches: ['/seller/add-product', '/seller/edit-product'],
-        primary: true,
-      },
-      {
-        label: 'Dashboard',
-        ariaLabel: 'Open seller dashboard',
-        to: '/seller/dashboard',
-        icon: FaChartLine,
-        matches: ['/seller/dashboard'],
-      },
-      {
-        label: 'Earnings',
-        ariaLabel: 'Open seller earnings',
-        to: '/seller/earnings',
-        icon: FaWallet,
-        matches: ['/seller/earnings'],
-      },
-    ];
-  }
-
-  return [
-    {
-      label: 'Home',
-      ariaLabel: 'Open home workspace',
-      to: '/home',
-      icon: FaHome,
-      matches: ['/home'],
-    },
-    {
-      label: 'Browse',
-      ariaLabel: 'Browse marketplace products',
-      to: '/marketplace',
-      icon: FaStore,
-      matches: ['/marketplace'],
-    },
-    {
-      label: 'Cart',
-      ariaLabel: 'Open checkout cart',
-      to: '/checkout',
-      icon: FaShoppingCart,
-      matches: ['/checkout'],
-    },
-    {
-      label: 'Orders',
-      ariaLabel: 'Open my orders',
-      to: '/my-orders',
-      icon: FaBoxOpen,
-      matches: ['/my-orders', '/order'],
-      requiresAuth: true,
-      authMessage: 'Login to view your orders.',
-    },
-    {
-      label: 'Profile',
-      ariaLabel: 'Open profile',
-      to: '/profile',
-      icon: FaUserCircle,
-      matches: ['/profile', '/user', '/notifications'],
-      requiresAuth: true,
-      authMessage: 'Login to access your profile.',
-    },
-  ];
-};
+const buildMarketplaceTabs = (user, pathname) => attachLegacyIcons(buildMarketplaceNavTabs(user, pathname));
 
 const MobileAppNav = ({ homeShell = false }) => {
   const { user } = useContext(AuthContext);
   const location = useLocation();
-  const pathname = (location.pathname || '/').replace(/\/+$/, '') || '/';
+  const pathname = normalizeNavPath(location.pathname);
   const hasRegisteredUser = isRegisteredUser(user);
-  const isMarketplaceContext = pathMatches(pathname, tabs[1].matches);
+  const isMarketplaceCatalogue = pathname === '/marketplace';
+  const isMarketplaceContext = pathMatches(pathname, MARKETPLACE_TAB_MATCHES);
   const contentTabs = buildContentTabs(pathname);
   const isContentMode = contentTabs.length > 0;
-  const marketplaceTabs = isMarketplaceContext && !isContentMode ? buildMarketplaceTabs(user) : [];
+  const marketplaceTabs = isMarketplaceContext && !isContentMode ? buildMarketplaceTabs(user, pathname) : [];
   const primaryTabs = isContentMode ? contentTabs : marketplaceTabs.length > 0 ? marketplaceTabs : tabs;
   const [contentStats, setContentStats] = useState({
     likeCount: null,
@@ -248,8 +151,14 @@ const MobileAppNav = ({ homeShell = false }) => {
   });
   const [profileImageError, setProfileImageError] = useState(false);
   const homeIconRef = useRef(null);
-  const plusIconRef = useRef(null);
+  const squarePenIconRef = useRef(null);
   const chatIconRef = useRef(null);
+  const cartIconRef = useRef(null);
+  const groceryIconRef = useRef(null);
+  const storeIconRef = useRef(null);
+  const packageIconRef = useRef(null);
+  const packagePlusIconRef = useRef(null);
+  const dashboardIconRef = useRef(null);
   const profileImageUrl = hasRegisteredUser ? getSafeImageUrl(user?.profileImage) : '';
 
   useEffect(() => {
@@ -279,7 +188,16 @@ const MobileAppNav = ({ homeShell = false }) => {
     return () => window.removeEventListener('lekhon:content-stats', handleStatsUpdate);
   }, [isContentMode, pathname]);
 
-  const useHomeShellStyle = homeShell && !isContentMode && marketplaceTabs.length === 0;
+  const useHomeShellStyle =
+    !isContentMode &&
+    (isMarketplaceCatalogue ||
+      (homeShell &&
+        (marketplaceTabs.length === 0 ||
+          pathname === '/checkout' ||
+          pathMatches(pathname, ['/marketplace']) ||
+          pathMatches(pathname, ['/store']) ||
+          pathname === '/my-orders' ||
+          pathMatches(pathname, ['/order']))));
 
   const renderTabIcon = (tab, Icon) => {
     if (useHomeShellStyle && tab.to === '/profile' && profileImageUrl && !profileImageError) {
@@ -294,40 +212,82 @@ const MobileAppNav = ({ homeShell = false }) => {
       );
     }
 
+    if (tab.to === '/checkout') {
+      return <CartIcon ref={cartIconRef} size={useHomeShellStyle ? 19 : 20} strokeWidth={useHomeShellStyle ? 1.75 : 2} />;
+    }
+
+    if (tab.iconKey === 'store') {
+      return <GroceryIcon ref={groceryIconRef} size={useHomeShellStyle ? 19 : 20} strokeWidth={useHomeShellStyle ? 1.75 : 2} />;
+    }
+
+    if (tab.iconKey === 'my-store') {
+      return <StoreIcon ref={storeIconRef} size={useHomeShellStyle ? 19 : 20} strokeWidth={useHomeShellStyle ? 1.75 : 2} />;
+    }
+
+    if (tab.iconKey === 'orders') {
+      return <PackageIcon ref={packageIconRef} size={useHomeShellStyle ? 19 : 20} strokeWidth={useHomeShellStyle ? 1.75 : 2} />;
+    }
+
+    if (tab.to === '/seller/add-product') {
+      return <PackagePlusIcon ref={packagePlusIconRef} size={useHomeShellStyle ? 19 : 20} strokeWidth={useHomeShellStyle ? 1.75 : 2} />;
+    }
+
+    if (tab.to === '/seller/dashboard') {
+      return <LayoutDashboardIcon ref={dashboardIconRef} size={useHomeShellStyle ? 19 : 20} strokeWidth={useHomeShellStyle ? 1.75 : 2} />;
+    }
+
     if (useHomeShellStyle && tab.to === '/home') {
       return <HomeIcon ref={homeIconRef} size={19} strokeWidth={1.75} />;
     }
 
     if (useHomeShellStyle && tab.to === '/create') {
-      return <PlusIcon ref={plusIconRef} size={20} strokeWidth={2} />;
+      return <SquarePenIcon ref={squarePenIconRef} size={19} strokeWidth={1.75} />;
     }
 
     if (useHomeShellStyle && tab.to === '/chat') {
       return <MessageSquareIcon ref={chatIconRef} size={19} strokeWidth={1.75} />;
     }
 
-    const iconProps = useHomeShellStyle && HOME_OUTLINE_ICON_MAP[tab.to] ? { size: 19, strokeWidth: 1.75 } : {};
+    const iconProps =
+      useHomeShellStyle && (HOME_OUTLINE_ICON_MAP[tab.to] || tab.iconKey === 'my-store')
+        ? { size: 19, strokeWidth: 1.75 }
+        : {};
     return <Icon {...iconProps} />;
   };
 
   return (
     <nav
-      className={`mobile-app-bottom-nav${useHomeShellStyle ? ' sd-theme sd-home-bottom-tabs' : ''}${pathname.startsWith('/store/') ? ' sd-theme sd-store-tabs' : ''}${isMarketplaceContext && !isContentMode ? ' mobile-app-bottom-nav--marketplace-mode' : ''}${isContentMode ? ' mobile-app-bottom-nav--content-mode' : ''}`}
+      className={`mobile-app-bottom-nav${useHomeShellStyle ? ' sd-theme sd-home-bottom-tabs' : ''}${pathname.startsWith('/store/') ? ' sd-theme sd-store-tabs' : ''}${isMarketplaceContext && !isContentMode && !isMarketplaceCatalogue ? ' mobile-app-bottom-nav--marketplace-mode' : ''}${isContentMode ? ' mobile-app-bottom-nav--content-mode' : ''}`}
       aria-label={isContentMode ? 'Content mobile actions' : isMarketplaceContext ? 'Marketplace mobile navigation' : 'Primary mobile app navigation'}
     >
       <div className="mobile-app-bottom-nav__main">
         {primaryTabs.map((tab) => {
-          const Icon = (useHomeShellStyle && HOME_OUTLINE_ICON_MAP[tab.to]) || tab.icon;
+          const Icon =
+            (useHomeShellStyle && (HOME_OUTLINE_ICON_MAP[tab.to] || (tab.iconKey === 'my-store' ? StoreIcon : null))) ||
+            tab.icon;
           const isActive = tab.matches ? pathMatches(pathname, tab.matches) : false;
-          const animatedIconRef = useHomeShellStyle
-            ? tab.to === '/home'
-              ? homeIconRef
-              : tab.to === '/create'
-              ? plusIconRef
-              : tab.to === '/chat'
-              ? chatIconRef
-              : null
-            : null;
+          const animatedIconRef =
+            tab.to === '/checkout'
+              ? cartIconRef
+              : tab.iconKey === 'store'
+              ? groceryIconRef
+              : tab.iconKey === 'my-store'
+              ? storeIconRef
+              : tab.iconKey === 'orders'
+              ? packageIconRef
+              : tab.to === '/seller/add-product'
+              ? packagePlusIconRef
+              : tab.to === '/seller/dashboard'
+              ? dashboardIconRef
+              : useHomeShellStyle
+              ? tab.to === '/home'
+                ? homeIconRef
+                : tab.to === '/create'
+                ? squarePenIconRef
+                : tab.to === '/chat'
+                ? chatIconRef
+                : null
+              : null;
           const hoverHandlers = animatedIconRef
             ? {
                 onMouseEnter: () => animatedIconRef.current?.startAnimation?.(),

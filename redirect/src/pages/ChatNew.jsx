@@ -20,6 +20,9 @@ import webrtcService from '../services/webrtc';
 // This enables multi-language support for the chat interface
 import { useTranslation } from 'react-i18next';
 import '../styles/camera.css';
+import '../components/SellerDashboardLayout.css';
+import './Home.css';
+import './ChatNew.css';
 import { compressImage } from '../utils/imageCompression';
 import { getSafeImageUrl } from '../utils/safeMediaUrls';
 import { createClientMessageId } from '../utils/clientMessageId';
@@ -2535,7 +2538,7 @@ const ChatNew = () => {
 
   const getGroupAvatar = (group) => {
     const displayName = group?.name || 'Group';
-    return getSafeImageUrl(group?.icon) || `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=0D8ABC&color=fff`;
+    return getSafeImageUrl(group?.icon) || `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=4e5a2a&color=f3efe0`;
   };
 
   const getSafeStatusImage = (status) => getSafeImageUrl(status?.image);
@@ -3083,21 +3086,25 @@ const ChatNew = () => {
 
 
   if (authLoading || (user && loading)) {
-    return <ChatSkeleton />;
+    return (
+      <div className="sd-theme lekhon-chat-page lekhon-chat-page--loading flex min-h-0 overflow-hidden">
+        <ChatSkeleton />
+      </div>
+    );
   }
 
   if (!user) {
     return (
-      <div className="flex h-[calc(100dvh-5rem)] min-h-0 items-center justify-center bg-[var(--background-primary)] px-4">
+      <div className="sd-theme lekhon-chat-page flex min-h-0 items-center justify-center bg-[var(--background-primary)] px-4">
         <div className="max-w-sm text-center">
-          <h2 className="text-2xl font-bold text-[var(--text-primary)]">{t('Sign in to use messages')}</h2>
+          <h2 className="chat-display-title text-2xl font-bold text-[var(--text-primary)]">{t('Sign in to use messages')}</h2>
           <p className="mt-2 text-sm text-[var(--text-secondary)]">
             {t('Please log in again to open your conversations and voice messages.')}
           </p>
           <button
             type="button"
             onClick={() => navigate('/login', { replace: true })}
-            className="mt-5 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-700"
+            className="mt-5 rounded-full bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-blue-700"
           >
             {t('Log in')}
           </button>
@@ -3107,7 +3114,7 @@ const ChatNew = () => {
   }
 
   return (
-    <div className="lekhon-chat-page flex h-[calc(100dvh-5rem)] min-h-0 bg-[var(--background-primary)] overflow-hidden" dir={i18n.dir()} lang={i18n.resolvedLanguage || i18n.language}>
+    <div className="sd-theme lekhon-chat-page flex min-h-0 bg-[var(--background-primary)] overflow-hidden" dir={i18n.dir()} lang={i18n.resolvedLanguage || i18n.language}>
       <ChatMediaViewers
         statuses={selectedUserStatuses}
         statusOpen={showStatusModal}
@@ -3616,12 +3623,12 @@ const ChatNew = () => {
             />
           </>
         ) : (
-          <div className="flex-1 flex items-center justify-center text-[var(--text-secondary)]">
-            <div className="text-center">
-              <div className="w-24 h-24 mx-auto mb-4 bg-[var(--background-secondary)] rounded-full flex items-center justify-center">
-                <FiSearch className="w-12 h-12 text-[var(--text-muted)]" />
+          <div className="chat-empty-pane flex-1 flex items-center justify-center text-[var(--text-secondary)]">
+            <div className="text-center px-6">
+              <div className="w-20 h-20 mx-auto mb-4 bg-[var(--surface-card)] border border-[var(--border-default)] rounded-full flex items-center justify-center">
+                <FiSearch className="w-9 h-9 text-[var(--text-muted)]" />
               </div>
-              <h3 className="text-lg font-medium text-[var(--text-primary)] mb-2">{t('Your Messages')}</h3>
+              <h3 className="chat-display-title text-xl font-semibold text-[var(--text-primary)] mb-2">{t('Your Messages')}</h3>
               <p className="text-sm">{t('Select a conversation or search for someone to start messaging')}</p>
               <button
                 onClick={() => navigate('/policies/messaging-cloud-history')}

@@ -1,0 +1,312 @@
+/* Lekhon Article Detail (/article/:id) — Seller Console v1.1 Design System Adaptation
+ * Mirrors BlogDetail.css (.sd-theme) and reuses SellerDashboardLayout.css tokens.
+ * Zero drop shadows; hierarchy carried by hairline borders and surface steps.
+ */
+
+.lekhon-article-detail-workspace.article-detail-page-custom,
+.dark .lekhon-article-detail-workspace.article-detail-page-custom,
+[data-theme='dark'] .lekhon-article-detail-workspace.article-detail-page-custom {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  min-height: calc(100vh - 56px);
+  min-height: calc(100dvh - 56px);
+  background: var(--sd-bg-page);
+  color: var(--sd-text-primary);
+  font-family: var(--sd-font-sans);
+
+  --sd-accent-ink: #85680d;
+  --sd-accent-soft: color-mix(in srgb, var(--sd-brand-primary) 16%, transparent);
+
+  /* Bridge legacy --article-* and generic theme tokens to Seller Console palette */
+  --article-bg: var(--sd-bg-page);
+  --article-surface: var(--sd-bg-surface);
+  --article-surface-soft: var(--sd-bg-surface-2);
+  --article-ink: var(--sd-text-primary);
+  --article-muted: var(--sd-text-secondary);
+  --article-subtle: var(--sd-text-muted);
+  --article-rule: var(--sd-border);
+  --article-accent: var(--sd-brand-primary);
+  --article-accent-soft: var(--sd-brand-primary);
+  --article-pill: var(--sd-brand-primary);
+
+  --background-primary: var(--sd-bg-page);
+  --background-secondary: var(--sd-bg-surface-2);
+  --surface-card: var(--sd-bg-surface);
+  --surface-elevated: var(--sd-bg-surface-2);
+  --text-primary: var(--sd-text-primary);
+  --text-secondary: var(--sd-text-secondary);
+  --text-muted: var(--sd-text-muted);
+  --border-default: var(--sd-border-strong);
+  --border-subtle: var(--sd-border);
+  --brand-primary: var(--sd-brand-primary);
+  --brand-primary-hover: var(--sd-brand-primary-hover);
+}
+
+html.dark .lekhon-article-detail-workspace.article-detail-page-custom,
+[data-theme='dark'] .lekhon-article-detail-workspace.article-detail-page-custom {
+  --sd-accent-ink: #b9cc78;
+}
+
+.lekhon-article-detail-workspace *,
+.lekhon-article-detail-workspace *::before,
+.lekhon-article-detail-workspace *::after {
+  box-shadow: none !important;
+}
+
+.lekhon-article-detail-workspace .sd-dotfield {
+  z-index: 0;
+}
+
+/* Reading progress bar runs cleanly along top viewport edge */
+.lekhon-article-detail-workspace .reading-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 45;
+  height: 2.5px;
+  background: var(--sd-brand-primary) !important;
+  transition: width 160ms ease;
+}
+
+.lekhon-article-detail-workspace .article-detail-backbar-custom,
+.lekhon-article-detail-workspace .article-detail-shell-custom {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+.lekhon-article-detail-workspace .article-detail-backinner-custom {
+  width: min(1360px, calc(100% - clamp(24px, 4vw, 64px)));
+  margin: 0 auto;
+  padding: 16px 0 10px;
+}
+
+.lekhon-article-detail-workspace .article-detail-backbutton-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--sd-border);
+  background: var(--sd-bg-surface);
+  color: var(--sd-text-secondary);
+  font-family: var(--sd-font-sans);
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.lekhon-article-detail-workspace .article-detail-backbutton-custom:hover {
+  background: var(--sd-bg-surface-2);
+  border-color: var(--sd-border-strong);
+  color: var(--sd-text-primary);
+  transform: none;
+}
+
+/* Main article editorial card & afterword surfaces floating over dotfield */
+.lekhon-article-detail-workspace .article-detail-shell-custom {
+  width: min(1360px, calc(100% - clamp(24px, 4vw, 64px)));
+  margin: 0 auto;
+  padding-bottom: clamp(48px, 6vw, 84px);
+}
+
+.lekhon-article-detail-workspace .article-editorial-layout {
+  border: 1px solid var(--sd-border);
+  border-radius: 16px;
+  background: var(--sd-bg-surface);
+  padding: clamp(18px, 3vw, 38px);
+}
+
+.lekhon-article-detail-workspace .article-editorial-title,
+.lekhon-article-detail-workspace .article-comments-title,
+.lekhon-article-detail-workspace .article-related-heading p {
+  font-family: var(--sd-font-display);
+  letter-spacing: -0.015em;
+  color: var(--sd-text-primary);
+}
+
+.lekhon-article-detail-workspace .article-editorial-title::after {
+  background: var(--sd-brand-primary);
+}
+
+.lekhon-article-detail-workspace .article-editorial-category-pill,
+.lekhon-article-detail-workspace .article-comments-primary-button,
+.lekhon-article-detail-workspace .article-editorial-follow-button:not(.is-following) {
+  background: var(--sd-brand-primary);
+  border-color: var(--sd-brand-primary);
+  color: var(--sd-on-brand);
+}
+
+.lekhon-article-detail-workspace .article-comments-primary-button:hover,
+.lekhon-article-detail-workspace .article-editorial-follow-button:not(.is-following):hover {
+  background: var(--sd-brand-primary-hover);
+  border-color: var(--sd-brand-primary-hover);
+}
+
+.lekhon-article-detail-workspace .article-editorial-body a,
+.lekhon-article-detail-workspace .article-editorial-profile-link {
+  color: var(--sd-accent-ink);
+}
+
+.lekhon-article-detail-workspace .article-editorial-actions button.is-active,
+.lekhon-article-detail-workspace .article-editorial-engagement-rail button.is-active {
+  background: var(--sd-accent-soft);
+  border-color: color-mix(in srgb, var(--sd-brand-primary) 42%, var(--sd-border-strong));
+  color: var(--sd-accent-ink);
+}
+
+.lekhon-article-detail-workspace .article-detail-afterword-custom {
+  margin-top: 20px;
+}
+
+.lekhon-article-detail-workspace .article-related-section,
+.lekhon-article-detail-workspace .article-comments-panel {
+  border: 1px solid var(--sd-border);
+  border-radius: 16px;
+  background: var(--sd-bg-surface);
+  padding: clamp(18px, 2.6vw, 28px);
+}
+
+.lekhon-article-detail-workspace .article-comments-panel {
+  margin-top: 20px;
+}
+
+.lekhon-article-detail-workspace .article-related-card {
+  border: 1px solid var(--sd-border);
+  border-radius: 12px;
+  background: var(--sd-bg-surface);
+}
+
+.lekhon-article-detail-workspace .article-related-card:hover {
+  border-color: var(--sd-border-strong);
+  background: var(--sd-bg-surface-2);
+}
+
+.lekhon-article-detail-workspace .article-comments-textarea,
+.lekhon-article-detail-workspace .article-comments-panel .nb-comment-textarea {
+  background: var(--sd-bg-surface-2);
+  border-color: var(--sd-border-strong);
+  color: var(--sd-text-primary);
+}
+
+.lekhon-article-detail-workspace .article-comments-textarea:focus,
+.lekhon-article-detail-workspace .article-comments-panel .nb-comment-textarea:focus {
+  border-color: var(--sd-brand-primary);
+  outline: none;
+}
+
+.lekhon-article-detail-workspace .article-comments-sort-menu {
+  background: var(--sd-bg-surface);
+  border: 1px solid var(--sd-border-strong);
+  border-radius: 12px;
+}
+
+.lekhon-article-detail-workspace .article-comments-sort-menu button.is-active {
+  background: var(--sd-accent-soft);
+  color: var(--sd-accent-ink);
+}
+
+/* Modals inside /article/:id aligned with sd-home-modal-card */
+.lekhon-article-detail-workspace .theme-modal-overlay {
+  background: rgba(20, 18, 12, 0.56);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+.lekhon-article-detail-workspace .theme-modal-card {
+  background: var(--sd-bg-surface);
+  border: 1px solid var(--sd-border-strong);
+  border-radius: 16px;
+  color: var(--sd-text-primary);
+}
+
+.lekhon-article-detail-workspace .theme-soft-button {
+  background: var(--sd-bg-surface-2);
+  border: 1px solid var(--sd-border-strong);
+  color: var(--sd-text-primary);
+}
+
+.lekhon-article-detail-workspace .article-gift-link-box button,
+.lekhon-article-detail-workspace .article-gift-share-button {
+  background: var(--sd-brand-primary);
+  border-color: var(--sd-brand-primary);
+  color: var(--sd-on-brand);
+}
+
+.lekhon-article-detail-workspace .article-gift-link-box button:hover,
+.lekhon-article-detail-workspace .article-gift-share-button:hover {
+  background: var(--sd-brand-primary-hover);
+  border-color: var(--sd-brand-primary-hover);
+}
+
+@media (max-width: 767px) {
+  .lekhon-article-detail-workspace .article-detail-backinner-custom {
+    width: 100%;
+    padding: 12px 10px 8px;
+  }
+
+  .lekhon-article-detail-workspace .article-detail-shell-custom {
+    width: 100%;
+    padding: 0 8px calc(134px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .lekhon-article-detail-workspace .article-editorial-engagement-rail {
+    position: fixed;
+    z-index: 35;
+    top: auto;
+    right: 12px;
+    left: 12px;
+    bottom: calc(66px + env(safe-area-inset-bottom, 0px));
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 0;
+    min-height: 52px;
+    padding: 6px 6px;
+    border: 1px solid var(--sd-border-strong);
+    border-radius: 16px;
+    background: color-mix(in srgb, var(--sd-bg-surface) 94%, transparent);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    pointer-events: auto;
+  }
+
+  .lekhon-article-detail-workspace .article-editorial-engagement-rail button {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 0;
+    padding: 4px 2px;
+    border: 0;
+    border-right: 1px solid var(--sd-border);
+    border-radius: 0;
+    background: transparent;
+    font-size: 0.6875rem;
+    color: var(--sd-text-secondary);
+    pointer-events: auto;
+  }
+
+  .lekhon-article-detail-workspace .article-editorial-engagement-rail button.is-active {
+    background: var(--sd-accent-soft);
+    border-radius: 10px;
+    color: var(--sd-accent-ink);
+  }
+
+  .lekhon-article-detail-workspace .article-editorial-engagement-rail button:last-child {
+    border-right: 0;
+  }
+
+  .lekhon-article-detail-workspace .article-editorial-engagement-rail svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .lekhon-article-detail-workspace .article-editorial-layout,
+  .lekhon-article-detail-workspace .article-related-section,
+  .lekhon-article-detail-workspace .article-comments-panel {
+    padding: 16px 14px;
+  }
+}

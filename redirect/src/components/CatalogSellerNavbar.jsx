@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { FaBell, FaSearch, FaStore } from 'react-icons/fa';
+import { FaBell, FaSearch } from 'react-icons/fa';
 import Avatar from './Avatar';
+import HomeNotificationsPopup from './HomeNotificationsPopup';
+import { StoreIcon } from './icons/StoreIcon';
 import api from '../services/api';
 
 const actionClass = 'relative grid h-9 w-9 shrink-0 place-items-center rounded-lg hover:bg-[var(--bg-secondary)] focus-visible:outline-2 focus-visible:outline-offset-2';
@@ -21,6 +23,10 @@ export default function CatalogSellerNavbar({ user, unreadCount }) {
   const userId = user?._id || user?.id;
   const [store, setStore] = useState(null);
   const [query, setQuery] = useState('');
+  const [showNotifications, setShowNotifications] = useState(false);
+  useEffect(() => {
+    setShowNotifications(false);
+  }, [userId]);
   useEffect(() => {
     if (!userId || !user?.isSeller) return undefined;
     const controller = new AbortController();
@@ -40,6 +46,7 @@ export default function CatalogSellerNavbar({ user, unreadCount }) {
   };
 
   return (
+    <>
     <nav aria-label="Seller navigation" data-catalog-navbar className="sticky top-0 z-50 border-b border-[var(--border-color)] bg-[var(--bg-card)] text-[var(--text-primary)]">
       <div className="mx-auto grid h-12 max-w-[96rem] grid-cols-[minmax(0,1fr)_auto] items-center gap-2 px-3 sm:px-5 md:grid-cols-[minmax(0,1fr)_minmax(10rem,1fr)_minmax(0,1fr)] md:gap-4">
         <div className="flex min-w-0 items-center gap-2 md:gap-3">
@@ -67,14 +74,29 @@ export default function CatalogSellerNavbar({ user, unreadCount }) {
               <MarketplaceSearch query={query} setQuery={setQuery} onSubmit={search} />
             </div>
           </details>
-          <Link to="/notifications" aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'} title="Notifications" className={actionClass}>
+          <button
+            type="button"
+            onClick={() => setShowNotifications((prev) => !prev)}
+            aria-haspopup="dialog"
+            aria-expanded={showNotifications}
+            aria-label={unreadCount ? `Notifications, ${unreadCount} unread` : 'Notifications'}
+            title="Notifications"
+            className={actionClass}
+          >
             <FaBell size={16} aria-hidden="true" />
             {unreadCount > 0 && <span aria-hidden="true" className="absolute right-0 top-0 rounded-full bg-red-600 px-1 text-[9px] font-semibold text-white">{unreadCount > 9 ? '9+' : unreadCount}</span>}
-          </Link>
-          <Link to="/seller/dashboard" aria-label="My Store" title="My Store" className={actionClass}><FaStore size={16} aria-hidden="true" /></Link>
+          </button>
+          <Link to="/seller/dashboard" aria-label="My Store" title="My Store" className={actionClass}><StoreIcon size={16} strokeWidth={2} aria-hidden="true" /></Link>
           {user && <Link to="/profile" aria-label="Seller profile" title="Seller profile" className={actionClass}><Avatar key={userId} user={user} size="xs" /></Link>}
         </div>
       </div>
     </nav>
+    <HomeNotificationsPopup
+      open={showNotifications}
+      onClose={() => setShowNotifications(false)}
+      user={user}
+      grouped
+    />
+    </>
   );
 }

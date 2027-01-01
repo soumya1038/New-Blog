@@ -5,26 +5,45 @@ import {
   ChevronDown,
   FileText,
   Globe,
+  LayoutDashboard,
   LogOut,
   Menu,
   MessageSquare,
   Moon,
   Newspaper,
+  Package,
   Plus,
   Shield,
   Store,
   Sun,
   User,
+  Wallet,
   X,
 } from 'lucide-react';
 import AnimatedLogo from './AnimatedLogo';
 import Avatar from './Avatar';
 import HomeNotificationsPopup from './HomeNotificationsPopup';
 import { BellIcon } from './icons/BellIcon';
+import { CartIcon } from './icons/CartIcon';
+import { GroceryIcon } from './icons/GroceryIcon';
+import { HomeIcon } from './icons/HomeIcon';
+import { LayoutDashboardIcon } from './icons/LayoutDashboardIcon';
+import { MessageSquareIcon } from './icons/MessageSquareIcon';
+import { PackageIcon } from './icons/PackageIcon';
+import { PackagePlusIcon } from './icons/PackagePlusIcon';
+import { SquarePenIcon } from './icons/SquarePenIcon';
+import { StoreIcon } from './icons/StoreIcon';
 import LanguageSelector from './LanguageSelector';
 import SellerDialog from './seller/SellerDialog';
 import { useTheme } from '../context/ThemeContext';
-import { isRegisteredUser, isSellerUser } from '../utils/authRequired';
+import { isRegisteredUser, isSellerUser, requestLoginRequired } from '../utils/authRequired';
+import {
+  MARKETPLACE_TAB_MATCHES,
+  buildHomeTabs,
+  buildMarketplaceTabs,
+  normalizeNavPath,
+  pathMatches,
+} from '../utils/navTabs';
 import './SellerDashboardLayout.css';
 import '../pages/Home.css';
 
@@ -61,13 +80,33 @@ export default function HomeNavbar({
   const { t, i18n } = useTranslation();
   const { isDark, toggleTheme } = useTheme();
   const location = useLocation();
-  const currentPath = (location.pathname || '/').replace(/\/+$/, '') || '/';
+  const currentPath = normalizeNavPath(location.pathname);
   const [showDropdown, setShowDropdown] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const dropdownRef = useRef(null);
   const desktopBellRef = useRef(null);
   const mobileBellRef = useRef(null);
+  const homeIconRef = useRef(null);
+  const squarePenIconRef = useRef(null);
+  const chatIconRef = useRef(null);
+  const cartIconRef = useRef(null);
+  const groceryIconRef = useRef(null);
+  const storeIconRef = useRef(null);
+  const packageIconRef = useRef(null);
+  const packagePlusIconRef = useRef(null);
+  const dashboardIconRef = useRef(null);
+  const mobileStoreIconRef = useRef(null);
+  const hasRegisteredUser = isRegisteredUser(user);
+  const isSeller = hasRegisteredUser && isSellerUser(user);
+  const isMarketplaceContext = pathMatches(currentPath, MARKETPLACE_TAB_MATCHES);
+  const activeBottomTabs = isMarketplaceContext ? buildMarketplaceTabs(user, currentPath) : buildHomeTabs();
+  const centerTabs = activeBottomTabs.filter((tab) => tab.to !== '/profile');
+  const showMobileStoreShortcut = isSeller && !activeBottomTabs.some((tab) => tab.iconKey === 'my-store');
+  const bottomTabPaths = new Set([
+    ...activeBottomTabs.map((tab) => tab.to),
+    ...(showMobileStoreShortcut ? ['/seller/dashboard'] : []),
+  ]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -99,8 +138,34 @@ export default function HomeNavbar({
     onOpenLogoutModal?.();
   };
 
-  const hasRegisteredUser = isRegisteredUser(user);
-  const isSeller = hasRegisteredUser && isSellerUser(user);
+  const getAnimatedRef = (tab) => {
+    if (tab.iconKey === 'home') return homeIconRef;
+    if (tab.iconKey === 'create') return tab.to === '/seller/add-product' ? packagePlusIconRef : squarePenIconRef;
+    if (tab.iconKey === 'chat') return chatIconRef;
+    if (tab.iconKey === 'cart') return cartIconRef;
+    if (tab.iconKey === 'store') return groceryIconRef;
+    if (tab.iconKey === 'my-store') return storeIconRef;
+    if (tab.iconKey === 'orders') return packageIconRef;
+    if (tab.iconKey === 'dashboard') return dashboardIconRef;
+    return null;
+  };
+
+  const renderCenterIcon = (tab) => {
+    if (tab.iconKey === 'home') return <HomeIcon ref={homeIconRef} size={15} strokeWidth={1.75} />;
+    if (tab.iconKey === 'create') {
+      return tab.to === '/seller/add-product'
+        ? <PackagePlusIcon ref={packagePlusIconRef} size={15} strokeWidth={1.9} />
+        : <SquarePenIcon ref={squarePenIconRef} size={15} strokeWidth={1.75} />;
+    }
+    if (tab.iconKey === 'chat') return <MessageSquareIcon ref={chatIconRef} size={15} strokeWidth={1.75} />;
+    if (tab.iconKey === 'cart') return <CartIcon ref={cartIconRef} size={15} strokeWidth={1.75} />;
+    if (tab.iconKey === 'store') return <GroceryIcon ref={groceryIconRef} size={15} strokeWidth={1.75} />;
+    if (tab.iconKey === 'my-store') return <StoreIcon ref={storeIconRef} size={15} strokeWidth={1.75} />;
+    if (tab.iconKey === 'orders') return <PackageIcon ref={packageIconRef} size={15} strokeWidth={1.75} />;
+    if (tab.iconKey === 'dashboard') return <LayoutDashboardIcon ref={dashboardIconRef} size={15} strokeWidth={1.75} />;
+    if (tab.iconKey === 'earnings') return <Wallet size={15} strokeWidth={1.75} aria-hidden="true" />;
+    return <Store size={15} strokeWidth={1.75} aria-hidden="true" />;
+  };
 
   const toggleNotifications = () => {
     setShowDropdown(false);
@@ -143,64 +208,64 @@ export default function HomeNavbar({
             </Link>
           </div>
 
-          {/* Center Zone (md+): Marketplace · News · Create Post · My Drafts · My Store (sellers) */}
+          {/* Center Zone (md+): mirrors MobileAppNav tabs for the active mode */}
           <div className="hidden md:flex sd-home-bar__center">
-            <Link
-              to="/marketplace"
-              className="sd-store-nav-link"
-              aria-current={currentPath === '/marketplace' ? 'page' : undefined}
-              aria-label={t('Marketplace')}
-              title={t('Marketplace')}
-            >
-              <Store size={15} strokeWidth={1.75} aria-hidden="true" />
-              <span className="hidden lg:inline">{t('Marketplace')}</span>
-            </Link>
-            <Link
-              to="/news"
-              className="sd-store-nav-link"
-              aria-current={currentPath === '/news' ? 'page' : undefined}
-              aria-label={t('News')}
-              title={t('News')}
-            >
-              <Newspaper size={15} strokeWidth={1.75} aria-hidden="true" />
-              <span className="hidden lg:inline">{t('News')}</span>
-            </Link>
-            {user && (
-              <>
-                <Link
-                  to="/create"
-                  className="sd-btn-primary sd-btn-pill-compact sd-home-bar__create-pill"
-                  aria-current={currentPath === '/create' ? 'page' : undefined}
-                  aria-label={t('Create Post')}
-                  title={t('Create Post')}
-                >
-                  <Plus size={14} strokeWidth={2.2} aria-hidden="true" />
-                  <span className="hidden lg:inline">{t('Create Post')}</span>
-                </Link>
-                <Link
-                  to="/drafts"
-                  className="sd-store-nav-link"
-                  aria-current={currentPath === '/drafts' ? 'page' : undefined}
-                  aria-label={t('My Drafts')}
-                  title={t('My Drafts')}
-                >
-                  <FileText size={15} strokeWidth={1.75} aria-hidden="true" />
-                  <span className="hidden lg:inline">{t('My Drafts')}</span>
-                </Link>
-                {isSeller && (
-                  <Link
-                    to="/seller/dashboard"
-                    className="sd-home-bar__store-pill"
-                    aria-current={currentPath === '/seller/dashboard' ? 'page' : undefined}
-                    aria-label={t('My Store')}
-                    title={t('My Store')}
+            {centerTabs.map((tab) => {
+              const isActive = tab.matches ? pathMatches(currentPath, tab.matches) : false;
+              const animatedRef = getAnimatedRef(tab);
+              const className = tab.primary
+                ? 'sd-btn-primary sd-btn-pill-compact sd-home-bar__create-pill'
+                : tab.iconKey === 'my-store'
+                ? 'sd-home-bar__store-pill'
+                : 'sd-store-nav-link';
+              const hoverHandlers = animatedRef
+                ? {
+                    onMouseEnter: () => animatedRef.current?.startAnimation?.(),
+                    onMouseLeave: () => animatedRef.current?.stopAnimation?.(),
+                  }
+                : {};
+              const content = (
+                <>
+                  <span className="inline-flex items-center justify-center shrink-0" aria-hidden="true">
+                    {renderCenterIcon(tab)}
+                  </span>
+                  <span className="hidden lg:inline">{t(tab.label)}</span>
+                </>
+              );
+
+              if (tab.requiresAuth && !hasRegisteredUser) {
+                return (
+                  <button
+                    key={tab.to}
+                    type="button"
+                    className={className}
+                    aria-label={t(tab.label)}
+                    title={t(tab.label)}
+                    {...hoverHandlers}
+                    onClick={() => requestLoginRequired({
+                      message: tab.authMessage,
+                      redirectTo: tab.to,
+                    })}
                   >
-                    <Store size={14} strokeWidth={1.75} aria-hidden="true" />
-                    <span className="hidden lg:inline">{t('My Store')}</span>
-                  </Link>
-                )}
-              </>
-            )}
+                    {content}
+                  </button>
+                );
+              }
+
+              return (
+                <Link
+                  key={tab.to}
+                  to={tab.to}
+                  className={className}
+                  aria-current={isActive ? 'page' : undefined}
+                  aria-label={t(tab.label)}
+                  title={t(tab.label)}
+                  {...hoverHandlers}
+                >
+                  {content}
+                </Link>
+              );
+            })}
           </div>
 
           {/* Right Zone: Theme · Language · Bell · Profile Dropdown (md+) / Seller Store · Bell · Theme · Hamburger (< md) */}
@@ -240,31 +305,55 @@ export default function HomeNavbar({
 
                   {showDropdown && (
                     <div role="menu" className="sd-home-profile-menu">
-                      {reviewer && (
-                        <Link to="/admin/moderation" role="menuitem" onClick={closeMenus} className="sd-dropdown-item">
-                          <Shield size={15} strokeWidth={1.75} aria-hidden="true" />
-                          <span>Moderation</span>
+                      <div className="sd-menu-group">
+                        <p className="sd-menu-section-label">{t('Account')}</p>
+                        <Link to="/profile" role="menuitem" onClick={closeMenus} className="sd-dropdown-item">
+                          <User size={15} strokeWidth={1.75} aria-hidden="true" />
+                          <span>{t('My Profile')}</span>
                         </Link>
-                      )}
-                      {(user.role === 'admin' || user.role === 'coAdmin') && (
-                        <Link to="/admin" role="menuitem" onClick={closeMenus} className="sd-dropdown-item">
-                          <Shield size={15} strokeWidth={1.75} aria-hidden="true" />
-                          <span>{t(user.role === 'coAdmin' ? 'Co-Admin Panel' : 'Admin Panel')}</span>
+                        <Link to="/chat" role="menuitem" onClick={closeMenus} className="sd-dropdown-item">
+                          <MessageSquare size={15} strokeWidth={1.75} aria-hidden="true" />
+                          <span>{t('Chat')}</span>
                         </Link>
+                        {reviewer && (
+                          <Link to="/admin/moderation" role="menuitem" onClick={closeMenus} className="sd-dropdown-item">
+                            <Shield size={15} strokeWidth={1.75} aria-hidden="true" />
+                            <span>Moderation</span>
+                          </Link>
+                        )}
+                        {(user.role === 'admin' || user.role === 'coAdmin') && (
+                          <Link to="/admin" role="menuitem" onClick={closeMenus} className="sd-dropdown-item">
+                            <Shield size={15} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{t(user.role === 'coAdmin' ? 'Co-Admin Panel' : 'Admin Panel')}</span>
+                          </Link>
+                        )}
+                      </div>
+                      <div className="sd-menu-group">
+                        <p className="sd-menu-section-label">{t('Content')}</p>
+                        <Link to="/news" role="menuitem" onClick={closeMenus} className="sd-dropdown-item">
+                          <Newspaper size={15} strokeWidth={1.75} aria-hidden="true" />
+                          <span>{t('News')}</span>
+                        </Link>
+                        <Link to="/drafts" role="menuitem" onClick={closeMenus} className="sd-dropdown-item">
+                          <FileText size={15} strokeWidth={1.75} aria-hidden="true" />
+                          <span>{t('My Drafts')}</span>
+                        </Link>
+                      </div>
+                      {isSeller && (
+                        <div className="sd-menu-group">
+                          <p className="sd-menu-section-label">{t('Seller')}</p>
+                          <Link to="/seller/dashboard" role="menuitem" onClick={closeMenus} className="sd-dropdown-item sd-home-bar__store-link">
+                            <StoreIcon size={15} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{t('My Store')}</span>
+                          </Link>
+                        </div>
                       )}
-                      <Link to="/profile" role="menuitem" onClick={closeMenus} className="sd-dropdown-item">
-                        <User size={15} strokeWidth={1.75} aria-hidden="true" />
-                        <span>{t('My Profile')}</span>
-                      </Link>
-                      <Link to="/chat" role="menuitem" onClick={closeMenus} className="sd-dropdown-item">
-                        <MessageSquare size={15} strokeWidth={1.75} aria-hidden="true" />
-                        <span>{t('Chat')}</span>
-                      </Link>
-                      <hr className="my-1 border-[var(--sd-border)]" />
-                      <button type="button" role="menuitem" onClick={triggerLogout} className="sd-dropdown-item sd-dropdown-item--danger">
-                        <LogOut size={15} strokeWidth={1.75} aria-hidden="true" />
-                        <span>{t('Logout')}</span>
-                      </button>
+                      <div className="sd-menu-group">
+                        <button type="button" role="menuitem" onClick={triggerLogout} className="sd-dropdown-item sd-dropdown-item--danger">
+                          <LogOut size={15} strokeWidth={1.75} aria-hidden="true" />
+                          <span>{t('Logout')}</span>
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -279,15 +368,17 @@ export default function HomeNavbar({
             {/* Mobile (< 768px): Bell, My Store (sellers only), Theme, Hamburger */}
             <div className="flex md:hidden items-center gap-0.5">
               {renderNotificationsButton(18, mobileBellRef)}
-              {isSeller && (
+              {showMobileStoreShortcut && (
                 <Link
                   to="/seller/dashboard"
                   className="sd-icon-btn"
                   style={{ color: 'var(--sd-brand-primary)' }}
                   aria-label={t('My Store')}
                   title={t('My Store')}
+                  onMouseEnter={() => mobileStoreIconRef.current?.startAnimation?.()}
+                  onMouseLeave={() => mobileStoreIconRef.current?.stopAnimation?.()}
                 >
-                  <Store size={18} strokeWidth={1.75} aria-hidden="true" />
+                  <StoreIcon ref={mobileStoreIconRef} size={18} strokeWidth={1.75} aria-hidden="true" />
                 </Link>
               )}
               <button
@@ -344,32 +435,45 @@ export default function HomeNavbar({
               </button>
             </div>
 
-            <Link to="/news" className="sd-dropdown-item" onClick={closeMenus}>
-              <Newspaper size={16} strokeWidth={1.75} aria-hidden="true" />
-              <span>{t('News')}</span>
-            </Link>
+            {(!bottomTabPaths.has('/news') || (user && !bottomTabPaths.has('/drafts'))) && (
+              <div className="sd-menu-group">
+                <p className="sd-menu-section-label">{t('Content')}</p>
+                {!bottomTabPaths.has('/news') && (
+                  <Link to="/news" className="sd-dropdown-item" onClick={closeMenus}>
+                    <Newspaper size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{t('News')}</span>
+                  </Link>
+                )}
+                {user && !bottomTabPaths.has('/drafts') && (
+                  <Link to="/drafts" className="sd-dropdown-item" onClick={closeMenus}>
+                    <FileText size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{t('My Drafts')}</span>
+                  </Link>
+                )}
+              </div>
+            )}
 
             {user ? (
-              <>
-                <Link to="/drafts" className="sd-dropdown-item" onClick={closeMenus}>
-                  <FileText size={16} strokeWidth={1.75} aria-hidden="true" />
-                  <span>{t('My Drafts')}</span>
-                </Link>
-                {reviewer && (
-                  <Link to="/admin/moderation" className="sd-dropdown-item" onClick={closeMenus}>
-                    <Shield size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>Moderation</span>
-                  </Link>
-                )}
-                {(user.role === 'admin' || user.role === 'coAdmin') && (
-                  <Link to="/admin" className="sd-dropdown-item" onClick={closeMenus}>
-                    <Shield size={16} strokeWidth={1.75} aria-hidden="true" />
-                    <span>{t(user.role === 'coAdmin' ? 'Co-Admin Panel' : 'Admin Panel')}</span>
-                  </Link>
-                )}
-              </>
+              (reviewer || user.role === 'admin' || user.role === 'coAdmin') && (
+                <div className="sd-menu-group">
+                  <p className="sd-menu-section-label">{t('Administration')}</p>
+                  {reviewer && (
+                    <Link to="/admin/moderation" className="sd-dropdown-item" onClick={closeMenus}>
+                      <Shield size={16} strokeWidth={1.75} aria-hidden="true" />
+                      <span>Moderation</span>
+                    </Link>
+                  )}
+                  {(user.role === 'admin' || user.role === 'coAdmin') && (
+                    <Link to="/admin" className="sd-dropdown-item" onClick={closeMenus}>
+                      <Shield size={16} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{t(user.role === 'coAdmin' ? 'Co-Admin Panel' : 'Admin Panel')}</span>
+                    </Link>
+                  )}
+                </div>
+              )
             ) : (
-              <>
+              <div className="sd-menu-group">
+                <p className="sd-menu-section-label">{t('Account')}</p>
                 <Link to="/login" className="sd-dropdown-item" onClick={closeMenus}>
                   <User size={16} strokeWidth={1.75} aria-hidden="true" />
                   <span>{t('Login')}</span>
@@ -378,26 +482,28 @@ export default function HomeNavbar({
                   <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
                   <span>{t('Sign Up')}</span>
                 </Link>
-              </>
+              </div>
             )}
 
-            <hr className="my-1.5 border-[var(--sd-border)]" />
+            <div className="sd-menu-group">
+              <p className="sd-menu-section-label">{t('Preferences')}</p>
 
             <label className="sd-dropdown-item">
-              <Globe size={16} strokeWidth={1.75} aria-hidden="true" />
-              <span>{t('Language')}</span>
-              <select
-                className="ml-auto max-w-[55%] rounded-md border border-[var(--sd-border-strong)] bg-[var(--sd-bg-surface)] px-2 py-1 text-xs text-[var(--sd-text-primary)]"
-                value={i18n.language}
-                onChange={(event) => i18n.changeLanguage(event.target.value)}
-              >
-                {LANGUAGES.map((lang) => (
-                  <option key={lang.code} value={lang.code}>
-                    {lang.flag} {lang.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <Globe size={16} strokeWidth={1.75} aria-hidden="true" />
+                <span>{t('Language')}</span>
+                <select
+                  className="ml-auto max-w-[55%] rounded-md border border-[var(--sd-border-strong)] bg-[var(--sd-bg-surface)] px-2 py-1 text-xs text-[var(--sd-text-primary)]"
+                  value={i18n.language}
+                  onChange={(event) => i18n.changeLanguage(event.target.value)}
+                >
+                  {LANGUAGES.map((lang) => (
+                    <option key={lang.code} value={lang.code}>
+                      {lang.flag} {lang.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
 
             {user && (
               <button
@@ -418,6 +524,7 @@ export default function HomeNavbar({
         open={showNotifications}
         onClose={() => setShowNotifications(false)}
         user={user}
+        grouped
       />
 
       {/* Logout confirmation dialog */}

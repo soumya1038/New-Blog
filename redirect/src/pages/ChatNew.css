@@ -1,0 +1,191 @@
+/* Lekhon Chat (/chat) — Seller Console v1.1 Design System Adaptation
+ * Matches light/dark palette tokens from SellerDashboardLayout.css (.sd-theme).
+ * Zero drop shadows; hierarchy carried by hairline borders and surface steps.
+ */
+
+.sd-theme.lekhon-chat-page {
+  height: calc(100vh - 56px);
+  height: calc(100dvh - 56px);
+  min-height: 0;
+  background: var(--sd-bg-page);
+  color: var(--sd-text-primary);
+  font-family: var(--sd-font-sans);
+  --sd-accent-ink: #85680d;
+  --sd-accent-soft: color-mix(in srgb, var(--sd-brand-primary) 16%, transparent);
+  --sd-accent-border: color-mix(in srgb, var(--sd-brand-primary) 42%, var(--sd-border-strong));
+
+  /* Bridge legacy CSS custom properties inside /chat to seller console tokens */
+  --background-primary: var(--sd-bg-page);
+  --background-secondary: var(--sd-bg-surface-2);
+  --background-tertiary: var(--sd-bg-surface-2);
+  --surface-card: var(--sd-bg-surface);
+  --surface-elevated: var(--sd-bg-surface-2);
+  --bg-primary: var(--sd-bg-page);
+  --bg-secondary: var(--sd-bg-surface-2);
+  --bg-card: var(--sd-bg-surface);
+  --text-primary: var(--sd-text-primary);
+  --text-secondary: var(--sd-text-secondary);
+  --text-muted: var(--sd-text-muted);
+  --border-default: var(--sd-border);
+  --border-subtle: var(--sd-border);
+  --border-color: var(--sd-border);
+  --brand-primary: var(--sd-brand-primary);
+}
+
+html.dark .sd-theme.lekhon-chat-page,
+[data-theme='dark'] .sd-theme.lekhon-chat-page {
+  --sd-accent-ink: #b9cc78;
+}
+
+.sd-theme.lekhon-chat-page,
+.sd-theme.lekhon-chat-page *,
+.sd-theme.lekhon-chat-page *::before,
+.sd-theme.lekhon-chat-page *::after {
+  box-shadow: none !important;
+}
+
+.sd-theme.lekhon-chat-page h1,
+.sd-theme.lekhon-chat-page .chat-display-title {
+  font-family: var(--sd-font-display);
+  letter-spacing: -0.015em;
+}
+
+.sd-theme.lekhon-chat-page .chat-sidebar {
+  background: var(--sd-bg-surface);
+  border-color: var(--sd-border);
+}
+
+.sd-theme.lekhon-chat-page .chat-sidebar-search-input {
+  background: var(--sd-bg-surface-2);
+  color: var(--sd-text-primary);
+  border: 1px solid var(--sd-border);
+  border-radius: 999px;
+}
+
+.sd-theme.lekhon-chat-page .chat-sidebar-search-input::placeholder {
+  color: var(--sd-text-muted);
+}
+
+.sd-theme.lekhon-chat-page .chat-sidebar-search-input:focus {
+  border-color: var(--sd-brand-primary);
+  --tw-ring-color: color-mix(in srgb, var(--sd-brand-primary) 45%, transparent);
+}
+
+/* Replace legacy wallpaper with Seller Console dot-grid surface */
+.sd-theme.lekhon-chat-page .chat-messages-background,
+html.dark .sd-theme.lekhon-chat-page .chat-messages-background,
+[data-theme='dark'] .sd-theme.lekhon-chat-page .chat-messages-background,
+.sd-theme.lekhon-chat-page .chat-empty-pane {
+  background-color: var(--sd-bg-page);
+  background-image: radial-gradient(circle, var(--sd-dot) 1.5px, transparent 2px);
+  background-size: 22px 22px;
+}
+
+/* Map legacy blue/purple accent buttons, badges, links, and selection tints */
+.sd-theme.lekhon-chat-page .bg-blue-600,
+.sd-theme.lekhon-chat-page .bg-blue-600.text-white {
+  background-color: var(--sd-brand-primary);
+  color: var(--sd-on-brand);
+}
+
+.sd-theme.lekhon-chat-page .bg-blue-600 svg {
+  color: var(--sd-on-brand);
+}
+
+.sd-theme.lekhon-chat-page .hover\:bg-blue-700:hover {
+  background-color: var(--sd-brand-primary-hover);
+}
+
+.sd-theme.lekhon-chat-page .bg-blue-500\/10,
+.sd-theme.lekhon-chat-page .hover\:bg-blue-500\/10:hover,
+.sd-theme.lekhon-chat-page .hover\:bg-purple-500\/10:hover {
+  background-color: var(--sd-accent-soft);
+}
+
+.sd-theme.lekhon-chat-page .bg-blue-500\/20,
+.sd-theme.lekhon-chat-page .hover\:bg-blue-500\/20:hover,
+.sd-theme.lekhon-chat-page .hover\:bg-blue-200:hover {
+  background-color: color-mix(in srgb, var(--sd-brand-primary) 24%, transparent);
+}
+
+.sd-theme.lekhon-chat-page .text-blue-600,
+.sd-theme.lekhon-chat-page .text-blue-700,
+.sd-theme.lekhon-chat-page .hover\:text-blue-700:hover,
+.sd-theme.lekhon-chat-page .text-purple-600,
+.sd-theme.lekhon-chat-page .hover\:text-purple-700:hover,
+html.dark .sd-theme.lekhon-chat-page .dark\:text-blue-300 {
+  color: var(--sd-accent-ink);
+}
+
+.sd-theme.lekhon-chat-page .border-blue-200,
+.sd-theme.lekhon-chat-page .border-blue-600,
+.sd-theme.lekhon-chat-page .border-purple-200,
+.sd-theme.lekhon-chat-page .hover\:border-blue-500:hover,
+.sd-theme.lekhon-chat-page .hover\:border-purple-500:hover {
+  border-color: var(--sd-accent-border);
+}
+
+.sd-theme.lekhon-chat-page .focus\:ring-blue-500:focus {
+  --tw-ring-color: color-mix(in srgb, var(--sd-brand-primary) 50%, transparent);
+}
+
+/* Outgoing message bubble: solid brand surface with accessible ink in both modes */
+.sd-theme.lekhon-chat-page .bg-gradient-to-br.from-blue-500.to-blue-600 {
+  background-image: none !important;
+  background-color: var(--sd-brand-primary);
+  color: var(--sd-on-brand);
+}
+
+.sd-theme.lekhon-chat-page .bg-gradient-to-br.from-blue-500.to-blue-600.text-white,
+.sd-theme.lekhon-chat-page .bg-gradient-to-br.from-blue-500.to-blue-600 .text-white,
+.sd-theme.lekhon-chat-page .bg-gradient-to-br.from-blue-500.to-blue-600 .text-white\/80,
+.sd-theme.lekhon-chat-page .bg-gradient-to-br.from-blue-500.to-blue-600 .text-white\/70,
+.sd-theme.lekhon-chat-page .bg-gradient-to-br.from-blue-500.to-blue-600 .text-opacity-90,
+.sd-theme.lekhon-chat-page .bg-gradient-to-br.from-blue-500.to-blue-600 .text-opacity-80 {
+  color: var(--sd-on-brand);
+}
+
+.sd-theme.lekhon-chat-page .bg-gradient-to-br.from-blue-500.to-blue-600 .border-white {
+  border-color: color-mix(in srgb, var(--sd-on-brand) 38%, transparent);
+}
+
+.sd-theme.lekhon-chat-page .bg-gradient-to-br.from-blue-500.to-blue-600 .bg-white {
+  background-color: color-mix(in srgb, var(--sd-on-brand) 14%, transparent);
+}
+
+/* Modals and popovers inside /chat */
+.sd-theme.lekhon-chat-page .theme-modal-card {
+  background: var(--sd-bg-surface);
+  border: 1px solid var(--sd-border-strong);
+  border-radius: 16px;
+  color: var(--sd-text-primary);
+}
+
+.sd-theme.lekhon-chat-page .chat-jump-latest {
+  background: var(--sd-bg-surface);
+  border: 1px solid var(--sd-border-strong);
+}
+
+.sd-theme.lekhon-chat-page :where(button, input, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--sd-brand-primary);
+  outline-offset: 2px;
+}
+
+.sd-theme.lekhon-chat-page--loading > div {
+  height: 100%;
+  width: 100%;
+}
+
+@media (max-width: 767px) {
+  .sd-theme.lekhon-chat-page {
+    height: calc(100dvh - 56px - 56px - 18px - env(safe-area-inset-bottom, 0px)) !important;
+    margin: 8px 10px 10px;
+    border: 1px solid var(--sd-border);
+    border-radius: 16px;
+    overflow: hidden;
+  }
+
+  .sd-theme.lekhon-chat-page .chat-jump-latest {
+    bottom: calc(56px + 68px + env(safe-area-inset-bottom, 0px));
+  }
+}

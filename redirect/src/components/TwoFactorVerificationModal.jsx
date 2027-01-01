@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { FaKey, FaMobileAlt, FaShieldAlt, FaTimes } from 'react-icons/fa';
 import { SyncLoader } from 'react-spinners';
+import './SellerDashboardLayout.css';
+import '../pages/Home.css';
 
 const METHOD_COPY = {
   authenticator: {
@@ -102,16 +104,21 @@ const TwoFactorVerificationModal = ({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 theme-modal-overlay flex items-center justify-center z-[80] p-4">
-      <div className="theme-modal-card w-full max-w-md rounded-2xl p-6 shadow-2xl">
+    <div
+      className="sd-theme sd-home-modal-backdrop fixed inset-0 z-[80] flex items-center justify-center p-4"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose?.();
+      }}
+    >
+      <div role="dialog" aria-modal="true" aria-label="Two-factor verification" className="sd-home-modal-card w-full max-w-md">
         <div className="mb-5 flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className="rounded-full bg-blue-100 p-3 text-blue-600 dark:bg-blue-900/30 dark:text-blue-300">
+            <div className="sd-home-modal-icon-badge shrink-0" style={{ width: 40, height: 40 }}>
               <FaShieldAlt />
             </div>
             <div>
-              <h3 className="text-xl font-bold text-[var(--text-primary)]">Two-factor verification</h3>
-              <p className="mt-1 text-sm text-[var(--text-secondary)]">
+              <h3 className="sd-display text-lg font-bold m-0" style={{ color: 'var(--sd-text-primary)' }}>Two-factor verification</h3>
+              <p className="mt-1 text-sm mb-0" style={{ color: 'var(--sd-text-secondary)' }}>
                 Verify to {actionLabel || 'continue'}.
               </p>
             </div>
@@ -119,10 +126,10 @@ const TwoFactorVerificationModal = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full p-2 text-[var(--text-secondary)] hover:bg-[var(--background-secondary)]"
+            className="sd-icon-btn shrink-0"
             aria-label="Close"
           >
-            <FaTimes />
+            <FaTimes size={14} />
           </button>
         </div>
 
@@ -137,11 +144,20 @@ const TwoFactorVerificationModal = ({
                   key={item}
                   type="button"
                   onClick={() => setMethod(item)}
-                  className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2 text-sm font-semibold transition ${
+                  className="flex items-center justify-center gap-2 rounded-full border px-3 py-2 text-xs font-semibold transition"
+                  style={
                     active
-                      ? 'border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-200'
-                      : 'border-[var(--border-default)] text-[var(--text-secondary)] hover:bg-[var(--background-secondary)]'
-                  }`}
+                      ? {
+                          borderColor: 'var(--sd-brand-primary)',
+                          background: 'color-mix(in srgb, var(--sd-brand-primary) 18%, var(--sd-bg-surface))',
+                          color: 'var(--sd-text-primary)',
+                        }
+                      : {
+                          borderColor: 'var(--sd-border-strong)',
+                          background: 'var(--sd-bg-surface)',
+                          color: 'var(--sd-text-secondary)',
+                        }
+                  }
                 >
                   <Icon /> {copy.label}
                 </button>
@@ -150,12 +166,15 @@ const TwoFactorVerificationModal = ({
           </div>
         )}
 
-        <div className="rounded-xl border border-[var(--border-default)] bg-[var(--background-secondary)] p-4">
-          <div className="mb-3 flex items-center gap-2 font-semibold text-[var(--text-primary)]">
-            <SelectedIcon className="text-blue-600" />
+        <div
+          className="rounded-xl border p-4"
+          style={{ borderColor: 'var(--sd-border)', background: 'var(--sd-bg-surface-2)' }}
+        >
+          <div className="mb-2 flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--sd-text-primary)' }}>
+            <SelectedIcon style={{ color: 'var(--sd-brand-primary)' }} />
             {selectedCopy.label}
           </div>
-          <p className="text-sm text-[var(--text-secondary)]">
+          <p className="text-xs m-0" style={{ color: 'var(--sd-text-secondary)' }}>
             {method === 'sms' && maskedSmsPhone
               ? `Code sent to ${maskedSmsPhone}.`
               : selectedCopy.prompt}
@@ -170,28 +189,33 @@ const TwoFactorVerificationModal = ({
             value={code}
             onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
             placeholder="000000"
-            className="mb-3 w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] px-4 py-3 text-center text-2xl tracking-[0.3em] text-[var(--text-primary)] focus:ring-2 focus:ring-blue-500"
+            className="mb-3 w-full rounded-xl border px-4 py-3 text-center text-2xl tracking-[0.3em] outline-none"
+            style={{
+              borderColor: 'var(--sd-border-strong)',
+              background: 'var(--sd-bg-surface)',
+              color: 'var(--sd-text-primary)',
+            }}
             maxLength={6}
             required
             disabled={loadingChallenge}
           />
 
-          {error && <p className="mb-3 text-sm font-semibold text-red-600">{error}</p>}
+          {error && <p className="mb-3 text-sm font-semibold" style={{ color: 'var(--sd-danger)' }}>{error}</p>}
 
-          <div className="flex gap-3">
-            <button
-              type="submit"
-              disabled={loadingChallenge || verifying || code.length < 6}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 py-3 font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-70"
-            >
-              {loadingChallenge || verifying ? <SyncLoader color="#fff" size={7} /> : 'Verify'}
-            </button>
+          <div className="flex gap-2.5">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl px-5 py-3 font-semibold theme-soft-button"
+              className="sd-home-btn-secondary justify-center px-5"
             >
               Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={loadingChallenge || verifying || code.length < 6}
+              className="sd-home-btn-primary flex-1 justify-center"
+            >
+              {loadingChallenge || verifying ? <SyncLoader color="currentColor" size={6} /> : 'Verify'}
             </button>
           </div>
         </form>

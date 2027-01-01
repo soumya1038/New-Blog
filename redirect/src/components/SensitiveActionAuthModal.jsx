@@ -2,6 +2,8 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { FaFingerprint, FaKey, FaShieldAlt, FaTimes } from 'react-icons/fa';
 import { SyncLoader } from 'react-spinners';
 import api from '../services/api';
+import './SellerDashboardLayout.css';
+import '../pages/Home.css';
 
 const createRandomBuffer = (length = 32) => {
   const buffer = new Uint8Array(length);
@@ -155,16 +157,21 @@ const SensitiveActionAuthModal = ({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 theme-modal-overlay flex items-center justify-center z-[75] p-4">
-      <div className="theme-modal-card w-full max-w-md rounded-2xl p-6 shadow-2xl">
+    <div
+      className="sd-theme sd-home-modal-backdrop fixed inset-0 z-[75] flex items-center justify-center p-4"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose?.();
+      }}
+    >
+      <div role="dialog" aria-modal="true" aria-label={title || 'Confirm sensitive action'} className="sd-home-modal-card w-full max-w-md">
         <div className="mb-5 flex items-start justify-between gap-4">
           <div className="flex items-start gap-3">
-            <div className="rounded-full bg-red-100 p-3 text-red-600 dark:bg-red-900/30 dark:text-red-300">
+            <div className="sd-home-modal-icon-badge sd-home-modal-icon-badge--danger shrink-0" style={{ width: 40, height: 40 }}>
               <FaShieldAlt />
             </div>
             <div>
-              <h3 className="text-xl font-bold text-[var(--text-primary)]">{title || 'Confirm sensitive action'}</h3>
-              <p className="mt-1 text-sm text-[var(--text-secondary)]">
+              <h3 className="sd-display text-lg font-bold m-0" style={{ color: 'var(--sd-text-primary)' }}>{title || 'Confirm sensitive action'}</h3>
+              <p className="mt-1 text-sm mb-0" style={{ color: 'var(--sd-text-secondary)' }}>
                 {description || `Verify your account to ${actionLabel || 'continue'}.`}
               </p>
             </div>
@@ -172,32 +179,32 @@ const SensitiveActionAuthModal = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-full p-2 text-[var(--text-secondary)] hover:bg-[var(--background-secondary)]"
+            className="sd-icon-btn shrink-0"
             aria-label="Close"
           >
-            <FaTimes />
+            <FaTimes size={14} />
           </button>
         </div>
 
-        <div className="mb-4 rounded-xl border border-[var(--border-default)] bg-[var(--background-secondary)] p-4">
-          <p className="mb-3 text-sm font-semibold text-[var(--text-primary)]">Human verification</p>
+        <div
+          className="mb-4 rounded-xl border p-4"
+          style={{ borderColor: 'var(--sd-border)', background: 'var(--sd-bg-surface-2)' }}
+        >
+          <p className="mb-3 text-sm font-semibold mt-0" style={{ color: 'var(--sd-text-primary)' }}>Human verification</p>
           {biometricAvailable && (
             <button
               type="button"
               onClick={handleBiometricCheck}
               disabled={biometricLoading || biometricVerified}
-              className={`mb-3 flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2 font-semibold ${
-                biometricVerified
-                  ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300'
-                  : 'bg-blue-600 text-white hover:bg-blue-700'
-              }`}
+              className={`mb-3 w-full justify-center ${biometricVerified ? 'sd-home-btn-secondary' : 'sd-home-btn-primary'}`}
+              style={biometricVerified ? { color: 'var(--sd-success)', borderColor: 'var(--sd-success)' } : undefined}
             >
-              {biometricLoading ? <SyncLoader color="#fff" size={7} /> : <FaFingerprint />}
+              {biometricLoading ? <SyncLoader color="currentColor" size={6} /> : <FaFingerprint />}
               {biometricVerified ? 'Biometric check complete' : 'Use device fingerprint'}
             </button>
           )}
-          {biometricError && <p className="mb-3 text-xs font-semibold text-red-600">{biometricError}</p>}
-          <label className="flex cursor-pointer items-center gap-3 text-sm font-semibold text-[var(--text-primary)]">
+          {biometricError && <p className="mb-3 text-xs font-semibold" style={{ color: 'var(--sd-danger)' }}>{biometricError}</p>}
+          <label className="flex cursor-pointer items-center gap-3 text-sm font-semibold" style={{ color: 'var(--sd-text-primary)' }}>
             <input
               type="checkbox"
               checked={manualHumanVerified}
@@ -206,14 +213,15 @@ const SensitiveActionAuthModal = ({
                 if (event.target.checked) setBiometricVerified(false);
               }}
               className="h-4 w-4"
+              style={{ accentColor: 'var(--sd-brand-primary)' }}
             />
             I am human
           </label>
         </div>
 
         <form onSubmit={handleSubmit}>
-          <label className="mb-2 flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
-            <FaKey className="text-red-600" />
+          <label className="mb-2 flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--sd-text-primary)' }}>
+            <FaKey style={{ color: 'var(--sd-danger)' }} />
             Account password
           </label>
           <input
@@ -224,43 +232,49 @@ const SensitiveActionAuthModal = ({
               setError('');
             }}
             placeholder="Enter your account password"
-            className="mb-3 w-full rounded-xl border border-[var(--border-default)] bg-[var(--surface-card)] px-4 py-3 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:ring-2 focus:ring-red-500"
+            className="mb-3 w-full rounded-xl border px-4 py-2.5 text-sm outline-none"
+            style={{
+              borderColor: 'var(--sd-border-strong)',
+              background: 'var(--sd-bg-surface)',
+              color: 'var(--sd-text-primary)',
+            }}
             required
             autoComplete="current-password"
           />
 
           {attemptsRemaining !== null && (
-            <p className="mb-2 text-sm font-semibold text-[var(--text-secondary)]">
+            <p className="mb-2 text-xs font-semibold" style={{ color: 'var(--sd-text-secondary)' }}>
               {attemptsRemaining > 0
                 ? `${attemptsRemaining} password attempt${attemptsRemaining === 1 ? '' : 's'} remaining today.`
                 : `Password attempts locked${lockedLabel ? ` until ${lockedLabel}` : ''}.`}
             </p>
           )}
-          {error && <p className="mb-3 text-sm font-semibold text-red-600">{error}</p>}
+          {error && <p className="mb-3 text-sm font-semibold" style={{ color: 'var(--sd-danger)' }}>{error}</p>}
           {showForgotPassword && (
             <button
               type="button"
               onClick={onForgotPassword}
-              className="mb-4 text-sm font-semibold text-blue-600 underline underline-offset-2"
+              className="mb-4 text-xs font-semibold underline underline-offset-2"
+              style={{ color: 'var(--sd-text-primary)' }}
             >
               Forgot password?
             </button>
           )}
 
-          <div className="flex gap-3">
-            <button
-              type="submit"
-              disabled={!humanVerified || !password || loading || attemptsRemaining === 0}
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-red-600 px-5 py-3 font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-70"
-            >
-              {loading ? <SyncLoader color="#fff" size={7} /> : 'Continue'}
-            </button>
+          <div className="flex gap-2.5">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl px-5 py-3 font-semibold theme-soft-button"
+              className="sd-home-btn-secondary justify-center px-5"
             >
               Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!humanVerified || !password || loading || attemptsRemaining === 0}
+              className="sd-home-btn-danger flex-1 justify-center"
+            >
+              {loading ? <SyncLoader color="currentColor" size={6} /> : 'Continue'}
             </button>
           </div>
         </form>

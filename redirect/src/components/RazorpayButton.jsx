@@ -25,6 +25,8 @@ const RazorpayButton = ({
   onSuccess,
   onFailure,
   disabled = false,
+  knobSize = SLIDE_KNOB_SIZE,
+  trackPadding = SLIDE_TRACK_PADDING,
 }) => {
   const [loading, setLoading] = useState(false);
   const [sliding, setSliding] = useState(false);
@@ -184,9 +186,9 @@ const RazorpayButton = ({
     const slider = sliderRef.current;
     if (!slider) return;
     const rect = slider.getBoundingClientRect();
-    const maxOffset = Math.max(rect.width - SLIDE_KNOB_SIZE - SLIDE_TRACK_PADDING * 2, 1);
+    const maxOffset = Math.max(rect.width - knobSize - trackPadding * 2, 1);
     const nextOffset = Math.min(
-      Math.max(clientX - rect.left - SLIDE_TRACK_PADDING - SLIDE_KNOB_SIZE / 2, 0),
+      Math.max(clientX - rect.left - trackPadding - knobSize / 2, 0),
       maxOffset
     );
     setSlideState({
@@ -198,7 +200,7 @@ const RazorpayButton = ({
   const startSlide = (event) => {
     if (disabled || loading || !sliderRef.current) return;
     const rect = sliderRef.current.getBoundingClientRect();
-    const currentKnobRight = rect.left + SLIDE_TRACK_PADDING + slideState.offset + SLIDE_KNOB_SIZE + 10;
+    const currentKnobRight = rect.left + trackPadding + slideState.offset + knobSize + 10;
     if (event.clientX > currentKnobRight) return;
 
     event.preventDefault();
@@ -277,8 +279,8 @@ const RazorpayButton = ({
         {slideState.progress >= 0.72 ? 'Release to pay' : 'Slide to pay with Razorpay'}
       </span>
       <span className="lekhon-slide-pay__knob">
-        <FaLock size={14} />
-        <FaChevronRight size={12} />
+        <FaLock size={knobSize <= 28 ? 9 : knobSize < 40 ? 10 : 14} />
+        <FaChevronRight size={knobSize <= 28 ? 8 : knobSize < 40 ? 9 : 12} />
       </span>
     </div>
   );

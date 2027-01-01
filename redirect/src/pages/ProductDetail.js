@@ -3796,35 +3796,77 @@ const ProductDetail = () => {
       )}
 
       {reviewImages.length > 0 && (
-        <dialog ref={buyerPhotosDialogRef} className="pdp-review-photos" aria-labelledby="pdp-review-photo-heading">
+        <dialog ref={buyerPhotosDialogRef} className="sd-theme pdp-review-photos" aria-labelledby="pdp-review-photo-heading">
           <div className="flex items-center justify-between gap-3">
-            <h2 id="pdp-review-photo-heading" className="text-lg font-semibold">Photos from buyers</h2>
-            <form method="dialog"><button className="rounded-lg border border-[var(--border-color)] px-3 py-2">Close</button></form>
+            <h2 id="pdp-review-photo-heading" className="sd-display text-lg font-semibold" style={{ color: 'var(--sd-text-primary)' }}>Photos from buyers</h2>
+            <form method="dialog">
+              <button type="submit" className="sd-home-btn-secondary sd-home-btn-xs">Close</button>
+            </form>
           </div>
           {reviewImages[reviewPhotoIndex] && (
             <img src={reviewImages[reviewPhotoIndex]} alt={`Buyer photo ${reviewPhotoIndex + 1}`} referrerPolicy="no-referrer" />
           )}
           <div className="flex items-center justify-between gap-3">
-            <button type="button" onClick={() => setReviewPhotoIndex(index => (index + reviewImages.length - 1) % reviewImages.length)} disabled={reviewImages.length < 2}>Previous photo</button>
-            <span aria-live="polite">{reviewPhotoIndex + 1} / {reviewImages.length}</span>
-            <button type="button" onClick={() => setReviewPhotoIndex(index => (index + 1) % reviewImages.length)} disabled={reviewImages.length < 2}>Next photo</button>
+            <button
+              type="button"
+              className="sd-home-btn-secondary sd-home-btn-xs"
+              onClick={() => setReviewPhotoIndex(index => (index + reviewImages.length - 1) % reviewImages.length)}
+              disabled={reviewImages.length < 2}
+            >
+              Previous photo
+            </button>
+            <span className="text-xs font-medium" style={{ color: 'var(--sd-text-secondary)' }} aria-live="polite">
+              {reviewPhotoIndex + 1} / {reviewImages.length}
+            </span>
+            <button
+              type="button"
+              className="sd-home-btn-secondary sd-home-btn-xs"
+              onClick={() => setReviewPhotoIndex(index => (index + 1) % reviewImages.length)}
+              disabled={reviewImages.length < 2}
+            >
+              Next photo
+            </button>
           </div>
         </dialog>
       )}
 
       {imageViewerOpen && activeImage && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/75 p-3 sm:p-5 lg:p-6">
-          <div className="relative flex h-full w-full flex-col overflow-hidden rounded-2xl border border-white/15 bg-white text-slate-950 shadow-2xl dark:bg-[#0f1711] dark:text-white lg:h-[68vh] lg:w-[88vw] lg:max-w-[1600px] lg:flex-row">
+        <div
+          className="sd-theme sd-home-modal-backdrop fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-5 lg:p-6"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setImageViewerOpen(false);
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={displayTitle || 'Product image viewer'}
+            className="relative flex h-full w-full flex-col overflow-hidden rounded-2xl border lg:h-[68vh] lg:w-[88vw] lg:max-w-[1600px] lg:flex-row"
+            style={{
+              background: 'var(--sd-bg-surface)',
+              borderColor: 'var(--sd-border-strong)',
+              color: 'var(--sd-text-primary)',
+            }}
+          >
             <button
               type="button"
               onClick={() => setImageViewerOpen(false)}
-              className="absolute right-4 top-4 z-20 grid h-10 w-10 place-items-center rounded-full border border-black/10 bg-white/90 text-slate-900 shadow-lg transition-colors hover:bg-white dark:border-white/15 dark:bg-black/70 dark:text-white dark:hover:bg-black"
+              className="sd-icon-btn absolute right-4 top-4 z-20"
+              style={{
+                width: 36,
+                height: 36,
+                background: 'var(--sd-bg-surface)',
+                border: '1px solid var(--sd-border-strong)',
+              }}
               aria-label="Close image viewer"
             >
-              <FaTimes size={16} />
+              <FaTimes size={15} />
             </button>
 
-            <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto bg-white p-3 sm:p-6 dark:bg-[#0b110d]">
+            <div
+              className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-3 sm:p-6"
+              style={{ background: 'var(--sd-bg-page)' }}
+            >
               <button
                 type="button"
                 onClick={toggleImageViewerZoom}
@@ -3843,18 +3885,29 @@ const ProductDetail = () => {
               </button>
             </div>
 
-            <aside className="shrink-0 border-t border-black/10 bg-white p-4 dark:border-white/10 dark:bg-[#101a12] lg:w-80 lg:border-l lg:border-t-0">
+            <aside
+              className="shrink-0 border-t p-4 lg:w-80 lg:border-l lg:border-t-0"
+              style={{
+                background: 'var(--sd-bg-surface)',
+                borderColor: 'var(--sd-border)',
+              }}
+            >
               <div className="flex items-start gap-3 pr-12 lg:pr-0">
                 <div className="min-w-0 flex-1">
-                  <p className="text-base font-bold leading-snug text-slate-950 dark:text-white">{displayTitle}</p>
-                  <p className="mt-2 text-sm text-slate-500 dark:text-white/60">
+                  <p className="sd-display text-base font-semibold leading-snug" style={{ color: 'var(--sd-text-primary)' }}>{displayTitle}</p>
+                  <p className="mt-2 text-xs font-medium" style={{ color: 'var(--sd-text-secondary)' }}>
                     Number of Images: {selectedVariantImages.length}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={toggleImageViewerZoomFromControl}
-                  className="hidden h-10 w-10 shrink-0 place-items-center rounded-full border border-slate-200 text-slate-700 transition-colors hover:border-violet-300 hover:text-violet-600 dark:border-white/10 dark:text-white/75 dark:hover:border-violet-400 dark:hover:text-violet-300 lg:grid"
+                  className="sd-icon-btn hidden shrink-0 lg:grid"
+                  style={{
+                    width: 36,
+                    height: 36,
+                    border: '1px solid var(--sd-border-strong)',
+                  }}
                   aria-label="Toggle image zoom"
                 >
                   {imageViewerZoomed ? <FaSearchMinus size={13} /> : <FaSearchPlus size={13} />}
@@ -3867,9 +3920,11 @@ const ProductDetail = () => {
                     key={`${img}-${index}`}
                     type="button"
                     onClick={() => selectViewerImage(index)}
-                    className={`h-16 w-16 shrink-0 overflow-hidden rounded-lg border-2 bg-slate-100 transition-colors dark:bg-white/5 lg:h-20 lg:w-full ${
-                      activeImg === index ? 'border-violet-500' : 'border-slate-200 dark:border-white/15'
-                    }`}
+                    className="h-16 w-16 shrink-0 overflow-hidden rounded-lg border-2 transition-colors lg:h-20 lg:w-full"
+                    style={{
+                      background: 'var(--sd-bg-surface-2)',
+                      borderColor: activeImg === index ? 'var(--sd-brand-primary)' : 'var(--sd-border)',
+                    }}
                     aria-label={`Open product image ${index + 1}`}
                   >
                     <img src={img} alt="" className="h-full w-full object-cover" referrerPolicy="no-referrer" />

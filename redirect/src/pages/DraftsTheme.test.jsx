@@ -114,7 +114,7 @@ it('renders /drafts with Seller Console theme, active nav, summary, filters, sea
   await until(() => find('h1.sd-drafts-title'));
 
   expect(find('.sd-theme.lekhon-drafts-workspace')).toBeTruthy();
-  expect(find('.sd-home-bar__center a[href="/drafts"]')?.getAttribute('aria-current')).toBe('page');
+  expect(find('.sd-home-bar__center a[href="/create"]')?.getAttribute('aria-current')).toBe('page');
   expect(find('.mobile-app-bottom-nav.sd-home-bottom-tabs a[href="/create"]')?.getAttribute('aria-current')).toBe('page');
   expect(findAll('.sd-draft-card')).toHaveLength(2);
   expect(findAll('.sd-drafts-summary__val').map((el) => el.textContent)).toEqual(['2', '1', '1', '623']);

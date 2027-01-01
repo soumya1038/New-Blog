@@ -28,6 +28,7 @@ import { captureFrontendException } from './utils/sentry';
 import { isNativeApp } from './utils/nativeApp';
 import { hasAuthToken } from './utils/authSession';
 import { consumeLoginIntroRequest } from './utils/loginIntro';
+import { isMarketNavPath, isProfileNavPath } from './utils/navTabs';
 import { storeRedirectAfterLogin } from './utils/authRedirects';
 
 const Home = lazy(() => import('./pages/Home'));
@@ -167,7 +168,7 @@ const PUBLIC_FOOTER_ROUTES = new Set(['/about', '/privacy', '/terms']);
 const PUBLIC_FOOTER_PREFIXES = ['/help', '/policies', '/safety', '/contact', '/report', '/appeals'];
 const MOBILE_BOTTOM_NAV_FOCUS_ROUTES = new Set([]);
 const MOBILE_BOTTOM_NAV_FOCUS_PREFIXES = [];
-const MOBILE_CONTENT_ACTION_PREFIXES = ['/article'];
+const MOBILE_CONTENT_ACTION_PREFIXES = [];
 const MOBILE_IMMERSIVE_PREFIXES = ['/shorts', '/short-blogs'];
 
 const routeMatchesAnyPrefix = (pathname, prefixes) =>
@@ -187,8 +188,15 @@ function AppContent() {
   const isEditRoute = normalizedPath.startsWith('/edit/');
   const isDraftsRoute = normalizedPath === '/drafts';
   const isBlogRoute = normalizedPath.startsWith('/blog/');
-  const isSellerShellRoute = isHomeRoute || isCreateRoute || isEditRoute || isDraftsRoute || isBlogRoute;
+  const isArticleRoute = normalizedPath.startsWith('/article/');
+  const isCheckoutRoute = normalizedPath === '/checkout';
+  const isChatRoute = normalizedPath === '/chat';
+  const isAuthFlowRoute = AUTH_FLOW_ROUTES.has(normalizedPath);
+  const isSellerShellRoute = isHomeRoute || isCreateRoute || isEditRoute || isDraftsRoute || isBlogRoute || isArticleRoute || isCheckoutRoute || isChatRoute;
+  const isMarketNavRoute = isMarketNavPath(normalizedPath);
+  const isProfileNavRoute = isProfileNavPath(normalizedPath);
   const isStorefront = /^\/store\/[^/]+$/.test(normalizedPath);
+  const isThemedNavRoute = isSellerShellRoute || isMarketNavRoute || isProfileNavRoute || isStorefront || isAuthFlowRoute;
   const isSellerWorkspace = normalizedPath === '/seller/add-product' || normalizedPath === '/seller/dashboard' || normalizedPath === '/seller/earnings';
   const isCatalogSellerListing = normalizedPath === '/seller/add-product' ||
     (process.env.NODE_ENV === 'development' && (normalizedPath === '/seller/catalog-pilot' ||
@@ -567,14 +575,14 @@ function AppContent() {
       <div
         className={`min-h-screen lekhon-app-shell${isSellerShellRoute ? ' lekhon-app-shell--home' : ''}${showMobileBottomNav ? ' lekhon-app-shell--with-mobile-tabs' : ''}${isContentActionRoute ? ' lekhon-app-shell--content-actions' : ''}${isMobileImmersiveRoute ? ' lekhon-app-shell--immersive-view' : ''}`}
       >
-        {!hideGlobalChrome && <Navbar storefront={isStorefront} compactSellerListing={isCatalogSellerListing} homeShell={isSellerShellRoute} />}
+        {!hideGlobalChrome && <Navbar storefront={isStorefront} compactSellerListing={isCatalogSellerListing} homeShell={isThemedNavRoute} />}
         {user && <GlobalGroupCallListener />}
-        {!hideGlobalChrome && !isCatalogSellerListing && !isBlogRoute && location.pathname !== '/chat' && (
-          <ModernChatbotLauncher variant={isSellerShellRoute ? 'seller' : 'default'} />
+        {!hideGlobalChrome && !isCatalogSellerListing && !isBlogRoute && !isArticleRoute && !isCheckoutRoute && location.pathname !== '/chat' && (
+          <ModernChatbotLauncher variant={isThemedNavRoute ? 'seller' : 'default'} />
         )}
         {globalIncomingCall && (
           <IncomingCallModal
-            variant={isSellerShellRoute ? 'seller' : 'default'}
+            variant={isThemedNavRoute ? 'seller' : 'default'}
             caller={globalIncomingCall.caller}
             callType={globalIncomingCall.callType}
             onAccept={handleAcceptGlobalCall}
@@ -582,7 +590,7 @@ function AppContent() {
           />
         )}
         {showSessionExpiredModal && (
-          isSellerShellRoute ? (
+          isThemedNavRoute ? (
             <div className="sd-theme sd-home-modal-backdrop" style={{ zIndex: 70 }}>
               <div role="dialog" aria-modal="true" aria-label="Session Expired" className="sd-home-modal-card text-center">
                 <div className="sd-home-modal-icon-badge sd-home-modal-icon-badge--warn mx-auto mb-4">
@@ -624,10 +632,10 @@ function AppContent() {
           )
         )}
         {guestExpired && (
-          <GuestExpiredModal variant={isSellerShellRoute ? 'seller' : 'default'} onClose={() => setGuestExpired(false)} />
+          <GuestExpiredModal variant={isThemedNavRoute ? 'seller' : 'default'} onClose={() => setGuestExpired(false)} />
         )}
         <UnauthorizedModal
-          variant={isSellerShellRoute ? 'seller' : 'default'}
+          variant={isThemedNavRoute ? 'seller' : 'default'}
           isOpen={authRequiredPrompt.open}
           message={authRequiredPrompt.message}
           redirectTo={authRequiredPrompt.redirectTo}
@@ -746,7 +754,7 @@ function AppContent() {
           </Routes>
         </Suspense>
         {showPublicFooter && <PublicFooter />}
-        {showMobileBottomNav && <MobileAppNav homeShell={isSellerShellRoute} />}
+        {showMobileBottomNav && <MobileAppNav homeShell={isThemedNavRoute} />}
       </div>
     </ErrorBoundary>
   );

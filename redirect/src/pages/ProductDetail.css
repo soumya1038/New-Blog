@@ -522,23 +522,27 @@
 .pdp-review-photos {
   width: min(580px, calc(100% - 24px));
   margin: auto;
-  padding: 16px;
-  border: 1px solid var(--border-color);
-  border-radius: 14px;
-  background: var(--bg-card);
-  color: var(--text-primary);
+  padding: 18px;
+  border: 1px solid var(--sd-border-strong, var(--border-color));
+  border-radius: 16px;
+  background: var(--sd-bg-surface, var(--bg-card));
+  color: var(--sd-text-primary, var(--text-primary));
+  box-shadow: none;
 }
 
 .pdp-review-photos::backdrop {
-  background: rgb(0 0 0 / 65%);
+  background: rgba(24, 22, 16, 0.38);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
 }
 
 .pdp-review-photos img {
   width: 100%;
   height: min(52dvh, 440px);
   margin-block: 12px;
-  border-radius: 8px;
-  background: var(--bg-secondary);
+  border-radius: 12px;
+  border: 1px solid var(--sd-border, var(--border-color));
+  background: var(--sd-bg-surface-2, var(--bg-secondary));
   object-fit: contain;
 }
 

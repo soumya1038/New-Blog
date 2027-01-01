@@ -1,11 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { simulationSite } from '../utils/simulationSite';
 import { Link, useLocation } from 'react-router-dom';
 import {
   Bell,
   ExternalLink,
   HelpCircle,
-  Home,
   Moon,
   MoreHorizontal,
   Package,
@@ -26,6 +25,12 @@ import SellerDialog from './seller/SellerDialog';
 import { useTheme } from '../context/ThemeContext';
 import api from '../services/api';
 import LivingDotfield from './seller/LivingDotfield';
+import HomeNotificationsPopup from './HomeNotificationsPopup';
+import { BellIcon } from './icons/BellIcon';
+import { GroceryIcon } from './icons/GroceryIcon';
+import { HomeIcon } from './icons/HomeIcon';
+import { ListTodoIcon } from './icons/ListTodoIcon';
+import { ShoppingBagIcon } from './icons/ShoppingBagIcon';
 import './SellerDashboardLayout.css';
 
 function SectionBadge({ count, expanded = false }) {
@@ -35,9 +40,9 @@ function SectionBadge({ count, expanded = false }) {
 }
 
 export const sellerSections = [
-  { id: 'home', label: 'Home', icon: Home },
-  { id: 'listings', label: 'Listings', icon: Package },
-  { id: 'orders', label: 'Orders', icon: ShoppingBag },
+  { id: 'home', label: 'Home', icon: HomeIcon },
+  { id: 'listings', label: 'Listings', icon: ListTodoIcon },
+  { id: 'orders', label: 'Orders', icon: ShoppingBagIcon },
   { id: 'pricing', label: 'Pricing & Offers', icon: Tag },
   { id: 'advertising', label: 'Advertising', icon: Megaphone, upcoming: !simulationSite() },
   { id: 'performance', label: 'Performance', icon: Award },
@@ -67,9 +72,9 @@ export function sellerDashboardPath(sectionId) {
 }
 
 const MOBILE_PRIMARY_TABS = [
-  { id: 'home', label: 'Home', icon: Home },
-  { id: 'orders', label: 'Orders', icon: ShoppingBag },
-  { id: 'listings', label: 'Listings', icon: Package },
+  { id: 'home', label: 'Home', icon: HomeIcon },
+  { id: 'orders', label: 'Orders', icon: ShoppingBagIcon },
+  { id: 'listings', label: 'Listings', icon: ListTodoIcon },
 ];
 
 const MOBILE_OVERFLOW_SECTIONS = sellerSections.filter(
@@ -123,6 +128,7 @@ export default function SellerDashboardLayout({
   const activeRailKey = isWide ? railStorageKey : mediumRailKey;
   const railCollapsed = isDesktop && railPreferences[activeRailKey];
   const [moreOpen, setMoreOpen] = useState(false);
+  const [showNotifications, setShowNotifications] = useState(false);
   const [identity, setIdentity] = useState(null);
   const userId = user?._id || user?.id;
   const [notifications, setNotifications] = useState(null);
@@ -134,6 +140,16 @@ export default function SellerDashboardLayout({
     orders: pendingOrdersCount ?? (pendingSummary?.owner === userId ? pendingSummary?.count : 0),
   };
   const badgeCount = id => Number.isSafeInteger(counts[id]) && counts[id] > 0 ? counts[id] : 0;
+  const bellRef = useRef(null);
+  const marketplaceRef = useRef(null);
+  const railHomeRef = useRef(null);
+  const railOrdersRef = useRef(null);
+  const railListingsRef = useRef(null);
+  const tabHomeRef = useRef(null);
+  const tabOrdersRef = useRef(null);
+  const tabListingsRef = useRef(null);
+  const normalizedPath = (location.pathname || '/').replace(/\/+$/, '') || '/';
+  const isCurvedNav = normalizedPath === '/seller/dashboard' || normalizedPath === '/seller/earnings';
 
   const normalizedSection = normalizeSellerSection(section);
   const store = identity?.userId === userId ? identity : null;
@@ -192,26 +208,37 @@ export default function SellerDashboardLayout({
       }
       api.get('/social/notifications/unread-count', { signal, params: { sellerSections: 1 } })
         .then(({ data }) => {
-          if (!signal.aborted) setNotifications({ owner: userId, unreadCount: Number(data?.unreadCount) || 0, sellerSections: data?.sellerSections });
+          if (!signal.aborted) {
+            setNotifications({
+              owner: userId,
+              unreadCount: Number(data?.unreadCount) || 0,
+              sellerSections: data?.sellerSections,
+            });
+          }
         }).catch(() => {});
     };
     refresh();
     window.addEventListener('focus', refresh);
+    window.addEventListener('newNotification', refresh);
     return () => {
-      controller.abort();
+      controller?.abort();
       window.removeEventListener('focus', refresh);
+      window.removeEventListener('newNotification', refresh);
     };
   }, [userId, needsSummary]);
 
   useEffect(() => {
     setMoreOpen(false);
-  }, [normalizedSection, isDesktop]);
+    setShowNotifications(false);
+  }, [normalizedSection, isDesktop, userId]);
 
   const hiddenCount = MOBILE_OVERFLOW_SECTIONS.reduce((sum, item) =>
     item.id === shortcut.id ? sum : sum + badgeCount(item.id), 0);
   const sectionName = (id, label) => badgeCount(id)
     ? label + ', ' + badgeCount(id) + (id === 'orders' ? ' awaiting action' : ' unread')
     : label;
+  const isMedium = isDesktop && !isWide;
+  const showMediumHeadToggle = isMedium && isCurvedNav;
 
   const toggleRail = () => {
     const next = !railCollapsed;
@@ -225,34 +252,52 @@ export default function SellerDashboardLayout({
     <div className="seller-workspace" data-rail-collapsed={railCollapsed ? 'true' : 'false'}>
       <LivingDotfield isDark={isDark} />
       <div className="sd-shell">
-        <aside className="sd-rail" aria-label="Seller console navigation">
+        <aside className={`sd-rail${isCurvedNav ? ' sd-rail--curved' : ''}`} aria-label="Seller console navigation">
           <div className="sd-rail-head">
-            <Link to="/home" className="sd-rail-brand" aria-label="Lekhon home">
-              <img src="/image/lekhon_url.png" alt="" />
-              <span className="sd-rail-brand-text">Lekhon Seller</span>
-            </Link>
-            {isDesktop && (
+            {showMediumHeadToggle && railCollapsed ? (
               <button
                 type="button"
-                className="sd-icon-btn"
+                className="sd-rail-head-toggle"
                 onClick={toggleRail}
                 aria-expanded={!railCollapsed}
                 aria-controls="seller-sections"
-                aria-label={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                title={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
               >
-                {railCollapsed ? (
-                  <PanelLeftOpen size={17} strokeWidth={1.75} />
-                ) : (
-                  <PanelLeftClose size={17} strokeWidth={1.75} />
-                )}
+                <img src="/image/lekhon_url.png" alt="" className="sd-rail-head-logo" />
+                <PanelLeftOpen size={17} strokeWidth={1.75} aria-hidden="true" className="sd-rail-head-expand-icon" />
               </button>
+            ) : (
+              <>
+                <Link to="/home" className="sd-rail-brand" aria-label="Lekhon home">
+                  <img src="/image/lekhon_url.png" alt="" />
+                  <span className="sd-rail-brand-text">Lekhon Seller</span>
+                </Link>
+                {isDesktop && (
+                  <button
+                    type="button"
+                    className="sd-icon-btn"
+                    onClick={toggleRail}
+                    aria-expanded={!railCollapsed}
+                    aria-controls="seller-sections"
+                    aria-label={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                    title={railCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                  >
+                    {railCollapsed ? (
+                      <PanelLeftOpen size={17} strokeWidth={1.75} />
+                    ) : (
+                      <PanelLeftClose size={17} strokeWidth={1.75} />
+                    )}
+                  </button>
+                )}
+              </>
             )}
           </div>
 
           <nav id="seller-sections" className="sd-rail-nav" aria-label="Seller sections">
             {sellerSections.map(({ id, label, icon: Icon, upcoming }) => {
               const isCurrent = normalizedSection === id;
+              const animRef = id === 'home' ? railHomeRef : id === 'orders' ? railOrdersRef : id === 'listings' ? railListingsRef : null;
               return (
                 <Link
                   key={id}
@@ -261,9 +306,11 @@ export default function SellerDashboardLayout({
                   aria-label={sectionName(id, label)}
                   title={upcoming ? label + ' · Coming soon' : label}
                   aria-current={isCurrent ? 'page' : undefined}
+                  onMouseEnter={() => animRef?.current?.startAnimation?.()}
+                  onMouseLeave={() => animRef?.current?.stopAnimation?.()}
                 >
                   <span className="sd-rail-icon">
-                    <Icon size={17} strokeWidth={1.75} aria-hidden="true" />
+                    <Icon ref={animRef || undefined} size={17} strokeWidth={1.75} aria-hidden="true" />
                     {railCollapsed && <SectionBadge count={badgeCount(id)} />}
                   </span>
                   <span className="sd-rail-label" style={{ flex: 1 }}>
@@ -307,7 +354,7 @@ export default function SellerDashboardLayout({
         <div className="sd-main-column">
           {/* Calm Minimal Top Bar */}
           <div className={subNavigation ? 'sd-header-stack' : 'contents'}>
-          <header className="sd-topbar">
+          <header className={`sd-topbar${isCurvedNav ? ' sd-topbar--curved' : ''}`}>
             <div className="sd-topbar-left">
               {!isDesktop && (
                 <Link
@@ -334,25 +381,44 @@ export default function SellerDashboardLayout({
             </div>
 
             <div className="sd-topbar-actions">
-              <Link
-                to="/notifications"
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setShowNotifications((prev) => !prev);
+                }}
+                onMouseEnter={() => isCurvedNav && bellRef.current?.startAnimation?.()}
+                onMouseLeave={() => isCurvedNav && bellRef.current?.stopAnimation?.()}
+                aria-haspopup="dialog"
+                aria-expanded={showNotifications}
                 className="sd-icon-btn relative"
                 aria-label={unreadCount > 0 ? `Notifications, ${unreadCount} unread` : 'Notifications'}
                 title="Notifications"
               >
-                <Bell size={17} strokeWidth={1.75} aria-hidden="true" />
+                {isCurvedNav ? (
+                  <BellIcon ref={bellRef} size={17} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Bell size={17} strokeWidth={1.75} aria-hidden="true" />
+                )}
                 {unreadCount > 0 && (
                   <span
                     aria-hidden="true"
-                    className="sd-tabular absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none text-white"
-                    style={{ background: 'var(--sd-danger)' }}
+                    className={isCurvedNav ? 'sd-home-bar__badge' : 'sd-tabular absolute right-1 top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-semibold leading-none text-white'}
+                    style={isCurvedNav ? undefined : { background: 'var(--sd-danger)' }}
                   >
                     {unreadCount > 9 ? '9+' : unreadCount}
                   </span>
                 )}
-              </Link>
-              <Link to="/marketplace" className="sd-icon-btn" aria-label="Marketplace" title="Marketplace">
-                <Store size={17} strokeWidth={1.75} aria-hidden="true" />
+              </button>
+              <Link
+                to="/marketplace"
+                className="sd-icon-btn"
+                aria-label="Marketplace"
+                title="Marketplace"
+                onMouseEnter={() => marketplaceRef.current?.startAnimation?.()}
+                onMouseLeave={() => marketplaceRef.current?.stopAnimation?.()}
+              >
+                <GroceryIcon ref={marketplaceRef} size={17} strokeWidth={1.75} aria-hidden="true" />
               </Link>
               <button
                 type="button"
@@ -404,6 +470,27 @@ export default function SellerDashboardLayout({
                 </Link>
               )}
             </div>
+            {isCurvedNav && (
+              <svg
+                className="sd-topbar-corner-fillet"
+                width="21"
+                height="21"
+                viewBox="0 0 21 21"
+                aria-hidden="true"
+                focusable="false"
+              >
+                <path
+                  d="M0 0 H21 V0.5 A20.5 20.5 0 0 0 0.5 21 H0 Z"
+                  fill="var(--sd-bg-surface)"
+                />
+                <path
+                  d="M21 0.5 A20.5 20.5 0 0 0 0.5 21"
+                  fill="none"
+                  stroke="var(--sd-border-strong)"
+                  strokeWidth="1"
+                />
+              </svg>
+            )}
           </header>
           {subNavigation}
           </div>
@@ -412,9 +499,10 @@ export default function SellerDashboardLayout({
           <main className={`sd-content${wide ? ' sd-content--wide' : ''}`}>{children}</main>
         </div>
       </div>
-      <nav className="sd-mobile-tabs" aria-label="Mobile seller navigation">
+      <nav className={`sd-mobile-tabs${isCurvedNav ? ' sd-mobile-tabs--curved' : ''}`} aria-label="Mobile seller navigation">
         {[...MOBILE_PRIMARY_TABS, shortcut].map(({ id, label, icon: Icon, upcoming }) => {
           const isCurrent = normalizedSection === id;
+          const animRef = id === 'home' ? tabHomeRef : id === 'orders' ? tabOrdersRef : id === 'listings' ? tabListingsRef : null;
           return (
             <Link
               key={id}
@@ -423,8 +511,10 @@ export default function SellerDashboardLayout({
               aria-label={sectionName(id, label)}
               title={upcoming ? label + ' · Coming soon' : label}
               aria-current={isCurrent ? 'page' : undefined}
+              onMouseEnter={() => animRef?.current?.startAnimation?.()}
+              onMouseLeave={() => animRef?.current?.stopAnimation?.()}
             >
-              <span className="sd-mobile-icon"><Icon size={19} strokeWidth={1.75} aria-hidden="true" /><SectionBadge count={badgeCount(id)} /></span>
+              <span className="sd-mobile-icon"><Icon ref={animRef || undefined} size={19} strokeWidth={1.75} aria-hidden="true" /><SectionBadge count={badgeCount(id)} /></span>
               <span>{label}</span>
             </Link>
           );
@@ -434,7 +524,10 @@ export default function SellerDashboardLayout({
           className={`sd-mobile-tab${moreOpen ? ' sd-mobile-tab--active' : ''}`}
           aria-expanded={moreOpen}
           aria-label={hiddenCount ? 'More seller sections, ' + hiddenCount + ' unread' : 'More seller sections'}
-          onClick={() => setMoreOpen((v) => !v)}
+          onClick={() => {
+            setShowNotifications(false);
+            setMoreOpen((v) => !v);
+          }}
         >
           <span className="sd-mobile-icon"><MoreHorizontal size={19} strokeWidth={1.75} aria-hidden="true" /><SectionBadge count={hiddenCount} /></span>
           <span>More</span>
@@ -465,56 +558,72 @@ export default function SellerDashboardLayout({
                 <X size={18} />
               </button>
             </div>
-            <div className="space-y-1">
-              {MOBILE_OVERFLOW_SECTIONS.filter(s => s.id !== shortcut.id).map(({ id, label, icon: Icon, upcoming }) => (
-                <Link
-                  key={id}
-                  to={sellerDashboardPath(id)}
-                  className="sd-sheet-link"
-                  aria-current={normalizedSection === id ? 'page' : undefined}
-                  onClick={() => setMoreOpen(false)}
-                >
-                  <span className="flex items-center gap-3">
-                    <Icon size={18} strokeWidth={1.75} style={{ color: 'var(--sd-text-secondary)' }} />
-                    <span>{label}</span>{badgeCount(id) > 0 && <span aria-label={badgeCount(id) + ' unread'}><SectionBadge count={badgeCount(id)} /></span>}{upcoming && <small className="sd-soon">Soon</small>}
-                  </span>
-                </Link>
-              ))}
-              {storePath && (
-                <Link
-                  to={storePath}
-                  state={{
-                    fromSellerDashboard: !location.pathname.startsWith('/seller/add-product'),
-                    sellerSection: normalizedSection === 'payouts' ? 'earnings' : normalizedSection,
-                    returnTo,
-                  }}
-                  className="sd-sheet-link"
-                  onClick={() => setMoreOpen(false)}
-                >
-                  <span className="flex items-center gap-3">
-                    <ExternalLink
-                      size={18}
-                      strokeWidth={1.75}
-                      style={{ color: 'var(--sd-text-secondary)' }}
-                    />
-                    <span>View public store</span>
-                  </span>
-                </Link>
-              )}
-              <Link
-                to="/help/article/manage-your-seller-dashboard"
-                className="sd-sheet-link"
-                onClick={() => setMoreOpen(false)}
-              >
-                <span className="flex items-center gap-3">
-                  <HelpCircle size={18} strokeWidth={1.75} style={{ color: 'var(--sd-text-secondary)' }} />
-                  <span>Seller guide</span>
-                </span>
-              </Link>
+            <div>
+              <div className="sd-menu-group">
+                <p className="sd-menu-section-label">Seller tools</p>
+                <div className="space-y-1">
+                  {MOBILE_OVERFLOW_SECTIONS.filter(s => s.id !== shortcut.id).map(({ id, label, icon: Icon, upcoming }) => (
+                    <Link
+                      key={id}
+                      to={sellerDashboardPath(id)}
+                      className="sd-sheet-link"
+                      aria-current={normalizedSection === id ? 'page' : undefined}
+                      onClick={() => setMoreOpen(false)}
+                    >
+                      <span className="flex items-center gap-3">
+                        <Icon size={18} strokeWidth={1.75} style={{ color: 'var(--sd-text-secondary)' }} />
+                        <span>{label}</span>{badgeCount(id) > 0 && <span aria-label={badgeCount(id) + ' unread'}><SectionBadge count={badgeCount(id)} /></span>}{upcoming && <small className="sd-soon">Soon</small>}
+                      </span>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+              <div className="sd-menu-group">
+                <p className="sd-menu-section-label">Store &amp; Help</p>
+                <div className="space-y-1">
+                  {storePath && (
+                    <Link
+                      to={storePath}
+                      state={{
+                        fromSellerDashboard: !location.pathname.startsWith('/seller/add-product'),
+                        sellerSection: normalizedSection === 'payouts' ? 'earnings' : normalizedSection,
+                        returnTo,
+                      }}
+                      className="sd-sheet-link"
+                      onClick={() => setMoreOpen(false)}
+                    >
+                      <span className="flex items-center gap-3">
+                        <ExternalLink
+                          size={18}
+                          strokeWidth={1.75}
+                          style={{ color: 'var(--sd-text-secondary)' }}
+                        />
+                        <span>View public store</span>
+                      </span>
+                    </Link>
+                  )}
+                  <Link
+                    to="/help/article/manage-your-seller-dashboard"
+                    className="sd-sheet-link"
+                    onClick={() => setMoreOpen(false)}
+                  >
+                    <span className="flex items-center gap-3">
+                      <HelpCircle size={18} strokeWidth={1.75} style={{ color: 'var(--sd-text-secondary)' }} />
+                      <span>Seller guide</span>
+                    </span>
+                  </Link>
+                </div>
+              </div>
             </div>
           </div>
         </SellerDialog>
       )}
+      <HomeNotificationsPopup
+        open={showNotifications}
+        onClose={() => setShowNotifications(false)}
+        user={user}
+        grouped
+      />
     </div>
   );
 }

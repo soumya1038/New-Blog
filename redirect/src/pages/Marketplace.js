@@ -18,6 +18,7 @@ import {
 } from '../utils/checkoutAddressStorage';
 import { readSessionJson, writeSessionJson } from '../utils/sessionBackedStorage';
 import { getSafeHttpUrl, getSafeImageUrl } from '../utils/safeMediaUrls';
+import { StoreIcon } from '../components/icons/StoreIcon';
 import { FaBell, FaBolt, FaBookmark, FaBoxOpen, FaCheck, FaChevronDown, FaChevronRight, FaClock, FaExternalLinkAlt, FaFilePdf, FaFilter, FaMapMarkerAlt, FaSearch, FaShoppingBag, FaShoppingCart, FaSpinner, FaStore, FaTag, FaTimes, FaTrash, FaUserCircle, FaWrench } from 'react-icons/fa';
 
 const TYPES = [
@@ -1425,7 +1426,7 @@ const Marketplace = () => {
                           onClick={() => setMarketProfileOpen(false)}
                           className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-secondary)]"
                         >
-                          <FaStore className="text-amber-500" />
+                          <StoreIcon size={15} strokeWidth={2} className="text-amber-500" aria-hidden="true" />
                           <span className="font-medium">My Store</span>
                         </Link>
                         <Link

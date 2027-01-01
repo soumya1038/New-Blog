@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import api from '../services/api';
 import socketService from '../services/socket';
 import { AuthContext } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import SafeMarkdown from '../components/SafeMarkdown';
 import {
   FaArrowLeft,
@@ -46,6 +47,10 @@ import Avatar from '../components/Avatar';
 import EnhancedComment from '../components/EnhancedComment';
 import SEOHead from '../components/SEOHead';
 import StatusViewer from '../components/StatusViewer';
+import LivingDotfield from '../components/seller/LivingDotfield';
+import '../components/SellerDashboardLayout.css';
+import './Home.css';
+import './ArticleDetails.css';
 import { bumpReplyCount, removeCommentFromReplyMap, updateCommentsById, updateReplyMapById } from '../utils/commentTree';
 import TwoFactorVerificationModal from '../components/TwoFactorVerificationModal';
 import SensitiveActionAuthModal from '../components/SensitiveActionAuthModal';
@@ -711,8 +716,9 @@ const SkeletonBlock = ({ className = '' }) => (
   <span className={`article-skeleton-block ${className}`} aria-hidden="true" />
 );
 
-const ArticleDetailSkeleton = () => (
-  <div className="article-detail-page-custom article-detail-loading-page" style={{ minHeight: '100vh' }}>
+const ArticleDetailSkeleton = ({ isDark = false }) => (
+  <div className="sd-theme lekhon-article-detail-workspace article-detail-page-custom article-detail-loading-page">
+    <LivingDotfield isDark={isDark} />
     <div className="reading-progress article-skeleton-progress" />
     <div className="article-skeleton-screen-reader" role="status" aria-live="polite">
       Loading article
@@ -870,6 +876,7 @@ const ArticleDetailSkeleton = () => (
 
 const ArticleDetails = () => {
   const { t } = useTranslation();
+  const { isDark } = useTheme();
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useContext(AuthContext);
@@ -1615,7 +1622,7 @@ const ArticleDetails = () => {
           image={seoImage}
           type="article"
         />
-        <ArticleDetailSkeleton />
+        <ArticleDetailSkeleton isDark={isDark} />
       </>
     );
   }
@@ -1644,11 +1651,24 @@ const ArticleDetails = () => {
         image={seoImage}
         type="article"
       />
-      <div className="article-detail-page-custom" style={{ minHeight: '100vh' }}>
+      <div className="sd-theme lekhon-article-detail-workspace article-detail-page-custom">
+        <LivingDotfield isDark={isDark} />
         {/* Reading Progress Bar */}
         <div className="reading-progress"
-          style={{ width:`${progress}%`, background:'linear-gradient(90deg, var(--article-accent), var(--article-accent-soft))' }} />
-        <Toaster />
+          style={{ width:`${progress}%` }} />
+        <Toaster
+          toastOptions={{
+            style: {
+              background: 'var(--sd-bg-surface)',
+              color: 'var(--sd-text-primary)',
+              border: '1px solid var(--sd-border-strong)',
+              borderRadius: '12px',
+              boxShadow: 'none',
+              fontFamily: 'var(--sd-font-sans)',
+              fontSize: '0.84rem',
+            },
+          }}
+        />
         
         <div className="article-detail-backbar-custom">
         <div className="article-detail-backinner-custom">
@@ -1912,6 +1932,7 @@ const ArticleDetails = () => {
         )}
         {showAuthorStatusViewer && article.author?.statuses?.length > 0 && (
           <StatusViewer
+            variant="seller"
             statuses={article.author.statuses}
             initialIndex={0}
             onClose={() => setShowAuthorStatusViewer(false)}

@@ -703,7 +703,7 @@ it.each([shop, { _id: 'buyer', username: 'shop' }, { _id: 'second', isSeller: tr
   expect(button('Add banner')).toBeUndefined();
   expect(find('input[type=file]')).toBeNull();
   expect(document.body.textContent).not.toContain('Store banner guide');
-  const link = user?.isSeller ? '/seller/dashboard' : '/checkout';
+  const link = user === shop ? '/seller/dashboard' : '/checkout';
   expect(find('.sd-store-bar a[href="' + link + '"]')).toBeTruthy();
   expect(find('.sd-store-tabs a[href="' + link + '"]')).toBeTruthy();
   await click(find('[aria-label="Open store menu"]'));

@@ -143,11 +143,22 @@ html.dark .lekhon-app-shell--home,
   white-space: nowrap;
 }
 
+.sd-home-bar__center .sd-store-nav-link,
+.sd-home-bar__center .sd-btn-primary,
+.sd-home-bar__center .sd-home-bar__store-pill {
+  cursor: pointer;
+}
+
 .sd-home-bar__center .sd-store-nav-link[aria-current='page'] {
   background: var(--sd-bg-surface-2);
   color: var(--sd-text-primary);
   border-color: var(--sd-border-strong);
   font-weight: 600;
+}
+
+.sd-home-bar__center .sd-home-bar__store-pill[aria-current='page'] {
+  outline: 2px solid color-mix(in srgb, var(--sd-brand-primary) 42%, transparent);
+  outline-offset: 2px;
 }
 
 .sd-home-bar__create-pill[aria-current='page'] {
@@ -1252,6 +1263,257 @@ html.dark .sd-home-notif-undo,
 
 .sd-home-notif-undo-btn:hover {
   background: color-mix(in srgb, var(--sd-brand-primary) 28%, transparent);
+}
+
+/* ── Grouped Notifications Shade (scoped to /checkout preview) ──────────── */
+.sd-notif-grouped .sd-home-notif-body {
+  padding: 10px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.sd-notif-group-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Transparent wrapper so sliding a row leaves clean empty backdrop (no phantom card left behind) */
+.sd-notif-group-card {
+  --group-border: var(--sd-border-strong);
+  --group-bg: rgba(255, 253, 248, 0.72);
+  --group-unread-bg: rgba(246, 240, 222, 0.9);
+  position: relative;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  overflow: visible;
+}
+
+html.dark .sd-notif-group-card,
+[data-theme='dark'] .sd-notif-group-card {
+  --group-border: rgba(243, 239, 224, 0.16);
+  --group-bg: rgba(28, 30, 19, 0.74);
+  --group-unread-bg: rgba(45, 49, 29, 0.9);
+}
+
+.sd-notif-group-card.has-unread {
+  --group-border: color-mix(in srgb, var(--sd-brand-primary) 52%, var(--sd-border-strong));
+}
+
+.sd-notif-group-card.is-silent {
+  opacity: 0.84;
+  --group-bg: rgba(243, 236, 217, 0.56);
+}
+
+html.dark .sd-notif-group-card.is-silent,
+[data-theme='dark'] .sd-notif-group-card.is-silent {
+  --group-bg: rgba(40, 43, 26, 0.54);
+}
+
+.sd-notif-group-card.is-row-dragging {
+  z-index: 5;
+}
+
+.sd-notif-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px 7px;
+  background: var(--group-bg);
+  background-clip: padding-box;
+  border: 1px solid var(--group-border);
+  border-bottom: 1px solid var(--sd-border);
+  border-radius: 16px 16px 0 0;
+  transition: border-radius 180ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 160ms ease;
+}
+
+.sd-notif-group-head.is-round-bottom {
+  border-bottom-color: var(--group-border);
+  border-bottom-left-radius: 16px;
+  border-bottom-right-radius: 16px;
+}
+
+.sd-notif-group-head__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--sd-text-secondary);
+}
+
+.sd-notif-group-head__time {
+  font-weight: 400;
+  color: var(--sd-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-notif-group-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 22px;
+  padding: 0 7px 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--sd-border);
+  background: var(--sd-bg-surface-2);
+  color: var(--sd-text-primary);
+  font-size: 0.68rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.sd-notif-group-toggle:hover {
+  border-color: var(--sd-border-strong);
+  background: var(--sd-bg-page);
+}
+
+.sd-notif-group-items {
+  display: flex;
+  flex-direction: column;
+}
+
+.sd-notif-group-slot {
+  position: relative;
+  margin-top: -1px;
+}
+
+.sd-notif-group-slot.is-dragging {
+  z-index: 4;
+}
+
+.sd-notif-group-drag {
+  position: relative;
+  z-index: 1;
+}
+
+.sd-notif-group-row {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--group-bg);
+  background-clip: padding-box;
+  border: 1px solid var(--group-border);
+  border-top-color: transparent;
+  border-bottom: 1px solid var(--sd-border);
+  border-radius: 0;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color 140ms ease,
+    border-radius 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 160ms ease;
+}
+
+.sd-notif-group-row:hover {
+  background: color-mix(in srgb, var(--sd-bg-surface-2) 72%, var(--group-bg));
+  background-clip: padding-box;
+}
+
+.sd-notif-group-row.is-unread {
+  background: var(--group-unread-bg);
+  background-clip: padding-box;
+}
+
+.sd-notif-group-row.is-card-bottom {
+  border-bottom-color: var(--group-border);
+  border-bottom-left-radius: 16px;
+  border-bottom-right-radius: 16px;
+}
+
+/* Neighboring segments morph their vacated edge to match the detached rounded card */
+.sd-notif-group-row.is-round-top {
+  border-top-color: var(--group-border);
+  border-top-left-radius: 16px;
+  border-top-right-radius: 16px;
+}
+
+.sd-notif-group-row.is-round-bottom {
+  border-bottom-color: var(--group-border);
+  border-bottom-left-radius: 16px;
+  border-bottom-right-radius: 16px;
+}
+
+/* Dragged card detaches into its own 16px rounded card, leaving clean empty backdrop behind */
+.sd-notif-group-row.is-detached {
+  border-radius: 16px;
+  border-color: var(--group-border);
+  background: #fdfaf3;
+  background-clip: padding-box;
+}
+
+.sd-notif-group-row.is-unread.is-detached {
+  background: #f6f0de;
+  background-clip: padding-box;
+}
+
+html.dark .sd-notif-group-row.is-detached,
+[data-theme='dark'] .sd-notif-group-row.is-detached {
+  background: #222417;
+  background-clip: padding-box;
+}
+
+html.dark .sd-notif-group-row.is-unread.is-detached,
+[data-theme='dark'] .sd-notif-group-row.is-unread.is-detached {
+  background: #2d311d;
+  background-clip: padding-box;
+}
+
+.sd-notif-group-row.is-detached.is-armed {
+  border-color: var(--sd-danger);
+}
+
+.sd-notif-group-row__text {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.38;
+  color: var(--sd-text-primary);
+}
+
+.sd-notif-group-row__time {
+  margin: 2px 0 0;
+  font-size: 0.69rem;
+  color: var(--sd-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sd-notif-group-more {
+  width: 100%;
+  padding: 7px 12px;
+  border: 1px solid var(--group-border);
+  border-top-color: transparent;
+  border-radius: 0 0 16px 16px;
+  margin-top: -1px;
+  background: var(--group-bg);
+  background-clip: padding-box;
+  color: var(--sd-text-secondary);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease,
+    border-radius 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 160ms ease;
+}
+
+.sd-notif-group-more.is-round-top {
+  border-top-color: var(--group-border);
+  border-top-left-radius: 16px;
+  border-top-right-radius: 16px;
+}
+
+.sd-notif-group-more:hover {
+  background: color-mix(in srgb, var(--sd-bg-surface-2) 65%, var(--group-bg));
+  color: var(--sd-text-primary);
 }
 
 /* ── ScrollToTop & Assistant Buttons (/home scoped) ─────────────────────── */

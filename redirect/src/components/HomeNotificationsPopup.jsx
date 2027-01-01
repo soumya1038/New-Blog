@@ -1,12 +1,20 @@
 import { useNavigate } from 'react-router-dom';
 import { notificationTarget } from '../utils/notificationTarget';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  formatRelativeTime,
+  getSwipeDismissThreshold,
+  groupNotifications,
+} from '../utils/groupNotifications';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import {
   Bell,
+  BellOff,
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
   Heart,
   MessageSquare,
   RotateCcw,
@@ -18,11 +26,14 @@ import {
 import api from '../services/api';
 import Avatar from './Avatar';
 import { isRegisteredUser } from '../utils/authRequired';
+import './SellerDashboardLayout.css';
+import '../pages/Home.css';
 
 const DISMISS_RATIO = 0.25;
 const FALLBACK_THRESHOLD_PX = 85;
 const DISMISS_VELOCITY = 450;
 const UNDO_TIMEOUT_MS = 4500;
+const GROUP_PREVIEW_LIMIT = 2;
 
 const getNotificationIcon = (type) => {
   switch (type) {
@@ -45,6 +56,38 @@ const getNotificationIcon = (type) => {
   }
 };
 
+const getGroupIcon = (groupKey) => {
+  switch (groupKey) {
+    case 'social':
+      return <Heart size={13} strokeWidth={2} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />;
+    case 'messages':
+      return <MessageSquare size={13} strokeWidth={2} style={{ color: 'var(--sd-warn)' }} aria-hidden="true" />;
+    case 'marketplace':
+      return <Store size={13} strokeWidth={2} style={{ color: 'var(--sd-success)' }} aria-hidden="true" />;
+    case 'silent':
+      return <BellOff size={13} strokeWidth={1.9} style={{ color: 'var(--sd-text-muted)' }} aria-hidden="true" />;
+    default:
+      return <Bell size={13} strokeWidth={1.9} style={{ color: 'var(--sd-text-secondary)' }} aria-hidden="true" />;
+  }
+};
+
+const renderNotificationText = (notification) => {
+  if (
+    notification.type?.startsWith('seller_') ||
+    notification.type === 'back_in_stock' ||
+    notification.type === 'moderation' ||
+    !notification.sender?.username
+  ) {
+    return notification.message;
+  }
+  return (
+    <>
+      <span className="font-semibold">{notification.sender.username}</span>{' '}
+      {notification.message?.replace(`${notification.sender.username} `, '')}
+    </>
+  );
+};
+
 function SwipeableNotificationRow({
   notification,
   index,
@@ -56,7 +99,7 @@ function SwipeableNotificationRow({
   onOpen,
 }) {
   const rowRef = useRef(null);
-  const isSelfDragging = dragState.index === index;
+  const isSelfDragging = dragState.id === notification._id;
   const dist = dragState.index === -1 ? Infinity : Math.abs(index - dragState.index);
   const neighborShift =
     !prefersReducedMotion && !isSelfDragging && dragState.index !== -1 && dist <= 2
@@ -79,7 +122,6 @@ function SwipeableNotificationRow({
       transition={prefersReducedMotion ? { duration: 0.1 } : { type: 'spring', stiffness: 420, damping: 34 }}
       className="sd-home-notif-swipe-slot"
     >
-      {/* Red delete backdrop revealed as row drags */}
       <div
         className={`sd-home-notif-delete-bg${pastSnap ? ' is-armed' : ''}`}
         style={{
@@ -99,7 +141,7 @@ function SwipeableNotificationRow({
         dragMomentum={false}
         dragElastic={1}
         onDrag={(_, info) => {
-          onDragOffset(index, info.offset.x);
+          onDragOffset(notification._id, index, info.offset.x);
         }}
         onDragEnd={(_, info) => {
           const width = rowRef.current?.offsetWidth || FALLBACK_THRESHOLD_PX / DISMISS_RATIO;
@@ -144,14 +186,7 @@ function SwipeableNotificationRow({
           </div>
           <div className="min-w-0 flex-1 text-left">
             <p className="text-xs leading-snug" style={{ color: 'var(--sd-text-primary)', margin: 0 }}>
-              {notification.type?.startsWith('seller_') || notification.type === 'back_in_stock' || notification.type === 'moderation' ? (
-                notification.message
-              ) : (
-                <>
-                  <span className="font-semibold">{notification.sender?.username}</span>{' '}
-                  {notification.message?.replace(`${notification.sender?.username} `, '')}
-                </>
-              )}
+              {renderNotificationText(notification)}
             </p>
             <p className="text-[11px] mt-0.5 sd-tabular" style={{ color: 'var(--sd-text-muted)', margin: '2px 0 0' }}>
               {new Date(notification.createdAt).toLocaleString()}
@@ -178,7 +213,138 @@ function SwipeableNotificationRow({
   );
 }
 
-export default function HomeNotificationsPopup({ open, onClose, user }) {
+function GroupedNotificationRow({
+  notification,
+  flatIndex,
+  groupKey,
+  rowIndexInGroup,
+  isLastVisible,
+  hasMoreFooter,
+  dragState,
+  prefersReducedMotion,
+  onDragOffset,
+  onDragReset,
+  onDismiss,
+  onOpen,
+}) {
+  const isSelfDragging = dragState.id === notification._id;
+  const activeOffset = isSelfDragging ? dragState.offset : 0;
+  const sameGroupDragging = dragState.id !== '' && dragState.groupKey === groupKey;
+  const isRoundBottom =
+    sameGroupDragging && !isSelfDragging && dragState.rowIndexInGroup === rowIndexInGroup + 1;
+  const isRoundTop =
+    sameGroupDragging && !isSelfDragging && dragState.rowIndexInGroup === rowIndexInGroup - 1;
+  const isCardBottom = isLastVisible && !hasMoreFooter;
+
+  const dist = dragState.index === -1 ? Infinity : Math.abs(flatIndex - dragState.index);
+  const neighborShift =
+    !prefersReducedMotion && !isSelfDragging && dragState.index !== -1 && dist <= 2
+      ? Math.max(-18, Math.min(18, dragState.offset * (dist === 1 ? 0.16 : 0.06)))
+      : 0;
+
+  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 390;
+  const dismissThreshold = getSwipeDismissThreshold(viewportWidth);
+  const pastThreshold = Math.abs(activeOffset) >= dismissThreshold;
+
+  return (
+    <motion.div
+      layout={!prefersReducedMotion}
+      initial={prefersReducedMotion ? false : { opacity: 0 }}
+      animate={{ opacity: 1, x: neighborShift }}
+      exit={prefersReducedMotion ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, height: 0, transition: { duration: 0.18 } }}
+      transition={prefersReducedMotion ? { duration: 0.1 } : { type: 'spring', stiffness: 420, damping: 34 }}
+      className={`sd-notif-group-slot${isSelfDragging ? ' is-dragging' : ''}`}
+    >
+      <motion.div
+        drag="x"
+        dragDirectionLock
+        dragSnapToOrigin
+        dragMomentum={false}
+        dragElastic={1}
+        dragTransition={{ bounceStiffness: 460, bounceDamping: 36 }}
+        onDrag={(_, info) => {
+          onDragOffset(notification._id, flatIndex, info.offset.x, groupKey, rowIndexInGroup);
+        }}
+        onDragEnd={(_, info) => {
+          const threshold = getSwipeDismissThreshold(typeof window !== 'undefined' ? window.innerWidth : 390);
+          const shouldDismiss = Math.abs(info.offset.x) >= threshold;
+          onDragReset();
+          if (shouldDismiss) {
+            onDismiss(notification, flatIndex);
+          }
+        }}
+        whileDrag={{ zIndex: 4 }}
+        className="sd-notif-group-drag"
+        style={{ touchAction: 'pan-y' }}
+      >
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => {
+            if (Math.abs(activeOffset) < 6) {
+              onOpen(notification);
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.target !== event.currentTarget) return;
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              onOpen(notification);
+            }
+            if (event.key === 'Delete' || event.key === 'Backspace') {
+              event.preventDefault();
+              onDismiss(notification, flatIndex);
+            }
+          }}
+          className={[
+            'sd-notif-group-row',
+            !notification.isRead ? 'is-unread' : '',
+            isCardBottom ? 'is-card-bottom' : '',
+            isRoundTop ? 'is-round-top' : '',
+            isRoundBottom ? 'is-round-bottom' : '',
+            isSelfDragging ? 'is-detached' : '',
+            isSelfDragging && pastThreshold ? 'is-armed' : '',
+          ].filter(Boolean).join(' ')}
+        >
+          <div className="relative shrink-0">
+            <Avatar user={notification.sender} size="xs" className="!w-8 !h-8" />
+            <span className="sd-home-notif-type-badge">
+              {getNotificationIcon(notification.type)}
+            </span>
+          </div>
+          <div className="min-w-0 flex-1 text-left">
+            <p className="sd-notif-group-row__text">
+              {renderNotificationText(notification)}
+            </p>
+            <p
+              className="sd-notif-group-row__time"
+              title={new Date(notification.createdAt).toLocaleString()}
+            >
+              {formatRelativeTime(notification.createdAt)}
+            </p>
+          </div>
+          <div className="flex flex-col items-center gap-1 shrink-0">
+            {!notification.isRead && <span className="sd-home-notif-dot" aria-label="Unread" />}
+            <button
+              type="button"
+              onClick={(event) => {
+                event.stopPropagation();
+                onDismiss(notification, flatIndex);
+              }}
+              aria-label="Clear notification"
+              title="Clear notification"
+              className="sd-home-notif-row-dismiss"
+            >
+              <X size={12} strokeWidth={2} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+export default function HomeNotificationsPopup({ open, onClose, user, grouped = false }) {
   const { t } = useTranslation();
   const prefersReducedMotion = useReducedMotion();
   const [notifications, setNotifications] = useState([]);
@@ -186,11 +352,17 @@ export default function HomeNotificationsPopup({ open, onClose, user }) {
   const [loading, setLoading] = useState(false);
   const [errorKey, setErrorKey] = useState('');
   const [confirmClear, setConfirmClear] = useState(false);
-  const [dragState, setDragState] = useState({ index: -1, offset: 0 });
+  const [dragState, setDragState] = useState({ id: '', index: -1, offset: 0, groupKey: '', rowIndexInGroup: -1 });
   const [undoEntry, setUndoEntry] = useState(null);
+  const [expandedGroups, setExpandedGroups] = useState({});
   const panelRef = useRef(null);
   const pendingDeletesRef = useRef(new Map());
   const hasRegisteredUser = isRegisteredUser(user);
+
+  const groupedSections = useMemo(
+    () => (grouped ? groupNotifications(notifications) : []),
+    [grouped, notifications]
+  );
 
   const commitDelete = useCallback(async (id) => {
     const entry = pendingDeletesRef.current.get(id);
@@ -201,7 +373,6 @@ export default function HomeNotificationsPopup({ open, onClose, user }) {
       await api.delete(`/social/notifications/${id}`);
       window.dispatchEvent(new CustomEvent('newNotification'));
     } catch {
-      // Restore notification if server delete fails
       setNotifications((prev) => {
         if (prev.some((n) => n._id === id)) return prev;
         const copy = [...prev];
@@ -240,7 +411,8 @@ export default function HomeNotificationsPopup({ open, onClose, user }) {
   useEffect(() => {
     if (!open) {
       setConfirmClear(false);
-      setDragState({ index: -1, offset: 0 });
+      setDragState({ id: '', index: -1, offset: 0, groupKey: '', rowIndexInGroup: -1 });
+      setExpandedGroups({});
       flushPendingDeletes();
       return undefined;
     }
@@ -281,7 +453,6 @@ export default function HomeNotificationsPopup({ open, onClose, user }) {
   };
 
   const handleDismissNotification = (notification, index) => {
-    // Commit any previous pending delete immediately so Undo tracks the latest cleared item
     const existingIds = [...pendingDeletesRef.current.keys()].filter((id) => id !== notification._id);
     existingIds.forEach((id) => {
       void commitDelete(id);
@@ -352,6 +523,19 @@ export default function HomeNotificationsPopup({ open, onClose, user }) {
     }
   };
 
+  const openNotification = (item) => {
+    if (!item.isRead) void markAsRead(item._id);
+    const target = notificationTarget(item);
+    if (target) {
+      handleClose();
+      navigate(target.path, { state: target.state });
+    }
+  };
+
+  const toggleGroup = (key) => {
+    setExpandedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+
   const hasUnread = notifications.some((n) => !n.isRead);
 
   return (
@@ -366,7 +550,7 @@ export default function HomeNotificationsPopup({ open, onClose, user }) {
         role="dialog"
         aria-modal="true"
         aria-label={t('Notifications')}
-        className="sd-home-notif-popup"
+        className={`sd-home-notif-popup${grouped ? ' sd-notif-grouped' : ''}`}
       >
         <div className="sd-home-notif-header">
           <div className="flex items-center gap-2 min-w-0">
@@ -473,6 +657,105 @@ export default function HomeNotificationsPopup({ open, onClose, user }) {
                 {t('No notifications yet')}
               </p>
             </div>
+          ) : grouped ? (
+            <div className="sd-notif-group-stack">
+              {groupedSections.map((group) => {
+                const isExpanded = Boolean(expandedGroups[group.key]);
+                const hasMore = group.items.length > GROUP_PREVIEW_LIMIT;
+                const showMoreFooter = hasMore && !isExpanded;
+                const visibleItems = isExpanded ? group.items : group.items.slice(0, GROUP_PREVIEW_LIMIT);
+                const hiddenCount = group.items.length - visibleItems.length;
+                const isGroupDragging = dragState.id !== '' && dragState.groupKey === group.key;
+                const headerRoundBottom = isGroupDragging && dragState.rowIndexInGroup === 0;
+                const moreRoundTop =
+                  isGroupDragging && showMoreFooter && dragState.rowIndexInGroup === visibleItems.length - 1;
+                const headerShift =
+                  !prefersReducedMotion && headerRoundBottom
+                    ? Math.max(-18, Math.min(18, dragState.offset * 0.16))
+                    : 0;
+                const moreShift =
+                  !prefersReducedMotion && moreRoundTop
+                    ? Math.max(-18, Math.min(18, dragState.offset * 0.16))
+                    : 0;
+
+                return (
+                  <section
+                    key={group.key}
+                    aria-label={t(group.label)}
+                    className={`sd-notif-group-card${group.key === 'silent' ? ' is-silent' : ''}${group.unreadCount > 0 ? ' has-unread' : ''}${isGroupDragging ? ' is-row-dragging' : ''}`}
+                    data-group={group.key}
+                  >
+                    <motion.header
+                      animate={{ x: headerShift }}
+                      transition={prefersReducedMotion ? { duration: 0.1 } : { type: 'spring', stiffness: 420, damping: 34 }}
+                      className={`sd-notif-group-head${headerRoundBottom ? ' is-round-bottom' : ''}`}
+                    >
+                      <span className="sd-notif-group-head__title">
+                        {getGroupIcon(group.key)}
+                        <span>{t(group.label)}</span>
+                        {group.latestAt > 0 && (
+                          <span className="sd-notif-group-head__time">
+                            · {formatRelativeTime(group.latestAt)}
+                          </span>
+                        )}
+                      </span>
+                      {group.items.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => toggleGroup(group.key)}
+                          aria-expanded={isExpanded}
+                          aria-label={isExpanded ? `Collapse ${group.label}` : `Expand ${group.label}`}
+                          className="sd-notif-group-toggle"
+                        >
+                          <span>{group.items.length}</span>
+                          {isExpanded
+                            ? <ChevronUp size={13} strokeWidth={2} aria-hidden="true" />
+                            : <ChevronDown size={13} strokeWidth={2} aria-hidden="true" />}
+                        </button>
+                      )}
+                    </motion.header>
+
+                    <div className="sd-notif-group-items">
+                      <AnimatePresence initial={false}>
+                        {visibleItems.map((notification, rowIndexInGroup) => {
+                          const flatIndex = notifications.findIndex((n) => n._id === notification._id);
+                          return (
+                            <GroupedNotificationRow
+                              key={notification._id}
+                              notification={notification}
+                              flatIndex={flatIndex}
+                              groupKey={group.key}
+                              rowIndexInGroup={rowIndexInGroup}
+                              isLastVisible={rowIndexInGroup === visibleItems.length - 1}
+                              hasMoreFooter={showMoreFooter}
+                              dragState={dragState}
+                              prefersReducedMotion={prefersReducedMotion}
+                              onDragOffset={(id, rowIndex, offset, gKey, rIdx) =>
+                                setDragState({ id, index: rowIndex, offset, groupKey: gKey, rowIndexInGroup: rIdx })}
+                              onDragReset={() => setDragState({ id: '', index: -1, offset: 0, groupKey: '', rowIndexInGroup: -1 })}
+                              onDismiss={handleDismissNotification}
+                              onOpen={openNotification}
+                            />
+                          );
+                        })}
+                      </AnimatePresence>
+                    </div>
+
+                    {showMoreFooter && (
+                      <motion.button
+                        type="button"
+                        animate={{ x: moreShift }}
+                        transition={prefersReducedMotion ? { duration: 0.1 } : { type: 'spring', stiffness: 420, damping: 34 }}
+                        onClick={() => toggleGroup(group.key)}
+                        className={`sd-notif-group-more${moreRoundTop ? ' is-round-top' : ''}`}
+                      >
+                        +{hiddenCount} more
+                      </motion.button>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
           ) : (
             <div className="sd-home-notif-list">
               <AnimatePresence initial={false}>
@@ -483,17 +766,11 @@ export default function HomeNotificationsPopup({ open, onClose, user }) {
                     index={index}
                     dragState={dragState}
                     prefersReducedMotion={prefersReducedMotion}
-                    onDragOffset={(rowIndex, offset) => setDragState({ index: rowIndex, offset })}
-                    onDragReset={() => setDragState({ index: -1, offset: 0 })}
+                    onDragOffset={(id, rowIndex, offset) =>
+                      setDragState({ id, index: rowIndex, offset, groupKey: '', rowIndexInGroup: -1 })}
+                    onDragReset={() => setDragState({ id: '', index: -1, offset: 0, groupKey: '', rowIndexInGroup: -1 })}
                     onDismiss={handleDismissNotification}
-                    onOpen={item => {
-                      if (!item.isRead) void markAsRead(item._id);
-                      const target = notificationTarget(item);
-                      if (target) {
-                        handleClose();
-                        navigate(target.path, { state: target.state });
-                      }
-                    }}
+                    onOpen={openNotification}
                   />
                 ))}
               </AnimatePresence>
@@ -501,7 +778,6 @@ export default function HomeNotificationsPopup({ open, onClose, user }) {
           )}
         </div>
 
-        {/* Bottom Undo Snackbar for swiped/cleared notification */}
         <AnimatePresence>
           {undoEntry && (
             <motion.div

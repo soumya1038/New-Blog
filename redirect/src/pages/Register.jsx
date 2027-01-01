@@ -801,7 +801,7 @@ const Register = () => {
       )}
 
       {/* No custom header — Navbar renders via App.js */}
-      <div className="auth-flow-page" style={{minHeight:'100dvh',background:C.bg,display:'flex',flexDirection:'column',
+      <div className="auth-flow-page" style={{minHeight:'calc(100dvh - 56px)',background:C.bg,display:'flex',flexDirection:'column',
         paddingTop:0,transition:'background 0.35s'}}>
         <AnimatedBg C={C}/>
 
