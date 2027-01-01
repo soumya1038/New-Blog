@@ -30,7 +30,7 @@ test('physical publication fails closed without moderation storage', async ({ mo
 });
 
 test('manual Search Tags round-trip through legacy listing handlers and stay private', async ({ mock }) => {
-  // This in-memory double implements Product writes only. The QC path runs
+  // This in-memory double covers legacy listing writes and public reads. QC runs
   // separately in smokeModeration against an authenticated replica.
   mock.method(require('../services/moderationListing'), 'enabled', () => false);
   const sellerId = new mongoose.Types.ObjectId();
@@ -39,6 +39,7 @@ test('manual Search Tags round-trip through legacy listing handlers and stay pri
   const matches = filter => Object.entries(filter).every(([key,value]) => {
     if (key === '$and') return value.every(matches);
     if (key === '$or') return value.some(matches);
+    if (key === '_id' && value?.$in) return value.$in.some(id => stored._id.equals(id));
     if (key === 'qcManaged' && value?.$ne === true) return stored.qcManaged !== true;
     return String(stored[key]) === String(value);
   });
@@ -62,17 +63,36 @@ test('manual Search Tags round-trip through legacy listing handlers and stay pri
     stored.__v += update.$inc?.__v || 0;
     return { acknowledged: true, matchedCount: 1, modifiedCount: 1 };
   });
+  // The catalogue ranks IDs and hydrates the requested cards in one snapshot.
+  // Mongoose clones plain option objects, while driver sessions retain identity.
+  class SnapshotSession {}
+  const session = new SnapshotSession();
+  mock.method(Product.db, 'getClient', () => ({
+    withSession: async (options, read) => {
+      assert.equal(options.snapshot, true);
+      return read(session);
+    },
+  }));
+  mock.method(Product.collection, 'aggregate', (pipeline, options) => ({
+    toArray: async () => {
+      assert.equal(options.session, session);
+      assert.ok(pipeline.at(-1).$facet.page);
+      assert.equal(stored.status, 'active');
+      assert.ok(stored.physical.stock > 0);
+      return [{ page: [{ _id: stored._id }], count: [{ total: 1 }] }];
+    },
+  }));
   mock.method(Product.collection, 'find', (filter, options) => ({
     toArray: async () => {
+      assert.equal(options.session, session);
       assert.equal(options.projection.searchKeywords, 0);
       return [matchingProduct(filter, options)].filter(Boolean);
     },
   }));
   mock.method(User.collection, 'find', () => ({ toArray: async () => [] }));
-  mock.method(Product.collection, 'countDocuments', async (filter) => Number(Boolean(matchingProduct(filter))));
 
   const user = { _id: sellerId };
-  const body = { type: 'physical', title: 'Bananas', price: 100, tags: ['fruit'] };
+  const body = { type: 'physical', title: 'Bananas', price: 100, tags: ['fruit'], physical: { stock: 5 } };
   for (const invalid of ['[', [123], null, ['क'.repeat(84)]]) {
     const rejected = await call(createProduct, { user, body: { ...body, searchKeywords: invalid } });
     assert.equal(rejected.statusCode, 400);
@@ -106,7 +126,9 @@ test('manual Search Tags round-trip through legacy listing handlers and stay pri
   assert.deepEqual(published.body.product.tags, ['fruit']);
   const publicResult = await call(getProducts, {});
   assert.equal(publicResult.statusCode, 200);
+  assert.equal(publicResult.body.total, 1);
   assert.equal(publicResult.body.products.length, 1);
+  assert.equal(publicResult.body.products[0]._id, saved.body.product._id);
   assert.equal(Object.hasOwn(publicResult.body.products[0], 'searchKeywords'), false);
 
   const rejectedUpdate = await call(updateProduct, { ...request, body: { searchKeywords: ['ক'.repeat(84)] } });
