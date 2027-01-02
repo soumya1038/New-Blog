@@ -7,6 +7,8 @@ import { IDBFactory } from 'fake-indexeddb';
 import { AuthContext } from '../context/AuthContext';
 import api from '../services/api';
 import AddProduct from './AddProduct';
+import EditProduct from './EditProduct';
+import LegacyProductReview from '../components/seller/LegacyProductReview';
 import { loadProductWorkingCopy, getProductWorkingCopyId } from './AddProduct/useProductWorkingCopy';
 import SellerEarnings from './SellerEarnings';
 import SellerEntry from './BecomeASeller';
@@ -78,6 +80,7 @@ async function mount(location = add, user = shop) {
     { path: '/seller/earnings', element: <SellerEarnings /> },
     { path: '/become-seller', element: <SellerEntry /> },
     { path: add, element: <AddProduct /> },
+    { path: '/seller/edit-product/:id', element: <EditProduct /> },
     { path: '/seller/dashboard', element: <SellerDashboard /> },
     { path: '/store/:username', element: <>
       <SellerStoreNavbar user={user} /><StorePage /><MobileAppNav />
@@ -800,6 +803,163 @@ it('keeps a device copy if deletion fails and expires it after one hour', async 
   expect(copy.form.title).toBe('Design service');
   vi.spyOn(Date, 'now').mockReturnValue(copy.savedAt + 3600001);
   expect(await loadProductWorkingCopy(copyId)).toBeNull();
+});
+
+it('waits for the backend workflow and reuses a physical draft key only on unchanged retries', async () => {
+  let ready = false;
+  api.get.mockImplementation(async url => ({ data: url.endsWith('product-templates') && ready
+    ? { physicalWorkflow: 'review', templates: [] } : {} }));
+  await mount();
+  await until(() => find('input[value="physical"]'));
+  await click(find('input[value="physical"]'));
+  await click(button('Continue'));
+  await act(async () => {
+    const category = find('#primary-category');
+    category.selectedIndex = 1;
+    category.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await click(button('Continue'));
+  const title = async value => act(async () => {
+    const field = find('#product-title');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await title('My notebook');
+  const save = async () => {
+    await click(find('summary.sd-btn-secondary'));
+    await click([...document.querySelectorAll('details button')].find(b => b.textContent.includes('Save as a draft')));
+  };
+  await save();
+  expect(api.post).not.toHaveBeenCalled();
+  ready = true;
+  await click(button('Retry'));
+  api.post.mockRejectedValue(new Error('offline'));
+  await save();
+  await save();
+  await title('Revised notebook');
+  await save();
+  const forms = api.post.mock.calls.map(([, body]) => body);
+  expect(forms).toHaveLength(3);
+  expect(forms[0].get('status')).toBe('draft');
+  expect(JSON.parse(forms[0].get('declarations')).rows[0].id).toBe('default');
+  expect(forms[0].get('requestKey')).toBeTruthy();
+  expect(forms[1].get('requestKey')).toBe(forms[0].get('requestKey'));
+  expect(forms[2].get('requestKey')).not.toBe(forms[0].get('requestKey'));
+});
+
+it('routes active legacy edits to inventory review and keeps the regular edit form untyped', async () => {
+  api.get.mockImplementation(async url => ({ data: url.endsWith('/product-templates')
+    ? { physicalWorkflow: 'review', templates: [{ key: 'gaming-mouse-v1', category: 'electronics' }] }
+    : { product: { type: 'physical', title: 'Old mouse', category: ['Electronics'], status: 'active', physical: {} } } }));
+  await mount('/seller/edit-product/old');
+  const links = [...document.links].map(link => link.getAttribute('href'));
+  expect(links, document.body.textContent.slice(0, 300)).toContain('/seller/dashboard?section=settings&panel=inventory');
+  expect(find('#product-template')).toBeNull();
+  expect(find('#primary-category').value).toBe('Electronics');
+});
+
+it('keeps legacy catalogue proposals separate when switching types and submits only the selected facts', async () => {
+  const templates = [
+    { key: 'gaming-mouse-v1', label: 'Gaming mouse', subcategory: 'Computer accessories',
+      fields: [{ key: 'connection', label: 'Connection', type: 'enum', values: ['Wired', 'Wireless'], required: true }] },
+    { key: 'rechargeable-torch-v1', label: 'Rechargeable torch', subcategory: 'Lighting',
+      savedValues: { chargeMethod: 'USB' }, fields: [
+        { key: 'chargeMethod', label: 'Charging method', type: 'enum', values: ['USB'], required: true },
+        { key: 'replaceableBattery', label: 'Replaceable battery', type: 'boolean' }] },
+  ].map(t => ({ ...t, department: 'Tech', primary: 'Electronics' }));
+  api.get.mockResolvedValue({ data: { category: 'Electronics', version: 'snapshot', revision: 0,
+    states: [], reclassify: true, templates, product: { title: 'Sample product', countryOfOrigin: 'India',
+      images: [], variants: [] } } });
+  api.post.mockResolvedValue({ data: { submitted: true } });
+  await act(async () => root.render(<LegacyProductReview item={{ id: 'sample' }} close={() => {}} />));
+  const select = async (index, value) => act(async () => {
+    const control = document.querySelectorAll('select')[index];
+    control.value = value;
+    control.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(find('select').value).toBe('');
+  await select(0, templates[0].key);
+  await select(1, 'Wireless');
+  await select(0, templates[1].key);
+  expect(document.body.textContent).toContain('Tech / Electronics / Lighting / Rechargeable torch');
+  expect(document.querySelectorAll('select')[1].value).toBe('USB');
+  await select(2, 'No');
+  await select(0, templates[0].key);
+  expect(document.querySelectorAll('select')[1].value).toBe('Wireless');
+  await select(0, templates[1].key);
+  expect(document.querySelectorAll('select')[2].value).toBe('No');
+  expect(api.post).not.toHaveBeenCalled();
+  const fill = (control, value) => act(async () => {
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), 'value').set.call(control, value);
+    control.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await select(3, 'no');
+  await select(4, 'single');
+  await fill(find('input[placeholder="IN"]'), 'IN');
+  await fill(find('input[maxlength="500"]'), 'One torch');
+  await fill(find('input[maxlength="6"]'), '110001');
+  await fill(find('textarea'), '110001');
+  for (const dimension of document.querySelectorAll('input[type=number][min="1"]')) await fill(dimension, '30');
+  for (const confirmation of document.querySelectorAll('input[type=checkbox]')) await click(confirmation);
+  await click(button('Submit for QC'));
+  expect(api.post).toHaveBeenCalledWith('/moderation/seller/legacy/sample', expect.objectContaining({
+    declarations: expect.objectContaining({ templateKey: 'rechargeable-torch-v1', confirmElectronics: true }),
+    catalogueAttributes: { chargeMethod: 'USB', replaceableBattery: 'No' },
+  }));
+});
+
+it('restores the physical type after a template retry and saves edits to the same reviewed draft', async () => {
+  let attempts = 0;
+  api.get.mockImplementation(async url => {
+    if (url === '/marketplace/seller/product-templates') {
+      if (!attempts++) throw new Error('offline');
+      return { data: { templates: [{ key: 'gaming-mouse-v1', label: 'Gaming mouse', category: 'electronics',
+        department: 'Tech', subcategory: 'Computer accessories', singleCategory: true, fields: [
+          { key: 'connection', label: 'Connection', type: 'enum', values: ['Wired', 'Wireless'], required: true },
+        ] }] } };
+    }
+    return { data: {
+      product: { type: 'physical', category: ['Electronics'], title: 'Local mouse', physical: {},
+        specifications: [{ key: 'connection', value: 'Wired' }] },
+      review: { revision: 2, baseStock: [], declarations: { templateKey: 'gaming-mouse-v1' } },
+    } };
+  });
+  api.put.mockRejectedValueOnce(new Error('offline'));
+  await mount('/seller/edit-product/draft');
+  await until(() => button('Retry'));
+  await click(button('Retry'));
+  await until(() => find('#template-connection'));
+  expect(find('#product-template').value).toBe('gaming-mouse-v1');
+  const connection = find('#template-connection');
+  expect(connection.value).toBe('Wired');
+  await act(async () => {
+    connection.value = 'Wireless';
+    connection.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await click(button('Save Draft'));
+  const body = api.put.mock.calls[0][1];
+  expect(body.get('templateKey')).toBe('gaming-mouse-v1');
+  expect(JSON.parse(body.get('declarations')).templateKey).toBe(body.get('templateKey'));
+  expect(JSON.parse(body.get('specifications'))).toEqual([{ key: 'Connection', value: 'Wireless' }]);
+});
+
+it('reopens the reviewed draft and keeps identity, revision and dimensions on an incomplete save', async () => {
+  api.get.mockResolvedValue({ data: {
+    product: { type: 'physical', title: 'Private draft', searchKeywords: ['খাতা'],
+      listingIdentity: { brand: 'LumenPaper', modelNumber: 'INK11' }, physical: { dimensions: { l: 10 } } },
+    review: { revision: 2, baseStock: [], declarations: { manufacturer: 'Paper mill' } },
+  } });
+  api.put.mockRejectedValueOnce(new Error('offline'));
+  await mount('/seller/edit-product/draft');
+  expect(find('#edit-product-brand').value).toBe('LumenPaper');
+  expect(find('#edit-product-manufacturer').value).toBe('Paper mill');
+  expect(button('Submit for QC')).toBeTruthy();
+  await click(button('Save Draft'));
+  const body = api.put.mock.calls[0][1];
+  expect(body.get('modelNumber')).toBe('INK11');
+  expect(body.get('revision')).toBe('2');
+  expect(body.has('searchKeywords')).toBe(false);
+  expect(JSON.parse(body.get('physical')).dimensions).toEqual({ l: 10 });
 });
 
 it('keeps category selection and the physical listing stepper inside the seller workspace', async () => {

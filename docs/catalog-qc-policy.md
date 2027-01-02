@@ -2,6 +2,12 @@
 
 ## Development marketplace
 
+Legacy inventory can enter a typed path only through a seller proposal and a fresh approval. Preserve any existing pinned type. An exact saved field can prefill a value. It cannot select a type. Retain unrelated specifications and reject duplicate aliases, unrecognized fields, unsupported choices and invalid numbers. Clearing a prefilled optional field preserves its previous value. Reviewers must compare the proposed values to the item. In review mode an ordinary edit cannot assign a new type, and a free-form category named after a type cannot supply its verified placement.
+
+Regular physical listings can use one of the versioned types in `marketplaceProductTypes` in the [generated schema](catalog-schema.generated.json). The first category must match the selected type. Electronics, Clothing and Footwear require a single category. For typed listings in other supported categories, additional categories must also belong to the original rollout. A draft may omit required facts. A submitted type must supply its required fields and meet its choice, unit and range constraints. Multiple spellings of one field cannot supply conflicting or duplicate facts.
+
+The server derives the path and typed facts from the submitted specifications. It rechecks them against the review snapshot before approval. A type never substitutes for existing per-offer evidence. General product remains available for other items under the parent category rules. Never infer a type or upgrade old approvals based on keywords. A change to a type’s meaning requires a new key.
+
 Phase 23.6g enforces the existing requirement for meaningful category details and independent evidence. An imported “Not specified” or equivalent missing value cannot serve as an Electronics, Clothing or Footwear declaration or a review source. The server checks trimmed text against the common quality checks and the additional `marketplaceMissingCategoryValue` pattern in the generated schema. This input guard leaves stored approvals, category fields and rule versions unchanged.
 
 `marketplace-physical-v1` applies to new regular physical listings and guided product types on the development marketplace. Existing regular products retain their workflow. Separate authoring drafts, frozen reviews and the public product. Never replace the approved product with a proposal while a decision is pending. A publication pause and expiry block sales until a fresh review clears. Retain the original decision on correction, appeal, QA disagreement and revocation.

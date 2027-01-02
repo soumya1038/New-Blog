@@ -29,6 +29,38 @@ test('physical publication fails closed without moderation storage', async ({ mo
   assert.equal(result.statusCode, 503);
 });
 
+test('seller identity and digital activation reject invalid inputs before writing', async ({ mock }) => {
+  const user = { _id: new mongoose.Types.ObjectId() };
+  const body = { type: 'digital', title: 'Guide', price: 50, status: 'draft', searchKeywords: ['manual'] };
+  mock.method(Product.collection, 'insertOne', () => assert.fail('unexpected insert'));
+  for (const [key, value] of [['brand', { name: 'Brand' }], ['condition', 'invented'],
+    ['identifiers', '{'], ['modelNumber', 'x'.repeat(121)], ['title', '   '], ['price', '123x']]) {
+    const result = await call(createProduct, { user, body: { ...body, [key]: value } });
+    assert.equal(result.statusCode, 400);
+    assert.equal(result.body.field, key);
+  }
+  const forged = await call(createProduct, { user, body: { ...body, status: 'active',
+    digital: { fileUrl: 'https://example.invalid/file', filePublicId: 'fake' } } });
+  assert.equal(forged.statusCode, 400);
+  assert.equal(forged.body.field, 'digitalFile');
+});
+
+test('direct publishing enforces selected type and required facts before writing', async ({ mock }) => {
+  mock.method(require('../services/moderationListing'), 'enabled', () => false);
+  mock.method(Product.collection, 'insertOne', () => assert.fail('unexpected insert'));
+  const user = { _id: new mongoose.Types.ObjectId() };
+  const body = { type: 'physical', title: 'Mouse', category: ['Electronics'], status: 'active',
+    physical: { stock: 2 }, price: 100, searchKeywords: ['mouse'], templateKey: 'gaming-mouse-v1' };
+  for (const [changes, field] of [
+    [{}, 'specifications'], [{ templateKey: 'shirt-v1' }, 'templateKey'],
+    [{ templateKey: {} }, 'category'], [{ type: 'service' }, 'category'],
+  ]) {
+    const result = await call(createProduct, { user, body: { ...body, ...changes } });
+    assert.equal(result.statusCode, 400);
+    assert.equal(result.body.field, field);
+  }
+});
+
 test('manual Search Tags round-trip through legacy listing handlers and stay private', async ({ mock }) => {
   // This in-memory double covers legacy listing writes and public reads. QC runs
   // separately in smokeModeration against an authenticated replica.
@@ -92,7 +124,9 @@ test('manual Search Tags round-trip through legacy listing handlers and stay pri
   mock.method(User.collection, 'find', () => ({ toArray: async () => [] }));
 
   const user = { _id: sellerId };
-  const body = { type: 'physical', title: 'Bananas', price: 100, tags: ['fruit'], physical: { stock: 5 } };
+  const body = { type: 'physical', title: 'Bananas', price: 100, tags: ['fruit'], physical: { stock: 5 },
+    brand: '  Orchard ', manufacturer: 'Farm', condition: 'New', modelNumber: 'B1', safetyWarning: 'Keep cool',
+    identifiers: JSON.stringify({ type: 'EAN', value: '4006381333931' }) };
   for (const invalid of ['[', [123], null, ['क'.repeat(84)]]) {
     const rejected = await call(createProduct, { user, body: { ...body, searchKeywords: invalid } });
     assert.equal(rejected.statusCode, 400);
@@ -112,6 +146,8 @@ test('manual Search Tags round-trip through legacy listing handlers and stay pri
   assert.deepEqual(stored.searchKeywords, expected);
   assert.deepEqual(saved.body.product.searchKeywords, expected);
   assert.deepEqual(saved.body.product.tags, ['fruit']);
+  assert.deepEqual(saved.body.product.listingIdentity, { brand: 'Orchard', manufacturer: 'Farm', condition: 'New',
+    modelNumber: 'B1', safetyWarning: 'Keep cool', identifier: { type: 'EAN', value: '4006381333931' } });
   assert.equal(saved.body.product.status, 'draft');
 
   const request = { user, params: { id: saved.body.product._id } };

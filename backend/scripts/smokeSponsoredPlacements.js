@@ -20,7 +20,7 @@ async function exercise(db, base) {
   second.moderationflags.snapshot.identities.variants[0].id = 'blue';
   second.moderationflags.snapshot.compilation.listing.offers[0] = { variantId: 'blue', sellingPricePaise: 10125 };
   second.catalogoffers.sellingPricePaise = 10125;
-  records[5].products.category = ['Electronics'];
+  records[5].products.category = ['Other', 'Electronics', 'Audio'];
   await seed(db, records);
   const campaigns = db.collection('adPreviewCampaigns');
   await campaigns.updateMany({}, { $set: { status: 'paused' } });
@@ -81,6 +81,8 @@ async function exercise(db, base) {
   assert.equal(category.length, 3);
   assert.ok(category.every(c => c.placement === 'category_browse' && c.slug !== 'item-6'));
   assert.deepEqual((await cards('category', 'Electronics')).map(c => c.slug), ['item-6']);
+  assert.deepEqual(await cards('category', 'Other'), []);
+  assert.deepEqual(await cards('category', 'Audio'), []);
   assert.deepEqual(await organic(), before);
   const highest = { _id: 'campaign-1' };
   await campaigns.updateOne(highest, { $set: { defaultBidPaise: 900 } });

@@ -5,7 +5,7 @@ import { CategoryStep } from './steps/CategoryStep';
 import BasicInfoStep, { Specifications } from './steps/BasicInfoStep';
 import AttributesStep from './steps/AttributesStep';
 import MarketingStep from './steps/MarketingStep';
-import { createDefaultForm, cleanSpecifications, getStepSignatures, templateNumberError } from './productFormUtils';
+import { createDefaultForm, cleanSpecifications, getStepSignatures, templateNumberError, specificationError } from './productFormUtils';
 import { fieldStepsFor, getWizardSteps } from './wizardSteps';
 import { Facts, Offers } from '../ApieListing/ListingFields';
 import { stepForField } from '../ApieListing/GuidedProduct';
@@ -18,6 +18,28 @@ const catalog = { categories: [{ categoryKey: 'handmade-bookmark', label: 'Handm
   { categoryKey: 'notebook', label: 'Notebook' }] };
 
 describe('Physical Add Product', () => {
+  it('groups types by subcategory and restores saved specifications without extra custom rows', () => {
+    const mouse = { key: 'gaming-mouse-v1', category: 'electronics', singleCategory: true,
+      department: 'Tech', subcategory: 'Computer accessories', label: 'Gaming mouse', fields: [
+        { key: 'connection', label: 'Connection', type: 'enum', required: true, values: ['Wired', 'Wireless'] },
+        { key: 'maxDpi', label: 'Maximum sensitivity', unit: 'DPI', type: 'number', min: 1, max: 100000 },
+      ] };
+    const saved = { ...form, category: ['Electronics'], templateKey: mouse.key, specifications: [
+      { key: 'connection', value: 'Wireless' }, { key: 'Maximum sensitivity (DPI)', value: '7200' },
+    ] };
+    const path = renderToStaticMarkup(<CategoryStep form={saved} templates={[mouse, template]} />);
+    expect(path).toContain('Tech › Electronics › Computer accessories › Gaming mouse');
+    expect(path).toContain('<optgroup label="Computer accessories">');
+    expect(path).not.toContain('Additional categories');
+    expect(path).not.toContain('notebook-v1');
+    expect(specificationError(mouse, [])).toMatch(/Connection.*required/);
+    expect(specificationError(mouse, [{ key: 'Connection', value: 'Other' }])).toMatch(/valid option/);
+    expect(specificationError(mouse, saved.specifications)).toBe('');
+    const fields = renderToStaticMarkup(<Specifications form={saved} template={mouse} fieldErrors={{}} />);
+    expect(fields).toContain('selected="">Wireless');
+    expect(fields.match(/value="7200"/g)).toHaveLength(1);
+    expect(fields).toContain('id="template-maxDpi"');
+  });
   it('keeps the nonphysical steps and tag validation separate', () => {
     for (const type of ['digital', 'external', 'service']) {
       expect(getWizardSteps(type).map(row => row.id)).toEqual(['basic','attributes','images','details','pricing','marketing','aplus','review']);

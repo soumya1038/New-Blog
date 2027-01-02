@@ -36,10 +36,10 @@ export function reason(error) {
 }
 
 export function paise(text) {
-  if (!/^\d+(\.\d{1,2})?$/.test(text)) throw new Error('Use rupees with up to two decimal places.');
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) throw new Error('Use Lekhorin with up to two decimal places.');
   const [whole, fraction = ''] = text.split('.');
   const value = Number(whole + fraction.padEnd(2, '0'));
-  if (!Number.isSafeInteger(value) || value < 100) throw new Error('Budgets and bids start at ₹1.');
+  if (!Number.isSafeInteger(value) || value < 100) throw new Error('Budgets and bids start at 1 Lekhorin.');
   return value;
 }
 
@@ -51,7 +51,7 @@ export function amount(value) {
 export function money(value) {
   if (!amount(value)) return '—';
   const [whole, fraction] = amount(value).split('.');
-  return '₹' + Number(whole).toLocaleString('en-IN') + '.' + fraction;
+  return Number(whole).toLocaleString('en-IN') + '.' + fraction + ' Lekhorin';
 }
 
 const ist = date => new Date(+new Date(date) + 330 * 60000).toISOString().slice(0, 16);

@@ -68,6 +68,7 @@ it('keeps the gallery, measurements and floor bound to the enabled option', () =
 it('shows gallery order and private terms and escapes seller markup', () => {
   const product = {
     title: row.title,
+    listingIdentity: { modelNumber: 'INK11', safetyWarning: 'Keep dry' },
     description: '<script>alert(1)</script>',
     category: ['Books and stationery'],
     specifications: [],
@@ -82,15 +83,20 @@ it('shows gallery order and private terms and escapes seller markup', () => {
   const html = render(<Inspection data={{ flag, seller: { store: 'Books' }, history: [] }} />);
   expect(html).toContain('₹89.00');
   expect(html).toContain('NB1');
+  expect(html).toContain('INK11');
+  expect(html).toContain('Keep dry');
   expect(html.indexOf('Blue cover')).toBeLessThan(html.indexOf('Page layout'));
   expect(html).not.toContain('<script>');
   flag.snapshot.categoryRule = { fields: { model: 'Model identifier' } };
   flag.snapshot.originalCategories = ['Technology', 'Other'];
   flag.snapshot.product.category = ['Electronics'];
+  flag.snapshot.product.catalogue = { department: 'Tech', category: 'Electronics',
+    subcategory: 'Computer accessories', productType: 'Gaming mouse' };
   flag.snapshot.declarations.confirmElectronics = true;
   listing.offers[0].categoryDetails = { model: 'Wired M100' };
   const changed = render(<Inspection data={{ flag, seller: { store: 'Local' }, history: [] }} />);
   expect(changed).toContain('Technology / Other');
+  expect(changed).toContain('Tech / Electronics / Computer accessories / Gaming mouse');
   expect(changed).toContain('Model identifier');
   expect(changed).toContain('Wired M100');
 });

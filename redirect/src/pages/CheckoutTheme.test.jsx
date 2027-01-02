@@ -192,7 +192,7 @@ it('renders enriched product showcase with discount, MRP, seller link, stock, de
   expect(find('.co-summary .co-promo')).toBeTruthy();
   expect(find('.sd-trust-strip')).toBeNull();
   expect(find('.sd-ledger-rail-steps')).toBeNull();
-  expect(find('.co-summary__total')?.textContent).toBe('TotalRs. 1,062.21');
+  expect(find('.co-summary__total')?.textContent).toBe('Item subtotalRs. 1,062.21');
   expect([...find('.sd-home-bar__center').children].map((el) => el.getAttribute('href'))).toEqual([
     '/home',
     '/marketplace',
@@ -213,6 +213,30 @@ it('renders enriched product showcase with discount, MRP, seller link, stock, de
     await new Promise((resolve) => setTimeout(resolve, 60));
   });
   expect(document.activeElement?.id).toBe('delivery-pin');
+});
+
+it('quotes the displayed unit price and refreshes the cart on a stale-price conflict', async () => {
+  writeCheckoutAddresses(getCheckoutAddressStorageKey(buyerUser._id), [{
+    id: 'saved', label: 'Home', name: 'Test Buyer', phone: '9999900000',
+    addressLine1: 'Test lane', city: 'Kolkata', district: 'Kolkata', state: 'West Bengal', pin: '700016', country: 'India',
+  }]);
+  const cart = structuredClone(physicalCart);
+  Object.assign(cart.cart.items[0], { priceSnapshot: 1000, variantId: 'blue' });
+  api.get.mockImplementation(async url => ({ data: url === '/marketplace/cart' ? cart : {} }));
+  api.post.mockRejectedValueOnce({ response: { status: 409, data: { code: 'QUOTE_CHANGED', message: 'Price changed' } } });
+  await mountCheckout();
+  await until(() => find('.co-item__price'));
+  expect(document.body.textContent).toContain('Price updated from');
+  expect(find('.co-item__title').getAttribute('href')).toBe('/marketplace/power-bank-module?variant=blue');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 470)); });
+  const request = api.post.mock.calls.find(([url]) => url === '/coupons/quote');
+  expect(request[1].cartItems[0]).toMatchObject({ expectedUnitPricePaise: 106221, variantId: 'blue' });
+  const retry = findAll('button').find(button => button.textContent === 'Review updated prices');
+  await act(async () => retry.click());
+  expect(api.get.mock.calls.filter(([url]) => url === '/marketplace/cart')).toHaveLength(2);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 470)); });
+  expect(find('.co-summary__total')?.textContent).toBe('TotalRs. 1,062.21');
+  expect(api.post.mock.calls.some(([url]) => url === '/payments/create-order')).toBe(false);
 });
 
 it('shows compact Delivering-to row for saved address, supports removing it, and syncs dark class toggle', async () => {

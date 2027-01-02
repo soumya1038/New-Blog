@@ -81,7 +81,8 @@ async function verifyBatching() {
 async function seed(start, total, buyerId, sellerId) {
   for (let offset = start; offset < total; offset += 500) {
     const products = Array.from({ length: 500 }, (_, i) => ({
-      sellerId, price: 9999, type: 'physical', slug: 'sample-' + (offset + i),
+      sellerId, price: 9999, type: 'physical', slug: 'sample-' + (offset + i), currency: 'INR',
+      category: ['Sample', 'Sample', 'Group ' + (i % 10)],
       title: 'Sample ' + (offset + i), status: 'active', physical: { minimumOrderQuantity: 2 },
       variantListings: [
         { id: 'short', price: 1, compareAtPrice: 50, stock: 1 },
@@ -122,8 +123,9 @@ async function load(total, clients, buyerId) {
           b.items?.length === 20 && b.items.every(row => row.coupons[0]?.amountPaise === 300)));
         coupons.push(performance.now() - u);
         const startSearch = performance.now();
-        await getProducts({ query: { search: 'sample', limit: '20' } }, response(b =>
+        await getProducts({ query: { search: 'sample', limit: '20', includeCategories: 'true' } }, response(b =>
           b.total === total && b.products?.length === 20 &&
+          b.navigation.categories.length === 11 && b.navigation.categories[0].count === total &&
           b.products.every(p => p.price === 150 && p.selectedVariantId === 'blue' && !p.dealVariantId)));
         searches.push(performance.now() - startSearch);
       }

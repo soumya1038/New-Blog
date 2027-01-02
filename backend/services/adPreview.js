@@ -38,6 +38,10 @@ function index(rows) {
 }
 const same = (a, b) => a instanceof ObjectId && b instanceof ObjectId && a.equals(b);
 const term = value => typeof value === 'string' && value.length <= 120 ? normalizeSearchTerm(value) : '';
+// Match the catalogue's first meaningful category. A generic fallback or
+// arbitrary secondary tag must not target an unrelated sponsored placement.
+const placementCategory = product => Array.isArray(product?.category)
+  ? term(product.category.slice(0, 8).find(c => term(c) && term(c) !== 'other')) : '';
 const active = { status: 'active', currency: 'INR', type: 'physical', qcManaged: true, qcBlocked: false,
   qcApproval: { $type: 'objectId' } };
 
@@ -175,17 +179,36 @@ async function select(db, requests, session, signal, cards, inventory) {
   let category = term(context.category);
   if (context.productId) {
     const [viewed] = await read('products', { ...visible, _id: new ObjectId(context.productId) }, { category: 1 });
-    category = term(viewed?.category?.[0]);
+    category = placementCategory(viewed);
     if (!category) return skip('empty');
   }
   // Keep overflow detection above independent of wallet state. Discard a
   // row only when it cannot fund ANY bid, including a losing price setter.
   const sellers = [...new Set(entries.map(e => e.campaign.sellerId))];
   const evidence = await byId('adPreviewSellers', sellers, evidenceFields);
+  const credits = require('./lekhorin').enabled(db);
+  const wallets = credits && await byId('lekhorinWallets', sellers, { availablePaise: 1, paused: 1 });
+  const missing = credits && sellers.filter(id => !evidence.has(String(id)) && wallets.has(String(id)));
+  const reviewed = new Map();
+  if (missing?.length) {
+    const apps = await read('sellerapplications', { userId: { $in: missing }, status: 'approved',
+      advertisingReviewId: { $type: 'objectId' } }, applicationFields);
+    for (const app of apps) reviewed.set(String(app.userId), app._id);
+  }
   const funded = [];
   for (const entry of entries) {
     const sellerId = String(entry.campaign.sellerId);
-    const seller = evidence.get(sellerId);
+    let seller = evidence.get(sellerId);
+    if (credits) {
+      const wallet = wallets.get(sellerId);
+      if (!wallet || wallet.paused !== false) continue;
+      // Review-only sellers still have to pass the actual signed-off review
+      // below. Use minimum ranking weight, never manufacture verification.
+      if (!seller && reviewed.has(sellerId)) seller = { _id: entry.campaign.sellerId,
+        applicationId: reviewed.get(sellerId), reviewOnly: true, trustScore: 1 };
+      if (!seller) continue;
+      seller = { ...seller, availablePaise: wallet.availablePaise };
+    }
     if (!Number.isSafeInteger(seller?.availablePaise)) continue;
     const available = Math.min(seller.availablePaise, entry.remainingPaise);
     if (entry.prices.some(bid => bid <= available)) funded.push({ ...entry, sellerId, seller });
@@ -208,7 +231,7 @@ async function select(db, requests, session, signal, cards, inventory) {
     for (let i = 0; i < contexts.length; i++) {
       if (!validBid(prices[i])) continue;
       const relevance = searches ? preparedRank(searchable, searches[i])
-        : term(product.category?.[0]) === category ? 100 : 0;
+        : placementCategory(product) === category ? 100 : 0;
       if (!relevance) continue;
       candidates[i].push({ sellerId, campaignId: c._id, revision: c.revision, offerId: item.offerId,
         listingId: item.listingId, trust: seller.trustScore, availablePaise: seller.availablePaise,
@@ -246,7 +269,8 @@ async function select(db, requests, session, signal, cards, inventory) {
     thumbnail: 1, 'variantListings.id': 1, 'variantListings.images': 1, 'variantListings.title': 1,
   });
   return results.map(result => {
-    const sponsored = result.sponsored.flatMap(slot => {
+    const priced = [];
+    const sponsored = result.sponsored.flatMap((slot, i) => {
       const item = verified.get(slot.offerId);
       const product = products.get(slot.productId);
       const images = media.get(slot.productId);
@@ -257,13 +281,14 @@ async function select(db, requests, session, signal, cards, inventory) {
       const variant = images.variantListings?.find(v => v.id === item.variantId);
       if (item.variantId !== null && !variant) return [];
       const image = variant?.images?.[0] || images.thumbnail;
+      priced.push({ ...result.quotes[i], productId: slot.productId });
       return [{ label: 'Sponsored', placement: slot.placement, slug: product.slug,
         title: (variant?.title || product.title).slice(0, 200), variantId: item.variantId,
         pricePaise: item.pricePaise,
         thumbnail: typeof image === 'string' && image.length <= 2048 &&
           /^https:\/\/res\.cloudinary\.com\//.test(image) ? image : '' }];
     });
-    return { status: sponsored.length ? 'ok' : 'empty', sponsored };
+    return { status: sponsored.length ? 'ok' : 'empty', sponsored, priced };
   });
 }
 
@@ -354,7 +379,7 @@ async function checkRows(byId, rows, now, verified, unfundedApp) {
     const flag = flags.get(String(product.qcApproval));
     const offer = offers.get(offerId);
     const review = reviews && reviews.get(String(app?.advertisingReviewId));
-    if (!sellerChecks(user, app, unfundedApp ? null : seller, now, review).eligible || !same(product.sellerId, seller._id) ||
+    if (!sellerChecks(user, app, unfundedApp || seller.reviewOnly ? null : seller, now, review).eligible || !same(product.sellerId, seller._id) ||
         !approved(product, flag, offer, listings.get(listingId))) return false;
     if (verified) {
       const variant = flag.snapshot.identities.variants.find(v => v?.offer?._id === offerId);
@@ -578,5 +603,10 @@ async function preview(db, context, organic) {
   return publicResult;
 }
 
-module.exports = { preview, quotePreview, storefrontCards, isolated, eligibleScope, budgetDay, remaining,
+async function pricedCards(db, context) {
+  if (!require('./lekhorin').enabled(db)) return { status: 'disabled', sponsored: [] };
+  return enqueue(db, context, undefined, true);
+}
+
+module.exports = { pricedCards, preview, quotePreview, storefrontCards, isolated, eligibleScope, budgetDay, remaining,
   sellerChecks, eligibleItems, evidenceFields, accountFields, applicationFields, reviewFields, active, approved, qc };

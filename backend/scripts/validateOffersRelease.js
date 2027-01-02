@@ -61,6 +61,7 @@ async function marketplaceChecks() {
   });
   await run(['--test', 'utils/groupPendingReads.test.js', 'utils/orderReturnCollection.test.js',
     'utils/orderReturnPolicy.test.js', 'utils/productSearchRank.test.js',
+    'utils/marketplaceTaxonomy.test.js', 'scripts/smokeProductSearchTags.js',
     'services/adAuction.test.js', 'services/adDeliveryPolicy.test.js']);
   await smoke('smokeSellerApplicationVerificationGuards');
   await smoke('smokeSellerSettings');
@@ -69,11 +70,15 @@ async function marketplaceChecks() {
   await smoke('smokeModeration', {
     MODERATION_TEST_MONGOD: process.env.CATALOG_APIE_TEST_MONGOD,
     MODERATION_RECOVERY: 'true', CAMPAIGN_LOAD: 'true', SELLER_JOURNEY_LOAD: 'true', PUBLICATION_LOAD: 'true',
+    CATALOGUE_FILTER_LOAD: 'true',
   });
   await smoke('smokeBuyerJourney', {
     MARKETPLACE_RELEASE_LOAD: '1', BUYER_JOURNEY_LOAD: '1', SELLER_QUEUE_LOAD: '1',
   });
   await smoke('marketplaceReadLoad');
+  await run(['--test', 'scripts/smokeCatalogueSections.js'], { CATALOGUE_LOAD: 'true' });
+  await smoke('smokeLekhorin');
+  await smoke('smokeSponsoredPlacements');
   console.log('PASS local synthetic marketplace workflows. Review latency and run financial and integrated checks separately.');
 }
 

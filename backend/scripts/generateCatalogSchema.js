@@ -13,6 +13,7 @@ const schema = {
   marketplaceProductExpiryIndex: {key:require('../services/moderationStorage').productIndex,partialFilterExpression:{qcManaged:true}},
   physicalRolloutCategories: ROLLOUT_CATEGORIES,
   marketplaceCategoryRules: rules,
+  marketplaceProductTypes: require('../utils/marketplaceTaxonomy').templates,
   marketplaceMissingCategoryValue: { pattern: missingCategoryValue.source, flags: missingCategoryValue.flags },
   models: Object.fromEntries(Object.entries(models).map(([name, model]) => [name, {
     collection: model.collection.name,

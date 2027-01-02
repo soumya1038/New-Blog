@@ -6,7 +6,7 @@ const path = require('path');
 const { protect, optionalAuth, sellerAuth } = require('../middleware/auth');
 const { digitalFileUploadLimiter, mediaUploadLimiter } = require('../middleware/uploadLimiters');
 const { getPublicPriceHistory } = require('../controllers/priceChangeController');
-const { physicalTemplates } = require('../utils/catalogCategoryAttributes');
+const { templates } = require('../utils/marketplaceTaxonomy');
 const { handleStockAlert } = require('../services/backInStockAlerts');
 const {
   createRedisBackedRateLimiter,
@@ -15,7 +15,7 @@ const {
   toPositiveInt,
 } = require('../utils/rateLimiterFactory');
 const {
-  getProducts, getProductBySlug, getProductSuggestions, trackExternalClick,
+  getProducts, getCatalogueSections, getCataloguePreview, getProductBySlug, getProductSuggestions, trackExternalClick,
   getMarketplacePersonalization, recordMarketplaceProductView, getRecentProducts,
   getDeliveryEstimate, getFrequentlyBoughtTogether,
   createProduct, updateProduct, archiveProduct, getSellerProducts, getSellerProductById, uploadDigitalFile,
@@ -127,6 +127,8 @@ const handleDigitalFileUpload = (req, res, next) => {
 
 // ── Public browse (no slug) ───────────────────────────────────────────────────
 router.get('/', optionalAuth, getProducts);
+router.get('/catalogue/sections', getCatalogueSections);
+router.get('/catalogue/preview/:id', getCataloguePreview);
 router.get('/suggestions', optionalAuth, getProductSuggestions);
 router.get('/personalization', protect, getMarketplacePersonalization);
 router.post('/personalization/recent', getRecentProducts);
@@ -159,10 +161,11 @@ router.put('/wishlist/:id', protect, toggleWishlist);
 router.delete('/wishlist/:id', protect, toggleWishlist);
 
 // ── Seller product management (static — MUST be before /:slug) ───────────────
-// Suggested physical specifications only. Active catalog schemas and QC use the guarded catalog API.
+// The regular listing wizard uses the same versioned types as server validation.
 router.get('/seller/product-templates', sellerAuth, (_req, res) => {
-  res.json({ templates: Object.entries(physicalTemplates).map(([key, { category, label, fields }]) =>
-    ({ key, category, label, fields })) });
+  res.set('Cache-Control', 'private, no-store');
+  res.json({ physicalWorkflow: require('../services/moderationListing').enabled() ? 'review' : 'direct',
+    templates });
 });
 router.get('/seller/products',       sellerAuth, getSellerProducts);
 router.post('/seller/products',      sellerAuth, mediaUploadLimiter, upload.fields([

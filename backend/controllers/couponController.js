@@ -15,6 +15,7 @@ const moderationCheckout = require('../services/moderationCheckout');
 const { deliveryStates } = require('../utils/catalogPostalDirectory');
 const { logError } = require('../utils/safeErrorLog');
 const { parseVariantId, resolvePurchaseVariant } = require('../utils/purchaseVariant');
+const { priceIssue, deliverable } = require('../services/marketplacePreview');
 
 const VALID_DISCOUNT_TYPES = new Set(['percentage', 'flat', 'free_shipping']);
 const VALID_PRODUCT_TYPES = new Set(['digital', 'physical', 'service']);
@@ -213,6 +214,7 @@ async function quoteCoupons(req, res, reserve, cartOnly = false) {
     const cleanCartItems = cartItems.map(item => ({
       productId: String(item?.productId || item?._id || '').toLowerCase(),
       variantId: parseVariantId(item?.variantId),
+      expectedUnitPricePaise: item?.expectedUnitPricePaise,
       qty: Number(item?.qty ?? 1),
     }));
     const keys = cleanCartItems.map(item => JSON.stringify([item.productId, item.variantId]));
@@ -224,7 +226,7 @@ async function quoteCoupons(req, res, reserve, cartOnly = false) {
     }
     if (reserve && !req.body.holdId) finishBurst = await enterCouponBurst(codes, userId);
     const productIds = [...new Set(cleanCartItems.map(item => item.productId))];
-    const products = await Product.find({ _id: { $in: productIds }, status: 'active' })
+    const products = await Product.find({ _id: { $in: productIds }, status: 'active', ...deliverable() })
       .maxTimeMS(COUPON_QUERY_MAX_TIME_MS);
     // A non-reserving coupon estimate may precede entry of a street address.
     const delivery = cartOnly || reserve || req.body.shippingAddress?.addressLine1 !== undefined
@@ -243,6 +245,8 @@ async function quoteCoupons(req, res, reserve, cartOnly = false) {
       const binding = await moderationCheckout.check(product, item.variantId, address, null);
       if (binding) floors.set(items.length, binding.floor);
       const price = variant.price ?? product.price;
+      const issue = priceIssue(item.expectedUnitPricePaise, price);
+      if (issue) return res.status(issue.status).json(issue.body);
       const qty = product.type === 'physical' ? item.qty : 1;
       items.push({ ...(product.type === 'physical' && delivery), ...binding, productId: product._id, sellerId: product.sellerId,
         variantId: item.variantId, qty, price, subtotal: Math.round(price * qty * 100) / 100 });

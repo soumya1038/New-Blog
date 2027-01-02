@@ -1,6 +1,6 @@
 import { isRegisteredUser } from '../utils/authRequired';
 import React, { useContext, useState, useEffect, useRef } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useMatch } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AuthContext } from '../context/AuthContext';
 import { FaBell, FaSignOutAlt, FaChevronDown, FaBars, FaTimes, FaComments, FaMoon, FaSun, FaStickyNote, FaUserCircle, FaBolt, FaStore, FaNewspaper } from 'react-icons/fa';
@@ -32,6 +32,7 @@ const Navbar = ({ compactSellerListing = false, storefront = false, homeShell = 
     return ()=>controller.abort();
   },[user]);
   const navigate = useNavigate();
+  const isCatalogue = Boolean(useMatch('/marketplace'));
   const { isDark, toggleTheme } = useTheme();
   const [showDropdown, setShowDropdown] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
@@ -133,7 +134,7 @@ const Navbar = ({ compactSellerListing = false, storefront = false, homeShell = 
     'px-4 pt-3 pb-1 text-xs font-bold uppercase tracking-[0.12em] text-[var(--text-secondary)]';
   if (storefront) return <React.Suspense fallback={<div className="h-14" />}><StoreNavbar user={isRegisteredUser(user) ? user : null} reviewer={reviewer} unreadCount={unreadCount} /></React.Suspense>;
   if (compactSellerListing) return <CatalogSellerNavbar user={user} unreadCount={unreadCount} />;
-  if (homeShell) {
+  if (homeShell || isCatalogue) {
     return (
       <React.Suspense fallback={<div className="h-14" />}>
         <HomeNavbar

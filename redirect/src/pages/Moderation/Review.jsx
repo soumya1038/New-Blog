@@ -97,7 +97,10 @@ export function Inspection({ data }) {
       )}
       <section>
         <h2>Buyer preview</h2>
-        <small>{p.category.join(' / ')}</small>
+        <small>{(p.catalogue
+          ? [p.catalogue.department, p.catalogue.category, p.catalogue.subcategory, p.catalogue.productType].filter(Boolean)
+          : []
+        ).join(' / ') || p.category.join(' / ')}</small>
         {d.confirmElectronics && f.snapshot.originalCategories &&
           <p>Requested category change from {f.snapshot.originalCategories.join(' / ')} to Electronics</p>}
         <h3>{p.title}</h3>
@@ -111,6 +114,18 @@ export function Inspection({ data }) {
           <dd>{d.condition || '—'}</dd>
           <dt>Identifier</dt>
           <dd>{d.identifier || '—'}</dd>
+          {p.listingIdentity?.modelNumber && String(p.listingIdentity.modelNumber).trim() ? (
+            <>
+              <dt>Model number</dt>
+              <dd>{p.listingIdentity.modelNumber}</dd>
+            </>
+          ) : null}
+          {p.listingIdentity?.safetyWarning && String(p.listingIdentity.safetyWarning).trim() ? (
+            <>
+              <dt>Safety warning</dt>
+              <dd>{p.listingIdentity.safetyWarning}</dd>
+            </>
+          ) : null}
           {p.specifications.map((s, i) => (
             <React.Fragment key={i}>
               <dt>{s.key}</dt>

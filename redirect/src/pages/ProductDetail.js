@@ -2312,6 +2312,8 @@ const ProductDetail = () => {
   const [couponQuote, setCouponQuote] = useState(null);
   const [priceHistoryOpen, setPriceHistoryOpen] = useState(false);
   const [cartError, setCartError] = useState('');
+  const [cartNeedsReview, setCartNeedsReview] = useState(false);
+  const [refreshCount, setRefreshCount] = useState(0);
   const wishlist = useProductWishlist(user, product);
   const [copied, setCopied] = useState(false);
   const [qty, setQty] = useState(1);
@@ -2363,6 +2365,7 @@ const ProductDetail = () => {
     setDeliveryLoading(false);
     setDeliveryError('');
     setCartError('');
+    setCartNeedsReview(false);
     setCouponQuote(null);
     setPriceHistoryOpen(false);
     setRecentViewedProducts([]);
@@ -2382,7 +2385,7 @@ const ProductDetail = () => {
       })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [slug]);
+  }, [slug, refreshCount]);
 
 
   useEffect(() => {
@@ -2450,7 +2453,7 @@ const ProductDetail = () => {
     return [...new Set(sources.map(getSafeImageUrl).filter(Boolean))];
   }, [product?.images, product?.thumbnail]);
 
-  const listingMetadata = useMemo(() => getListingMetadata(product?.specifications), [product?.specifications]);
+  const listingMetadata = useMemo(() => ({ ...getListingMetadata(product?.specifications), ...product?.listingIdentity }), [product?.specifications, product?.listingIdentity]);
   const nativeVariantListings = useMemo(
     () => selectableVariants(product?.variantListings || []),
     [product?.variantListings]
@@ -2473,6 +2476,7 @@ const ProductDetail = () => {
     setReviewPage(1);
     setQty(qtyMin);
     setCartError('');
+    setCartNeedsReview(false);
     setCouponQuote(null);
   };
   const reviewVariantId = hasNativeVariantListings && reviewVariantOnly ? selectedVariant?.id || '' : '';
@@ -2725,6 +2729,7 @@ const ProductDetail = () => {
   if (listingMetadata.modelNumber) additionalRows.push({ label: 'Model number', value: listingMetadata.modelNumber });
   if (listingMetadata.condition) additionalRows.push({ label: 'Condition', value: listingMetadata.condition });
   if (listingMetadata.identifier?.type && listingMetadata.identifier?.value) additionalRows.push({ label: listingMetadata.identifier.type, value: listingMetadata.identifier.value });
+  if (listingMetadata.safetyWarning) additionalRows.push({ label: 'Safety warning', value: listingMetadata.safetyWarning });
   if (product.countryOfOrigin) additionalRows.push({ label: 'Country of origin', value: product.countryOfOrigin });
   if (product.category?.length) additionalRows.push({ label: 'Category', value: product.category.join(', ') });
   if (product.type === 'physical') {
@@ -2831,10 +2836,16 @@ const ProductDetail = () => {
       return false;
     }
     setCartError('');
+    setCartNeedsReview(false);
     setCartAdding(true);
     try {
       if (user) {
-        await api.post('/marketplace/cart/add', { productId: product._id, qty, variantId: purchaseVariantId || undefined });
+        await api.post('/marketplace/cart/add', {
+          productId: product._id,
+          qty,
+          variantId: purchaseVariantId || undefined,
+          expectedUnitPricePaise: Math.round(displayPrice * 100),
+        });
         window.dispatchEvent(new Event('cartUpdated'));
       } else {
         addGuestCartItem(product, qty);
@@ -2842,11 +2853,32 @@ const ProductDetail = () => {
       if (openDrawer) setCartOpen(true);
       return true;
     } catch (error) {
-      setCartError(error.response?.data?.message || 'Could not add this item to your cart. Try again.');
+      const status = error.response?.status;
+      const code = error.response?.data?.code;
+      const needsReview = status === 409 && (code === 'QUOTE_CHANGED' || code === 'VARIANT_UNAVAILABLE');
+      setCartNeedsReview(needsReview);
+      if (needsReview) {
+        setCouponQuote(null);
+        resetDeliveryEstimate();
+      }
+      setCartError(
+        error.response?.data?.message
+        || (needsReview
+          ? 'Price or availability changed. Review latest options before trying again.'
+          : 'Could not add this item to your cart. Try again.')
+      );
       return false;
     } finally {
       setCartAdding(false);
     }
+  };
+
+  const reviewLatestOptions = () => {
+    setCouponQuote(null);
+    resetDeliveryEstimate();
+    setCartError('');
+    setCartNeedsReview(false);
+    setRefreshCount((count) => count + 1);
   };
 
   const buyNow = async () => {
@@ -3492,7 +3524,20 @@ const ProductDetail = () => {
               </details>
             )}
             {variantCheckoutUnavailable && <p className="mt-3 text-sm text-[var(--text-secondary)]">Online checkout is currently unavailable for this product’s variants.</p>}
-            {cartError && <p role="alert" className="mt-3 text-sm text-red-600 dark:text-red-400">{cartError}</p>}
+            {cartError && (
+              <div className="mt-3 space-y-1.5">
+                <p role="alert" className="text-sm text-red-600 dark:text-red-400">{cartError}</p>
+                {cartNeedsReview && (
+                  <button
+                    type="button"
+                    onClick={reviewLatestOptions}
+                    className="inline-flex min-h-9 items-center rounded-lg border border-[var(--border-color)] px-3 py-1.5 text-xs font-semibold text-violet-600 transition-colors hover:border-violet-400 hover:bg-violet-50 focus:outline-none focus:ring-2 focus:ring-violet-500 dark:text-violet-400 dark:hover:bg-violet-900/20"
+                  >
+                    Review latest options
+                  </button>
+                )}
+              </div>
+            )}
             <div className="mt-4 space-y-2">
               {product.type === 'external' ? (
                 <button

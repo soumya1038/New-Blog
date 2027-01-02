@@ -1,61 +1,122 @@
 import React from 'react';
 import { FaPlus, FaTable, FaTimes } from 'react-icons/fa';
 import { CATEGORIES, inputCls, sectionCls } from '../constants';
-import { templateNumberError } from '../productFormUtils';
+import {
+  findTemplateSpecIndices,
+  templateFieldError,
+  templateFieldLabel,
+} from '../productFormUtils';
 import { AiButton, InputField } from '../components/FormPrimitives';
 
 export function Specifications({ form, set, fieldErrors, clearFieldError, aiLoading, runProductAi, template }) {
+  const rows = form.specifications || [];
   const updateSpecification = (index, field, value) => {
-    const next = [...form.specifications];
+    const next = [...rows];
     next[index] = { ...next[index], [field]: value };
     if (field === 'key') delete next[index].templateField;
     set('specifications', next);
-    clearFieldError('specifications');
+    clearFieldError?.('specifications');
   };
 
-  const addSpecification = () => set('specifications', [...form.specifications, { key: '', value: '' }]);
+  const addSpecification = () => set('specifications', [...rows, { key: '', value: '' }]);
   const removeSpecification = (index) => {
-    const next = form.specifications.filter((_, i) => i !== index);
+    const next = rows.filter((_, i) => i !== index);
     set('specifications', next.length ? next : [{ key: '', value: '' }]);
+    clearFieldError?.('specifications');
   };
 
+  const updateTemplateSpecification = (index, field, value) => {
+    const label = templateFieldLabel(field);
+    if (index < 0) {
+      if (!value) return;
+      set('specifications', [...rows, { key: label, value, templateField: field.key }]);
+      clearFieldError?.('specifications');
+    } else if (!value) {
+      removeSpecification(index);
+    } else {
+      const next = [...rows];
+      next[index] = {
+        ...next[index],
+        key: label,
+        value,
+        templateField: field.key,
+      };
+      set('specifications', next);
+      clearFieldError?.('specifications');
+    }
+  };
 
   const fields = template?.fields || [];
-  const labelFor = field => field.unit ? field.label + ' (' + field.unit + ')' : field.label;
-  const indices = fields.map(field => form.specifications.findIndex(row =>
-    row.templateField === field.key && row.key === labelFor(field)));
-  const errors = fields.map((field, i) => templateNumberError(field, form.specifications[indices[i]]?.value));
+  const indices = findTemplateSpecIndices(rows, fields);
+  const errors = fields.map((field, i) => templateFieldError(field, indices[i] >= 0 ? rows[indices[i]]?.value : ''));
   const invalid = errors.findIndex(message => message && message === fieldErrors.specifications);
-  const custom = form.specifications.map((row, index) => ({ row, index })).filter(({ index }) => !indices.includes(index));
+  const matchedSet = new Set(indices.filter(index => index >= 0));
+  const custom = rows.map((row, index) => ({ row, index })).filter(({ index }) => !matchedSet.has(index));
   return <>
     {template && <fieldset className="grid gap-4 sm:grid-cols-2">
       <legend className="mb-3 text-sm font-semibold">{template.label}</legend>
       {fields.map((field, i) => {
         const id = 'template-' + field.key;
         const index = indices[i];
-        const label = labelFor(field);
-        const props = { id, className: inputCls, value: form.specifications[index]?.value || '',
-          'aria-invalid': invalid === i, 'aria-describedby': invalid === i ? id + '-error' : undefined,
-          onChange: event => {
-            const value = event.target.value;
-            if (index < 0) set('specifications', [...form.specifications, { key: label, value, templateField: field.key }]);
-            else if (!value) removeSpecification(index);
-            else updateSpecification(index, 'value', value);
-          } };
-        return <InputField key={field.key} id={id} label={label} error={invalid === i && errors[i]}
-          hint={field.type === 'number' ? 'Enter ' + field.min + ' to ' + field.max + '.' : undefined}>
-          {field.type === 'boolean' ? <select {...props}><option value="">Choose</option><option>Yes</option><option>No</option></select>
-            : <input {...props} type={field.type === 'number' ? 'number' : 'text'} min={field.min} max={field.max}
-              maxLength={field.maxLength} list={field.presets && id + '-values'} />}
-          {field.presets && <datalist id={id + '-values'}>{field.presets.map(value => <option key={value}>{value}</option>)}</datalist>}
+        const label = templateFieldLabel(field);
+        const value = index >= 0 ? (rows[index]?.value ?? '') : '';
+        const isInvalid = invalid === i;
+        const hasMin = typeof field.min === 'number' && Number.isFinite(field.min);
+        const hasMax = typeof field.max === 'number' && Number.isFinite(field.max);
+        const numberHint = hasMin && hasMax
+          ? `Enter ${field.min} to ${field.max}.`
+          : hasMin
+            ? `Enter at least ${field.min}.`
+            : hasMax
+              ? `Enter at most ${field.max}.`
+              : 'Enter a whole number.';
+        const props = {
+          id,
+          className: inputCls,
+          style: isInvalid ? { borderColor: 'var(--sd-danger)' } : undefined,
+          value,
+          required: Boolean(field.required),
+          'aria-invalid': isInvalid,
+          'aria-describedby': isInvalid ? id + '-error' : undefined,
+          onChange: event => updateTemplateSpecification(index, field, event.target.value),
+        };
+        const enumValues = Array.isArray(field.values) ? field.values : [];
+        const hasInvalidEnum = field.type === 'enum' && Boolean(value) && !enumValues.includes(value);
+        const hasInvalidBoolean = field.type === 'boolean' && Boolean(value) && value !== 'Yes' && value !== 'No';
+        return <InputField key={field.key} id={id} label={label} required={Boolean(field.required)}
+          error={isInvalid ? errors[i] : undefined}
+          hint={field.type === 'number' ? numberHint : undefined}>
+          {field.type === 'boolean' ? (
+            <select {...props}>
+              <option value="">Choose</option>
+              {hasInvalidBoolean && <option value={value}>{value} (invalid)</option>}
+              <option value="Yes">Yes</option>
+              <option value="No">No</option>
+            </select>
+          ) : field.type === 'enum' ? (
+            <select {...props}>
+              <option value="">Choose</option>
+              {hasInvalidEnum && <option value={value}>{value} (invalid)</option>}
+              {enumValues.map(option => <option key={option} value={option}>{option}</option>)}
+            </select>
+          ) : (
+            <input {...props} type={field.type === 'number' ? 'number' : 'text'}
+              min={field.type === 'number' && hasMin ? field.min : undefined}
+              max={field.type === 'number' && hasMax ? field.max : undefined}
+              maxLength={field.type !== 'number' ? field.maxLength : undefined}
+              list={field.presets?.length ? id + '-values' : undefined} />
+          )}
+          {(field.type === 'number' || field.type === 'text') && field.presets?.length > 0 && (
+            <datalist id={id + '-values'}>{field.presets.map(preset => <option key={preset}>{preset}</option>)}</datalist>
+          )}
         </InputField>;
       })}
     </fieldset>}
       <InputField
         label={template ? "Custom specifications" : "Specifications"}
         hint="Displayed as a key-value table on the product page."
-        action={<AiButton loading={aiLoading === 'specifications'} onClick={() => runProductAi('specifications')}>Generate specs</AiButton>}
-        error={invalid < 0 && fieldErrors.specifications}
+        action={runProductAi ? <AiButton loading={aiLoading === 'specifications'} onClick={() => runProductAi('specifications')}>Generate specs</AiButton> : undefined}
+        error={invalid < 0 ? fieldErrors.specifications : undefined}
       >
         <div className="overflow-hidden rounded-xl border border-[var(--border-color)]">
           <div className="grid grid-cols-[1fr_1fr_44px] bg-[var(--bg-secondary)] text-xs font-semibold text-[var(--text-muted)]">
@@ -109,7 +170,7 @@ const BasicInfoStep = ({ form, set, fieldErrors, clearFieldError, aiLoading, run
       <InputField
         id="product-description" label="Description"
         hint="AI can draft it, but review all facts before publishing."
-        action={<AiButton loading={aiLoading === 'description'} onClick={() => runProductAi('description')}>Write with AI</AiButton>}
+        action={runProductAi ? <AiButton loading={aiLoading === 'description'} onClick={() => runProductAi('description')}>Write with AI</AiButton> : undefined}
         error={fieldErrors.description}
       >
         <textarea

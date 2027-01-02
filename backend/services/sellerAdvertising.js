@@ -19,6 +19,12 @@ async function inspectAccount(db, sellerId, session, now) {
 }
 
 async function account(db, sellerId) {
+  const credits = require('./lekhorin');
+  if (credits.enabled(db)) {
+    const balance = await credits.wallet(db, sellerId);
+    const result = await managementSnapshot(db, (session, now) => inspectAccount(db, sellerId, session, now));
+    return { ...result, availablePaise: result.checks.eligible ? balance : null, unit: 'Lekhorin' };
+  }
   return managementSnapshot(db, (session, now) => inspectAccount(db, sellerId, session, now));
 }
 

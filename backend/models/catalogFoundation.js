@@ -54,7 +54,9 @@ const templateFields = [...Object.values(physicalTemplates).flatMap(template => 
 const categoryAttributesSchema = new Schema(Object.fromEntries(templateFields.map(field => [
   field.key, field.type === 'number'
     ? { type: Number, min: field.min, max: field.max, validate: Number.isSafeInteger }
-    : field.type === 'boolean' ? Boolean : { type: String, minlength: 1, maxlength: field.maxLength },
+    : field.type === 'boolean' ? Boolean
+    : field.type === 'enum' ? { type: String, enum: field.values }
+    : { type: String, minlength: 1, maxlength: field.maxLength },
 ])), { _id: false });
 const optionFields = [...Object.values(categoryVariantOptions).flat(), ...Object.values(physicalTemplates).flatMap(template => template.axes)];
 const customOptionValue = new Schema({

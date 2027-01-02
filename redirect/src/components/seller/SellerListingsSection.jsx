@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
+import { simulationSite } from '../../utils/simulationSite';
 import {
   AlertTriangle,
   Check,
@@ -150,7 +151,7 @@ export default function SellerListingsSection({
           <ApieLink userId={userId} />
           {pilotAvailable && <Link to="/seller/catalog-pilot" className="sd-btn-secondary">Catalog pilot</Link>}
           <div className="sd-connected-group sd-listing-actions" role="group" aria-label="Listing actions">
-            {process.env.NODE_ENV === 'development' && (
+            {(process.env.NODE_ENV === 'development' || simulationSite()) && (
               <Link to="/seller/verification" className="sd-connected-btn">Product verification</Link>
             )}
             <Link to="/seller/add-product" className="sd-connected-btn sd-connected-primary">
@@ -270,7 +271,7 @@ export default function SellerListingsSection({
                       {product.variantListings?.length > 0 && (
                         <span>· {product.variantListings.length} variants</span>
                       )}
-                      {product.reviewStatus && (!hold || product.reviewOpen) && process.env.NODE_ENV === 'development' && (
+                      {product.reviewStatus && (!hold || product.reviewOpen) && (process.env.NODE_ENV === 'development' || simulationSite()) && (
                         <Link className="underline" to="/seller/verification">
                           {{
                             approve: 'Approved',

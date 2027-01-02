@@ -197,6 +197,7 @@ jobs:
           export MODERATION_TEST_MONGOD="$RUNNER_TEMP/mongod"
           node --test --test-concurrency=1 scripts/testModerationActivation.js scripts/testOperationsIndexes.js scripts/testSellerPricing.js
           node scripts/smokeModeration.js
+          node --test scripts/smokeCatalogueSections.js
           node scripts/smokeSellerAdvertising.js
 
       - name: Verify ordered acceptance and replay on MongoDB

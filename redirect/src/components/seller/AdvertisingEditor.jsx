@@ -2,9 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Plus, X } from 'lucide-react';
 import { draft, money, placements, reason, terms } from './advertising';
 
-function Rupees({ label, value, change }) {
+function LekhorinAmount({ label, value, change }) {
   return <label>{label}
-    <span className="ads-amount"><span aria-hidden="true">₹</span>
+    <span className="ads-amount"><span aria-hidden="true">L</span>
       <input className="sd-input" type="text" inputMode="decimal" placeholder="0.00" required maxLength={17}
         value={value} onChange={e => change(e.target.value)} />
     </span>
@@ -130,7 +130,7 @@ export default function AdvertisingEditor({ campaign, account, request, close, s
                 <input className="sd-input" required maxLength={120} value={k.term}
                   onChange={e => keyword(index, { term: e.target.value })}/>
               </label>
-              <Rupees label={'Bid ' + (index + 1)} value={k.bid} change={bid => keyword(index, { bid })}/>
+              <LekhorinAmount label={'Bid ' + (index + 1)} value={k.bid} change={bid => keyword(index, { bid })}/>
               <button type="button" aria-label={'Remove keyword ' + (index + 1)} className="sd-btn-ghost"
                 disabled={form.keywords.length === 1}
                 onClick={() => patch({ keywords: form.keywords.filter((_, i) => i !== index) })}><X size={16}/></button>
@@ -139,12 +139,12 @@ export default function AdvertisingEditor({ campaign, account, request, close, s
               onClick={() => patch({ keywords: [...form.keywords, { term: '', bid: '' }] })}>
               <Plus size={16}/> Add keyword
             </button>
-          </> : <Rupees label="Maximum bid per click" value={form.bid} change={bid => patch({ bid })}/>}
+          </> : <LekhorinAmount label="Maximum bid per click" value={form.bid} change={bid => patch({ bid })}/>}
         </div>
         <div className="ads-stack ads-budget">
           <h3>Budget and schedule</h3>
-          <Rupees label="Daily budget" value={form.daily} change={daily => patch({ daily })}/>
-          <p>Minimum ₹1 per bid. Daily limits reset at midnight in India.</p>
+          <LekhorinAmount label="Daily budget" value={form.daily} change={daily => patch({ daily })}/>
+          <p>Minimum 1 Lekhorin per bid. Daily limits reset at midnight in India.</p>
           <label>Budget pacing
             <select className="sd-input" value={form.pacing} onChange={e => patch({ pacing: e.target.value })}>
               <option value="standard">Standard</option><option value="even">Even</option>

@@ -51,6 +51,692 @@
       "review": "Match the style, materials and size markings. Verify the applicable product requirements and any protective claims."
     }
   },
+  "marketplaceProductTypes": [
+    {
+      "key": "gaming-mouse-v1",
+      "category": "electronics",
+      "primary": "Electronics",
+      "department": "Tech",
+      "subcategory": "Computer accessories",
+      "label": "Gaming mouse",
+      "fields": [
+        {
+          "key": "connection",
+          "label": "Connection",
+          "type": "enum",
+          "values": [
+            "Wired",
+            "Wireless",
+            "Wired and wireless"
+          ],
+          "required": true
+        },
+        {
+          "key": "maxDpi",
+          "label": "Maximum sensitivity",
+          "type": "number",
+          "min": 1,
+          "max": 100000,
+          "unit": "DPI"
+        },
+        {
+          "key": "buttonCount",
+          "label": "Button count",
+          "type": "number",
+          "min": 1,
+          "max": 64
+        },
+        {
+          "key": "leftHanded",
+          "label": "Left-handed mode",
+          "type": "boolean"
+        }
+      ],
+      "singleCategory": true
+    },
+    {
+      "key": "keyboard-v1",
+      "category": "electronics",
+      "primary": "Electronics",
+      "department": "Tech",
+      "subcategory": "Computer accessories",
+      "label": "Keyboard",
+      "fields": [
+        {
+          "key": "connection",
+          "label": "Connection",
+          "type": "enum",
+          "values": [
+            "Wired",
+            "Wireless",
+            "Wired and wireless"
+          ],
+          "required": true
+        },
+        {
+          "key": "keyboardSwitch",
+          "label": "Switch type",
+          "type": "enum",
+          "values": [
+            "Mechanical",
+            "Membrane",
+            "Optical",
+            "Other"
+          ],
+          "required": true
+        },
+        {
+          "key": "keyCount",
+          "label": "Key count",
+          "type": "number",
+          "min": 1,
+          "max": 250
+        }
+      ],
+      "singleCategory": true
+    },
+    {
+      "key": "charging-module-v1",
+      "category": "electronics",
+      "primary": "Electronics",
+      "department": "Tech",
+      "subcategory": "Electronic components",
+      "label": "Charging module",
+      "fields": [
+        {
+          "key": "inputPort",
+          "label": "Input port",
+          "type": "enum",
+          "values": [
+            "USB-C",
+            "Micro USB",
+            "DC jack",
+            "Solder pads",
+            "Other"
+          ],
+          "required": true
+        },
+        {
+          "key": "outputPowerMw",
+          "label": "Rated output power",
+          "type": "number",
+          "min": 1,
+          "max": 1000000,
+          "unit": "mW"
+        }
+      ],
+      "singleCategory": true
+    },
+    {
+      "key": "motor-controller-v1",
+      "category": "electronics",
+      "primary": "Electronics",
+      "department": "Tech",
+      "subcategory": "Electronic components",
+      "label": "Motor speed controller",
+      "fields": [
+        {
+          "key": "motorType",
+          "label": "Supported motor type",
+          "type": "enum",
+          "values": [
+            "Brushed DC",
+            "Brushless DC",
+            "AC",
+            "Stepper",
+            "Other"
+          ],
+          "required": true
+        },
+        {
+          "key": "maxCurrentMa",
+          "label": "Maximum rated current",
+          "type": "number",
+          "min": 1,
+          "max": 1000000,
+          "unit": "mA"
+        }
+      ],
+      "singleCategory": true
+    },
+    {
+      "key": "rechargeable-torch-v1",
+      "category": "electronics",
+      "primary": "Electronics",
+      "department": "Tech",
+      "subcategory": "Lighting",
+      "label": "Rechargeable torch",
+      "fields": [
+        {
+          "key": "chargeMethod",
+          "label": "Charging method",
+          "type": "enum",
+          "values": [
+            "USB",
+            "Mains plug",
+            "Charging dock",
+            "External charger",
+            "Other"
+          ],
+          "required": true
+        },
+        {
+          "key": "replaceableBattery",
+          "label": "Replaceable battery",
+          "type": "boolean"
+        }
+      ],
+      "singleCategory": true
+    },
+    {
+      "key": "headphones-v1",
+      "category": "electronics",
+      "primary": "Electronics",
+      "department": "Tech",
+      "subcategory": "Audio",
+      "label": "Headphones",
+      "fields": [
+        {
+          "key": "connection",
+          "label": "Connection",
+          "type": "enum",
+          "values": [
+            "Wired",
+            "Wireless",
+            "Wired and wireless"
+          ],
+          "required": true
+        },
+        {
+          "key": "earFit",
+          "label": "Wearing style",
+          "type": "enum",
+          "values": [
+            "In-ear",
+            "On-ear",
+            "Over-ear",
+            "Open-ear"
+          ],
+          "required": true
+        },
+        {
+          "key": "microphone",
+          "label": "Built-in microphone",
+          "type": "boolean"
+        }
+      ],
+      "singleCategory": true
+    },
+    {
+      "key": "shirt-v1",
+      "category": "clothing",
+      "primary": "Clothing",
+      "department": "Fashion",
+      "subcategory": "Tops",
+      "label": "Shirt",
+      "fields": [
+        {
+          "key": "fabricGroup",
+          "label": "Main fabric",
+          "type": "enum",
+          "values": [
+            "Cotton",
+            "Linen",
+            "Wool",
+            "Silk",
+            "Synthetic",
+            "Blend",
+            "Other"
+          ],
+          "required": true
+        },
+        {
+          "key": "sleeveLength",
+          "label": "Sleeve length",
+          "type": "enum",
+          "values": [
+            "Sleeveless",
+            "Short",
+            "Three-quarter",
+            "Long"
+          ],
+          "required": true
+        }
+      ],
+      "singleCategory": true
+    },
+    {
+      "key": "trousers-v1",
+      "category": "clothing",
+      "primary": "Clothing",
+      "department": "Fashion",
+      "subcategory": "Bottoms",
+      "label": "Trousers",
+      "fields": [
+        {
+          "key": "fabricGroup",
+          "label": "Main fabric",
+          "type": "enum",
+          "values": [
+            "Cotton",
+            "Linen",
+            "Wool",
+            "Silk",
+            "Synthetic",
+            "Blend",
+            "Other"
+          ],
+          "required": true
+        },
+        {
+          "key": "legCut",
+          "label": "Leg cut",
+          "type": "enum",
+          "values": [
+            "Straight",
+            "Slim",
+            "Wide",
+            "Tapered",
+            "Other"
+          ],
+          "required": true
+        }
+      ],
+      "singleCategory": true
+    },
+    {
+      "key": "sneakers-v1",
+      "category": "footwear",
+      "primary": "Footwear",
+      "department": "Fashion",
+      "subcategory": "Shoes",
+      "label": "Sneakers",
+      "fields": [
+        {
+          "key": "fastening",
+          "label": "Fastening",
+          "type": "enum",
+          "values": [
+            "Lace-up",
+            "Slip-on",
+            "Strap",
+            "Buckle",
+            "Zip",
+            "Other"
+          ],
+          "required": true
+        },
+        {
+          "key": "shoeUse",
+          "label": "Intended use",
+          "type": "enum",
+          "values": [
+            "Everyday",
+            "Walking",
+            "Running",
+            "Training",
+            "Other"
+          ],
+          "required": true
+        }
+      ],
+      "singleCategory": true
+    },
+    {
+      "key": "sandals-v1",
+      "category": "footwear",
+      "primary": "Footwear",
+      "department": "Fashion",
+      "subcategory": "Open footwear",
+      "label": "Sandals",
+      "fields": [
+        {
+          "key": "fastening",
+          "label": "Fastening",
+          "type": "enum",
+          "values": [
+            "Lace-up",
+            "Slip-on",
+            "Strap",
+            "Buckle",
+            "Zip",
+            "Other"
+          ],
+          "required": true
+        },
+        {
+          "key": "heelStrap",
+          "label": "Heel strap",
+          "type": "boolean"
+        }
+      ],
+      "singleCategory": true
+    },
+    {
+      "key": "bookmark-v1",
+      "category": "handmade and local goods",
+      "primary": "Handmade and local goods",
+      "department": "Books and crafts",
+      "subcategory": "Reading accessories",
+      "label": "Handmade bookmark",
+      "fields": [
+        {
+          "key": "material",
+          "label": "Material",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "Paper",
+            "Wood",
+            "Fabric",
+            "Leather"
+          ]
+        },
+        {
+          "key": "craftTechnique",
+          "label": "Craft technique",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "Hand-painted",
+            "Printed",
+            "Embroidered"
+          ]
+        },
+        {
+          "key": "finish",
+          "label": "Finish",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "Matte",
+            "Glossy",
+            "Natural"
+          ]
+        },
+        {
+          "key": "lengthMm",
+          "label": "Length",
+          "type": "number",
+          "min": 1,
+          "max": 500,
+          "unit": "mm"
+        },
+        {
+          "key": "widthMm",
+          "label": "Width",
+          "type": "number",
+          "min": 1,
+          "max": 500,
+          "unit": "mm"
+        },
+        {
+          "key": "care",
+          "label": "Care instructions",
+          "type": "text",
+          "maxLength": 240
+        }
+      ],
+      "singleCategory": false
+    },
+    {
+      "key": "printed-book-v1",
+      "category": "books and stationery",
+      "primary": "Books and stationery",
+      "department": "Books and crafts",
+      "subcategory": "Books",
+      "label": "Printed book",
+      "fields": [
+        {
+          "key": "isbn",
+          "label": "ISBN",
+          "type": "text",
+          "maxLength": 32
+        },
+        {
+          "key": "author",
+          "label": "Author",
+          "type": "text",
+          "maxLength": 120
+        },
+        {
+          "key": "publisher",
+          "label": "Publisher",
+          "type": "text",
+          "maxLength": 120
+        },
+        {
+          "key": "edition",
+          "label": "Edition",
+          "type": "text",
+          "maxLength": 80
+        },
+        {
+          "key": "language",
+          "label": "Language",
+          "type": "text",
+          "maxLength": 80
+        },
+        {
+          "key": "pageCount",
+          "label": "Page count",
+          "type": "number",
+          "min": 1,
+          "max": 100000
+        },
+        {
+          "key": "binding",
+          "label": "Binding",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "Paperback",
+            "Hardback"
+          ]
+        }
+      ],
+      "singleCategory": false
+    },
+    {
+      "key": "notebook-v1",
+      "category": "books and stationery",
+      "primary": "Books and stationery",
+      "department": "Books and crafts",
+      "subcategory": "Stationery",
+      "label": "Notebook",
+      "fields": [
+        {
+          "key": "pageCount",
+          "label": "Page count",
+          "type": "number",
+          "min": 1,
+          "max": 100000
+        },
+        {
+          "key": "paperWeightGsm",
+          "label": "Paper weight",
+          "type": "number",
+          "min": 30,
+          "max": 300,
+          "unit": "g/m²"
+        },
+        {
+          "key": "pageLayout",
+          "label": "Page layout",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "Ruled",
+            "Plain",
+            "Dotted",
+            "Grid"
+          ]
+        },
+        {
+          "key": "coverType",
+          "label": "Cover type",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "Softcover",
+            "Hardcover"
+          ]
+        },
+        {
+          "key": "widthMm",
+          "label": "Width",
+          "type": "number",
+          "min": 1,
+          "max": 500,
+          "unit": "mm"
+        },
+        {
+          "key": "heightMm",
+          "label": "Height",
+          "type": "number",
+          "min": 1,
+          "max": 600,
+          "unit": "mm"
+        }
+      ],
+      "singleCategory": false
+    },
+    {
+      "key": "cushion-cover-v1",
+      "category": "home decor",
+      "primary": "Home decor",
+      "department": "Home and living",
+      "subcategory": "Soft furnishings",
+      "label": "Cushion cover",
+      "fields": [
+        {
+          "key": "material",
+          "label": "Fabric",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "Cotton",
+            "Linen",
+            "Polyester"
+          ]
+        },
+        {
+          "key": "shape",
+          "label": "Shape",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "Square",
+            "Rectangle",
+            "Round"
+          ]
+        },
+        {
+          "key": "size",
+          "label": "Fits cushion size",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "40 × 40 cm",
+            "45 × 45 cm",
+            "50 × 50 cm"
+          ]
+        },
+        {
+          "key": "closure",
+          "label": "Closure",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "Zip",
+            "Envelope",
+            "Buttons"
+          ]
+        },
+        {
+          "key": "care",
+          "label": "Care instructions",
+          "type": "text",
+          "maxLength": 240
+        },
+        {
+          "key": "insertIncluded",
+          "label": "Insert included",
+          "type": "boolean"
+        }
+      ],
+      "singleCategory": false
+    },
+    {
+      "key": "wallet-v1",
+      "category": "handmade and local goods",
+      "primary": "Handmade and local goods",
+      "department": "Books and crafts",
+      "subcategory": "Personal accessories",
+      "label": "Wallet",
+      "fields": [
+        {
+          "key": "material",
+          "label": "Outer material",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "Leather",
+            "Canvas",
+            "Synthetic"
+          ]
+        },
+        {
+          "key": "liningMaterial",
+          "label": "Lining material",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "Cotton",
+            "Polyester",
+            "Leather",
+            "Unlined"
+          ]
+        },
+        {
+          "key": "closure",
+          "label": "Closure",
+          "type": "text",
+          "maxLength": 48,
+          "presets": [
+            "Zip",
+            "Snap",
+            "Open fold"
+          ]
+        },
+        {
+          "key": "cardSlots",
+          "label": "Card slots",
+          "type": "number",
+          "min": 0,
+          "max": 40
+        },
+        {
+          "key": "pocketCount",
+          "label": "Other pockets",
+          "type": "number",
+          "min": 0,
+          "max": 30
+        },
+        {
+          "key": "idWindow",
+          "label": "ID window",
+          "type": "boolean"
+        },
+        {
+          "key": "rfidProtection",
+          "label": "RFID protection",
+          "type": "boolean"
+        }
+      ],
+      "singleCategory": false
+    }
+  ],
   "marketplaceMissingCategoryValue": {
     "pattern": "^(?:n\\/?a|none|tbd|unknown|pending|not\\s+(?:applicable|specified|provided|available)|other)[.!]?$",
     "flags": "i"
@@ -105,6 +791,16 @@
               "null"
             ],
             "enum": [
+              "gaming-mouse-v1",
+              "keyboard-v1",
+              "charging-module-v1",
+              "motor-controller-v1",
+              "rechargeable-torch-v1",
+              "headphones-v1",
+              "shirt-v1",
+              "trousers-v1",
+              "sneakers-v1",
+              "sandals-v1",
               "bookmark-v1",
               "printed-book-v1",
               "notebook-v1",
@@ -115,6 +811,212 @@
           },
           "categoryAttributes": {
             "properties": {
+              "connection": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Wired",
+                  "Wireless",
+                  "Wired and wireless",
+                  null
+                ]
+              },
+              "maxDpi": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "buttonCount": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "leftHanded": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              },
+              "keyboardSwitch": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Mechanical",
+                  "Membrane",
+                  "Optical",
+                  "Other",
+                  null
+                ]
+              },
+              "keyCount": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "inputPort": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "USB-C",
+                  "Micro USB",
+                  "DC jack",
+                  "Solder pads",
+                  "Other",
+                  null
+                ]
+              },
+              "outputPowerMw": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "motorType": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Brushed DC",
+                  "Brushless DC",
+                  "AC",
+                  "Stepper",
+                  "Other",
+                  null
+                ]
+              },
+              "maxCurrentMa": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "chargeMethod": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "USB",
+                  "Mains plug",
+                  "Charging dock",
+                  "External charger",
+                  "Other",
+                  null
+                ]
+              },
+              "replaceableBattery": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              },
+              "earFit": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "In-ear",
+                  "On-ear",
+                  "Over-ear",
+                  "Open-ear",
+                  null
+                ]
+              },
+              "microphone": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              },
+              "fabricGroup": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Cotton",
+                  "Linen",
+                  "Wool",
+                  "Silk",
+                  "Synthetic",
+                  "Blend",
+                  "Other",
+                  null
+                ]
+              },
+              "sleeveLength": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Sleeveless",
+                  "Short",
+                  "Three-quarter",
+                  "Long",
+                  null
+                ]
+              },
+              "legCut": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Straight",
+                  "Slim",
+                  "Wide",
+                  "Tapered",
+                  "Other",
+                  null
+                ]
+              },
+              "fastening": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Lace-up",
+                  "Slip-on",
+                  "Strap",
+                  "Buckle",
+                  "Zip",
+                  "Other",
+                  null
+                ]
+              },
+              "shoeUse": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Everyday",
+                  "Walking",
+                  "Running",
+                  "Training",
+                  "Other",
+                  null
+                ]
+              },
+              "heelStrap": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              },
               "material": {
                 "bsonType": [
                   "string",
@@ -1987,6 +2889,16 @@
               "null"
             ],
             "enum": [
+              "gaming-mouse-v1",
+              "keyboard-v1",
+              "charging-module-v1",
+              "motor-controller-v1",
+              "rechargeable-torch-v1",
+              "headphones-v1",
+              "shirt-v1",
+              "trousers-v1",
+              "sneakers-v1",
+              "sandals-v1",
               "bookmark-v1",
               "printed-book-v1",
               "notebook-v1",
@@ -1997,6 +2909,212 @@
           },
           "categoryAttributes": {
             "properties": {
+              "connection": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Wired",
+                  "Wireless",
+                  "Wired and wireless",
+                  null
+                ]
+              },
+              "maxDpi": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "buttonCount": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "leftHanded": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              },
+              "keyboardSwitch": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Mechanical",
+                  "Membrane",
+                  "Optical",
+                  "Other",
+                  null
+                ]
+              },
+              "keyCount": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "inputPort": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "USB-C",
+                  "Micro USB",
+                  "DC jack",
+                  "Solder pads",
+                  "Other",
+                  null
+                ]
+              },
+              "outputPowerMw": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "motorType": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Brushed DC",
+                  "Brushless DC",
+                  "AC",
+                  "Stepper",
+                  "Other",
+                  null
+                ]
+              },
+              "maxCurrentMa": {
+                "bsonType": [
+                  "number",
+                  "null"
+                ]
+              },
+              "chargeMethod": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "USB",
+                  "Mains plug",
+                  "Charging dock",
+                  "External charger",
+                  "Other",
+                  null
+                ]
+              },
+              "replaceableBattery": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              },
+              "earFit": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "In-ear",
+                  "On-ear",
+                  "Over-ear",
+                  "Open-ear",
+                  null
+                ]
+              },
+              "microphone": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              },
+              "fabricGroup": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Cotton",
+                  "Linen",
+                  "Wool",
+                  "Silk",
+                  "Synthetic",
+                  "Blend",
+                  "Other",
+                  null
+                ]
+              },
+              "sleeveLength": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Sleeveless",
+                  "Short",
+                  "Three-quarter",
+                  "Long",
+                  null
+                ]
+              },
+              "legCut": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Straight",
+                  "Slim",
+                  "Wide",
+                  "Tapered",
+                  "Other",
+                  null
+                ]
+              },
+              "fastening": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Lace-up",
+                  "Slip-on",
+                  "Strap",
+                  "Buckle",
+                  "Zip",
+                  "Other",
+                  null
+                ]
+              },
+              "shoeUse": {
+                "bsonType": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "Everyday",
+                  "Walking",
+                  "Running",
+                  "Training",
+                  "Other",
+                  null
+                ]
+              },
+              "heelStrap": {
+                "bsonType": [
+                  "bool",
+                  "null"
+                ]
+              },
               "material": {
                 "bsonType": [
                   "string",
@@ -3029,6 +4147,16 @@
                         "null"
                       ],
                       "enum": [
+                        "gaming-mouse-v1",
+                        "keyboard-v1",
+                        "charging-module-v1",
+                        "motor-controller-v1",
+                        "rechargeable-torch-v1",
+                        "headphones-v1",
+                        "shirt-v1",
+                        "trousers-v1",
+                        "sneakers-v1",
+                        "sandals-v1",
                         "bookmark-v1",
                         "printed-book-v1",
                         "notebook-v1",
@@ -3039,6 +4167,212 @@
                     },
                     "categoryAttributes": {
                       "properties": {
+                        "connection": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "Wired",
+                            "Wireless",
+                            "Wired and wireless",
+                            null
+                          ]
+                        },
+                        "maxDpi": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "buttonCount": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "leftHanded": {
+                          "bsonType": [
+                            "bool",
+                            "null"
+                          ]
+                        },
+                        "keyboardSwitch": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "Mechanical",
+                            "Membrane",
+                            "Optical",
+                            "Other",
+                            null
+                          ]
+                        },
+                        "keyCount": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "inputPort": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "USB-C",
+                            "Micro USB",
+                            "DC jack",
+                            "Solder pads",
+                            "Other",
+                            null
+                          ]
+                        },
+                        "outputPowerMw": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "motorType": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "Brushed DC",
+                            "Brushless DC",
+                            "AC",
+                            "Stepper",
+                            "Other",
+                            null
+                          ]
+                        },
+                        "maxCurrentMa": {
+                          "bsonType": [
+                            "number",
+                            "null"
+                          ]
+                        },
+                        "chargeMethod": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "USB",
+                            "Mains plug",
+                            "Charging dock",
+                            "External charger",
+                            "Other",
+                            null
+                          ]
+                        },
+                        "replaceableBattery": {
+                          "bsonType": [
+                            "bool",
+                            "null"
+                          ]
+                        },
+                        "earFit": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "In-ear",
+                            "On-ear",
+                            "Over-ear",
+                            "Open-ear",
+                            null
+                          ]
+                        },
+                        "microphone": {
+                          "bsonType": [
+                            "bool",
+                            "null"
+                          ]
+                        },
+                        "fabricGroup": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "Cotton",
+                            "Linen",
+                            "Wool",
+                            "Silk",
+                            "Synthetic",
+                            "Blend",
+                            "Other",
+                            null
+                          ]
+                        },
+                        "sleeveLength": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "Sleeveless",
+                            "Short",
+                            "Three-quarter",
+                            "Long",
+                            null
+                          ]
+                        },
+                        "legCut": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "Straight",
+                            "Slim",
+                            "Wide",
+                            "Tapered",
+                            "Other",
+                            null
+                          ]
+                        },
+                        "fastening": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "Lace-up",
+                            "Slip-on",
+                            "Strap",
+                            "Buckle",
+                            "Zip",
+                            "Other",
+                            null
+                          ]
+                        },
+                        "shoeUse": {
+                          "bsonType": [
+                            "string",
+                            "null"
+                          ],
+                          "enum": [
+                            "Everyday",
+                            "Walking",
+                            "Running",
+                            "Training",
+                            "Other",
+                            null
+                          ]
+                        },
+                        "heelStrap": {
+                          "bsonType": [
+                            "bool",
+                            "null"
+                          ]
+                        },
                         "material": {
                           "bsonType": [
                             "string",
@@ -4347,6 +5681,16 @@
                   "null"
                 ],
                 "enum": [
+                  "gaming-mouse-v1",
+                  "keyboard-v1",
+                  "charging-module-v1",
+                  "motor-controller-v1",
+                  "rechargeable-torch-v1",
+                  "headphones-v1",
+                  "shirt-v1",
+                  "trousers-v1",
+                  "sneakers-v1",
+                  "sandals-v1",
                   "bookmark-v1",
                   "printed-book-v1",
                   "notebook-v1",
@@ -4357,6 +5701,212 @@
               },
               "categoryAttributes": {
                 "properties": {
+                  "connection": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "Wired",
+                      "Wireless",
+                      "Wired and wireless",
+                      null
+                    ]
+                  },
+                  "maxDpi": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "buttonCount": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "leftHanded": {
+                    "bsonType": [
+                      "bool",
+                      "null"
+                    ]
+                  },
+                  "keyboardSwitch": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "Mechanical",
+                      "Membrane",
+                      "Optical",
+                      "Other",
+                      null
+                    ]
+                  },
+                  "keyCount": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "inputPort": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "USB-C",
+                      "Micro USB",
+                      "DC jack",
+                      "Solder pads",
+                      "Other",
+                      null
+                    ]
+                  },
+                  "outputPowerMw": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "motorType": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "Brushed DC",
+                      "Brushless DC",
+                      "AC",
+                      "Stepper",
+                      "Other",
+                      null
+                    ]
+                  },
+                  "maxCurrentMa": {
+                    "bsonType": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "chargeMethod": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "USB",
+                      "Mains plug",
+                      "Charging dock",
+                      "External charger",
+                      "Other",
+                      null
+                    ]
+                  },
+                  "replaceableBattery": {
+                    "bsonType": [
+                      "bool",
+                      "null"
+                    ]
+                  },
+                  "earFit": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "In-ear",
+                      "On-ear",
+                      "Over-ear",
+                      "Open-ear",
+                      null
+                    ]
+                  },
+                  "microphone": {
+                    "bsonType": [
+                      "bool",
+                      "null"
+                    ]
+                  },
+                  "fabricGroup": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "Cotton",
+                      "Linen",
+                      "Wool",
+                      "Silk",
+                      "Synthetic",
+                      "Blend",
+                      "Other",
+                      null
+                    ]
+                  },
+                  "sleeveLength": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "Sleeveless",
+                      "Short",
+                      "Three-quarter",
+                      "Long",
+                      null
+                    ]
+                  },
+                  "legCut": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "Straight",
+                      "Slim",
+                      "Wide",
+                      "Tapered",
+                      "Other",
+                      null
+                    ]
+                  },
+                  "fastening": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "Lace-up",
+                      "Slip-on",
+                      "Strap",
+                      "Buckle",
+                      "Zip",
+                      "Other",
+                      null
+                    ]
+                  },
+                  "shoeUse": {
+                    "bsonType": [
+                      "string",
+                      "null"
+                    ],
+                    "enum": [
+                      "Everyday",
+                      "Walking",
+                      "Running",
+                      "Training",
+                      "Other",
+                      null
+                    ]
+                  },
+                  "heelStrap": {
+                    "bsonType": [
+                      "bool",
+                      "null"
+                    ]
+                  },
                   "material": {
                     "bsonType": [
                       "string",

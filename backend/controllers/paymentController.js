@@ -19,6 +19,7 @@ const { runOnce, runDatabaseOnce } = require('../services/idempotencyService');
 const { refundExpiredCapturedPayment, rejectLateCouponPayment } = require('../services/paymentReservationService');
 const { getRazorpayProviderTimeoutMs, withProviderTimeout } = require('../utils/providerTimeouts');
 const { parseVariantId, resolvePurchaseVariant, inventoryMutation, orderProductQuantities } = require('../utils/purchaseVariant');
+const { priceIssue, deliverable } = require('../services/marketplacePreview');
 const moderationCheckout = require('../services/moderationCheckout');
 
 const razorpay = () => new Razorpay({
@@ -132,6 +133,7 @@ const buildCheckoutRequestHash = ({ items, shippingAddress, couponCode, currency
       productId: String(item.productId || ''),
       qty: Number(item.qty ?? 1),
       ...(item.variantId && { variantId: item.variantId }),
+      ...(item.expectedUnitPricePaise !== undefined && { expectedUnitPricePaise: item.expectedUnitPricePaise }),
     })),
     shippingAddress,
     couponCode,
@@ -344,6 +346,7 @@ exports.createPaymentOrder = async (req, res) => {
       productId: item?.productId,
       qty: item?.qty,
       variantId: parseVariantId(item?.variantId),
+      expectedUnitPricePaise: item?.expectedUnitPricePaise,
     }));
     if (items.some(item => !mongoose.isValidObjectId(item.productId) || item.variantId === null)) {
       await session.abortTransaction();
@@ -412,7 +415,7 @@ exports.createPaymentOrder = async (req, res) => {
       });
     }
 
-    const dbProducts = await Product.find({ _id: { $in: productIds }, status: 'active' })
+    const dbProducts = await Product.find({ _id: { $in: productIds }, status: 'active', ...deliverable() })
       .session(session)
       .maxTimeMS(ORDER_QUERY_MAX_TIME_MS);
 
@@ -454,6 +457,11 @@ exports.createPaymentOrder = async (req, res) => {
         delete binding.floor;
       }
       const price = variant.price ?? p.price;
+      const issue = priceIssue(item.expectedUnitPricePaise, price);
+      if (issue) {
+        await session.abortTransaction();
+        return res.status(issue.status).json(issue.body);
+      }
       orderItems.push({
         ...(p.type === 'physical' && delivery),
         ...binding,

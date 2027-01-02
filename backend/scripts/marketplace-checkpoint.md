@@ -2,6 +2,167 @@
 
 **Decision — no live billing and no production release.** The archived 3cb8f1f candidate predates the local auction changes below. No push or deployment. Treat checkout, identity, private buyer history and financial processing as critical. Discovery, seller reporting and navigation are important. The benchmark fixtures are disposable local tooling.
 
+## Consolidated marketplace release checks
+
+Priority 10, critical, 2 January 2027. Development candidate based on 4a0d501 with backend 1.8.48 and frontend 1.8.101. [Ranking contract](../../docs/catalog-trd.md#catalogue-ranking-and-release-validation). Local validation only. Keep live campaigns and automatic payouts off. No migration, index creation on hosted storage, service purchase, credential change or new dependency.
+
+**Reproduction.** Use a clean copy without a backend .env, Node 24.24.0, locked dependencies and the existing disposable loopback MongoDB 7.0.28 and Redis 8.12.2 runners. Set CATALOG_APIE_TEST_MONGOD and FINANCIAL_TEST_REDIS_BIN to those local binaries. In backend run `node scripts/validateOffersRelease.js` separately with each of `--marketplace`, `--operations`, `--checks` and `--integrated-checks`. All four passed here. The marketplace run now includes taxonomy, search tags, filters, catalogue sections, wallet and sponsorship tests. It reports timing separately from correctness.
+
+**Correctness and failure evidence**
+
+* The isolated frontend used the locked dependencies and legacy peer resolution. The initial workspace-only attempt lacked two frontend packages. After installing in the isolated tree, all 138 selected tests in 14 files passed without skips. The Vite production build passed with a large chunk warning. No developer dependency directory was replaced.
+* Seller evidence and expiry, draft and QC publication, stale edits, revocation and admin review passed on synthetic inventory. Category, price, search, variant, two-seller checkout, delivery, support, return, replacement and refund flows passed. Localhost returned six genuine published items, all matching previews. Five Technology results matched the category count and ascending price sort. No genuine reviews, purchases or campaigns were submitted.
+* Four workers raced 100 buyers for the last coupon. Exactly one succeeded and 99 conflicted. Lost payment responses, replay, refund and payout holds, unavailable Redis at startup, scheduler restarts, an accepted but lost job, worker termination, corruption and restore tests passed. The lost job recovered after about 64 seconds. The alert receiver was local.
+* Security checks covered private evidence and redaction, role and bearer guards, unsupported placement requests, cross-seller coupons, duplicate clicks and production denial. Positive sponsored delivery used disposable campaigns. The local Technology preview had no eligible sponsor and reported billing disabled. A simulated auction outage did not change organic pages. The two production dependency lockfile audits reported zero known vulnerabilities.
+
+**Database results.** At 10k listings a diagnostic run spent about 200 ms preparing eligible candidates and another 190 ms ranking. The new plan ranks compact fields once for five shelves. Twelve alternating comparisons per size against the previous pipeline covered all five seasonal windows with identical full responses. The paired medians changed from 60.5 to 53.5 ms at 1k and from 404 to 361 ms at 10k. The table compares the initial and final six-burst controller runs including JSON serialization. Node CPU and RSS exclude MongoDB. There were zero errors in 492 final reads.
+
+| Listings | Clients | Old p95 ms | New p95 ms | New requests/s | CPU ms | RSS MiB | Documents examined |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1,000 | 1 | 64 | 55 | 21 | 94 | 123 | 6,528 |
+| 1,000 | 8 | 68 | 55 | 166 | 78 | 134 | 6,528 |
+| 1,000 | 32 | 71 | 63 | 524 | 31 | 144 | 6,528 |
+| 10,000 | 1 | 449 | 345 | 3 | 15 | 157 | 60,504 |
+| 10,000 | 8 | 424 | 349 | 23 | 15 | 157 | 60,504 |
+| 10,000 | 32 | 413 | 353 | 92 | 125 | 157 | 60,504 |
+
+At 32 clients the mixed buyer, seller and admin workload reached 138 ms p95 with zero errors, seller queue reads 174 ms, buyer reads 178 ms and category filters 56 ms. The separate 15-client mixed search rehearsal measured 60 ms p95 at 1k and 361 ms at 10k. At 10k the deals query took 239 ms p95. Identical reads can join within 6 ms in one process. These bursts do not establish sustained throughput.
+
+**Release gates and rollback.** The launch-size sample met 250 ms. The 10k catalogue and broad search still missed that budget. Document scans remain proportional to eligible inventory. The shared sort needs memory proportional to candidates, with possible spill or timeout at larger sizes. At 100k or under distinct multi-instance traffic, test an indexed projection of candidate IDs with transactional invalidation and snapshot rechecks before relying on that capacity. Monitor catalogue Server-Timing, 503s, sort spills, pool waits, auction timeouts, reconciliation lag and scheduler health. Compare public winners against the previous release. If winners differ or p95 regresses, restore the previous ranking module. No data rollback is needed. Rehearse hosted recovery and sustained traffic before production. No hosted failover, external alert delivery or provider-origin webhook verification here. The five unresolved Test Mode payments remain open.
+
+## Marketplace highlights and private picks
+
+Priority 9, critical, 2 January 2027. [Contract](../../docs/catalog-trd.md#marketplace-highlights-and-private-picks). Local development only, backend 1.8.47, frontend 1.8.100. API first, client second. Roll back client first. Missing optional data hides highlights. No migration, new dependencies, access grant, external service, queue, persistent cache or change to billing or payouts.
+
+**Correctness and security.** Reused approved inventory and snapshot pricing instead of a separate promotion database. Calendar changes require code review. The extra facet adds work to every distinct public read. The private endpoint uses the authenticated ID, bounded projections and query timeouts. Never log buyer signals or share those responses across buyers. No writes to genuine inventory, campaigns or accounts. Localhost returned five discounted products and five seasonal picks. All five distinct products matched current preview options, prices, MRPs and availability. The torch was ₹149 against ₹329. The anonymous Technology preview returned zero sponsors with simulation enabled and billing disabled.
+
+**Evidence.** On Node 24 and disposable MongoDB 7, `smokeCatalogueSections.js` exercised India date boundaries, empty inventory, QC, exclusions, price changes between ranking and hydration and failure recovery. `smokeBuyerJourney.js` verified saving and removing a wishlist signal, exclusion of older saves and isolation of the public plan. With `BUYER_JOURNEY_LOAD=1`, 656 mixed reads had zero errors and p95 of 22, 62 and 213 ms at 1, 8 and 32 clients. `smokeSponsoredPlacements.js` verified eligible placements, empty results, outage and recovery with unchanged organic results. Highest observed p95 was 224 ms at 80 clients. `smokeLekhorin.js` covered replay, ownership, exhausted budgets, production denial and zero cash writes. Frontend regression tests passed 139 with nine skipped. Production build passed with existing chunk and chat import warnings. Headless Chromium on localhost opened the collection by emulated touch at 375 px with reduced motion, restored focus on Escape and opened the deal by keyboard. Reviewed highlights at 320 and 1366 px. Account switch and late results used mocked component responses.
+
+**Capacity.** With `CATALOGUE_LOAD=true`, 492 grouped local reads across two inventory sizes had zero errors. Six batches per row. CPU and RSS cover the Node process only.
+
+| Listings | Clients | Requests/s | p95 ms | CPU ms | RSS MiB |
+| --- | --- | --- | --- | --- | --- |
+| 1,000 | 1 | 16 | 67 | 47 | 123 |
+| 1,000 | 8 | 132 | 63 | 79 | 123 |
+| 1,000 | 32 | 504 | 69 | 47 | 122 |
+| 10,000 | 1 | 2 | 446 | 110 | 140 |
+| 10,000 | 8 | 20 | 405 | 47 | 147 |
+| 10,000 | 32 | 79 | 410 | 172 | 99 |
+
+At 10× inventory the aggregate examined 60,504 documents over six batches versus 6,528 at launch size. The response stayed below 35 KB on fixtures. Monitor catalogue and auction Server-Timing, 503s, unavailable and over-budget events, MongoDB documents examined and pool wait in staging. Investigate sustained p95 above 250 ms. The inventory scan already exceeds that budget at 10k. Separate processes repeat the scan. At 100×, evaluate indexed candidate selection with snapshot revalidation before rollout. Distinct private reads, cold starts, host saturation, multiple instances and sustained 100× traffic remain unmeasured here.
+
+## Buyer navigation and filtering
+
+Priority 8, critical, 2 January 2027. See the [browse contract](../../docs/catalog-trd.md#buyer-category-navigation). Local only. No migration, new dependency, cache, paid service or change to billing or payout settings. Deploy API first, then client. Roll back the client first. Old clients can omit navigation. During a partial rollout an old API may omit counts or reject combined collection and category requests.
+
+**Correctness and security.** Only public product data enters the list. Navigation returns labels and counts. Invalid scalar, sort, rating, price, pagination and oversized category inputs are rejected. Guest discovery and authenticated cart, payment and support permissions remain separate. A compromised client cannot change the quoted price through a filter. No new credentials or data grants. The localhost API returned six items across three distinct pages of two, five deals and two items rated at least four. Counts for Other (6) and Technology (5) matched their queries. No writes to genuine listings or purchases.
+
+Node 24 and disposable MongoDB 7 checks used the existing test environment described below. The 12 backend regression tests included category publication and revocation. With `CATALOGUE_FILTER_LOAD=true`, 160 filter requests each at 1, 8 and 32 clients passed at p95 of 32, 39 and 52 ms. The final `BUYER_JOURNEY_LOAD=1 node scripts/smokeBuyerJourney.js` run took a category link through search, descending price, previews, cart, quote, payment replay, two sellers, delivery and returns with simulated providers. Its separate 656 mixed reads returned zero errors and p95 of 23, 88 and 240 ms. The sponsored placement rehearsal passed outage, recovery and no-write assertions. Production build passed with large chunk and chat import warnings. Frontend tests passed 135 with nine skipped. The browser displayed the live local category counts. Background accessibility actions could not reliably activate the buttons. React tests covered interactions. Manual touch, keyboard and reduced-motion checks remain open.
+
+**Capacity and failure limits.** The local `node scripts/marketplaceReadLoad.js` run grouped equivalent reads and tested distinct adjacent pages. Each row mixes four rounds of catalogue search with counts, deals and coupon history per client. There were no errors. Search latency is specific to the search portion. RSS and CPU measure the client and API process, excluding MongoDB.
+
+| Listings | Clients | Mixed requests/s | Search p95 ms | CPU ms | RSS MiB | DB connections |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 1 | 28 | 68 | 31 | 113 | 5 |
+| 1,000 | 5 | 128 | 66 | 234 | 119 | 8 |
+| 1,000 | 15 | 395 | 72 | 234 | 120 | 13 |
+| 10,000 | 1 | 4 | 455 | 78 | 126 | 13 |
+| 10,000 | 5 | 23 | 400 | 94 | 135 | 15 |
+| 10,000 | 15 | 62 | 481 | 203 | 146 | 15 |
+
+The full matching set still drives search and grouping cost. The 15-client mixed run examined 16,560 objects at launch size and 131,520 at 10×. At 100×, broad searches and many distinct filters risk pool saturation and aggregation memory limits. Per-process batching shares only pending identical reads. Timeouts must show a retry state, never an old count for a new query. A failed read can be retried without replaying writes. Track p95, timeouts, pool waits, query plans and examined objects by query shape without storing search text. Investigate sustained latency above the existing service budget and increased 5xx responses. Rehearse distinct searches under sustained multi-instance load and database failover before production. These short tests establish neither the breaking point nor an availability guarantee.
+
+## Product previews and purchase checks
+
+Priority 7, critical, 2 January 2027. See the [API and purchase contract](../../docs/catalog-trd.md#marketplace-previews-and-purchase-checks). The development check called the new controllers locally against existing inventory without writes and with automatic indexing and collection creation disabled. All six active cards matched their available option, slug, price and MRP. Four inactive listings returned 404. Six individual reads took 55–67 ms. No genuine order, payment or campaign was created. Leave live billing and automatic payouts disabled.
+
+**Security and failure checks.** Public reads accept one product ID and project only buyer fields. Cart and order changes still require the authenticated buyer. In disposable MongoDB, a one-paisa change between quote and order returned 409 without consuming stock. Tests covered malformed prices, insufficient minimum stock, missing private file references, hidden credentials, stale variants, repeat selections, a simulated query failure and a successful retry. Payment, last-coupon contention, duplicate confirmation, cancellation and refund checks used simulated providers. No new dependencies, permissions, schema migration or external services. For verification use Node 24, MongoDB 7 and the isolated test environment described below. Run `node scripts/smokeBuyerJourney.js` with `BUYER_JOURNEY_LOAD=1` and `smokeVariantPurchases.js` with a disposable replica URI. The related backend regression run passed 12 tests. The frontend run passed 120 tests with nine skipped. A subsequent focused run passed all 12 catalogue tests, including a new dialog focus and late-response check. The production build succeeded with large-chunk and chat import warnings. Touch and reduced-motion behaviour still need device verification.
+
+**Capacity.** Keep the initial planning assumption of about 1,000 listings. A preview opens on demand. One indexed lookup can serve up to 64 simultaneous reads of the same product within 6 ms per process. Different IDs or instances can each require a separate read. A completed response is never reused. Read cost grows with option count and image URL payload. New preview reads add no writes, queue traffic, disk state or provider calls. At 10× or 100× distinct requests expect pressure on database connections, CPU and bandwidth. Measure before changing capacity.
+
+The final local HTTP run mixed previews, search, detail, cart and order reads. These are short bursts on small fixtures, without a dedicated load host.
+
+| Concurrent clients | Requests | Errors | Requests/s | p95 / p99 ms | Peak checked-out connections | RSS MiB | CPU % of one core |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 16 | 0 | 81 | 22 / 22 | 3 | 184 | 55 |
+| 8 | 128 | 0 | 195 | 54 / 58 | 12 | 228 | 112 |
+| 32 | 512 | 0 | 229 | 195 / 209 | 33 | 273 | 114 |
+
+At 32 clients a separate run under contention reached 720 ms p95. These results cannot establish sustained throughput or production latency. Rehearse with representative inventory, distinct products, target pool sizes and multiple instances before release. Test process loss and database failover there. No live payment, provider failover or hosted load was exercised here.
+
+**Operations.** Deploy backend before client. Roll back the client first if needed. Track preview Server-Timing, 404/503 rates, cart and quote conflicts, payment failures and pool wait times without recording buyer payloads. Investigate sustained 503s or a rise in quote conflicts against listing updates. Check database availability before retrying. Preserve payment idempotency keys on uncertain outcomes. The existing product page and checkout remain separate from the preview endpoint.
+
+## Catalogue ranking
+
+Priority 6, critical. The [ranking contract](../../docs/catalog-trd.md#marketplace-placement-and-ranking) supersedes the earlier two optional collection reads. Deploy the API before the client. For rollback restore the previous client first. The paginated list remains available independently. On a failed, unsupported or timed-out sections request the client uses the current list for arrivals only. An empty successful snapshot remains empty. The five-second client timeout does not cancel database work already running. Each database operation has its own deadline. Do not retry in a loop.
+
+Security checks covered rejected ranking overrides, guest and buyer parity, buyer isolation, allowlisted card fields, variant price consistency and publication holds. No new packages or credentials. Only existing read permissions are needed. A stale placement remains possible until the next read, so the cart and checkout still recheck availability and price. Simulated advertising cannot influence organic placement. Leave live billing and automatic payouts off.
+
+Local verification on 1 January 2027 used Node 24 and disposable MongoDB 7. From backend with NODE_ENV=test, billing and payouts off and CATALOG_APIE_TEST_MONGOD and MODERATION_TEST_MONGOD pointing at the test binary, run `node --test scripts/smokeCatalogueSections.js`, `node scripts/smokeModeration.js` and `node scripts/smokeBuyerJourney.js`. They covered concurrent edits between ranking and card reads, a shared database failure followed by recovery, QC approval and revocation, authenticated recommendations and checkout. Sponsored placement and Lekhorin simulations also passed. The frontend run passed 106 tests with nine skipped. Production build succeeded with chunk-size and chat import warnings.
+
+The read-only development check matched all six active products from ten records, including five discounted listings. GM320 remained paused. All eight section orders, five covers and two tile groups matched the serialized response in the client adapter. No genuine records changed.
+
+With CATALOGUE_LOAD=true the section smoke test adds six synchronized bursts per concurrency level including JSON serialization. The final run had zero errors in 492 requests. Match the original launch assumption of about 1,000 listings first. Treat 8 and 32 simultaneous requests as test scenarios.
+
+| Inventory | Clients | p95 ms | Requests/s | Documents examined per batch |
+| --- | --- | --- | --- | --- |
+| 1,000 | 1 / 8 / 32 | 67 / 65 / 64 | 16 / 131 / 524 | 1,088 |
+| 10,000 | 1 / 8 / 32 | 382 / 403 / 387 | 3 / 21 / 85 | 10,084 |
+
+Each burst shared one ranking read. Responses measured 32–34 kB and sampled Node RSS reached 150 MiB. These are local controller measurements. Staggered arrivals, private reads, larger variant sets, hosted network costs and multiple processes can be slower. The full inventory scan is the first limit. Monitor catalogue Server-Timing, 503s, redacted [catalogue] failures, MongoDB documents examined, pool waits and CPU. Investigate repeated timeouts or sustained latency above 500 ms in staging. Before larger rollout measure staggered load and failover on representative data. Evaluate indexed preselection only if it preserves eligibility and ranking, and revalidate winners before serving. No hosted capacity claim.
+
+## Existing inventory review
+
+Priority 5, critical. Run `node scripts/auditMarketplaceHierarchy.js --check-development` from backend with the development configuration and billing and automatic payouts off. The read-only report uses one snapshot session, one pooled connection, batches of 50 and a hard limit of 1,000 physical records. It fails instead of reporting a partial inventory. Monitor scan time, read timeouts, missing review records and the size limit. Above that limit plan a paged audit with resumable snapshots. No public route, schema write, payment call, scheduler or new permission is required.
+
+Treat the report as triage. Linked means that the path agrees with the approved snapshot. It does not certify current seller clearance, offers, delivery or stock. Check mismatches and missing projections manually. Never infer a type, refresh an expired approval or clear a pause from this report.
+
+The development audit returned eight physical products. Five active listings require seller confirmation, search tags and a return window, including three also missing origin. Two were paused and one was a draft. The local marketplace handler returned the same five active IDs through both physical and Technology filters, with no unapproved placement under Tech. No genuine writes.
+
+In the development seller dashboard use Settings → Inventory checks → Check for QC. Confirm only accurate facts. Inspect the private preview as an authorized reviewer. Recheck visibility after approval. The registry now has 15 types including Motor speed controller and Rechargeable torch. Ship the API before the client. For rollback pause new submissions and decisions, retain pending proposals and restore matching versions. Do not discard the audit or overwrite live inventory.
+
+Local Node 24 tests on disposable MongoDB covered duplicate concurrent submissions, stale versions, invalid claims, direct edit bypass, unchanged live products during review, same-ID publication, eligibility holds and checkout. The focused run passed 11 tests and the foundation/search run passed 16 with four overlapping tests. The short filter check passed 480 requests with p95 of 30, 43 and 104 ms at 1, 8 and 32 clients. This synthetic fixture is too small to establish hosted capacity. The frontend suite passed 87 tests with nine skipped. The production build completed with bundle-size and chat import warnings.
+
+## Physical catalogue hierarchy
+
+Priorities 3 and 4, local only. Critical because review controls publication. The six supported primary categories have 13 versioned product types. The seller and API use the same registry. Treat the server-derived path, attributes and approval snapshot as a unit. Never import user-provided catalogue objects or infer missing declarations. Seller authorization, publication holds, administrator evidence checks and private search tags remain in force.
+
+Node 24 with disposable loopback MongoDB 7.0.28 and simulated provider calls passed 10 tests across `utils/marketplaceTaxonomy.test.js`, `utils/productSearchRank.test.js`, `scripts/smokeModeration.js`, `scripts/smokeProductSearchTags.js` and `scripts/smokeDigitalDownloadGuards.js`. The separate foundation and product search run passed 16 tests including four overlapping product tests. The schema check covered 34 models. The seller and marketplace frontend group passed 85 tests with nine skipped. The production frontend build reported large chunks and a chat import warning.
+
+Set `CATALOGUE_FILTER_LOAD=true` only for the disposable moderation fixture. The small, warm fixture alternates five filters, including one negative match. All 480 responses matched expectations. Results from the final run follow.
+
+| Concurrent clients | Requests | Requests/s | p95 ms | Node CPU ms | Node RSS MiB |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 160 | 62 | 21 | 688 | 291 |
+| 8 | 160 | 390 | 30 | 265 | 293 |
+| 32 | 160 | 1028 | 49 | 187 | 295 |
+
+Identical concurrent reads can share work. This short test does not measure saturation or database capacity. Before rollout repeat with representative stock, many different queries and concurrent listing changes. Monitor template fetch errors, 400/409 responses, review blocks, examined documents, pool waits, API p95 and timeouts. A growing collection can make the unindexed type predicate expensive. Evaluate the query plan before adding an index. No new external services or background writes.
+
+Release the API first. On rollback preserve typed records, pause edits and decisions for any unsupported type and restore a compatible API and client together. Never clear types to bypass review. Existing inventory and billing settings were left untouched.
+
+## Seller submission and search
+
+Critical path. Local Node 24 tests used an isolated MongoDB replica, mock uploads and synthetic identities. Run `node --test scripts/smokeModeration.js scripts/smokeProductSearchTags.js scripts/smokeDigitalDownloadGuards.js utils/productSearchRank.test.js` from backend with the disposable mongod binary configured. All seven tests passed. The HTTP fixture raises its own media request budget to exercise successive edits. Deployed limits stay unchanged.
+
+Coverage includes retry keys, stale drafts, unauthorized review, evidence approval, publication, private downloads and hidden search terms. The digital draft test rejects a forged file ID, sets the first price, uploads through a simulated provider and verifies price protection after publication. Tests also search for a Bengali keyword and a decomposed accent. Neither returned the raw keyword list.
+
+Roll out the backend before the frontend. Monitor draft and review errors, stale revisions and search latency. The new keyword, brand and model matches use bounded escaped queries, which can still scan inventory. Larger catalogue performance and hosted workflows remain unverified. On rollback keep the new fields intact and restore the matching client and API. Do not auto-approve old inventory.
+
+## Catalogue integration
+
+The landing page reuses the first 20 marketplace products and loads two independent public collections through `GET /api/marketplace` with `limit=12` and `collection=deals` or `collection=bestsellers`. These are bounded selections. The existing grid handles full pagination. The deal price and comparison price belong to the same purchasable variant. Conflicting secondary prices are omitted. Only the product and checkout flows validate coupons, stock and delivery. No campaign planning discount is implied.
+
+For the featured category, guests use `POST /api/sponsored/category` and signed-in users use the existing Lekhorin preview. Require simulation enabled, billing disabled, and a labelled category winner. No eligible cards means no ad section. Ads and their test clicks remain separate from ranking, offer selection and cash. The two extra reads expire after five seconds and abort on unmount. An unavailable auction or deal shelf must leave regular browsing accessible. No new storage or services.
+
+Local evidence on 31 December 2026
+
+- Development database and HTTP reads agreed on six products, five deals and six sales-ranked products. Chromium matched every deal and bestseller price and link to its response. The only campaign was paused and search-only. No genuine campaign, approval, stock or balance was changed.
+- In a separate disposable replica, the real controllers and auction returned two sponsored winners, excluded paused, held and sold-out items, and opened the winning product. Pausing campaigns hid the shelf. Injected 503s left organic previews available. No test ledger, click, order, payment or earnings records were created by this guest journey.
+- Node 24 and MongoDB 7 loopback runs passed `smokeVariantPurchases.js`, `smokeLekhorin.js`, `smokeSponsoredPlacements.js` and `marketplaceReadLoad.js`. At 10,000 items and 15 clients the mixed read test reported zero errors, deals p95 227 ms and search p95 294 ms. The 1,000-campaign preview burst peaked at 258 ms HTTP p95 at 80 clients with zero empty results. The internal auction deadline remains 250 ms. These are separate local bursts. Sustained hosted performance remains unverified.
+
+Monitor the optional collection response statuses, sponsored preview outcomes and auction Server-Timing alongside the main list latency. Investigate repeated full scans before increasing the limits. To roll back, restore the previous frontend build and preserve billing and payout gates. No database migration is involved.
+
 ## Local dependency and read performance follow-up, 31 December 2026
 
 Critical release verification on clean exports of `c345888` plus the reviewed changes. Node 24.24.0, npm 11.6.2, disposable MongoDB 7.0.28 replica, loopback Redis 8.12.2 and synthetic identities only. The existing working tree and developer services were excluded. No push, deployment, provider transactions, live ad serving, billing, automatic payouts or changes to the five unresolved Test Mode payments.

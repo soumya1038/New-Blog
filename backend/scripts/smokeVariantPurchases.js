@@ -189,7 +189,7 @@ async function run() {
   const productId = String(product._id);
   const baseId = String(base._id);
   const importer = { _id: new mongoose.Types.ObjectId() };
-  const download = await create('guest-download', { type: 'digital', price: 30 });
+  const download = await create('guest-download', { type: 'digital', price: 30, digital: { filePublicId: 'fixture' } });
   const saved = [{ productId: baseId, type: 'physical', qty: 2 }, { productId: download.id, type: 'digital', qty: 2 }];
   const merge = (items, extra = {}, buyer = importer) => action(cart.mergeGuestCart, {
     user: buyer, body: { accountId: String(importer._id), items, ...extra },
@@ -880,6 +880,8 @@ async function run() {
     get: () => key.padEnd(20, 'x'),
   });
   const digitalOnly = await create('delivery-digital', { type: 'digital', price: 10 });
+  assert.equal((await deliveryCheckout(digitalOnly, 'missing-download', undefined)).statusCode, 400);
+  await Product.updateOne({ _id: digitalOnly._id }, { $set: { 'digital.filePublicId': 'fixture' } });
   assert.equal((await deliveryCheckout(digitalOnly, 'digital-only', undefined)).statusCode, 200);
   const worldwide = await create('delivery-export', { physical: { stock: 2, shippingZones: ['Worldwide'] } });
   const overseas = { ...testAddress, city: 'Toronto', state: 'Ontario', country: 'Canada', phone: '+1 416 555 0123', pin: 'M5V 1A1' };

@@ -8,7 +8,11 @@ const { debit } = require('./adSimulationLedger');
 const MINUTE = 60000;
 const { reviewReason, thresholds } = require('./adDeliveryPolicy');
 
-function simulations(db, secret) {
+function simulations(db, secret, testCredits = false) {
+  const write = testCredits ? (database, run) => {
+    requireThat(require('./lekhorin').enabled(database), 403, 'disabled');
+    return require('./adCampaignSimulation').managementTransaction(database, run);
+  } : transaction;
   requireThat(Buffer.isBuffer(secret) && secret.length >= 32);
   const actor = (userId, scope) => createHmac('sha256', secret).update(scope + ':' + userId).digest('hex');
   // Stable field order across a BSON round trip. The actor binding remains
@@ -22,16 +26,16 @@ function simulations(db, secret) {
     timingSafeEqual(Buffer.from(view.signature, 'hex'), seal(view));
 
   async function render(userId, context) {
-    const result = await quotePreview(db, context);
-    const { status, sponsored, quotes } = result;
+    const result = testCredits ? await require('./adPreview').pricedCards(db, context) : await quotePreview(db, context);
+    const { status, sponsored, quotes = result.priced } = result;
     if (status !== 'ok') return { status, sponsored: [] };
     const impressionId = randomUUID(), createdAt = new Date(), expiresAt = new Date(+createdAt + 5 * MINUTE);
     const slots = quotes.map((quote, i) => ({
       id: randomUUID(), sellerId: new ObjectId(quote.sellerId), campaignId: quote.campaignId,
       revision: quote.revision, estimatedCpcPaise: quote.estimatedCpcPaise,
-      productId: new ObjectId(sponsored[i].productId), offerId: quote.offerId, listingId: quote.listingId,
+      productId: new ObjectId(testCredits ? quote.productId : sponsored[i].productId), offerId: quote.offerId, listingId: quote.listingId,
     }));
-    await transaction(db, async session => {
+    await write(db, async session => {
       const view = { _id: impressionId, createdAt, expiresAt, placement: sponsored[0].placement, slots };
       await db.collection('adSimImpressions').insertOne({ ...view, signature: seal(view).toString('hex') }, { session });
       await db.collection('adSimActors').insertOne({
@@ -46,7 +50,7 @@ function simulations(db, secret) {
     fields(input, ['impressionId', 'slotId']);
     const { impressionId, slotId } = input;
     requireThat(validId(impressionId) && validId(slotId));
-    return transaction(db, async (session, now) => {
+    return write(db, async (session, now) => {
       const actors = db.collection('adSimActors'), clicks = db.collection('adSimClicks');
       const view = await db.collection('adSimImpressions').findOne({ _id: impressionId }, { session });
       const slot = view?.slots.find(row => row.id === slotId);
@@ -92,7 +96,7 @@ function simulations(db, secret) {
           status: 'open', createdAt: now }, { session });
         return record('review');
       }
-      const outcome = await debit(db, session, campaign, slot, now);
+      const outcome = await debit(db, session, campaign, slot, now, testCredits);
       if (outcome === 'charged') await actors.updateOne({ _id: recentId }, {
         $set: { expiresAt: new Date(+now + 5 * MINUTE), slotId, impressionId, createdAt: now },
       }, { session, upsert: true });
@@ -125,7 +129,7 @@ function simulations(db, secret) {
     });
   }
 
-  return { render, click, attribute };
+  return testCredits ? { render, click } : { render, click, attribute };
 }
 
 async function analytics(db, sellerId, campaignId) {

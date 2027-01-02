@@ -26,6 +26,8 @@ const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, class
   const navigate = useNavigate();
   const wishlist = useProductWishlist(user, product);
   const [cartLoading, setCartLoading] = useState(false);
+  const [cartError, setCartError] = useState('');
+  const cartPendingRef = useRef(false);
   const longPressTimerRef = useRef(null);
   const pressStartRef = useRef({ x: 0, y: 0 });
   const suppressClickUntilRef = useRef(0);
@@ -34,26 +36,43 @@ const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, class
     ? Math.round(((product.compareAtPrice - product.price) / product.compareAtPrice) * 100)
     : 0;
 
+  useEffect(() => {
+    setCartError('');
+  }, [product._id, product.price]);
+
   const handleAddToCart = async (e) => {
     e.preventDefault();
-    if (product.type === 'external') return;
+    if (cartPendingRef.current || product.type === 'external') return;
     if (needsProductSelection(product)) {
+      setCartError('');
       navigate(marketplaceProductPath(product));
       return;
     }
+    cartPendingRef.current = true;
+    setCartError('');
     setCartLoading(true);
     try {
       if (user) {
-        await api.post('/marketplace/cart/add', { productId: product._id, qty: 1 });
+        await api.post('/marketplace/cart/add', {
+          productId: product._id,
+          qty: 1,
+          expectedUnitPricePaise: Math.round(product.price * 100),
+        });
         window.dispatchEvent(new Event('cartUpdated'));
       } else {
         addGuestCartItem(product, 1);
       }
       onAddToCart && onAddToCart(product);
     } catch (error) {
-      if (error.response?.data?.code === 'VARIANT_REQUIRED') navigate(marketplaceProductPath(product));
+      if (error.response?.data?.code === 'VARIANT_REQUIRED') {
+        navigate(marketplaceProductPath(product));
+      } else {
+        setCartError(error.response?.data?.message || 'Could not add to cart. Try again.');
+      }
+    } finally {
+      cartPendingRef.current = false;
+      setCartLoading(false);
     }
-    setCartLoading(false);
   };
 
   const handleExternalClick = async () => {
@@ -248,6 +267,7 @@ const ProductCard = ({ product, onAddToCart, onProductView, onLongPreview, class
         )}
 
         {wishlist.error && <p role="alert" className="text-xs">{wishlist.error}</p>}
+        {cartError && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{cartError}</p>}
         {/* Price row */}
         <div className="flex items-center justify-between mt-auto pt-1.5 border-t border-[var(--border-color)]">
           <div className="flex items-baseline gap-1.5">

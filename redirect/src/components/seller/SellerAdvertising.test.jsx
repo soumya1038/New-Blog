@@ -53,7 +53,7 @@ afterEach(async () => {
 
 it('converts rupees exactly and retains the original timestamp when editing in IST', () => {
   expect(paise('250.05')).toBe(25005);
-  expect(money(25005)).toBe('₹250.05');
+  expect(money(25005)).toBe('250.05 Lekhorin');
   for (const invalid of ['1.001', '-10', '1e5', '0.99', '9007199254740999']) expect(() => paise(invalid)).toThrow();
   const row = { startsAt: '2026-12-19T20:00:32.070Z', endsAt: '2026-12-20T20:00:10.001Z',
     name: 'New', dailyBudgetPaise: 1500, defaultBidPaise: 123, scope: [offer] };
@@ -93,7 +93,7 @@ it('creates a paused manual campaign from exact offers and reads server metrics'
   expect(config.data.requestId).toBeTruthy();
   expect(text()).toContain('Campaign saved as paused');
   await click('Analytics');
-  expect(text()).toContain('₹2.25');
+  expect(text()).toContain('2.25 Lekhorin');
   expect(text()).toContain('10.00%');
   await click('Campaigns');
   expect(document.activeElement.tagName).toBe('H1');
@@ -104,7 +104,7 @@ it('explains an active simulation that cannot bid and still allows a pause', asy
   rows = [{ id: 'c1', status: 'active', phase: 'active', revision: 1, scope: [offer], lowestBidPaise: 125,
     startsAt: asOf, endsAt: asOf, dailyBudgetPaise: 1000, remainingPaise: 50 }];
   await mount();
-  expect(text()).toContain('lowest bid of ₹1.25');
+  expect(text()).toContain('lowest bid of 1.25 Lekhorin');
   expect(text()).toContain('Manage discounts in Pricing & Offers');
   expect(text()).toContain('Bidding needs a simulated balance');
   expect(text()).toContain('too little left');

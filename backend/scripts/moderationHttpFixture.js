@@ -49,6 +49,13 @@ module.exports = async function fixture(t, { admin, seller, junior, checks, veri
       })
   );
   t.mock.method(cloud.uploader, 'destroy', async () => ({ result: 'ok' }));
+  // Each seller edit, including JSON-only draft saves, consumes a media request.
+  const previousLimit = process.env.MEDIA_UPLOAD_RATE_LIMIT_MAX;
+  process.env.MEDIA_UPLOAD_RATE_LIMIT_MAX = '32';
+  t.after(() => {
+    if (previousLimit === undefined) delete process.env.MEDIA_UPLOAD_RATE_LIMIT_MAX;
+    else process.env.MEDIA_UPLOAD_RATE_LIMIT_MAX = previousLimit;
+  });
   app.use('/api/marketplace', require('../routes/productRoutes'));
   app.use('/api/moderation', require('../routes/moderationRoutes'));
   const server = app.listen(0, '127.0.0.1');
@@ -79,25 +86,64 @@ module.exports = async function fixture(t, { admin, seller, junior, checks, veri
     return result;
   };
   const products = 'marketplace/seller/products';
+  await call(null, 'marketplace/seller/product-templates', null, 401);
+  assert.equal((await call(seller, 'marketplace/seller/product-templates')).physicalWorkflow, 'review');
   const cases = 'moderation/cases';
   await call(null, cases, null, 401);
   await call(seller, cases, null, 403);
   await call(junior, cases, null, 403);
+  const download = (await call(seller, products, {
+    type: 'digital', title: 'খাতা', price: '', status: 'draft',
+    searchKeywords: ['printable', 'কাগজ', 'café'],
+  }, 201)).product;
+  const digitalPath = products + '/' + download._id;
+  assert.match(download.slug, /^product-[a-f0-9]{24}$/);
+  const edit = (fields, code = 200) => call(seller, digitalPath, fields, code, false, 'PUT');
+  assert.equal((await edit({ status: 'active', digital: { filePublicId: 'forged' } }, 400)).field, 'digitalFile');
+  await edit({ status: 'draft', price: 65 });
+  const file = new FormData();
+  file.append('file', new Blob(['%PDF-1.4\n%%EOF'], { type: 'application/pdf' }), 'sample.pdf');
+  await call(seller, digitalPath + '/upload-file', file);
+  await call(null, 'marketplace/' + download.slug, null, 404);
+  await edit({ status: 'active' });
+  const publicFile = (await call(null, 'marketplace/' + download.slug)).product;
+  assert.equal(publicFile.price, 65);
+  assert.equal(publicFile.digital.filePublicId, undefined);
+  assert.equal(publicFile.digital.fileUrl, undefined);
+  for (const term of ['কাগজ', 'cafe\u0301']) {
+    const found = await call(null, 'marketplace?search=' + encodeURIComponent(term));
+    assert.equal(found.products[0].slug, download.slug);
+    assert.equal(found.products[0].searchKeywords, undefined);
+  }
+  await edit({ status: 'draft' });
+  await edit({ price: 80 }, 403);
+  const { templates } = await call(seller, 'marketplace/seller/product-templates');
+  const mouse = templates.find(t => t.key === 'gaming-mouse-v1');
+  assert.equal(mouse.department, 'Tech');
+  assert.equal(mouse.fields.find(f => f.key === 'connection').required, true);
   const draft = {
     type: 'physical',
     price: 100,
     title: 'Private first draft',
+    brand: 'LumenPaper',
     status: 'draft',
     requestKey: randomBytes(16).toString('hex'),
     physical: { stock: 1 },
     category: ['Books and stationery'],
-    declarations: { rows: [] },
+    templateKey: 'gaming-mouse-v1',
+    declarations: { templateKey: 'gaming-mouse-v1', rows: [] },
   };
+  await call(seller, products, draft, 400);
+  draft.category = ['Electronics'];
   const first = await call(seller, products, draft, 201);
   assert.equal((await call(seller, products, draft, 201)).product._id, first.product._id);
+  await call(seller, products, { ...draft, brand: 'Different' }, 409);
   const editor = products + '/' + first.product._id;
   const saved = await call(seller, editor);
   assert.equal(saved.review.revision, 1);
+  assert.equal(saved.product.listingIdentity.brand, draft.brand);
+  assert.equal(saved.product.catalogue.templateKey, draft.templateKey);
+  assert.equal(saved.review.declarations.templateKey, draft.templateKey);
   await call(null, 'marketplace/' + first.product.slug, null, 404);
   await call(
     seller,
@@ -131,10 +177,14 @@ module.exports = async function fixture(t, { admin, seller, junior, checks, veri
       declarations,
       status: guided ? 'submitted' : 'active',
       category: ['Books and stationery'],
-      searchKeywords: ['paper'],
+      brand: 'LumenPaper', modelNumber: guided ? 'INK11' : 'INK12',
+      identifiers: { type: 'EAN', value: '4006381333931' },
+      searchKeywords: ['paper', guided ? 'ajournalneedle' : 'notebookneedle'],
       physical: { stock: 7, sku: guided ? 'g-2' : 'r-1', returnWindowDays: 7, shippingZones: ['India'] },
     };
     for (const [k, v] of Object.entries(fields)) body.set(k, typeof v === 'string' ? v : JSON.stringify(v));
+    await call(seller, products, { ...fields, status: 'submitted', searchKeywords: [] }, 400);
+    await call(seller, products, { ...fields, declarations: { ...fields.declarations, brand: 'Different' } }, 400);
     for (const color of ['red', 'blue']) {
       const image = await require('sharp')({ create: { width: 30, height: 30, channels: 3, background: color } })
         .png()
@@ -151,6 +201,8 @@ module.exports = async function fixture(t, { admin, seller, junior, checks, veri
     assert.equal(product.status, 'draft');
     const path = 'marketplace/' + product.slug;
     await call(null, path, null, 404);
+    const lookup = 'marketplace?search=' + fields.searchKeywords[1];
+    assert.equal((await call(null, lookup)).products.length, 0);
     const page = await call(admin, cases + '?q=' + product._id);
     const review = page.items[0];
     assert.equal(
@@ -167,6 +219,16 @@ module.exports = async function fixture(t, { admin, seller, junior, checks, veri
     await call(admin, url + '/decide', { version: 1, action: 'approve', confirmed: true }, 200, true);
     const buyer = await call(null, path);
     assert.equal(buyer.product.title, fields.title);
+    assert.equal(buyer.product.listingIdentity.modelNumber, fields.modelNumber);
+    assert.equal(buyer.product.listingIdentity.identifier.value, fields.identifiers.value);
+    for (const query of [lookup, 'marketplace?search=' + fields.modelNumber]) {
+      const results = await call(null, query);
+      assert.deepEqual(results.products.map(p => p.slug), [product.slug]);
+      assert.equal(JSON.stringify(results).includes('needle'), false);
+    }
+    const { suggestions } = await call(null, 'marketplace/suggestions?q=' + fields.searchKeywords[1]);
+    assert.ok(suggestions.some(item => item.label === fields.title));
+    assert.equal(JSON.stringify(suggestions).includes('needle'), false);
     assert.equal(JSON.stringify(buyer).includes('floorPricePaise'), false);
     assert.equal(JSON.stringify(buyer).includes(checks.origin), false);
     await call(seller, products + '/' + product._id, { status: 'active' }, 400, false, 'PUT');

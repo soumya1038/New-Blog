@@ -1,5 +1,11 @@
 # Marketplace product verification
 
+## Regular listing submission
+
+The authenticated product templates endpoint returns `physicalWorkflow` as `review` or `direct`. The server independently enforces its existing review policy. A review submission uses a request key and declarations. Reopen a saved draft to obtain the current revision. Preserve that revision on submission and refresh on conflict. Keep the same key when retrying an identical save. A changed proposal needs a new key. A private draft can lack search terms, photos or evidence.
+
+The Product field `listingIdentity` records brand, manufacturer, model, condition, identifier and safety text. It travels with the review snapshot. A conflict with the verification declarations stops submission. Private search keywords influence discovery only after publication and are omitted from buyer responses. The new `initialDraft` marker permits initial pricing for new direct drafts and clears on exit from draft. Older records without this marker retain their price controls.
+
 ## Phase 23.6g · Publication recovery · 27 December 2026
 
 The approval decision is historical. A later revoke event for that revision takes the product off sale immediately. Check the current product, approval ID and append-only history together. A seller or account pause and an administrative withdrawal have different recovery paths.

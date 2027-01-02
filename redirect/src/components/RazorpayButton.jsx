@@ -82,7 +82,14 @@ const RazorpayButton = ({
       const { data } = await api.post(
         '/payments/create-order',
         {
-          items: items.map(i => ({ productId: i.productId || i._id, qty: i.qty || 1, variantId: i.variantId })),
+          items: items.map(i => ({
+            productId: i.productId || i._id,
+            qty: i.qty || 1,
+            variantId: i.variantId,
+            ...(i.expectedUnitPricePaise !== undefined && i.expectedUnitPricePaise !== null && {
+              expectedUnitPricePaise: i.expectedUnitPricePaise,
+            }),
+          })),
           shippingAddress: shippingAddress || {},
           ...(!coupon && cartQuote && { couponQuote: cartQuote }),
           ...(coupon && {

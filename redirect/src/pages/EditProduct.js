@@ -1,13 +1,22 @@
 import '../components/SellerDashboardLayout.css';
 import React, { useState, useContext, useRef, useEffect } from 'react';
 import VerificationFields, {declarationsFor,verificationError} from './AddProduct/VerificationFields';
-import { useNavigate, useParams, Link } from 'react-router-dom';
+import { useLocation, useNavigate, useParams, Link } from 'react-router-dom';
 import { useTranslation }   from 'react-i18next';
 import { AuthContext }      from '../context/AuthContext';
 import api                  from '../services/api';
 import { getSafeImageUrl }  from '../utils/safeMediaUrls';
 import { SearchTagsField } from './AddProduct/components/FormPrimitives';
-import { CATEGORIES, MIN_PHYSICAL_RETURN_WINDOW_DAYS, PHYSICAL_CATEGORIES } from './AddProduct/constants';
+import { CategoryStep } from './AddProduct/steps/CategoryStep';
+import { Specifications } from './AddProduct/steps/BasicInfoStep';
+import { cleanSpecifications, specificationError } from './AddProduct/productFormUtils';
+import {
+  CATEGORIES,
+  CONDITION_OPTIONS,
+  IDENTIFIER_TYPES,
+  MIN_PHYSICAL_RETURN_WINDOW_DAYS,
+  PHYSICAL_CATEGORIES,
+} from './AddProduct/constants';
 import {
   FaUpload, FaTimes, FaImage, FaFilePdf,
   FaBoxOpen, FaCheckCircle, FaLink, FaWrench, FaSave,
@@ -24,9 +33,19 @@ const getSafeProductImageUrl = (image) => {
   return getSafeImageUrl(preview || image?.url);
 };
 
-const InputField = ({ label, required, children, hint }) => (
+const firstPopulated = (...values) =>
+  values.find(value => value !== undefined && value !== null && String(value).trim() !== '');
+
+const getTemplateDisplayLabel = (template, fallbackKey) => {
+  if (!template || typeof template !== 'object') return fallbackKey;
+  const parts = [template.department, template.primary, template.subcategory, template.label || template.name]
+    .filter(part => typeof part === 'string' && part.trim());
+  return parts.length ? parts.join(' / ') : fallbackKey;
+};
+
+const InputField = ({ label, required, children, hint, htmlFor }) => (
   <div>
-    <label className="block text-sm font-medium text-[var(--text-secondary)] mb-1">
+    <label htmlFor={htmlFor} className="block text-sm font-medium text-[var(--text-secondary)] mb-1">
       {label}{required && <span className="text-red-500 ml-0.5">*</span>}
     </label>
     {children}
@@ -37,25 +56,48 @@ const InputField = ({ label, required, children, hint }) => (
 const EditProduct = () => {
   const { id }    = useParams();
   const { user }  = useContext(AuthContext);
+  const location  = useLocation();
   const navigate  = useNavigate();
   const fileRef   = useRef();
   const digitalRef= useRef();
 
   const [loadingProduct, setLoadingProduct] = useState(true);
   const [review,setReview] = useState(null);
-  const submissionKey = useRef(null);
+  const submissionAttempt = useRef({ key: null, signature: null });
+  const savedPhysicalRef = useRef({});
+  const savingRef = useRef(false);
+  const fileIds = useRef(new WeakMap());
+  const nextFileId = useRef(1);
   const variantPreviews = useRef(new Set());
   useEffect(()=>{ const urls=variantPreviews.current; return ()=>urls.forEach(url=>URL.revokeObjectURL(url)); },[]);
   const [saving,         setSaving]         = useState(false);
   const [error,          setError]          = useState('');
+  const [notice,         setNotice]         = useState(() =>
+    typeof location.state?.toast === 'string' ? location.state.toast : ''
+  );
+  useEffect(() => {
+    setNotice(typeof location.state?.toast === 'string' ? location.state.toast : '');
+  }, [location.key, location.state?.toast]);
   const [searchTagsError, setSearchTagsError] = useState('');
   const [searchTagsEdited, setSearchTagsEdited] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [templates, setTemplates] = useState([]);
+  const [physicalWorkflow, setPhysicalWorkflow] = useState('');
+  const [savedTemplateKey, setSavedTemplateKey] = useState('');
+  const [templatesLoading, setTemplatesLoading] = useState(false);
+  const [templatesLoaded, setTemplatesLoaded] = useState(false);
+  const [templatesError, setTemplatesError] = useState('');
+  const [templatesRetryCount, setTemplatesRetryCount] = useState(0);
   const [images,         setImages]         = useState([]); // { url, file?, preview? }
   const [newDigitalFile, setNewDigitalFile] = useState(null);
   const [currentFile,    setCurrentFile]    = useState(''); // existing filename
+  const [hasExistingDigitalFile, setHasExistingDigitalFile] = useState(false);
+  const [legacyOptions, setLegacyOptions] = useState({ condition: '', identifierType: '' });
 
   const [form, setForm] = useState({
-    type: '', title: '', description: '', category: [], searchKeywords: '',
+    type: '', title: '', description: '', category: [], templateKey: '', specifications: [], searchKeywords: '',
+    brand: '', manufacturer: '', modelNumber: '', condition: '',
+    identifierType: 'None', identifierValue: '', safetyWarning: '',
     price: '', compareAtPrice: '', currency: 'INR', isFree: false,
     seoTitle: '', seoDescription: '', status: 'draft', promoBanner: '',
     badges: [], faqs: [],
@@ -69,29 +111,188 @@ const EditProduct = () => {
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
 
+  const clearFieldError = (field) => {
+    const message = fieldErrors[field];
+    if (!message) return;
+    setFieldErrors(prev => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+    setError(prev => (prev === message ? '' : prev));
+  };
+
+  const isLegacyReviewListing =
+    form.type === 'physical' &&
+    !review &&
+    physicalWorkflow === 'review';
+  const isLegacyReviewEmpty = isLegacyReviewListing && !savedTemplateKey && !form.templateKey;
+  const isLegacyReviewLocked = isLegacyReviewListing && Boolean(savedTemplateKey);
+  const categoryStepTemplates = isLegacyReviewListing ? [] : templates;
+
+  const setProductField = (key, value) => {
+    if (key === 'templateKey' && isLegacyReviewLocked) return;
+    set(key, value);
+    if (key === 'category') {
+      clearFieldError('category');
+      clearFieldError('templateKey');
+      clearFieldError('specifications');
+    } else if (key === 'templateKey') {
+      clearFieldError('templateKey');
+      clearFieldError('specifications');
+    } else if (key === 'specifications') {
+      clearFieldError('specifications');
+    }
+  };
+
+  const retryTemplates = () => {
+    if (form.type !== 'physical' || templatesLoading) return;
+    setTemplatesRetryCount(count => count + 1);
+  };
+
   // ── Load existing product ──────────────────────────────────────────────────
   useEffect(() => {
-    if (!id) return;
+    if (!id) return undefined;
+    let active = true;
+    setLoadingProduct(true);
     api.get(`/marketplace/seller/products/${id}`)
-      .then(({ data }) => { setReview(data.review); populateForm(data.product,data.review); })
-      .catch(() => navigate('/seller/dashboard'))
-      .finally(() => setLoadingProduct(false));
+      .then(({ data }) => {
+        if (!active) return;
+        setReview(data.review);
+        populateForm(data.product, data.review);
+      })
+      .catch(() => {
+        if (!active) return;
+        navigate('/seller/dashboard');
+      })
+      .finally(() => {
+        if (!active) return;
+        setLoadingProduct(false);
+      });
+    return () => { active = false; };
   }, [id, navigate]);
 
+  // ── Load product templates (physical only) ─────────────────────────────────
+  useEffect(() => {
+    if (form.type !== 'physical') {
+      setTemplates([]);
+      setPhysicalWorkflow('');
+      setTemplatesLoading(false);
+      setTemplatesLoaded(false);
+      setTemplatesError('');
+      return undefined;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+    setTemplatesLoading(true);
+    setTemplatesLoaded(false);
+    setTemplatesError('');
+
+    api.get('/marketplace/seller/product-templates', { signal: controller.signal })
+      .then(({ data }) => {
+        if (!active || controller.signal.aborted) return;
+        if (!Array.isArray(data?.templates)) {
+          setTemplates([]);
+          setPhysicalWorkflow('');
+          setTemplatesError('Could not load product types. Your saved selection is kept.');
+          return;
+        }
+        setTemplates(data.templates);
+        setPhysicalWorkflow(typeof data.physicalWorkflow === 'string' ? data.physicalWorkflow : '');
+        setTemplatesLoaded(true);
+      })
+      .catch((err) => {
+        if (
+          !active ||
+          controller.signal.aborted ||
+          err?.name === 'AbortError' ||
+          err?.name === 'CanceledError' ||
+          err?.code === 'ERR_CANCELED'
+        ) {
+          return;
+        }
+        setTemplates([]);
+        setPhysicalWorkflow('');
+        setTemplatesError(
+          err?.response?.data?.message ||
+          'Could not load product types. Your saved selection is kept.'
+        );
+      })
+      .finally(() => {
+        if (!active || controller.signal.aborted) return;
+        setTemplatesLoading(false);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [form.type, templatesRetryCount]);
+
   const populateForm = (p,reviewData) => {
+    const identity = p.listingIdentity && typeof p.listingIdentity === 'object' ? p.listingIdentity : {};
+    const decl = reviewData?.declarations && typeof reviewData.declarations === 'object' ? reviewData.declarations : {};
+    const rawIdentityId = identity.identifier && typeof identity.identifier === 'object' ? identity.identifier : null;
+    const rawDeclId = decl.identifier && typeof decl.identifier === 'object' ? decl.identifier : null;
+    const brand = String(firstPopulated(identity.brand, decl.brand) ?? '');
+    const manufacturer = String(firstPopulated(identity.manufacturer, decl.manufacturer) ?? '');
+    const modelNumber = String(firstPopulated(identity.modelNumber, decl.modelNumber) ?? '');
+    const condition = String(firstPopulated(identity.condition, decl.condition) ?? '');
+    const safetyWarning = String(firstPopulated(identity.safetyWarning, decl.safetyWarning) ?? '');
+    const identifierValue = String(
+      firstPopulated(
+        rawIdentityId?.value,
+        rawDeclId?.value,
+        typeof decl.identifier === 'string' ? decl.identifier : undefined,
+      ) ?? ''
+    );
+    const rawIdType = firstPopulated(rawIdentityId?.type, rawDeclId?.type, decl.identifierType);
+    const identifierType = String(
+      rawIdType && !(rawIdType === 'None' && !firstPopulated(rawIdentityId?.value) && identifierValue)
+        ? rawIdType
+        : (firstPopulated(rawDeclId?.type, decl.identifierType) || (identifierValue ? '' : 'None'))
+    );
+    const hasDigitalFile = Boolean(
+      p.digital?.fileFormat ||
+      p.digital?.fileSize ||
+      p.digital?.fileName ||
+      p.digital?.fileKey ||
+      p.digital?.fileUrl
+    );
+
+    submissionAttempt.current = { key: null, signature: null };
+    savedPhysicalRef.current =
+      p.physical && typeof p.physical === 'object' && !Array.isArray(p.physical) ? p.physical : {};
     setSearchTagsEdited(false);
     setSearchTagsError('');
+    setFieldErrors({});
+    setError('');
+    setNewDigitalFile(null);
+    setHasExistingDigitalFile(hasDigitalFile);
+    setSavedTemplateKey(String(reviewData?.declarations?.templateKey ?? p.catalogue?.templateKey ?? '').trim());
+    setLegacyOptions({
+      condition: condition && !CONDITION_OPTIONS.includes(condition) ? condition : '',
+      identifierType: identifierType && !IDENTIFIER_TYPES.includes(identifierType) ? identifierType : '',
+    });
     setForm({
       type:          p.type || '',
       verification:reviewData?.declarations,
-      templateKey:reviewData?.declarations?.templateKey,
-      brand:reviewData?.declarations?.brand,manufacturer:reviewData?.declarations?.manufacturer,
-      condition:reviewData?.declarations?.condition,identifierValue:reviewData?.declarations?.identifier,
+      templateKey: reviewData?.declarations?.templateKey ?? p.catalogue?.templateKey ?? '',
+      brand,
+      manufacturer,
+      modelNumber,
+      condition,
+      identifierType,
+      identifierValue,
+      safetyWarning,
       countryOfOrigin:p.countryOfOrigin,variantsEnabled:!!p.variantListings?.length,
-      variantCombinations:(p.variantListings || []).map(row=>({...row,images:row.images.map(url=>({url,preview:url}))})), specifications:p.specifications || [],
+      variantCombinations:(p.variantListings || []).map(row=>({...row,images:row.images.map(url=>({url,preview:url}))})),
+      specifications: Array.isArray(p.specifications) ? p.specifications : [],
       title:         p.title || '',
       description:   p.description || '',
-      category:      p.category || [],
+      category:      Array.isArray(p.category) ? p.category : [],
       searchKeywords: (p.searchKeywords || []).join(', '),
       price:         p.price?.toString() || '',
       compareAtPrice:p.compareAtPrice?.toString() || '',
@@ -120,12 +321,12 @@ const EditProduct = () => {
       externalPlatform: p.external?.platform || 'Other',
     });
     // Existing images
-    if (p.images?.length) {
-      setImages(p.images.map(url => ({ url, file: null, preview: url })));
-    }
+    setImages(p.images?.length ? p.images.map(url => ({ url, file: null, preview: url })) : []);
     // Show existing digital file info
     if (p.digital?.fileFormat) {
       setCurrentFile(`Current file: ${p.digital.fileFormat.toUpperCase()} (${p.digital.fileSize ? (p.digital.fileSize / 1024 / 1024).toFixed(1) + ' MB' : 'uploaded'})`);
+    } else {
+      setCurrentFile('');
     }
   };
 
@@ -152,9 +353,93 @@ const EditProduct = () => {
     setImages(prev => prev.filter((_, i) => i !== idx));
   };
 
-  const validate = () => {
+  const getFileSignature = (file) => {
+    if (!file) return null;
+    let fileId = fileIds.current.get(file);
+    if (!fileId) {
+      fileId = nextFileId.current++;
+      fileIds.current.set(file, fileId);
+    }
+    return {
+      id: fileId,
+      name: file.name ?? '',
+      size: file.size ?? 0,
+      lastModified: file.lastModified ?? 0,
+      type: file.type ?? '',
+    };
+  };
+
+  const buildReviewSignature = (fd, productFiles, variantFiles, digitalFile) => {
+    const fields = [];
+    for (const [key, value] of fd.entries()) {
+      if (key === 'requestKey') continue;
+      if (typeof value === 'string') fields.push([key, value]);
+    }
+    return JSON.stringify({
+      fields,
+      productFiles: productFiles.map(getFileSignature),
+      variantFiles: variantFiles.map(getFileSignature),
+      digitalFile: getFileSignature(digitalFile),
+    });
+  };
+
+  const buildDeclarations = () => {
+    const declarations = declarationsFor(form, images);
+    if (Object.prototype.hasOwnProperty.call(declarations, 'modelNumber')) {
+      declarations.modelNumber = form.modelNumber;
+    }
+    if (Object.prototype.hasOwnProperty.call(declarations, 'identifierType')) {
+      declarations.identifierType = form.identifierType;
+    }
+    if (Object.prototype.hasOwnProperty.call(declarations, 'safetyWarning')) {
+      declarations.safetyWarning = form.safetyWarning;
+    }
+    if (form.type === 'physical') {
+      declarations.templateKey = form.templateKey ?? '';
+    }
+    return declarations;
+  };
+
+  const primaryCategory = form.category?.[0] || '';
+  const matchingTemplates = form.type === 'physical' && primaryCategory
+    ? templates.filter(item => item?.category === primaryCategory.toLowerCase())
+    : [];
+  const activeTemplate = form.type === 'physical' && form.templateKey
+    ? matchingTemplates.find(item => item?.key === form.templateKey) || null
+    : null;
+  const savedTemplate = isLegacyReviewLocked
+    ? (activeTemplate || templates.find(item => item?.key === form.templateKey) || null)
+    : null;
+  const savedTemplateLabel = isLegacyReviewLocked
+    ? getTemplateDisplayLabel(savedTemplate, form.templateKey)
+    : '';
+  const hasUnknownTemplate =
+    form.type === 'physical' &&
+    templatesLoaded &&
+    Boolean(form.templateKey) &&
+    !activeTemplate;
+  const legacyCategories = form.type === 'physical'
+    ? Array.from(new Set(
+        (Array.isArray(form.category) ? form.category : []).filter(
+          cat => typeof cat === 'string' && cat && !PHYSICAL_CATEGORIES.includes(cat)
+        )
+      ))
+    : [];
+  const hasLegacyPrimary = Boolean(primaryCategory && !PHYSICAL_CATEGORIES.includes(primaryCategory));
+
+  const validate = (publishStatus) => {
     if (!form.title.trim()) return 'Product title is required.';
+    if (publishStatus === 'draft') return null;
     if (!form.isFree && !form.price) return 'Price is required (or mark as free).';
+    if (
+      form.type === 'digital' &&
+      publishStatus === 'active' &&
+      form.status !== 'active' &&
+      !hasExistingDigitalFile &&
+      !newDigitalFile
+    ) {
+      return 'Upload a digital file before publishing this product.';
+    }
     if (form.type === 'external' && !form.externalUrl.trim()) return 'External URL is required.';
     if (form.type === 'physical' && !form.stock) return 'Stock quantity is required.';
     if (form.type === 'physical' && form.returnWindowDays !== '') {
@@ -163,15 +448,46 @@ const EditProduct = () => {
         return `Enter a return window of at least ${MIN_PHYSICAL_RETURN_WINDOW_DAYS} whole days.`;
       }
     }
+    if (!String(form.identifierType || '').trim()) return 'Select an identifier type.';
     return null;
   };
 
   const handleSave = async (publishStatus) => {
-    const err = validate() || (review && publishStatus==='active' && verificationError(form,images));
-    if (err) { setError(err); return; }
+    if (savingRef.current) return;
+    if (publishStatus !== 'draft' && form.type === 'physical' && templatesLoading) {
+      setError('Product templates are still loading. Please wait a moment and try publishing again.');
+      return;
+    }
+    const specErr = publishStatus !== 'draft' && form.type === 'physical'
+      ? specificationError(activeTemplate, form.specifications)
+      : '';
+    const err =
+      validate(publishStatus) ||
+      specErr ||
+      (review && publishStatus === 'active' && verificationError(form, images));
+    if (err) {
+      setFieldErrors(prev => {
+        const next = { ...prev };
+        if (specErr) next.specifications = specErr;
+        else delete next.specifications;
+        return next;
+      });
+      setError(err);
+      return;
+    }
+    setFieldErrors({});
+    savingRef.current = true;
     setSaving(true); setError('');
 
     try {
+      const saveAsDraftFirst =
+        form.type === 'digital' &&
+        publishStatus === 'active' &&
+        Boolean(newDigitalFile) &&
+        form.status !== 'active';
+      const targetStatus = saveAsDraftFirst
+        ? 'draft'
+        : (review && publishStatus === 'active' ? 'submitted' : publishStatus);
       const fd = new FormData();
       fd.append('title',         form.title);
       fd.append('description',   form.description);
@@ -179,19 +495,34 @@ const EditProduct = () => {
       if (searchTagsEdited) {
         fd.append('searchKeywords', JSON.stringify(form.searchKeywords.split(',').map(term => term.trim()).filter(Boolean)));
       }
+      fd.append('brand',         form.brand);
+      fd.append('manufacturer',  form.manufacturer);
+      fd.append('modelNumber',   form.modelNumber);
+      fd.append('condition',     form.condition);
+      if (String(form.identifierType || '').trim()) {
+        fd.append('identifiers', JSON.stringify({
+          type: form.identifierType,
+          value: form.identifierType === 'None' ? '' : form.identifierValue,
+        }));
+      }
+      fd.append('safetyWarning', form.safetyWarning);
       fd.append('price',         form.isFree ? '0' : form.price);
       fd.append('isFree',        form.isFree);
       fd.append('compareAtPrice',form.compareAtPrice || '');
       fd.append('currency',      form.currency);
-      fd.append('status',review && publishStatus==='active'?'submitted':publishStatus);
+      fd.append('status',        targetStatus);
+      if (form.type === 'physical') {
+        fd.append('templateKey', form.templateKey ?? '');
+        fd.append('specifications', JSON.stringify(cleanSpecifications(form.specifications)));
+      }
       if (review) {
-        submissionKey.current ||= crypto.randomUUID();
         fd.append('revision',review.revision);
         fd.append('baseStock',JSON.stringify(review.baseStock));
-        fd.append('requestKey',submissionKey.current);
         fd.append('countryOfOrigin',form.countryOfOrigin);
-        fd.append('specifications',JSON.stringify(form.specifications));
-        fd.append('declarations',JSON.stringify(declarationsFor(form,images)));
+        if (form.type !== 'physical') {
+          fd.append('specifications',JSON.stringify(form.specifications));
+        }
+        fd.append('declarations',JSON.stringify(buildDeclarations()));
       }
       fd.append('seoTitle',      form.seoTitle || form.title);
       fd.append('seoDescription',form.seoDescription);
@@ -199,10 +530,13 @@ const EditProduct = () => {
 
       if (form.type === 'digital')  fd.append('digital',  JSON.stringify({ maxDownloads: parseInt(form.maxDownloads) }));
       if (form.type === 'physical') fd.append('physical', JSON.stringify({
-        stock: parseInt(form.stock), minimumOrderQuantity: parseInt(form.minimumOrderQuantity) || 1, sku: form.sku,
+        ...savedPhysicalRef.current,
+        stock: form.stock === '' ? undefined : parseInt(form.stock, 10),
+        minimumOrderQuantity: parseInt(form.minimumOrderQuantity, 10) || 1,
+        sku: form.sku,
         weight: parseFloat(form.weight) || 0,
         shippingFee: parseFloat(form.shippingFee) || 0,
-        estimatedDeliveryDays: parseInt(form.estimatedDeliveryDays),
+        estimatedDeliveryDays: form.estimatedDeliveryDays === '' ? undefined : parseInt(form.estimatedDeliveryDays, 10),
         shippingZones: form.shippingZones,
         returnWindowDays: form.returnWindowDays === '' ? undefined : Number(form.returnWindowDays),
       }));
@@ -219,15 +553,30 @@ const EditProduct = () => {
       const newImages = images.filter(img => img.file);
       newImages.forEach(img => fd.append('images', img.file));
 
+      let variantUploadFiles = [];
       if (review && form.variantsEnabled) {
         const uploads=[];
         const order=form.variantCombinations.map(row=>({id:row.id,images:row.images.map(image=>
           image.file?uploads.push(image.file)-1:image.url)}));
+        variantUploadFiles = uploads;
         fd.append('variantListings',JSON.stringify(form.variantCombinations.map(({id,price,sku,stock,compareAtPrice})=>
           ({id,price,sku,stock,compareAtPrice}))));
         fd.append('galleryOrder',JSON.stringify(order));
         uploads.forEach(file=>fd.append('variantImages',file));
       } else fd.append('existingImages', JSON.stringify(images.filter(i => !i.file && i.url).map(i => i.url)));
+
+      if (review) {
+        const signature = buildReviewSignature(
+          fd,
+          newImages.map(img => img.file),
+          variantUploadFiles,
+          form.type === 'digital' ? newDigitalFile : null,
+        );
+        if (!submissionAttempt.current.key || submissionAttempt.current.signature !== signature) {
+          submissionAttempt.current = { key: crypto.randomUUID(), signature };
+        }
+        fd.append('requestKey', submissionAttempt.current.key);
+      }
 
       await api.put(`/marketplace/seller/products/${id}`, fd, {
         headers: { 'Content-Type': 'multipart/form-data' },
@@ -235,22 +584,63 @@ const EditProduct = () => {
 
       // Upload new digital file if provided
       if (form.type === 'digital' && newDigitalFile) {
+        if (targetStatus === 'draft' && form.status !== 'draft') {
+          set('status', 'draft');
+        }
         const fileFd = new FormData();
         fileFd.append('file', newDigitalFile);
-        await api.post(`/marketplace/seller/products/${id}/upload-file`, fileFd, {
-          headers: { 'Content-Type': 'multipart/form-data' },
-        });
+        try {
+          await api.post(`/marketplace/seller/products/${id}/upload-file`, fileFd, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+          });
+        } catch (uploadErr) {
+          const uploadMessage = uploadErr?.response?.data?.message || 'Failed to upload digital file. Please try again.';
+          if (form.status === 'active' && publishStatus === 'active') {
+            setError(`Changes were saved, but file replacement failed: ${uploadMessage} Your listing remains active with the previous file.`);
+          } else {
+            setError(`Draft saved, but file upload failed: ${uploadMessage}`);
+          }
+          return;
+        }
+        setNotice('');
+        setHasExistingDigitalFile(true);
+        setCurrentFile(`Current file: ${newDigitalFile.name} (${(newDigitalFile.size / 1024 / 1024).toFixed(1)} MB)`);
+        setNewDigitalFile(null);
+        if (digitalRef.current) digitalRef.current.value = '';
+
+        if (saveAsDraftFirst) {
+          try {
+            await api.put(`/marketplace/seller/products/${id}`, {
+              status: review ? 'submitted' : 'active',
+            });
+          } catch (activateErr) {
+            const activateMessage = activateErr?.response?.data?.message || 'Failed to publish product. Please try again.';
+            setError(`Changes and file were saved as draft, but publishing failed: ${activateMessage}`);
+            return;
+          }
+        }
       }
 
       navigate(review && publishStatus==='active'?'/seller/verification':'/seller/dashboard', {
         state: { toast: publishStatus === 'active' ? (review?'Submitted for QC':'Product updated & published!') : 'Changes saved.' },
       });
     } catch (e) {
-      const { field, message } = e.response?.data || {};
+      const { field, message } = e?.response?.data || {};
       if (field === 'searchKeywords') setSearchTagsError(message);
+      if (field === 'specifications' && message) {
+        setFieldErrors(prev => ({ ...prev, specifications: message }));
+      }
+      if (field === 'category' && message) {
+        setFieldErrors(prev => ({ ...prev, category: message }));
+      }
+      if (field === 'templateKey' && message) {
+        setFieldErrors(prev => ({ ...prev, templateKey: message }));
+      }
       setError(message || 'Failed to save. Please try again.');
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
     }
-    setSaving(false);
   };
 
   if (loadingProduct) return (
@@ -274,6 +664,110 @@ const EditProduct = () => {
           </p>
         </div>
 
+        {notice && (
+          <div role="status" className="p-4 rounded-xl bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-200 text-sm flex items-start justify-between gap-3">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice('')} aria-label="Dismiss notice" className="shrink-0 opacity-70 hover:opacity-100">
+              <FaTimes size={12} />
+            </button>
+          </div>
+        )}
+
+        {/* ── Category & Template (Physical) ───────────────────────────────── */}
+        {form.type === 'physical' && (
+          <div className="space-y-3">
+            <CategoryStep
+              form={form}
+              set={setProductField}
+              templates={categoryStepTemplates}
+              error={fieldErrors.category}
+              checking={templatesLoading}
+            />
+            {isLegacyReviewEmpty && (
+              <p
+                role="status"
+                className="rounded-xl border border-[var(--sd-border)] bg-[var(--bg-secondary)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)]"
+              >
+                Choose a catalogue type during QC in{' '}
+                <Link
+                  to="/seller/dashboard?section=settings&panel=inventory"
+                  className="font-semibold text-[var(--sd-brand-primary)] underline underline-offset-2 hover:opacity-80 focus:outline-none focus:ring-2 focus:ring-[var(--sd-brand-primary)] rounded"
+                >
+                  Inventory checks
+                </Link>{' '}
+                for active listings. Inactive listings need to be active to request QC.
+              </p>
+            )}
+            {isLegacyReviewLocked && (
+              <div
+                role="status"
+                className="rounded-xl border border-[var(--sd-border)] bg-[var(--bg-secondary)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)] space-y-1"
+              >
+                <p className="font-semibold text-[var(--text-primary)]">Product type (read-only)</p>
+                <p className="text-[var(--text-primary)]">{savedTemplateLabel}</p>
+                <p>Saved product type cannot be changed here.</p>
+              </div>
+            )}
+            {fieldErrors.templateKey && (
+              <p role="alert" className="text-xs font-medium text-[var(--sd-danger)]">
+                {fieldErrors.templateKey}
+              </p>
+            )}
+            {templatesError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[var(--sd-border)] bg-[var(--bg-secondary)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)] flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <p className="text-[var(--text-primary)]">{templatesError}</p>
+                <button
+                  type="button"
+                  onClick={retryTemplates}
+                  disabled={templatesLoading}
+                  className="shrink-0 rounded-lg border border-[var(--sd-border)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--sd-brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--sd-brand-primary)] disabled:opacity-50"
+                >
+                  {templatesLoading ? 'Retrying…' : 'Retry'}
+                </button>
+              </div>
+            )}
+            {hasUnknownTemplate && (
+              <div
+                role="status"
+                className="rounded-xl border border-[var(--sd-border)] bg-[var(--bg-secondary)] px-3.5 py-2.5 text-xs text-[var(--text-secondary)] flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <p>
+                  <span className="font-semibold text-[var(--text-primary)]">Saved product type unavailable.</span>{' '}
+                  {isLegacyReviewLocked ? 'It stays kept.' : 'It stays kept unless you switch it.'}
+                </p>
+                {!isLegacyReviewLocked && (
+                  <button
+                    type="button"
+                    onClick={() => setProductField('templateKey', '')}
+                    className="shrink-0 rounded-lg border border-[var(--sd-border)] px-3 py-1.5 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--sd-brand-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--sd-brand-primary)]"
+                  >
+                    Switch to General product
+                  </button>
+                )}
+              </div>
+            )}
+            {legacyCategories.length > 0 && (
+              <div
+                role="status"
+                className="rounded-xl border border-[var(--border-color)] bg-[var(--bg-secondary)] p-3 text-xs text-[var(--text-secondary)] space-y-1"
+              >
+                <p className="font-semibold text-[var(--text-primary)]">
+                  Saved legacy {legacyCategories.length === 1 ? 'category' : 'categories'}
+                </p>
+                <p>
+                  Preserved on this listing: <span className="font-medium text-[var(--text-primary)]">{legacyCategories.join(', ')}</span>.
+                  {hasLegacyPrimary
+                    ? ' Your primary category is outside the current list and stays saved unless you select a new primary category.'
+                    : ' Additional legacy categories stay saved unless you switch to a single-category type.'}
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* ── Basic Info ───────────────────────────────────────────────────── */}
         <div className={sectionCls}>
           <h2 className="font-bold text-[var(--text-primary)]">Basic Information</h2>
@@ -283,17 +777,19 @@ const EditProduct = () => {
           <InputField label="Description">
             <textarea value={form.description} onChange={e => set('description', e.target.value)} rows={5} className={inputCls + ' resize-none'} />
           </InputField>
-          <InputField label="Categories">
-            <div className="flex flex-wrap gap-2">
-              {(form.type === 'physical' ? PHYSICAL_CATEGORIES : CATEGORIES).map(cat => (
-                <button key={cat} type="button" onClick={() => toggleCategory(cat)}
-                  className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors
-                    ${form.category.includes(cat) ? 'bg-violet-600 text-white border-violet-600' : 'border-[var(--border-color)] text-[var(--text-muted)] hover:border-violet-400'}`}>
-                  {cat}
-                </button>
-              ))}
-            </div>
-          </InputField>
+          {form.type !== 'physical' && (
+            <InputField label="Categories">
+              <div className="flex flex-wrap gap-2">
+                {CATEGORIES.map(cat => (
+                  <button key={cat} type="button" onClick={() => toggleCategory(cat)}
+                    className={`px-3 py-1 rounded-full text-xs font-medium border transition-colors
+                      ${form.category.includes(cat) ? 'bg-violet-600 text-white border-violet-600' : 'border-[var(--border-color)] text-[var(--text-muted)] hover:border-violet-400'}`}>
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            </InputField>
+          )}
           <SearchTagsField
             id="edit-product-search-tags"
             value={form.searchKeywords}
@@ -377,7 +873,15 @@ const EditProduct = () => {
                   : <p className="text-sm text-[var(--text-muted)]"><FaUpload className="inline mr-1.5" /> Click to upload new file</p>
                 }
               </div>
-              <input ref={digitalRef} type="file" onChange={e => setNewDigitalFile(e.target.files[0])} className="hidden" />
+              <input
+                ref={digitalRef}
+                type="file"
+                onChange={e => {
+                  const file = e.target.files?.[0];
+                  if (file) setNewDigitalFile(file);
+                }}
+                className="hidden"
+              />
             </InputField>
             <InputField label="Download Limit per Buyer">
               <input type="number" min="1" max="100" value={form.maxDownloads} onChange={e => set('maxDownloads', e.target.value)} className={inputCls + ' w-32'} />
@@ -424,6 +928,112 @@ const EditProduct = () => {
               </select>
             </InputField>
           </div>
+        )}
+
+        {/* ── Product Identity & Safety ─────────────────────────────────────── */}
+        <div className={sectionCls}>
+          <h2 className="font-bold text-[var(--text-primary)]">Product Identity &amp; Safety</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <InputField label="Brand" htmlFor="edit-product-brand">
+              <input
+                id="edit-product-brand"
+                type="text"
+                value={form.brand}
+                onChange={e => set('brand', e.target.value)}
+                className={inputCls}
+              />
+            </InputField>
+            <InputField label="Manufacturer" htmlFor="edit-product-manufacturer">
+              <input
+                id="edit-product-manufacturer"
+                type="text"
+                value={form.manufacturer}
+                onChange={e => set('manufacturer', e.target.value)}
+                className={inputCls}
+              />
+            </InputField>
+            <InputField label="Model Number" htmlFor="edit-product-model-number">
+              <input
+                id="edit-product-model-number"
+                type="text"
+                value={form.modelNumber}
+                onChange={e => set('modelNumber', e.target.value)}
+                className={inputCls}
+              />
+            </InputField>
+            <InputField label="Condition" htmlFor="edit-product-condition">
+              <select
+                id="edit-product-condition"
+                value={form.condition}
+                onChange={e => set('condition', e.target.value)}
+                className={inputCls}
+              >
+                <option value="">Not specified</option>
+                {CONDITION_OPTIONS.map(option => (
+                  <option key={option} value={option}>{option}</option>
+                ))}
+                {legacyOptions.condition && (
+                  <option value={legacyOptions.condition}>{legacyOptions.condition}</option>
+                )}
+              </select>
+            </InputField>
+            <InputField label="Identifier Type" htmlFor="edit-product-identifier-type">
+              <select
+                id="edit-product-identifier-type"
+                value={form.identifierType}
+                onChange={e => {
+                  const identifierType = e.target.value;
+                  setForm(f => ({
+                    ...f,
+                    identifierType,
+                    ...(identifierType === 'None' ? { identifierValue: '' } : {}),
+                  }));
+                }}
+                className={inputCls}
+              >
+                {form.identifierType === '' && <option value="">Select type</option>}
+                {IDENTIFIER_TYPES.map(type => (
+                  <option key={type} value={type}>{type}</option>
+                ))}
+                {legacyOptions.identifierType && (
+                  <option value={legacyOptions.identifierType}>{legacyOptions.identifierType}</option>
+                )}
+              </select>
+            </InputField>
+            <InputField label="Identifier Value" htmlFor="edit-product-identifier-value">
+              <input
+                id="edit-product-identifier-value"
+                type="text"
+                value={form.identifierValue}
+                onChange={e => set('identifierValue', e.target.value)}
+                disabled={form.identifierType === 'None'}
+                className={`${inputCls}${form.identifierType === 'None' ? ' cursor-not-allowed opacity-75' : ''}`}
+              />
+            </InputField>
+          </div>
+          <InputField label="Safety Warning" htmlFor="edit-product-safety-warning">
+            <textarea
+              id="edit-product-safety-warning"
+              rows={3}
+              value={form.safetyWarning}
+              onChange={e => set('safetyWarning', e.target.value)}
+              className={inputCls + ' resize-none'}
+            />
+          </InputField>
+        </div>
+
+        {/* ── Specifications (Physical) ────────────────────────────────────── */}
+        {form.type === 'physical' && (
+          <section className={sectionCls} aria-labelledby="edit-product-specifications-heading">
+            <h2 id="edit-product-specifications-heading" className="sd-display font-bold text-[var(--text-primary)]">Specifications</h2>
+            <Specifications
+              form={form}
+              set={setProductField}
+              fieldErrors={fieldErrors}
+              clearFieldError={clearFieldError}
+              template={activeTemplate}
+            />
+          </section>
         )}
 
         {/* ── Pricing ───────────────────────────────────────────────────────── */}
@@ -535,11 +1145,11 @@ const EditProduct = () => {
         </div>
 
         {review && <>
-          {form.specifications.map((spec,i)=><InputField key={i} label={spec.key}><input className={inputCls} value={spec.value || ''} onChange={e=>set('specifications',form.specifications.map((s,j)=>i===j?{...s,value:e.target.value}:s))}/></InputField>)}
+          {form.type !== 'physical' && form.specifications.map((spec,i)=><InputField key={i} label={spec.key}><input className={inputCls} value={spec.value || ''} onChange={e=>set('specifications',form.specifications.map((s,j)=>i===j?{...s,value:e.target.value}:s))}/></InputField>)}
           <VerificationFields form={form} set={set} images={images}/>
         </>}
         {error && (
-          <div className="p-4 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 text-sm">{error}</div>
+          <div role="alert" className="p-4 rounded-xl bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-600 dark:text-red-400 text-sm">{error}</div>
         )}
 
         <div className="flex gap-3 pb-8">

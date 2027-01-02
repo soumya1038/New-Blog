@@ -7,6 +7,7 @@ import { BrowseSponsored, SponsoredProducts, useSponsored } from './SponsoredPro
 import Marketplace from '../pages/Marketplace';
 import ProductDetail from '../pages/ProductDetail';
 import api from '../services/api';
+import { AuthContext } from '../context/AuthContext';
 
 vi.mock('../context/AuthContext', async () => ({ AuthContext: (await import('react')).createContext({ user: null }) }));
 vi.mock('../services/api', () => ({ default: { get: vi.fn(), post: vi.fn() } }));
@@ -21,7 +22,7 @@ vi.mock('./CatalogPilotLink', () => ({ useCatalogPilotAvailability: () => 'unava
 const slot = { slug: 'item-2', label: 'Sponsored', title: 'Blue mug', pricePaise: 10125,
   variantId: 'Blue & white', thumbnail: '', placement: 'search' };
 const product = { _id: 'a'.repeat(24), type: 'physical', title: 'Mug', category: ['Kitchen'], slug: 'mug',
-  price: 90, currency: 'INR', images: [], physical: { stock: 10 }, sellerId: { _id: 'seller', username: 'shop' } };
+  status: 'active', price: 90, currency: 'INR', images: [], physical: { stock: 10 }, sellerId: { _id: 'seller', username: 'shop' } };
 const organic = [product, { ...product, _id: 'b'.repeat(24), title: 'Second', slug: 'second' }];
 const response = (sponsored, extra) => ({ ok: true, json: async () =>
   ({ simulation: true, billingEnabled: false, sponsored, ...extra }) });
@@ -34,8 +35,15 @@ beforeEach(() => {
   vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} unobserve() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   window.scrollTo = vi.fn();
-  api.get.mockImplementation(async path => ({ data: path === '/marketplace/mug'
-    ? { product, related: [organic[1]], reviews: [] } : { products: organic, total: 2 } }));
+  api.get.mockImplementation(async path => {
+    if (path === '/marketplace/catalogue/preview/' + product._id) {
+      const { _id, type, title, slug, currency, price } = product;
+      return { data: { success: true, product: { _id, type, title, slug, currency, minimumOrderQuantity: 1,
+        options: [{ variantId: '', title, price, compareAtPrice: null, available: true, maximumQuantity: 10, images: [] }] } } };
+    }
+    return { data: path === '/marketplace/mug'
+      ? { product, related: [organic[1]], reviews: [] } : { products: organic, total: 2 } };
+  });
   root = createRoot(document.body.appendChild(document.createElement('div')));
 });
 afterEach(async () => {
@@ -74,6 +82,26 @@ it('keeps paid links outside the organic grid and navigates to the exact approve
     expect.objectContaining({ credentials: 'omit', referrerPolicy: 'no-referrer', body: '{"value":"mug"}' }));
 });
 
+it('opens the real product and restores the preview and collection on Back', async () => {
+  await mount('/marketplace');
+  const click = selector => act(async () => document.querySelector(selector).click());
+  await click('.cs-poster');
+  const collectionEntry = router.state.location.key;
+  await click('.ce-card-media-btn');
+  expect(document.querySelector('.cs-dialog-cta').getAttribute('href')).toBe('/marketplace/mug');
+  await click('.cs-dialog-cta');
+  expect(router.state.location.pathname).toBe('/marketplace/mug');
+  expect(document.querySelector('.cs-root')).toBeNull();
+  await act(async () => router.navigate(-1));
+  expect(document.querySelector('.ce-detail-name').textContent).toBe('Mug');
+  await act(async () => router.navigate(-1));
+  expect(router.state.location.key).toBe(collectionEntry);
+  expect(router.state.location.search).toBe('');
+  expect(document.querySelector('dialog[open] select')).toBeTruthy();
+  await act(async () => router.navigate(1));
+  expect(document.querySelector('.ce-detail-name').textContent).toBe('Mug');
+});
+
 it('loads a category through the organic category filter and clears the shelf with the filter', async () => {
   fetch.mockResolvedValue(response([{ ...slot, placement: 'category_browse' }]));
   await mount('/marketplace?category=Kitchen');
@@ -81,6 +109,9 @@ it('loads a category through the organic category filter and clears the shelf wi
     params: expect.objectContaining({ category: 'Kitchen' }),
   }));
   expect(links()).toHaveLength(1);
+  // Clearing the filter mounts the landing page, whose own category auction
+  // can independently return no inventory. Never retain the old winner.
+  fetch.mockResolvedValue(response([]));
   await act(async () => document.querySelector('.sp-category button').click());
   expect(links()).toHaveLength(0);
   expect(router.state.location.search).toBe('');
@@ -111,9 +142,9 @@ it('ignores late responses from the previous search and removes cards on failure
   expect(links()).toHaveLength(0);
 });
 
-it('suppresses saved items, other product types, filtered prices, unrelated pages and empty results', async () => {
+it('suppresses saved items, other product types, price and rating filters, unrelated pages and empty results', async () => {
   for (const filters of [{ type: 'saved' }, { type: 'digital' }, { isFree: true }, { maxPrice: '200' },
-    { minPrice: '10' }, { category: 'Kitchen' }]) await browse('mug', filters);
+    { minPrice: '10' }, { rating: '4' }, { category: 'Kitchen' }]) await browse('mug', filters);
   await browse('');
   await browse('mug', {}, false);
   function InvalidPage() {
@@ -155,4 +186,34 @@ it('does not append the last page again during a rolling backend update', async 
   await act(async () => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'Load more').click());
   expect(document.querySelectorAll('[data-organic]')).toHaveLength(2);
   expect(document.body.textContent).not.toContain('Load more');
+});
+
+it('loads authenticated preview cards via AuthContext and records only impressionId and slotId on regular link clicks', async () => {
+  const card = { ...slot, impressionId: 'c'.repeat(24), slotId: 'd'.repeat(24) };
+  api.post.mockImplementation(async path => path === '/lekhorin/preview/search'
+    ? { data: { simulation: true, billingEnabled: false, sponsored: [card] } }
+    : { data: { ok: true } });
+  router = createMemoryRouter([
+    { path: '/marketplace', element: <BrowseSponsored filters={{ search: 'mug' }} input="mug" ready/> },
+    { path: '/marketplace/:slug', element: <div/> },
+  ], { initialEntries: ['/marketplace'] });
+  await act(async () => root.render(
+    <AuthContext.Provider value={{ user: { _id: 'buyer' } }}>
+      <RouterProvider router={router}/>
+    </AuthContext.Provider>
+  ));
+  expect(fetch).not.toHaveBeenCalled();
+  const searchCalls = api.post.mock.calls.filter(([path]) => path === '/lekhorin/preview/search');
+  expect(searchCalls).toHaveLength(1);
+  expect(searchCalls[0].slice(0, 2)).toEqual(['/lekhorin/preview/search', { value: 'mug' }]);
+  expect(links()).toHaveLength(1);
+  const [link] = links();
+  expect(link.textContent).toContain('Sponsored');
+  expect(link.textContent).toContain('₹101.25');
+  expect(link.getAttribute('href')).toBe('/marketplace/item-2?variant=Blue+%26+white');
+  await act(async () => link.click());
+  const clickCalls = api.post.mock.calls.filter(([path]) => path === '/lekhorin/click');
+  expect(clickCalls).toHaveLength(1);
+  expect(clickCalls[0][1]).toEqual({ impressionId: card.impressionId, slotId: card.slotId });
+  expect(Object.keys(clickCalls[0][1]).sort()).toEqual(['impressionId', 'slotId']);
 });

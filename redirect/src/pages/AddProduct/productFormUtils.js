@@ -86,11 +86,99 @@ export const isBlobLike = (value) => typeof Blob !== 'undefined' && value instan
 
 export const hasText = (value) => String(value || '').trim().length > 0;
 
+const normalizeSpecKey = (value) => String(value || '').trim().toLowerCase();
+
+export const templateFieldLabel = (field) =>
+  field?.unit ? `${field.label} (${field.unit})` : String(field?.label || '');
+
+export const findTemplateSpecIndices = (specifications, fields) => {
+  const rows = Array.isArray(specifications) ? specifications : [];
+  const fieldList = Array.isArray(fields) ? fields : [];
+  const indices = fieldList.map(() => -1);
+  const used = new Set();
+
+  const assign = (predicate) => {
+    fieldList.forEach((field, fieldIndex) => {
+      if (indices[fieldIndex] !== -1) return;
+      const rowIndex = rows.findIndex((row, index) => !used.has(index) && row && predicate(row, field));
+      if (rowIndex !== -1) {
+        indices[fieldIndex] = rowIndex;
+        used.add(rowIndex);
+      }
+    });
+  };
+
+  assign((row, field) => Boolean(row.templateField) && row.templateField === field.key);
+  assign((row, field) => {
+    const key = normalizeSpecKey(row.key);
+    const fullLabel = normalizeSpecKey(templateFieldLabel(field));
+    return Boolean(fullLabel) && key === fullLabel;
+  });
+  assign((row, field) => {
+    const key = normalizeSpecKey(row.key);
+    const baseLabel = normalizeSpecKey(field.label);
+    return Boolean(baseLabel) && key === baseLabel;
+  });
+  assign((row, field) => {
+    const key = normalizeSpecKey(row.key);
+    const machineKey = normalizeSpecKey(field.key);
+    return Boolean(machineKey) && key === machineKey;
+  });
+
+  return indices;
+};
+
 export const templateNumberError = (field, value) => {
   if (field.type !== 'number' || !String(value ?? '').trim()) return '';
   const number = Number(value);
-  return Number.isSafeInteger(number) && number >= field.min && number <= field.max
-    ? '' : `${field.label} must be a whole number from ${field.min} to ${field.max}.`;
+  const hasMin = typeof field.min === 'number' && Number.isFinite(field.min);
+  const hasMax = typeof field.max === 'number' && Number.isFinite(field.max);
+  if (Number.isSafeInteger(number) && (!hasMin || number >= field.min) && (!hasMax || number <= field.max)) {
+    return '';
+  }
+  if (hasMin && hasMax) return `${field.label} must be a whole number from ${field.min} to ${field.max}.`;
+  if (hasMin) return `${field.label} must be a whole number of at least ${field.min}.`;
+  if (hasMax) return `${field.label} must be a whole number of at most ${field.max}.`;
+  return `${field.label} must be a whole number.`;
+};
+
+export const templateFieldError = (field, value) => {
+  if (!field) return '';
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) {
+    return field.required ? `${field.label} is required.` : '';
+  }
+  if (field.type === 'number') return templateNumberError(field, trimmed);
+  if (field.type === 'enum') {
+    if (Array.isArray(field.values) && !field.values.includes(trimmed)) {
+      return `Choose a valid option for ${field.label}.`;
+    }
+    return '';
+  }
+  if (field.type === 'boolean') {
+    return trimmed === 'Yes' || trimmed === 'No'
+      ? ''
+      : `Choose Yes or No for ${field.label}.`;
+  }
+  if (field.type === 'text') {
+    if (typeof field.maxLength === 'number' && Number.isFinite(field.maxLength) && trimmed.length > field.maxLength) {
+      return `${field.label} must be ${field.maxLength} characters or fewer.`;
+    }
+  }
+  return '';
+};
+
+export const specificationError = (template, specifications) => {
+  const fields = Array.isArray(template?.fields) ? template.fields : [];
+  if (!fields.length) return '';
+  const rows = Array.isArray(specifications) ? specifications : [];
+  const indices = findTemplateSpecIndices(rows, fields);
+  for (let i = 0; i < fields.length; i += 1) {
+    const index = indices[i];
+    const message = templateFieldError(fields[i], index >= 0 ? rows[index]?.value : '');
+    if (message) return message;
+  }
+  return '';
 };
 
 export const cleanSpecifications = (items) =>

@@ -186,7 +186,7 @@ const categoryPayload = ({ label, fields, axes }) => ({
     { key: 'title', label: 'Title', type: 'text', minLength: 10, maxLength: 200, scope: 'product', required: true },
     { key: 'description', label: 'Description', type: 'text', minLength: 50, maxLength: 6000, scope: 'product', required: true },
     ...fields.map(field => ({
-      ...field, scope: 'product', required: false, ...(field.type === 'text' && { minLength: 1 }),
+      ...field, scope: 'product', required: field.required === true, ...(field.type === 'text' && { minLength: 1 }),
     })),
   ],
   axes: canonicalize(axes),

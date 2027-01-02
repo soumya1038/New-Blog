@@ -2,6 +2,13 @@
 
 ## Development marketplace review
 
+- For an existing listing, compare the original categories with the proposed full path. Confirm the seller explicitly chose Electronics when replacing Technology. Check new and retained specifications against evidence for the same item. Return for changes if the selected product type does not match.
+- For motor controllers verify the supported motor type and any claimed maximum rated current in mA. For rechargeable torches verify the charging method and any claim about battery replacement. Retain all applicable electrical, battery, origin and packaging checks.
+
+- Compare the selected product type and specifications with the packaging, model and photos for every enabled option. Request a correction if the item does not belong to the submitted category or its variants contradict a shared fact.
+- For electronics, check the applicable connection, input, power and model details. Confirm that numerical claims use the displayed units. For clothing check fabric and cut against the label. For footwear compare fastening and construction with the images.
+- A supported option or an accepted number only confirms its format. Record independent evidence for the parent category as usual. A changed type or a mismatch between the review and the submitted facts requires a fresh review.
+
 Use [the marketplace console](marketplace-moderation.md) for development submissions. Keep the synthetic sources described below in the isolated rehearsal. The senior verifier must consult the authorized sources and enter the record reference, date and finding separately for each check. Keep bank numbers, identity documents and raw provider responses out of these fields.
 
 1. Confirm the redacted registration, store eligibility and usable payout destination.

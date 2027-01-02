@@ -24,7 +24,7 @@ export function declarationsFor(form, images) {
     brand: form.brand,
     manufacturer: form.manufacturer,
     condition: form.condition,
-    identifier: form.identifierValue,
+    identifier: form.identifierType === 'None' ? '' : form.identifierValue,
     rows: (gallery(form) || [{ id: 'default', images }]).map((v) => {
       const row = saved.rows?.find((r) => r.id === v.id);
       return {
@@ -50,7 +50,7 @@ export function verificationError(form, images) {
     return 'Complete origin, import status, dispatch country and package details in Product verification.';
   if (d.dispatch === 'IN' && !/^[1-9]\d{5}$/.test(d.dispatchPincode || ''))
     return 'Enter a six-digit dispatch PIN.';
-  if (d.domestic && d.method !== 'platform_partner' && !String(d.destinationPincodes || '').trim())
+  if (d.dispatch === 'IN' && d.method !== 'platform_partner' && !String(d.destinationPincodes || '').trim())
     return 'Enter the destination PINs covered by your delivery service.';
   for (const [index, row] of d.rows.entries()) {
     if (

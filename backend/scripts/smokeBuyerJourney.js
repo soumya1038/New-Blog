@@ -108,20 +108,35 @@ async function exercise(base) {
   };
 
   await call(null, '/orders', null, 401);
-  const results = await call(null, '/marketplace?search=journey');
+  await Product.updateMany({ _id: { $in: [first._id, second._id] } }, { $set: { category: ['Writing'] } });
+  const home = await call(null, '/marketplace?includeCategories=true&limit=1');
+  const writing = home.navigation.categories.find(row => row.label === 'Writing');
+  assert.equal(writing.count, 2);
+  const results = await call(null, '/marketplace?' + new URLSearchParams({
+    search: 'journey', category: writing.label, minPrice: '50', maxPrice: '100', sort: 'price', order: 'desc',
+  }));
   assert.equal(results.products.length, 2);
+  assert.deepEqual(results.products.map(p => p._id), [first.id, second.id]);
   for (const card of results.products) {
+    const previewed = await call(null, '/marketplace/catalogue/preview/' + card._id);
+    const option = previewed.product.options[0];
+    assert.equal(option.available, true);
+    assert.equal(option.price, card.price);
     const { product } = await call(null, '/marketplace/' + card.slug);
     assert.equal(product.price, card.price);
-    await call(buyer, '/marketplace/cart/add', { productId: product._id, qty: 1, price: 0 });
+    await call(buyer, '/marketplace/cart/add', { productId: product._id, qty: 1, price: 0,
+      expectedUnitPricePaise: Math.round(option.price * 100) });
   }
-  assert.equal((await call(buyer, '/marketplace/cart')).cart.items.length, 2);
+  const chosen = (await call(buyer, '/marketplace/cart')).cart.items;
+  assert.equal(chosen.length, 2);
   const service = await Product.create({ sellerId: a, slug: 'setup', title: 'Setup service', price: 50,
     status: 'active', type: 'service' });
   const mixed = await call(buyer, '/coupons/quote', { cartItems: [line(first), line(service)], shippingAddress: address }, 400);
   assert.match(mixed.message, /services separately/);
   assert.equal(await Order.countDocuments(), 0);
-  const purchase = await reserve(both);
+  const purchase = await reserve(chosen.map(({ productId, qty }) => ({
+    productId: productId._id, qty, expectedUnitPricePaise: Math.round(productId.price * 100),
+  })));
   assert.equal(purchase.amount, 15000);
   const third = await create(a, 'other-item', 60);
   await call(buyer, '/marketplace/cart/add', line(third));
@@ -422,7 +437,7 @@ async function exercise(base) {
     category: ['Instruments'], physical: { stock: 10, minimumOrderQuantity: 2 } };
   const options = [
     { id: 'short', price: 1, stock: 1 }, { id: 'off', price: 2, stock: 4, active: false },
-    { id: 'blue', price: 75, stock: 3 }, { id: 'green', price: 45, stock: 2 },
+    { id: 'blue', price: 75, stock: 3 }, { id: 'green', price: 45, compareAtPrice: 60, stock: 2, images: ['/green'] },
   ];
   const probe = await Product.create({ ...fixture, sellerId: a, slug: 'probe-a', variantListings: options });
   await Product.create({ ...fixture, sellerId: b, slug: 'probe-b', price: 60 });
@@ -430,6 +445,12 @@ async function exercise(base) {
   await Product.create({ ...fixture, sellerId: a, slug: 'probe-unrelated', title: 'Different tool' });
   await Product.create({ ...fixture, sellerId: a, slug: 'probe-hidden', qcManaged: true, qcBlocked: true });
   await Product.create({ ...fixture, sellerId: a, slug: 'probe-duplicate', variantListings: [options[2], options[2]] });
+  const sectionsUrl = '/marketplace/catalogue/sections';
+  await call(buyer, sectionsUrl + '?sellerId=' + a, null, 400);
+  const [publicPlan, buyerPlan] = await Promise.all([call(null, sectionsUrl), call(buyer, sectionsUrl)]);
+  assert.deepEqual(publicPlan, buyerPlan);
+  assert.equal(publicPlan.products.find(p => p._id === probe.id).selectedVariantId, 'green');
+  assert.ok(!publicPlan.products.some(p => p.sellerId || ['probe-out', 'probe-hidden', 'probe-duplicate'].includes(p.slug)));
   const search = '/marketplace?search=quartz&sort=price&order=asc';
   const [all, none] = await Promise.all([search, search.replace('quartz', 'not-a-probe')].map(url => call(null, url)));
   assert.equal(none.total, 0);
@@ -440,6 +461,37 @@ async function exercise(base) {
   const filtered = await call(null, search + '&minPrice=70&maxPrice=80');
   assert.equal(filtered.total, 1);
   assert.equal(filtered.products[0].selectedVariantId, 'blue');
+  const facets = '&includeCategories=true&limit=1';
+  const firstMatch = await call(null, search + facets);
+  assert.deepEqual(firstMatch.navigation, { trail: [], categories: [{ label: 'Instruments', count: 2 }] });
+  assert.equal(firstMatch.products.length, 1);
+  assert.equal(firstMatch.products[0].selectedVariantId, 'green');
+  const narrowed = await call(buyer, search + facets + '&category=Instruments&minPrice=70');
+  assert.deepEqual(narrowed.navigation, { trail: ['Instruments'], categories: [] });
+  assert.equal(narrowed.products[0].selectedVariantId, 'blue');
+  assert.equal(narrowed.total, 1);
+  assert.equal((await call(null, search + '&page=2&limit=1')).products[0].slug, 'probe-b');
+  assert.equal(all.navigation, undefined);
+  for (const invalid of ['minPrice=1.999', 'rating=6', 'minPrice=2&maxPrice=1', 'page=1x',
+    'sort=unknown', 'order=up', 'isFree=yes', 'minPrice=1&minPrice=2', 'category=' + 'x'.repeat(81)]) {
+    await call(null, '/marketplace?' + invalid, null, 400);
+  }
+  const categoryBrowse = '/marketplace?category=Instruments&includeCategories=true';
+  await Product.updateOne({ _id: probe._id }, { $set: { averageRating: 4.7, 'stats.sales': 4 } });
+  await Product.updateOne({ slug: 'probe-b' }, { $set: { averageRating: 3, 'stats.sales': 6 } });
+  assert.equal((await call(null, categoryBrowse + '&rating=4.5')).total, 1);
+  assert.equal((await call(null, categoryBrowse + '&sort=rating')).products[0].slug, 'probe-a');
+  assert.equal((await call(null, categoryBrowse + '&collection=bestsellers')).products[0].slug, 'probe-b');
+  assert.equal((await call(null, categoryBrowse + '&collection=bestsellers&sort=price&order=asc')).products[0].slug, 'probe-a');
+  assert.equal((await call(null, categoryBrowse + '&collection=deals')).total, 1);
+  assert.equal((await call(null, categoryBrowse + '&collection=local')).total, 0);
+  assert.equal((await call(null, categoryBrowse + '&isFree=true')).total, 0);
+  await Product.updateOne({ _id: probe._id }, { $set: { title: 'Quartz', createdAt: new Date(1) } },
+    { timestamps: false, overwriteImmutable: true });
+  assert.equal((await call(null, '/marketplace?search=quartz&sort=relevance')).products[0].slug, 'probe-a');
+  assert.equal((await call(null, '/marketplace?search=quartz&sort=newest')).products[0].slug, 'probe-b');
+  await Product.updateOne({ _id: probe._id }, { $set: { title: fixture.title } });
+  console.log('PASS full-result category counts, collection membership, price, rating, sorting and paging');
   const suggestions = (await call(null, '/marketplace/suggestions?q=quartz')).suggestions.filter(i => i.type === 'product');
   assert.equal(suggestions.length, 2);
   assert.equal(suggestions.find(i => i.slug === probe.slug).price, 45);
@@ -466,11 +518,98 @@ async function exercise(base) {
     call(null, '/marketplace/personalization/recent', { ids: [] }),
   ]);
   assert.equal(ownHistory.personalization.recentProducts[0].selectedVariantId, 'green');
+  const picks = ownHistory.personalization.recommendedProducts;
+  assert.ok(picks.some(p => p.slug === 'probe-b' && String(p.sellerId?._id) === String(b)));
+  assert.ok(!picks.some(p => ['probe-a', 'probe-out', 'probe-hidden', 'probe-duplicate'].includes(p.slug)));
+  assert.deepEqual(otherHistory.personalization.recommendedProducts, []);
   assert.deepEqual(otherHistory.personalization.recentProducts, []);
   assert.deepEqual(guestEmpty.recentProducts, []);
+  const wishPath = '/marketplace/wishlist/' + probe.id;
+  const beforeSave = await call(null, sectionsUrl);
+  await call(stranger, wishPath, {}, 200, 'PUT');
+  const forShopper = (await call(stranger, '/marketplace/personalization')).personalization;
+  assert.ok(forShopper.recommendedProducts.some(p => p.slug === 'probe-b'));
+  assert.ok(forShopper.recommendedProducts.every(p => p.category.includes('Instruments') && p._id !== probe.id));
+  assert.equal(forShopper.wishlist, undefined);
+  assert.deepEqual(await call(null, sectionsUrl), beforeSave);
+  const older = await Product.findOne({ slug: 'probe-b' }).select('_id').lean();
+  const savedList = [older._id, ...Array.from({ length: 19 }, id), probe._id];
+  await db.collection('users').updateOne({ _id: stranger }, { $set: { wishlist: savedList } });
+  const afterMany = (await call(stranger, '/marketplace/personalization')).personalization;
+  assert.ok(!afterMany.recommendedProducts.some(p => p.slug === 'probe-b'));
+  await db.collection('users').updateOne({ _id: stranger }, { $set: { wishlist: [probe._id] } });
+  await call(stranger, wishPath, null, 200, 'DELETE');
+  assert.deepEqual((await call(stranger, '/marketplace/personalization')).personalization.recommendedProducts, []);
   const selection = { productId: probe.id, variantId: 'green', qty: 2 };
+  const preview = '/marketplace/catalogue/preview/';
+  const readOptions = async () => (await call(null, preview + probe.id)).product;
+  await call(null, preview + 'bad', null, 400);
+  await call(null, preview + probe.id + '?price=1', null, 400);
+  const hidden = await Product.findOne({ slug: 'probe-hidden' });
+  await call(null, preview + hidden.id, null, 404);
+  const download = await Product.create({ title: 'Preview digital', slug: 'preview-digital',
+    sellerId: a, status: 'active', type: 'digital', price: 23.50 });
+  const checkDownload = async () => (await call(null, preview + download.id)).product;
+  assert.equal((await checkDownload()).options[0].available, false);
+  const searchDownload = () => call(null, '/marketplace?search=preview-digital&includeCategories=true');
+  assert.equal((await searchDownload()).total, 0);
+  assert.ok(!(await call(null, sectionsUrl)).products.some(p => p._id === download.id));
+  await call(buyer, '/marketplace/cart/add', { productId: download.id }, 404);
+  await Product.updateOne({ _id: download._id }, { $set: { 'digital.filePublicId': 'private-fixture' } });
+  const digital = await checkDownload();
+  assert.equal((await searchDownload()).total, 1);
+  assert.ok(digital.options[0].available && !JSON.stringify(digital).includes('private-fixture'));
+  await Product.updateOne({ _id: download._id }, { $set: { status: 'paused' } });
+  const views = (await Product.findById(probe.id)).stats.views;
+  const originalFind = Product.findOne;
+  try {
+    Product.findOne = () => { throw new Error('simulated database timeout'); };
+    const failure = await call(null, preview + probe.id, null, 503);
+    assert.ok(!failure.product && !failure.message.includes('database'));
+  } finally { Product.findOne = originalFind; }
+  const display = await readOptions();
+  assert.equal(display.minimumOrderQuantity, 2);
+  assert.equal(display.sellerId, undefined);
+  assert.deepEqual(display.options.map(v => [v.variantId, v.price, v.available, v.maximumQuantity]),
+    [['short', 1, false, 1], ['blue', 75, true, 3], ['green', 45, true, 2]]);
+  assert.equal(display.options[2].compareAtPrice, 60);
+  assert.deepEqual(display.options[2].images, ['/green']);
+  assert.equal((await Product.findById(probe.id)).stats.views, views);
+  const staleLine = { ...selection, expectedUnitPricePaise: 4400 };
+  const exact = { ...selection, expectedUnitPricePaise: 4500 };
+  const quoted = await call(buyer, '/coupons/quote', { cartItems: [exact], shippingAddress: address });
+  assert.equal(quoted.breakdown.subtotal, 90);
+  await Product.updateOne({ _id: probe._id }, { $set: { 'variantListings.3.price': 45.01 } });
+  const changed = await call(buyer, '/payments/create-order', { items: [exact], shippingAddress: address,
+    couponQuote: quoted.couponQuote }, 409, 'POST', { 'idempotency-key': randomUUID() });
+  assert.equal(changed.code, 'QUOTE_CHANGED');
+  await Product.updateOne({ _id: probe._id }, { $set: { 'variantListings.3.price': 45 } });
+  for (const [path, payload] of [
+    ['/marketplace/cart/add', staleLine],
+    ['/marketplace/cart/selection', { items: [staleLine] }],
+    ['/coupons/quote', { cartItems: [staleLine], shippingAddress: address }],
+    ['/payments/create-order', { items: [staleLine], shippingAddress: address }],
+  ]) {
+    const response = await call(buyer, path, payload, 409, 'POST', { 'idempotency-key': randomUUID() });
+    assert.equal(response.code, 'QUOTE_CHANGED');
+  }
+  await call(buyer, '/marketplace/cart/add', { ...exact, expectedUnitPricePaise: '4500' }, 400);
+  assert.ok(!(await call(buyer, '/marketplace/cart')).cart.items.some(l => l.variantId === 'green'));
+  assert.equal((await readOptions()).options[2].maximumQuantity, 2);
+  for (let i = 0; i < 2; i++) {
+    const { cart } = await call(buyer, '/marketplace/cart/selection', { items: [exact] });
+    const line = cart.items.find(l => l.variantId === 'green');
+    assert.equal(line.qty, 2);
+    assert.equal(line.productId.price, 45);
+    assert.equal(line.productId.compareAtPrice, 60);
+    assert.ok(!line.productId.variantListings);
+  }
+  await call(buyer, '/marketplace/cart/' + probe.id + '?variantId=green', null, 200, 'DELETE');
+  console.log('PASS live option read, stale unit price guards, exact variant MRP and retry-safe selection');
   await call(buyer, '/marketplace/cart/add', { ...selection, qty: 1 }, 400);
   await Product.updateOne({ _id: probe._id }, { $set: { 'variantListings.3.stock': 1 } });
+  assert.equal((await readOptions()).options[2].available, false);
+  await call(buyer, '/marketplace/cart/selection', { items: [exact] }, 409);
   await call(buyer, '/marketplace/cart/add', selection, 409);
   assert.equal((await call(null, estimate + '110001')).estimate.stockAvailable, false);
   assert.equal((await call(null, search)).products[1].price, 75);
@@ -511,11 +650,13 @@ async function exercise(base) {
   assert.equal((await call(stranger, alerts + '?variantId=green')).subscribed, false);
   const notify = require('../services/backInStockAlerts').processStockAlerts;
   await Product.updateOne({ _id: probe._id }, { $set: { status: 'paused', 'variantListings.3.stock': 2, 'variantListings.3.active': false } });
+  await call(null, preview + probe.id, null, 404);
   assert.equal((await notify()).sent, 0);
   assert.equal((await call(buyer, '/marketplace/wishlist')).products.length, 0);
   await call(buyer, wish, null, 200, 'DELETE');
   await call(buyer, wish, null, 200, 'DELETE');
   await Product.updateOne({ _id: probe._id }, { $set: { status: 'active' } });
+  assert.ok(!(await readOptions()).options.some(v => v.variantId === 'green'));
   assert.equal((await call(buyer, '/marketplace/wishlist')).total, 0);
   const after = new Date(Date.now() + 61000);
   assert.equal((await notify(null, after)).sent, 0);
@@ -706,6 +847,7 @@ async function exercise(base) {
         const cpu = process.cpuUsage();
         const start = performance.now();
         const tasks = [
+          async () => assert.equal((await call(null, preview + first.id)).product.options[0].price, 100),
           async () => assert.equal((await call(null, '/marketplace?search=journey')).products.length, 3),
           async () => assert.equal((await call(null, '/marketplace/' + first.slug)).product.price, 100),
           async () => assert.equal((await call(buyer, '/marketplace/cart')).cart.items.length, 2),

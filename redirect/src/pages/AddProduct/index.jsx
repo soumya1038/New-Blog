@@ -24,7 +24,7 @@ import {
   hasProductWorkingInput,
   revokeVariantImages,
   serializeVariantsForUpload,
-  templateNumberError,
+  specificationError,
 } from './productFormUtils';
 import { useProductWorkingCopy } from './useProductWorkingCopy';
 import { serializeAplusModulesForUpload, revokeAplusObjectUrls } from './aplus/aplusSerialization';
@@ -122,24 +122,71 @@ const SellerAddProduct = ({ user }) => {
   const [guidedKey, setGuidedKey] = useState('');
   const [returnToReview, setReturnToReview] = useState(false);
   const userId = user._id || user.id;
-  const submissionKey = useRef(null);
+  const submissionAttemptRef = useRef(null);
+  const submitInFlightRef = useRef(false);
+  const workflowLoadIdRef = useRef(0);
+  const workflowStatusRef = useRef(null);
+  const [physicalWorkflowState, setPhysicalWorkflowState] = useState({
+    userId: null,
+    loadId: 0,
+    status: 'idle',
+    workflow: null,
+  });
+  const [workflowRetryTick, setWorkflowRetryTick] = useState(0);
   const physical = form.type === 'physical';
   const template = templates.find(item => item.key === form.templateKey && item.category === form.category[0]?.toLowerCase());
   const start = useGuidedStart(userId);
   const { catalog, status: catalogStatus } = useApieCatalog(physical ? userId : null);
-  const moderated = physical && process.env.NODE_ENV === 'development' && !catalog;
+  const physicalWorkflow = physical &&
+    physicalWorkflowState.userId === userId &&
+    physicalWorkflowState.status === 'ready' &&
+    (physicalWorkflowState.workflow === 'review' || physicalWorkflowState.workflow === 'direct')
+    ? physicalWorkflowState.workflow
+    : null;
+  const physicalWorkflowStatus = !physical
+    ? 'idle'
+    : (physicalWorkflowState.userId !== userId || physicalWorkflowState.status === 'idle')
+      ? 'loading'
+      : physicalWorkflowState.status;
+  const physicalWorkflowReady = physicalWorkflowStatus === 'ready' && Boolean(physicalWorkflow);
+  const physicalWorkflowBlocked = physical && !physicalWorkflowReady;
+  const moderated = physical && physicalWorkflow === 'review';
+  const retryPhysicalWorkflow = () => setWorkflowRetryTick((tick) => tick + 1);
+  useEffect(() => {
+    const loadId = ++workflowLoadIdRef.current;
+    if (!physical) {
+      setPhysicalWorkflowState({ userId, loadId, status: 'idle', workflow: null });
+      return undefined;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    setPhysicalWorkflowState({ userId, loadId, status: 'loading', workflow: null });
+    api.get('/marketplace/seller/product-templates', { signal }).then(({ data }) => {
+      if (signal.aborted || workflowLoadIdRef.current !== loadId) return;
+      if (Array.isArray(data?.templates)) setTemplates(data.templates);
+      if (data?.physicalWorkflow === 'review' || data?.physicalWorkflow === 'direct') {
+        setPhysicalWorkflowState({ userId, loadId, status: 'ready', workflow: data.physicalWorkflow });
+      } else {
+        setPhysicalWorkflowState({ userId, loadId, status: 'unknown', workflow: null });
+      }
+    }).catch(() => {
+      if (signal.aborted || workflowLoadIdRef.current !== loadId) return;
+      setPhysicalWorkflowState({ userId, loadId, status: 'error', workflow: null });
+    });
+    return () => {
+      workflowLoadIdRef.current += 1;
+      controller.abort();
+    };
+  }, [physical, userId, workflowRetryTick]);
   useEffect(() => {
     if (!physical) return undefined;
     const controller = new AbortController();
     const { signal } = controller;
-    api.get('/marketplace/seller/product-templates', { signal }).then(({ data }) => {
-      if (!signal.aborted && Array.isArray(data.templates)) setTemplates(data.templates);
-    }).catch(() => { /* Custom specifications remain available on older servers. */ });
     api.get('/marketplace/seller/products', { signal, params: { status: 'draft', limit: 5 } }).then(({ data }) => {
       if (!signal.aborted) setDrafts((data.products || []).filter(row=>!row.reviewOpen));
     }).catch(() => { if (!signal.aborted) setDrafts(null); });
     return () => controller.abort();
-  }, [physical]);
+  }, [physical, userId]);
 
   useEffect(() => { imagesRef.current = images; }, [images]);
   useEffect(() => { aplusModulesRef.current = form.aplusModules; }, [form.aplusModules]);
@@ -320,11 +367,8 @@ const SellerAddProduct = ({ user }) => {
     }
     if (stepId === 'attributes') {
       if (physical && template) {
-        for (const field of template.fields) {
-          const row = form.specifications.find(item => item.templateField === field.key);
-          const message = templateNumberError(field, row?.value);
-          if (message) return { field: 'specifications', message };
-        }
+        const message = specificationError(template, form.specifications);
+        if (message) return { field: 'specifications', message };
       }
       if (!form.countryOfOrigin || !form.countryOfOrigin.trim()) {
         return { field: 'countryOfOrigin', message: 'Country of origin is required.' };
@@ -489,8 +533,32 @@ const SellerAddProduct = ({ user }) => {
     }
   };
 
+  const requestKeyFor = (publishStatus) => {
+    const prev = submissionAttemptRef.current;
+    if (
+      prev &&
+      prev.userId === userId &&
+      prev.form === form &&
+      prev.images === images &&
+      prev.publishStatus === publishStatus
+    ) {
+      return prev.key;
+    }
+    const key = crypto.randomUUID();
+    submissionAttemptRef.current = { userId, form, images, publishStatus, key };
+    return key;
+  };
+
   const handleSave = async (publishStatus, leaving = false) => {
+    if (submitInFlightRef.current) return false;
     setChoosingType(false);
+    if (physical && !physicalWorkflowReady) {
+      window.requestAnimationFrame(() => {
+        workflowStatusRef.current?.focus();
+        workflowStatusRef.current?.scrollIntoView({ block: 'center' });
+      });
+      return false;
+    }
     const validation = publishStatus === 'draft' ? validateStep('basic') : validateAll();
     if (validation) {
       const failedIndex = validation.index ?? getStepIndex(steps, 'basic');
@@ -499,8 +567,13 @@ const SellerAddProduct = ({ user }) => {
       return false;
     }
 
+    submitInFlightRef.current = true;
     setSaving(true);
     clearFieldError('review');
+
+    const isNewDigitalPublish = form.type === 'digital' && publishStatus === 'active';
+    let createdDigitalProductId = null;
+    let digitalStage = '';
 
     try {
       const fd = new FormData();
@@ -509,6 +582,7 @@ const SellerAddProduct = ({ user }) => {
       fd.append('description', form.description);
       fd.append('specifications', JSON.stringify(cleanSpecifications(form.specifications)));
       fd.append('category', JSON.stringify(form.category));
+      if (physical && form.templateKey) fd.append('templateKey', form.templateKey);
 
       fd.append('brand', form.brand);
       fd.append('manufacturer', form.manufacturer);
@@ -523,11 +597,10 @@ const SellerAddProduct = ({ user }) => {
       fd.append('price', form.isFree ? '0' : form.price);
       fd.append('isFree', form.isFree);
       fd.append('currency', form.currency);
-      fd.append('status', moderated && publishStatus === 'active' ? 'submitted' : publishStatus);
+      fd.append('status', isNewDigitalPublish ? 'draft' : (moderated && publishStatus === 'active' ? 'submitted' : publishStatus));
       if (moderated) {
-        submissionKey.current ||= crypto.randomUUID();
-        fd.append('requestKey',submissionKey.current);
-        fd.append('declarations',JSON.stringify(declarationsFor(form,images)));
+        fd.append('requestKey', requestKeyFor(publishStatus));
+        fd.append('declarations', JSON.stringify(declarationsFor(form, images)));
       }
       fd.append('seoTitle', form.seoTitle || form.title);
       fd.append('seoDescription', form.seoDescription);
@@ -594,14 +667,25 @@ const SellerAddProduct = ({ user }) => {
       }
 
       const { data } = await api.post('/marketplace/seller/products', fd);
+      submissionAttemptRef.current = null;
 
-      const productId = data.product._id;
+      const productId = data?.product?._id;
       if (form.type === 'digital' && digitalFile) {
+        if (!productId) {
+          throw new Error('Missing product ID after creating draft.');
+        }
+        createdDigitalProductId = productId;
+        digitalStage = 'upload';
         setUploadingFile(true);
         const fileFd = new FormData();
         fileFd.append('file', digitalFile);
         await api.post(`/marketplace/seller/products/${productId}/upload-file`, fileFd);
         setUploadingFile(false);
+        if (isNewDigitalPublish) {
+          digitalStage = 'publish';
+          await api.put('/marketplace/seller/products/' + productId, { status: 'active' });
+        }
+        digitalStage = '';
       }
 
       await clearWorkingCopy();
@@ -611,15 +695,43 @@ const SellerAddProduct = ({ user }) => {
       }
       return true;
     } catch (err) {
-      const { field, message } = err.response?.data || {};
-      if (field === 'searchKeywords') {
-        setActiveStepId(fieldSteps.searchKeywords);
-        showError({ field: 'searchKeywords', message });
+      const serverMessage = typeof err?.response?.data?.message === 'string' ? err.response.data.message.trim() : '';
+      if (createdDigitalProductId && (digitalStage === 'upload' || digitalStage === 'publish')) {
+        const detail = serverMessage ? `: ${serverMessage.replace(/\.$/, '')}.` : '.';
+        const recoveryMessage = digitalStage === 'upload'
+          ? `Draft saved, but the digital file could not be uploaded${detail} Complete the upload and publish from Edit Product to avoid creating a duplicate.`
+          : `Draft saved and file uploaded, but publishing failed${detail} Publish this draft from Edit Product to avoid creating a duplicate.`;
+        try {
+          await clearWorkingCopy();
+        } catch {
+          // Do not block navigation to the created draft.
+        }
+        bypassLeave.current = true;
+        navigate('/seller/edit-product/' + createdDigitalProductId, {
+          replace: true,
+          state: { toast: recoveryMessage },
+        });
+        return false;
+      }
+      const { field: rawField } = err?.response?.data || {};
+      const field = physical && typeof rawField === 'string'
+        ? (rawField === 'templateKey'
+            ? 'category'
+            : rawField.startsWith('specification:')
+              ? 'specifications'
+              : rawField)
+        : rawField;
+      const message = serverMessage || 'Failed to save product. Please try again.';
+      const targetStepId = typeof field === 'string' && Object.hasOwn(fieldSteps, field) ? fieldSteps[field] : null;
+      if (targetStepId && steps.some((step) => step.id === targetStepId)) {
+        setActiveStepId(targetStepId);
+        showError({ field, message });
       } else {
-        showError({field:'review',message:message || 'Failed to save product. Please try again.'});
+        showError({ field: 'review', message });
       }
       return false;
     } finally {
+      submitInFlightRef.current = false;
       setSaving(false);
       setUploadingFile(false);
     }
@@ -792,6 +904,50 @@ const SellerAddProduct = ({ user }) => {
             </section>}
           </div>
           <div className="min-w-0 space-y-4" onFocusCapture={describeField}>
+            {physicalWorkflowBlocked && !(process.env.NODE_ENV === 'development' && guided) && (
+              physicalWorkflowStatus === 'loading' ? (
+                <div
+                  ref={workflowStatusRef}
+                  tabIndex={-1}
+                  role="status"
+                  aria-live="polite"
+                  className="rounded-xl border px-4 py-3 text-sm"
+                  style={{
+                    borderColor: 'var(--sd-border)',
+                    background: 'var(--sd-bg-surface-2)',
+                    color: 'var(--sd-text-secondary)',
+                  }}
+                >
+                  Checking physical listing workflow… Server draft save and publish are paused until this finishes. Local save is still available.
+                </div>
+              ) : (
+                <div
+                  ref={workflowStatusRef}
+                  tabIndex={-1}
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm"
+                  style={{
+                    borderColor: 'var(--sd-danger)',
+                    background: 'var(--sd-bg-surface-2)',
+                    color: 'var(--sd-text-primary)',
+                  }}
+                >
+                  <span className="min-w-0">
+                    {physicalWorkflowStatus === 'unknown'
+                      ? 'Could not determine the physical listing workflow. Retry before saving a draft to the server or publishing. Local save is still available.'
+                      : 'Could not load the physical listing workflow. Retry before saving a draft to the server or publishing. Local save is still available.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={retryPhysicalWorkflow}
+                    className="sd-btn-secondary shrink-0"
+                    style={{ minHeight: 36, padding: '0 13px', fontSize: '0.8125rem' }}
+                  >
+                    Retry
+                  </button>
+                </div>
+              )
+            )}
             {currentStep.id !== 'review' && fieldErrors.review && <p role="alert" data-field-error tabIndex={-1} className="text-sm text-[var(--sd-danger)]">{fieldErrors.review}</p>}
             {renderStep()}
             {start.error && <p role="alert" className="text-sm text-red-600">{start.error}</p>}

@@ -1,5 +1,73 @@
 # Catalog technical requirements
 
+## Regular marketplace product hierarchy
+
+The seller template endpoint `GET /api/marketplace/seller/product-templates` returns the physical workflow and versioned types. Each type supplies department, primary category, subcategory, label, single-category restriction and fields. Store the key as `templateKey` and send the same key in the reviewed declarations. The existing specifications list remains the seller-facing representation. The backend derives `Product.catalogue` and canonical typed attributes from allowed keys or labels. Only approved changes replace a reviewed listing. Direct listings use the same normalization. General products retain their original category array.
+
+Category filters accept existing labels and hierarchy labels. Search also matches department, subcategory and product type. The application resolves labels against a small registry, then includes matching type keys in the existing inventory query. This avoids a database lookup per product and preserves availability and QC filtering before pagination. No separate taxonomy service, new database permissions or collection is required. The trade-off is a coordinated API release for new types. Broad filters can still scan inventory. Check query plans on representative staging data before choosing indexes.
+
+The guarded APIE pilot still exposes its own two schemas. Current marketplace types do not extend pilot eligibility or reclassify historical stock.
+
+### Existing inventory
+
+The seller-only `GET /api/moderation/seller/legacy/:id` returns applicable templates, their exact saved specification matches and any locked product type. A confirmed submission to the same URL accepts `declarations.templateKey` and optional `catalogueAttributes` mapping field keys to strings for a new type. Existing general submissions remain valid. No client-supplied classification object is trusted. In the review transaction the service checks the original product version, seller, open review and corrections, applies any explicitly confirmed category change to the proposal, validates typed fields, then records the original categories and proposed facts. Reusing a request key requires the same content.
+
+Approval rechecks the original record and stock before the existing atomic publication. Until then the original URL and terms stay in place. While review is enabled, hierarchy filters require a QC-managed physical record passing public visibility and availability checks. The ordinary category and text search paths continue to support older inventory. The [inventory audit](../backend/scripts/marketplace-checkpoint.md#existing-inventory-review) only reports counts and never grants eligibility.
+
+### Marketplace placement and ranking
+
+`GET /api/marketplace/catalogue/sections` returns a public version 1 snapshot. It takes no parameters. The response contains products, ordered sections referencing product IDs or `productId::variantId`, poster covers and tile groups. Unknown query fields return 400. Database failure returns 503. Responses are marked private and no-store. Do not send buyer history, reviewer evidence, raw variants, seller identity, download links or private search keywords in this response.
+
+The server applies active status, public QC, supported type, INR prices, minimum quantity, stock and unambiguous variant selection before ranking. It chooses the cheapest available option per product and separately the cheapest discounted option with its own MRP. The same product can therefore have two card keys. A recommendation or placement never authorizes a purchase.
+
+- New arrivals use creation time, up to 20. Best sellers require positive recorded sales and rank by sales, up to 12. Deals rank by fractional saving then sales, up to 12.
+- Quality uses the average rating weighted by review count with ten neutral ratings of 3.5 as a starting point. Quality breaks sales ties. Quality then sales order the two price bands split at ₹500, category groups and product types. Creation time then descending product ID break remaining product ties.
+- Up to six categories and four types rank by eligible inventory count then label. Each contains up to eight and four items respectively. Use the stored primary category if present and consistent with the listing, otherwise use the first non-Other category only for listings without a stored primary. Keep legacy Technology separate from Tech. No inference from tags or advertising.
+- The authenticated personalization endpoint ranks up to ten by category overlap, matching type, quality and sales after excluding recent views and recent orders. It retains the public seller profile for recommendation cards. Buyer history stays scoped to the authenticated buyer. Sponsored simulations remain separate.
+
+The previous first-page selection missed older inventory. One MongoDB aggregation now ranks the full eligible set and a second indexed read fetches at most 124 winning cards in the same snapshot. This requires snapshot support and MongoDB 5.2 or later for `$topN`. A single process groups at most 64 public requests arriving within 6 ms before a read starts. There is no result cache or cross-instance coordination. Each new batch reads inventory again. Personalized reads use a separate per-buyer batch and snapshot. Increasing replicas increases possible simultaneous scans. No new infrastructure, migration or permissions are required.
+
+See [verification, limits and rollback](../backend/scripts/marketplace-checkpoint.md#catalogue-ranking).
+
+## Catalogue ranking and release validation
+
+The regular landing page keeps one read-only MongoDB snapshot for ranking and winner hydration. After eligibility and variant selection, project compact sort fields and validate the comparison price before calculating any discount. An identical offer ID has already passed price and uniqueness checks. A different deal variant must pass those checks separately. Sort once by smoothed quality, sales, creation date and product ID, all descending. Category and type groups count their entire input and retain the first eight and four respectively. Price bands and the seasonal group take up to eight matching records in that order. Latest, sales and discount still use their own top-k order. Authenticated recommendations keep their own input and relevance ordering.
+
+This trades several per-shelf sorts for a blocking sort on the compact candidate set. A completed result is never cached across stock or QC changes. An index on raw price cannot substitute for the selected variant, and limiting eligibility to recent records would drop legitimate winners. The 1,000-listing workload is the current local planning case. Larger catalogues require further work on examined documents and sort memory before release. See [Priority 10 measurements and rollback](../backend/scripts/marketplace-checkpoint.md#consolidated-marketplace-release-checks).
+
+## Marketplace highlights and private picks
+
+Priority 9 applies to regular INR products. Fixed-price bundles remain gated by live Offer resolution and atomic component reservations. This checkpoint introduces no new storage or billing path.
+
+* `GET /api/marketplace/catalogue/sections` v1 optionally names a `featuredDealId` from the existing ranked deals. Resolve the exact product and selected variant in that section. Require a physical item with a photo, a positive price and a higher MRP. Show savings in paise from that pair only. Opening the preview does not reserve stock or promise a price. Purchase still requires the current server quote.
+* A single additional facet uses the same MongoDB snapshot and eligibility checks. It selects up to eight physical items by quality, sales, recency and ID from matching categories. Show the `season:*` section with at least two pictured products, a distinct cover product and an active half-open `startsAt` to `endsAt` interval. Use India midnight with January–March for New year, April–May for Summer, June–August for Back to study, September–November for Festive and December for Year-end. These are editorial groupings. They confer no discount. Parallel public reads share work within a process and season only. Expired groups disappear and a fresh read obtains the next collection.
+* `GET /api/marketplace/personalization` uses the authenticated buyer and private no-store responses. Up to 20 latest wishlist entries contribute available categories. Ignore Other. Prefer saved category matches, then broader category overlap, product type and quality. Exclude the buyer's listings, saved IDs up to the wishlist limit, recent views and recent order items. Read at most ten suggestions, display five and hide the section without signals. Clearing or changing the account invalidates outstanding personal responses. Never put those signals in the public plan.
+* Development sponsorship stays separate from organic ranking. Category matching uses the first non-Other label among the first eight. Retain the seller, campaign, stock, QC and test-budget checks. Discard malformed, expired-request or billing-enabled responses. Deduplicate product slugs and cap category placement at three. Omit the slot on failure or no eligible inventory. A preview is never a cash charge.
+
+See [local measurements and release limits](../backend/scripts/marketplace-checkpoint.md#marketplace-highlights-and-private-picks).
+
+## Buyer category navigation
+
+The regular INR catalogue requests `GET /api/marketplace?includeCategories=true` for page one. For a single category or no category, the optional `navigation` response contains a `trail` of labels including the current selection and up to 48 `categories` with a label and product count. Existing multi-category calls keep their list response. The server calculates navigation, count and page IDs together before hydrating only the requested pages in the same MongoDB snapshot. No per-category requests or persistent count cache. A new page can observe newer inventory. The client deduplicates IDs across pages.
+
+* At the root, direct category labels remain available alongside departments. A product may belong to several groups but counts once per label. Counts apply to the full filtered result. Labels sort by descending count with a deterministic label tie break. Selecting a department drills into subcategories and then product types. Reviewed physical paths use the pinned template key. Legacy labels cannot promote an unreviewed physical item into a reserved path. No inventory is reclassified.
+* Category can narrow a text search or a collection. Search and collection remain mutually exclusive. Sorting inside Best sellers retains positive-sales membership. The server supports `newest`, `popular`, `rating`, `price` with `order=asc` or `desc`, and search `relevance`. The legacy default `createdAt` preserves search relevance and best-seller ordering. Product ID breaks ties. Price limits apply to the available option, including its minimum order quantity. Free means zero selected unit price. Currency, digital file presence, QC, variant uniqueness and selected price checks apply before counting.
+* Browser URLs store committed search, category, collection, type, price range, free, rating and sort. Editing the filter dialog changes a draft. Applying commits valid criteria together. Dismissal discards edits. Back and Forward restore committed criteria. Suggestions and results reject stale responses. Saved items remain account-specific. Sponsored previews stay separate from the result count and are suppressed for minimum rating and price filters.
+
+See [verification and operational limits](../backend/scripts/marketplace-checkpoint.md#buyer-navigation-and-filtering).
+
+## Marketplace previews and purchase checks
+
+Priority 7 covers the regular marketplace. The isolated catalog pilot and fixed-price bundles keep their existing gates.
+
+* Opening a preview or explicitly retrying it reads `GET /api/marketplace/catalogue/preview/:id` without query parameters. The public response is never cached. One indexed active-product lookup applies the same publication and QC checks as the product page. It does not increment page views. The response contains product ID, slug, title, type, currency, minimum quantity and up to 12 options. Each option includes its ID, label, up to eight images, INR unit price, applicable MRP, availability and a capped maximum quantity. An empty ID identifies an unvaried listing. Private file IDs, seller records, prices reserved for sellers and raw variant rows stay on the server.
+* The selected option follows the buyer into product details and the cart. A missing selection requires a new choice. A stock count below the minimum blocks purchase. External listings direct the buyer to the external store. Digital delivery requires a file reference. Presence alone cannot prove a storage provider will serve it.
+* Malformed requests return 400. An inaccessible or unusable product returns 404. A failed database read returns 503. Clients discard late responses and disable preview actions until a fresh read succeeds. A five-second browser timeout bounds waiting, while the database has a separate query deadline.
+* A preview is a snapshot. Cart additions and selections, coupon quotes and reservations, and payment initiation use server prices. The optional per-line `expectedUnitPricePaise` is a nonnegative safe integer. Invalid values return 400. A mismatch returns 409 `QUOTE_CHANGED` for buyer review before a new write. Older clients without it still receive current pricing but lack this extra stale-display check. Payment retries bind the supplied expectation to the request hash. A replay of an already processed payment request retains its original outcome.
+* Before a quote, checkout labels the item subtotal separately. Only a valid server quote for the current cart and delivery details can enable payment. Promotions, fees and delivery can change the payable amount. Adding to cart does not reserve stock. Existing checkout transactions and conditional variant stock updates remain authoritative.
+
+The [checkpoint](../backend/scripts/marketplace-checkpoint.md#product-previews-and-purchase-checks) records local evidence and operational limits.
+
 ## Top pending PDP integration
 
 The [development moderation contract and recovery guide](marketplace-moderation.md) covers the first regular marketplace projection for moderated physical products. Each enabled option gets its own immutable Listing and Offer. Reservations bind the selected Offer, Listing, approval and postal directory version. This path has no live component Offer selection. Fixed-price bundles still need component-level reservations and remain outside this release.

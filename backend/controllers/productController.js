@@ -1,5 +1,7 @@
 const Product  = require('../models/Product');
 const moderation = require('../services/moderationListing');
+const { classify, templates } = require('../utils/marketplaceTaxonomy');
+const { trailFor } = require('../services/marketplaceNavigation');
 const {available:moderationReady} = require('../services/moderationStorage');
 const moderationUnavailable = res => res.status(503).json({success:false,
   message:'Review storage needs setup. Keep your work with Save on this device and retry later.'});
@@ -20,10 +22,12 @@ const {
 const { getMediaFileSignatureValidationError } = require('../utils/mediaSignatures');
 const { normalizeHttpUrl } = require('../utils/safeUrls');
 const { normalizeSearchKeywords } = require('../utils/productSearchKeywords');
+const { listingIdentity } = require('../utils/listingIdentity');
 const { normalizeSearchTerm } = require('../utils/productSearchRank');
 const { logWarn, sendSafeServerError } = require('../utils/safeErrorLog');
 const { hasUserId } = require('../utils/userVisibility');
 const { availableCard, cardStockFields, parseVariantId, resolvePurchaseVariant } = require('../utils/purchaseVariant');
+const { readPreview, comparison, priceIssue, deliverable } = require('../services/marketplacePreview');
 const { MIN_RETURN_WINDOW_DAYS } = require('../utils/catalogQcPolicy');
 const { makeReturnPolicy } = require('../utils/orderReturnPolicy');
 const fs = require('fs');
@@ -51,7 +55,7 @@ const MAX_VARIANT_LISTINGS = 12;
 const MAX_VARIANT_IMAGES = 8;
 const MAX_VARIANT_SPECIFICATIONS = 30;
 const MAX_VARIANT_BULLET_POINTS = 5;
-const MARKETPLACE_SORT_FIELDS = new Set(['createdAt', 'price', 'rating', 'popular']);
+const MARKETPLACE_SORT_FIELDS = new Set(['createdAt', 'newest', 'relevance', 'price', 'rating', 'popular']);
 const PRODUCT_EXTERNAL_PLATFORMS = new Set(['Amazon', 'Etsy', 'Gumroad', 'Flipkart', 'Other']);
 const PRODUCT_IMAGE_SIGNATURE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const PRODUCT_SERVER_ERROR_MESSAGE = 'Unable to process product request';
@@ -62,6 +66,14 @@ const getSafeProductErrorStatus = (error) => {
 };
 
 const sendProductError = (res, error) => {
+  if (error?.name === 'ValidationError' && error.errors) {
+    const field = Object.keys(error.errors)[0]?.split('.')[0];
+    const labels = { title: 'title', price: 'selling price', physical: 'inventory and delivery details',
+      compareAtPrice: 'MRP', variantListings: 'variant details', status: 'listing status' };
+    if (Object.hasOwn(labels, field)) {
+      return res.status(400).json({ success: false, field, message: 'Check the ' + labels[field] + '.' });
+    }
+  }
   const status = getSafeProductErrorStatus(error);
   if (status >= 500) {
     return sendSafeServerError(res, '[productController] request failed:', error, PRODUCT_SERVER_ERROR_MESSAGE);
@@ -70,6 +82,7 @@ const sendProductError = (res, error) => {
   return res.status(status).json({
     success: false,
     message: error?.message || 'Invalid product request',
+    ...(error?.code === 'QUOTE_CHANGED' && { code: 'QUOTE_CHANGED' }),
     ...(error?.field && { field: error.field }),
   });
 };
@@ -327,7 +340,8 @@ const parseCartQuantity = (value, { allowZero = false } = {}) => {
 };
 const physicalMinimumQty = product => Math.max(1, Number(product?.physical?.minimumOrderQuantity) || 1);
 const physicalStockQty = product => Math.max(0, Number(product?.physical?.stock) || 0);
-const CART_PRODUCT_POPULATE_FIELDS = 'title slug thumbnail price type status physical.stock physical.minimumOrderQuantity physical.shippingFee isFree sellerId variantListings.id variantListings.active variantListings.title variantListings.values variantListings.price variantListings.stock variantListings.images';
+const CART_PRODUCT_POPULATE_FIELDS = 'title slug thumbnail price compareAtPrice type category status averageRating reviewCount ' +
+  'physical.shippingFee physical.estimatedDeliveryDays physical.returnWindowDays isFree sellerId ' + cardStockFields;
 const cartLineMatch = (productId, variantId) => ({ productId, variantId: variantId || { $in: [null, ''] } });
 
 const buildCartItemSnapshot = (product, qty, variant) => ({
@@ -359,7 +373,7 @@ const ensureUserCart = async (userId) => {
 
 const getPopulatedCartForUser = async (userId) => {
   const cart = await Cart.findOne({ userId })
-    .populate({ path: 'items.productId', select: CART_PRODUCT_POPULATE_FIELDS+' qcManaged qcApproval qcBlocked qcValidUntil',
+    .populate({ path: 'items.productId', match: deliverable(), select: CART_PRODUCT_POPULATE_FIELDS+' qcManaged qcApproval qcBlocked qcValidUntil',
       transform: (doc, id) => doc || { _id: id, status: 'deleted' } })
     .lean();
   if (!cart) return { items: [], couponCode: '' };
@@ -369,6 +383,9 @@ const getPopulatedCartForUser = async (userId) => {
     const variant = resolvePurchaseVariant(product, item.variantId);
     const { variantListings, qcManaged, qcApproval, qcBlocked, qcValidUntil, ...publicProduct } = product;
     item.productId = publicProduct;
+    if (product.type === 'physical') publicProduct.returnPolicy = makeReturnPolicy(product);
+    const mrp = item.variantId ? variantListings?.find(v => v.id === item.variantId)?.compareAtPrice : product.compareAtPrice;
+    publicProduct.compareAtPrice = variant ? comparison(variant.price ?? product.price, mrp) : null;
     const stock = variant?.id ? variant.stock : product.physical?.stock;
     item.unavailable = !variant || product.status !== 'active' ||
       (product.type === 'physical' && (!Number.isSafeInteger(stock) || stock < item.qty ||
@@ -436,6 +453,8 @@ const buildMarketplaceSearchQuery = (baseQuery, search) => {
   if (!term) return baseQuery;
 
   const containsRegex = new RegExp(escapeRegex(term), 'i');
+  const matchingTypes = templates.filter(t =>
+    [t.department, t.subcategory, t.label].some(name => containsRegex.test(name))).map(t => t.key);
   // A substring match already covers exact matches. Ranking still gives
   // exact titles and slugs precedence before pagination.
   const tokenRegexes = [...new Set(term
@@ -447,8 +466,12 @@ const buildMarketplaceSearchQuery = (baseQuery, search) => {
   const searchOr = [
     { title: containsRegex },
     { slug: containsRegex },
+    { 'listingIdentity.brand': containsRegex },
+    { 'listingIdentity.modelNumber': containsRegex },
+    { searchKeywords: containsRegex },
     { tags: containsRegex },
     { category: containsRegex },
+    ...(matchingTypes.length ? [catalogueFilter(matchingTypes)] : []),
     { description: containsRegex },
     ...tokenRegexes.flatMap(regex => ([
       { title: regex },
@@ -541,24 +564,6 @@ const formatMarketplacePreferences = (preferences = {}) => ({
   updatedAt: preferences.updatedAt || null,
 });
 
-const mapProductForMarketplaceCard = (product) => ({
-  _id: product._id,
-  title: product.title,
-  slug: product.slug,
-  selectedVariantId: product.selectedVariantId,
-  minimumOrderQuantity: product.minimumOrderQuantity,
-  thumbnail: product.thumbnail,
-  price: product.price,
-  compareAtPrice: product.compareAtPrice,
-  isFree: product.isFree,
-  type: product.type,
-  category: product.category || [],
-  averageRating: product.averageRating || 0,
-  reviewCount: product.reviewCount || 0,
-  sellerId: product.sellerId,
-  stats: product.stats || {},
-});
-
 const sanitizePublicProduct = (product, { includeDigitalPreview = false } = {}) => {
   if (!product) return product;
   const obj = typeof product.toObject === 'function' ? product.toObject() : { ...product };
@@ -568,6 +573,7 @@ const sanitizePublicProduct = (product, { includeDigitalPreview = false } = {}) 
   delete obj.qcManaged;
   delete obj.qcDraft;
   delete obj.qcDraftRevision;
+  delete obj.initialDraft;
   delete obj.qcBlocked;
   delete obj.qcSellerPaused;
   delete obj.qcValidUntil;
@@ -671,9 +677,75 @@ const normalizeProductBody = (body = {}) => ({
   replaceImages: parseBooleanField(body.replaceImages),
 });
 
+function catalogueFilter(keys) {
+  return { type: 'physical', 'catalogue.templateKey': { $in: keys },
+    ...(moderation.enabled() && { qcManaged: true }) };
+}
+
+function applyDirectCatalogue(product, body) {
+  const key = body.templateKey === undefined ? product.catalogue?.templateKey : body.templateKey;
+  if (product.type !== 'physical' && key) {
+    throw Object.assign(buildValidationError('Product types are for physical listings.'), { field: 'category' });
+  }
+  if (product.type === 'physical' && moderation.enabled() && (key || '') !== (product.catalogue?.templateKey || '')) {
+    throw Object.assign(buildValidationError('Choose the product type in Inventory checks and submit it for review.', 409),
+      { field: 'templateKey' });
+  }
+  if (key) product.catalogue = classify(product.category, key, product.specifications, product.status === 'draft');
+  else if (product.catalogue) product.catalogue = null;
+}
+
+function checkProductFields(body, creating) {
+  if (body.templateKey !== undefined && (typeof body.templateKey !== 'string' || body.templateKey.length > 80)) {
+    throw Object.assign(buildValidationError('Choose a valid product type.'), { field: 'category' });
+  }
+  if ((creating || body.title !== undefined) &&
+      (typeof body.title !== 'string' || !body.title.trim() || body.title.trim().length > 200)) {
+    throw Object.assign(buildValidationError('Enter a product title of up to 200 characters.'), { field: 'title' });
+  }
+  if (body.price !== undefined && body.price !== '' &&
+      (!['string', 'number'].includes(typeof body.price) || !Number.isFinite(Number(body.price)) || Number(body.price) < 0)) {
+    throw Object.assign(buildValidationError('Enter a valid selling price.'), { field: 'price' });
+  }
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 //  PUBLIC — Browse & Search
 // ─────────────────────────────────────────────────────────────────────────────
+
+// Public, read-only and deliberately separate from PDP view tracking.
+exports.getCataloguePreview = async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const { id } = req.params;
+  if (!/^[a-f0-9]{24}$/i.test(id) || Object.keys(req.query).length) {
+    return res.status(400).json({ success: false, message: 'Invalid preview request.' });
+  }
+  const start = performance.now();
+  try {
+    const product = await readPreview(id.toLowerCase(), MAX_CART_ITEM_QTY, MARKETPLACE_QUERY_MAX_TIME_MS);
+    res.set('Server-Timing', 'preview;dur=' + Math.round(performance.now() - start));
+    if (!product) return res.status(404).json({ success: false, message: 'This product is no longer available.' });
+    return res.json({ success: true, product });
+  } catch {
+    return res.status(503).json({ success: false, message: 'Preview temporarily unavailable.' });
+  }
+};
+
+// GET /api/marketplace/catalogue/sections
+exports.getCatalogueSections = async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  if (Object.keys(req.query).length) {
+    return res.status(400).json({ success: false, message: 'Catalogue sections take no parameters.' });
+  }
+  const start = performance.now();
+  try {
+    const data = await require('../services/marketplaceSections').catalogue(MARKETPLACE_QUERY_MAX_TIME_MS);
+    res.set('Server-Timing', 'catalogue;dur=' + Math.round(performance.now() - start));
+    return res.json(data);
+  } catch {
+    return res.status(503).json({ success: false, message: 'Catalogue temporarily unavailable.' });
+  }
+};
 
 // GET /api/marketplace
 exports.getProducts = async (req, res) => {
@@ -682,10 +754,24 @@ exports.getProducts = async (req, res) => {
     const {
       type, category, minPrice, maxPrice, search,
       sort = 'createdAt', order = 'desc',
-      page = 1, limit = 20, isFree, rating,
+      page = 1, limit = 20, isFree, rating, includeCategories,
     } = req.query;
 
-    const normalizedSearch = normalizeSearchTerm(search);
+    const scalar = [type, search, sort, order, minPrice, maxPrice, rating, isFree, page, limit, includeCategories];
+    if (scalar.some(v => v !== undefined && !['string', 'number'].includes(typeof v)) ||
+        !MARKETPLACE_SORT_FIELDS.has(sort) || !['asc', 'desc'].includes(order) ||
+        [page, limit].some(v => !/^[1-9]\d{0,8}$/.test(v)) ||
+        [isFree, includeCategories].some(v => v !== undefined && !['true', 'false'].includes(v)) ||
+        [minPrice, maxPrice, rating].some(v => v !== undefined && v !== '' && !/^(?:\d+|\d*\.\d{1,2})$/.test(v))) {
+      return res.status(400).json({ success: false, message: 'Invalid marketplace filters or sorting.' });
+    }
+    const labels = (Array.isArray(category) ? category : [category ?? '']).flatMap(c =>
+      typeof c === 'string' ? c.split(',') : [null]);
+    if (labels.length > MARKETPLACE_CATEGORY_FILTER_MAX || labels.some(c => c === null ||
+        c.trim().length > MARKETPLACE_FILTER_VALUE_MAX_LENGTH || /[\x00-\x1f\x7f]/.test(c))) {
+      return res.status(400).json({ success: false, message: 'Invalid category filter.' });
+    }
+    const normalizedSearch = normalizeSearchTerm(search).normalize('NFC');
     if (normalizedSearch.length > MARKETPLACE_SEARCH_MAX_LENGTH) {
       return res.status(400).json({
         success: false,
@@ -704,11 +790,11 @@ exports.getProducts = async (req, res) => {
     const baseQuery = { status: 'active' };
     const collection = req.query.collection;
     if (collection !== undefined) {
-      if (!['deals', 'bestsellers', 'local'].includes(collection) || normalizedSearch || category) {
+      if (!['deals', 'bestsellers', 'local'].includes(collection) || normalizedSearch) {
         return res.status(400).json({ success: false, message: 'Choose a marketplace collection or search separately.' });
       }
       if (collection === 'bestsellers') baseQuery['stats.sales'] = { $gt: 0 };
-      if (collection === 'local') baseQuery.category = 'Handmade and local goods';
+      if (collection === 'local') baseQuery.$and = [{ category: 'Handmade and local goods' }];
     }
     if (type) {
       const normalizedType = String(type || '').trim().toLowerCase();
@@ -718,7 +804,23 @@ exports.getProducts = async (req, res) => {
       baseQuery.type = normalizedType;
     }
     const categories = normalizeMarketplaceCategories(category);
-    if (categories.length) baseQuery.category = { $in: categories };
+    if (categories.length) {
+      // Keep the existing flat filter and expand hierarchy labels to a bounded set of pinned types.
+      const paths = new Set();
+      const keys = [];
+      for (const t of templates) {
+        const hits = [t.department, t.subcategory, t.label].filter(name => categories.includes(name));
+        if (hits.length) keys.push(t.key);
+        for (const name of hits) paths.add(name);
+      }
+      // A free-form legacy tag cannot act as a reviewed catalogue path.
+      if (keys.length) baseQuery.$and = [...(baseQuery.$and || []), { $or: [
+        { category: { $in: categories.filter(name => !paths.has(name)) } },
+        { type: { $ne: 'physical' }, category: { $in: categories } },
+        catalogueFilter(keys),
+      ] }];
+      else baseQuery.category = { $in: categories };
+    }
     if (isFree === 'true') baseQuery.isFree = true;
     if (minPrice || maxPrice) {
       const parsedMinPrice = parseMarketplaceNumberFilter(minPrice, { min: 0, max: MARKETPLACE_MAX_PRICE_FILTER });
@@ -743,20 +845,23 @@ exports.getProducts = async (req, res) => {
     const query = buildMarketplaceSearchQuery(baseQuery, normalizedSearch);
 
     const sortObj = {};
-    const normalizedSort = MARKETPLACE_SORT_FIELDS.has(String(sort)) ? String(sort) : 'createdAt';
-    const normalizedOrder = order === 'asc' ? 'asc' : 'desc';
-    if (collection === 'bestsellers') sortObj['stats.sales'] = -1;
-    else if (normalizedSort === 'price')    sortObj.price            = normalizedOrder === 'asc' ? 1 : -1;
-    else if (normalizedSort === 'rating')   sortObj.averageRating = -1;
-    else if (normalizedSort === 'popular')  sortObj['stats.sales'] = -1;
-    else                          sortObj.createdAt      = -1;
-    const [products, total] = await require('../services/marketplaceDeals')(
+    if (sort === 'popular' || (collection === 'bestsellers' && sort === 'createdAt')) sortObj['stats.sales'] = -1;
+    else if (sort === 'price') sortObj.price = order === 'asc' ? 1 : -1;
+    else if (sort === 'rating') sortObj.averageRating = -1;
+    else sortObj.createdAt = -1;
+    // Existing search clients send createdAt for the default relevance order.
+    const rank = sort === 'createdAt' || sort === 'relevance';
+    const navigation = includeCategories === 'true' && categories.length <= 1
+      ? { category: categories[0] || '', reviewed: moderation.enabled(), maxLength: MARKETPLACE_FILTER_VALUE_MAX_LENGTH }
+      : null;
+    const [products, total, choices] = await require('../services/marketplaceDeals')(
       query, sortObj, skip, parsedLimit, MARKETPLACE_QUERY_MAX_TIME_MS,
-      { deals: collection === 'deals', search: normalizedSort === 'createdAt' ? normalizedSearch : '' });
+      { deals: collection === 'deals', search: rank ? normalizedSearch : '', navigation });
 
     res.json({
       success: true,
       products: products.map(product => sanitizePublicProduct(product)),
+      ...(navigation && { navigation: { trail: trailFor(navigation.category), categories: choices } }),
       total,
       page:  parsedPage,
       limit: parsedLimit,
@@ -776,7 +881,7 @@ exports.getProducts = async (req, res) => {
 exports.getProductSuggestions = async (req, res) => {
   res.set?.('Cache-Control', 'private, no-store');
   try {
-    const term = normalizeSearchTerm(req.query.q);
+    const term = normalizeSearchTerm(req.query.q).normalize('NFC');
     const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 8, 4), 12);
 
     if (term.length > MARKETPLACE_SEARCH_MAX_LENGTH) {
@@ -858,6 +963,7 @@ const groupPendingReads = require('../utils/groupPendingReads');
 const groupRecent = groupPendingReads();
 const groupPreferences = groupPendingReads();
 const recentFields = 'title slug thumbnail price isFree type category status ' + cardStockFields;
+const historyMatch = () => ({ status: 'active', currency: 'INR', ...deliverable() });
 
 // A guest's local history is a list of candidates, never proof of publication.
 exports.getRecentProducts = async (req, res) => {
@@ -868,7 +974,7 @@ exports.getRecentProducts = async (req, res) => {
   }
   try {
     const products = await groupRecent(JSON.stringify(ids), () =>
-      Product.find({ status: 'active', _id: { $in: ids } })
+      Product.find({ ...historyMatch(), _id: { $in: ids } })
         .select(recentFields).lean().maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS).exec());
     const byId = new Map(products.map(product => [String(product._id), product]));
     const recentProducts = [...new Set(ids)].map(id => ({ productId: byId.get(id) }));
@@ -880,10 +986,19 @@ exports.getRecentProducts = async (req, res) => {
 
 async function readPersonalization(buyerId) {
   const user = await User.findById(buyerId)
-    .select('marketplacePreferences').lean()
-    .populate({ path: 'marketplacePreferences.recentProducts.productId', select: recentFields, match: { status: 'active' } });
+    .select({ marketplacePreferences: 1, wishlist: { $slice: -MAX_WISHLIST_ITEMS } })
+    .lean().maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
+    .populate({ path: 'marketplacePreferences.recentProducts.productId', select: recentFields, match: historyMatch(),
+      options: { maxTimeMS: MARKETPLACE_QUERY_MAX_TIME_MS } });
 
   const prefs = user?.marketplacePreferences || {};
+  const savedIds = user?.wishlist || [];
+  // Saved items are interest signals only. Never put private membership in the public catalogue.
+  // Exclude the whole wishlist, but limit the cost of reading category signals.
+  const saved = savedIds.length ? await Product.find({ ...historyMatch(), _id: { $in: savedIds.slice(-20) } })
+    .select('category type price ' + cardStockFields).lean().maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS) : [];
+  const savedCategories = compactUnique(saved.filter(availableCard).flatMap(p => p.category || []))
+    .filter(c => c !== 'Other').slice(0, 6);
   const filteredPrefs = {
     ...prefs,
     recentProducts: (prefs.recentProducts || []).filter(item => item.productId?.status === 'active'),
@@ -899,8 +1014,8 @@ async function readPersonalization(buyerId) {
   })
     .select('items.productId items.type')
     .sort({ createdAt: -1 })
-    .limit(12).lean()
-    .populate('items.productId', 'category type');
+    .limit(12).lean().maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS)
+    .populate({ path: 'items.productId', select: 'category type', options: { maxTimeMS: MARKETPLACE_QUERY_MAX_TIME_MS } });
 
   const orderProductIds = compactUnique(recentOrders.flatMap(order =>
     (order.items || []).map(item => item.productId?._id || item.productId)
@@ -913,35 +1028,22 @@ async function readPersonalization(buyerId) {
   ));
 
   const topCategories = compactUnique([
+    ...savedCategories,
     ...topCountKeys(formattedPrefs.categoryCounts, 6),
     ...orderCategories,
-  ]).slice(0, 8);
+  ]).filter(c => c !== 'Other').slice(0, 8);
   const topTypes = compactUnique([
     ...topCountKeys(formattedPrefs.typeCounts, 4),
     ...orderTypes,
   ]).slice(0, 4);
 
-  const recommendationOr = [];
-  if (topCategories.length) recommendationOr.push({ category: { $in: topCategories } });
-  if (topTypes.length) recommendationOr.push({ type: { $in: topTypes } });
-
-  let recommendedProducts = [];
-  if (recommendationOr.length) {
-    recommendedProducts = await Product.find({
-      status: 'active',
-      _id: { $nin: [...recentProductIds, ...orderProductIds] },
-      $or: recommendationOr,
-    })
-      .populate('sellerId', 'username name profileImage isSeller isVerified')
-      .sort({ 'stats.sales': -1, 'stats.views': -1, averageRating: -1, createdAt: -1 })
-      .limit(10)
-      .select(recentFields + ' compareAtPrice averageRating reviewCount sellerId stats').lean();
-  }
-
-  return {
-    ...formattedPrefs,
-    recommendedProducts: recommendedProducts.map(availableCard).filter(Boolean).map(mapProductForMarketplaceCard),
-  };
+  const recommendedProducts = topCategories.length || topTypes.length
+    ? await require('../services/marketplaceSections').recommendations({
+      buyerId, categories: topCategories, types: topTypes, savedCategories,
+      exclude: compactUnique([...savedIds, ...recentProductIds, ...orderProductIds])
+        .filter(id => mongoose.isObjectIdOrHexString(id)).map(id => new mongoose.Types.ObjectId(id)),
+    }, MARKETPLACE_QUERY_MAX_TIME_MS) : [];
+  return { ...formattedPrefs, recommendedProducts };
 }
 
 // GET /api/marketplace/personalization
@@ -1265,9 +1367,17 @@ exports.createProduct = async (req, res) => {
     if (!MARKETPLACE_PRODUCT_TYPES.has(type)) {
       return res.status(400).json({ success: false, message: 'Invalid product type.' });
     }
+    const identity = listingIdentity(body);
+    checkProductFields(body, true);
+    if (status === 'submitted' && !(type === 'physical' && moderation.enabled())) {
+      throw buildValidationError('Review is unavailable. Reload the listing before submitting.', 409);
+    }
+    if (type === 'digital' && status === 'active') {
+      return res.status(400).json({ success: false, field: 'digitalFile', message: 'Save a draft and upload the download file before publishing.' });
+    }
     if (type==='physical' && moderation.enabled() && status!=='draft' && !await moderationReady()) return moderationUnavailable(res);
 
-    if (status === 'active' && !searchKeywords?.length) {
+    if (['active', 'submitted'].includes(status) && !searchKeywords?.length) {
       return res.status(400).json({ success: false, field: 'searchKeywords', message: 'Enter at least one Search Tag before publishing.' });
     }
 
@@ -1284,9 +1394,10 @@ exports.createProduct = async (req, res) => {
       warranty:       warranty       || '',
       countryOfOrigin:countryOfOrigin || '',
       category:       category       || [],
+      listingIdentity: identity,
       tags:           tags           || [],
       searchKeywords,
-      price:          isFree ? 0 : parseFloat(price || 0),
+      price:          isFree ? 0 : Number(price || 0),
       compareAtPrice: compareAtPrice ? parseFloat(compareAtPrice) : null,
       currency:       currency       || 'INR',
       isFree:         !!isFree,
@@ -1304,6 +1415,7 @@ exports.createProduct = async (req, res) => {
           ? MIN_RETURN_WINDOW_DAYS : normalizeReturnWindow(physical.returnWindowDays),
       };
     }
+    if (type !== 'physical' || !moderation.enabled()) applyDirectCatalogue(product, body);
     if (type === 'service'  && service)  product.service  = service;
     if (type === 'external' && external) product.external = external;
 
@@ -1374,6 +1486,7 @@ exports.createProduct = async (req, res) => {
       uploadedImagePublicIds = [];
       return res.status(201).json({ success:true, ...result });
     }
+    if (product.status === 'draft') product.initialDraft = true;
     await product.save();
     uploadedImagePublicIds = [];
     let responseProduct = await Product.findById(product._id).select('+searchKeywords');
@@ -1397,9 +1510,10 @@ exports.updateProduct = async (req, res) => {
   let uploadedImagePublicIds = [];
   try {
     const product = await Product.findOne({ _id: req.params.id, sellerId: req.user._id })
-      .select('+digital.fileUrl +digital.filePublicId +searchKeywords +qcDraft');
+      .select('+digital.fileUrl +digital.filePublicId +searchKeywords +qcDraft +initialDraft');
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
     const body = normalizeProductBody(req.body);
+    checkProductFields(body, false);
     const requestedPrice = body.price !== undefined ? Number(body.price) : null;
     if (product.qcManaged) {
       if (!(product.qcDraft && body.status==='draft') && !await moderationReady()) return moderationUnavailable(res);
@@ -1440,21 +1554,32 @@ exports.updateProduct = async (req, res) => {
       }
       if (body.decoration) body.decoration = {...product.decoration.toObject(), ...body.decoration};
     }
-    if (body.status === 'active' && product.status !== 'active' && !(body.searchKeywords ?? product.searchKeywords)?.length) {
+    if (body.status === 'submitted' && !product.qcManaged) {
+      throw buildValidationError('Review is unavailable for this listing. Reload before submitting.', 409);
+    }
+    product.listingIdentity = listingIdentity(body, product.listingIdentity);
+    if (product.type === 'digital' && body.status === 'active' && !product.digital?.filePublicId) {
+      return res.status(400).json({ success: false, field: 'digitalFile', message: 'Upload the download file before publishing.' });
+    }
+    if (['active', 'submitted'].includes(body.status) && (product.status !== 'active' || product.qcManaged) &&
+        !(body.searchKeywords ?? product.searchKeywords)?.length) {
       return res.status(400).json({ success: false, field: 'searchKeywords', message: 'Enter at least one Search Tag before publishing.' });
     }
 
-    if (product.type === 'external' && body.external !== undefined && !body.external?.url) {
+    if (product.type === 'external' && (body.status ?? product.status) === 'active' && !(body.external ?? product.external)?.url) {
       return res.status(400).json({ success: false, message: 'External products require a valid http or https URL.' });
     }
 
-    if (!product.qcManaged && Number.isFinite(requestedPrice) && requestedPrice > Number(product.price || 0)) {
+    // Returning a published product to draft must never reset its price approval.
+    const firstDraft = product.initialDraft === true && product.status === 'draft' && !product.qcManaged;
+    if (!firstDraft && !product.qcManaged && Number.isFinite(requestedPrice) && requestedPrice > Number(product.price || 0)) {
       return res.status(403).json({
         success: false,
         message: 'Price increases need admin approval. Create a price-change token from your seller dashboard.',
       });
     }
 
+    if (body.status === 'draft' && body.price === '') delete body.price;
     const allowed = [
       'title', 'description', 'category', 'tags', 'searchKeywords',
       'specifications', 'warranty', 'countryOfOrigin',
@@ -1470,6 +1595,7 @@ exports.updateProduct = async (req, res) => {
     allowed.forEach(field => {
       if (body[field] !== undefined) product[field] = body[field];
     });
+    if (!product.qcManaged) applyDirectCatalogue(product, body);
     if (product.type === 'digital' && body.digital !== undefined) {
       product.digital = normalizeDigitalDetails(body.digital, product.digital);
     }
@@ -1529,6 +1655,10 @@ exports.updateProduct = async (req, res) => {
 
     // Do not let a legacy edit that began before publication overwrite a reviewed product.
     product.$where = { qcManaged: { $ne: true } };
+    if (firstDraft) {
+      Object.assign(product.$where, { initialDraft: true, status: 'draft' });
+      if (product.status !== 'draft') product.initialDraft = undefined;
+    }
     await product.save();
     uploadedImagePublicIds = [];
     if (removedImageUrls.length || (thumbnailChanged && previousTransparentPublicId)) {
@@ -2091,7 +2221,8 @@ exports.addToCart = async (req, res) => {
     if (!requestedQty) {
       return res.status(400).json({ success: false, message: `Quantity must be a whole number from 1 to ${MAX_CART_ITEM_QTY}.` });
     }
-    const product = await Product.findOne({ _id: productId, status: 'active' });
+    const product = await Product.findOne({ _id: productId, status: 'active', ...deliverable() })
+      .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
     if (!product) return res.status(404).json({ success: false, message: 'Product not found.' });
     if (product.type === 'external') {
       return res.status(400).json({ success: false, message: 'External products cannot be added to cart.' });
@@ -2104,6 +2235,8 @@ exports.addToCart = async (req, res) => {
         message: variantId ? 'This variant is unavailable.' : 'Choose a variant on the product page.',
       });
     }
+    const issue = priceIssue(req.body.expectedUnitPricePaise, variant.price ?? product.price);
+    if (issue) return res.status(issue.status).json(issue.body);
     const minimumOrderQuantity = product.type === 'physical' ? physicalMinimumQty(product) : 1;
     const effectiveQty = product.type === 'physical' ? requestedQty : 1;
     const stockCap = product.type === 'physical' ? Math.min(variant.stock ?? physicalStockQty(product), MAX_CART_ITEM_QTY) : 1;
@@ -2114,7 +2247,8 @@ exports.addToCart = async (req, res) => {
       });
     }
     if (product.type === 'physical' && effectiveQty > stockCap) {
-      return res.status(409).json({ success: false, message: `"${product.title}" does not have enough stock.` });
+      return res.status(409).json({ success: false, code: 'VARIANT_UNAVAILABLE',
+        message: `"${product.title}" does not have enough stock.` });
     }
 
     await ensureUserCart(req.user._id);
@@ -2201,7 +2335,7 @@ async function saveCartSelection(req, res, fromGuest) {
       const ids = selections.map(item => String(item.productId).toLowerCase());
       const keys = selections.map((item, index) => JSON.stringify([ids[index], item.variantId]));
       if (new Set(keys).size !== selections.length) throw buildValidationError('Each selection must be unique.');
-      const products = await Product.find({ _id: { $in: ids }, status: 'active',
+      const products = await Product.find({ _id: { $in: ids }, status: 'active', ...deliverable(),
         type: fromGuest ? { $in: ['physical', 'digital'] } : orderId ? { $in: ['physical', 'digital', 'service'] } : 'physical' })
         .select('type sellerId title price thumbnail physical.stock physical.minimumOrderQuantity variantListings.id variantListings.active variantListings.values variantListings.title variantListings.stock variantListings.images variantListings.price')
         .session(session).lean().maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
@@ -2218,6 +2352,8 @@ async function saveCartSelection(req, res, fromGuest) {
         }
         const variant = product && resolvePurchaseVariant(product, selection.variantId);
         if (!variant) throw buildValidationError('A selection is unavailable. Return to its product page to check your options.', 409);
+        const issue = priceIssue(orderId ? undefined : lines[index].expectedUnitPricePaise, variant.price ?? product.price);
+        if (issue) throw Object.assign(buildValidationError(issue.body.message, issue.status), { code: issue.body.code });
         const existing = cart.items.find(item => String(item.productId) === ids[index] && (item.variantId || '') === selection.variantId);
         const requested = fromGuest && product.type === 'digital' ? 1 : selection.qty;
         const qty = Math.max(requested, existing?.qty || 0);
@@ -2271,7 +2407,8 @@ exports.updateCartItem = async (req, res) => {
       const cart = await getPopulatedCartForUser(req.user._id);
       return res.json({ success: true, cart });
     } else {
-      const product = await Product.findOne({ _id: productId, status: 'active' });
+      const product = await Product.findOne({ _id: productId, status: 'active', ...deliverable() })
+        .maxTimeMS(MARKETPLACE_QUERY_MAX_TIME_MS);
       if (!product || product.type === 'external') {
         return res.status(404).json({ success: false, message: 'Product not available.' });
       }

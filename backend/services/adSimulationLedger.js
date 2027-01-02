@@ -7,15 +7,22 @@ const money = n => Number.isSafeInteger(n) && n >= 0;
 
 // Exact check for bounded simulations. Never round a BSON double or silently
 // repair a projection. Reconciliation failure must commit its own hold.
-async function reconcile(db, session, sellerId, now) {
-  requireThat(isolated(db) && session?.inTransaction(), 403, 'simulation_disabled');
-  const accounts = db.collection('adPreviewSellers');
+async function reconcile(db, session, sellerId, now, testCredits = false) {
+  requireThat((testCredits ? require('./lekhorin').enabled(db) : isolated(db)) && session?.inTransaction(), 403, 'simulation_disabled');
+  const accounts = db.collection(testCredits ? 'lekhorinWallets' : 'adPreviewSellers');
   const seller = await accounts.findOne({ _id: sellerId }, { session, projection: { availablePaise: 1, paused: 1 } });
   requireThat(seller, 404, 'seller_missing');
-  let ok = money(seller.availablePaise), balance = 0n;
+  let ok = money(seller.availablePaise), balance = 0n, welcome = false;
   const spends = new Map();
   const charges = new Map(), reversals = [], campaignIds = new Set();
   for await (const row of db.collection('adSimLedger').find({ sellerId }, { session, maxTimeMS: 1000 })) {
+    if (testCredits) {
+      if (row.unit !== 'Lekhorin') ok = false;
+      if (row.kind === 'credit') {
+        if (welcome || row._id !== 'lekhorin:welcome:' + sellerId || row.delta !== require('./lekhorin').grant) ok = false;
+        welcome = true;
+      }
+    }
     if (!Number.isSafeInteger(row.delta) || !row.delta ||
         !['credit', 'charge', 'reversal'].includes(row.kind) || (row.delta < 0) !== (row.kind === 'charge')) {
       ok = false;
@@ -48,7 +55,7 @@ async function reconcile(db, session, sellerId, now) {
         +charge.day !== +budgetDay(click.createdAt).budgetFrom) ok = false;
     charges.delete(click.chargeId);
   }
-  if (charges.size) ok = false;
+  if (charges.size || (testCredits && !welcome)) ok = false;
   ok = ok && balance === BigInt(seller.availablePaise);
   for await (const row of db.collection('adPreviewCampaigns').find({ sellerId },
     { session, projection: { spentPaise: 1, budgetFrom: 1, dailyBudgetPaise: 1 }, maxTimeMS: 1000 })) {
@@ -107,18 +114,18 @@ async function reverse(db, slotId) {
   });
 }
 
-async function debit(db, session, campaign, slot, now) {
+async function debit(db, session, campaign, slot, now, testCredits = false) {
   const { sellerId, _id: campaignId } = campaign;
   const amount = slot.estimatedCpcPaise;
   requireThat(money(amount) && amount >= 100, 409, 'invalid_quote');
-  const state = await reconcile(db, session, sellerId, now);
+  const state = await reconcile(db, session, sellerId, now, testCredits);
   if (state.paused) return 'paused';
   if (state.availablePaise < amount) return 'insufficient_funds';
   const day = budgetDay(now);
   const spent = +campaign.budgetFrom === +day.budgetFrom ? campaign.spentPaise : 0;
   if (campaign.dailyBudgetPaise - spent < amount) return 'budget_exhausted';
   if (spendable(campaign, now) < amount) return 'paced';
-  const wallet = await db.collection('adPreviewSellers').updateOne(
+  const wallet = await db.collection(testCredits ? 'lekhorinWallets' : 'adPreviewSellers').updateOne(
     { _id: sellerId, paused: { $ne: true }, availablePaise: { $gte: amount } },
     { $inc: { availablePaise: -amount } }, { session });
   const result = await db.collection('adPreviewCampaigns').updateOne({
@@ -127,7 +134,7 @@ async function debit(db, session, campaign, slot, now) {
   }, { $set: { ...day, spentPaise: spent + amount } }, { session });
   requireThat(wallet.modifiedCount && result.matchedCount, 409, 'state_changed');
   await db.collection('adSimLedger').insertOne({ _id: 'charge:' + slot.id, kind: 'charge',
-    sellerId, campaignId, day: day.budgetFrom, delta: -amount, createdAt: now }, { session });
+    sellerId, campaignId, day: day.budgetFrom, ...(testCredits && { unit: 'Lekhorin' }), delta: -amount, createdAt: now }, { session });
   return 'charged';
 }
 

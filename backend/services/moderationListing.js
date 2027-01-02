@@ -1,7 +1,8 @@
 const { newIdentity, runCatalogTransaction } = require('./catalogFoundationService');
 const { compileListing } = require('./catalogListingCompiler');
 const { categoryPayload, canonicalHash, categories, fail } = require('../utils/catalogSchemaRules');
-const { validateCategoryAttributes, getPhysicalTemplate } = require('../utils/catalogCategoryAttributes');
+const { getPhysicalTemplate } = require('../utils/catalogCategoryAttributes');
+const { classify, legacyTemplates, proposeLegacyType } = require('../utils/marketplaceTaxonomy');
 const { parseMeasurements } = require('../utils/catalogMeasurements');
 const { MIN_RETURN_WINDOW_DAYS, MAX_OFFER_PINCODES, OFFER_PINCODE } = require('../utils/catalogQcPolicy');
 const categoryQc = require('../utils/marketplaceCategoryQc');
@@ -34,7 +35,7 @@ const deadline = async (severity, session) =>
   new Date(Date.now() + 3600000 * (await settings(session)).hours[severity]);
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, obj[k]]));
 const fields =
-  'title description specifications warranty countryOfOrigin category tags searchKeywords images imagePublicIds variantListings thumbnail price compareAtPrice currency isFree physical seoTitle seoDescription decoration'.split(
+  'title description listingIdentity specifications warranty countryOfOrigin category tags searchKeywords images imagePublicIds variantListings thumbnail price compareAtPrice currency isFree physical seoTitle seoDescription decoration'.split(
     ' '
   );
 const snapshotFields = (product) =>
@@ -75,6 +76,8 @@ function declarations(raw) {
     fail(400, 'Invalid product declarations.');
   }
   if (!input || typeof input !== 'object') fail(400, 'Include product declarations.');
+  if (input.templateKey !== undefined && (typeof input.templateKey !== 'string' || input.templateKey.length > 80))
+    fail(400, 'Choose a valid product type.');
   const measure = (v) => parseMeasurements(v, 'measurements', 'Physical');
   if (input.rows && (!Array.isArray(input.rows) || input.rows.some((row) => !row || typeof row.id !== 'string')))
     fail(400, 'Invalid offer declarations.');
@@ -166,20 +169,10 @@ function compile(productId, revision, p, d) {
   const rule = plan && categoryQc.rules[plan.category];
   const template = getPhysicalTemplate(p.category[0], d.templateKey || undefined);
   const categoryKey = [...categories].find(([, v]) => v.templateKey === d.templateKey)?.[0] || 'regular';
-  const attrs = {};
-  for (const f of template?.fields || []) {
-    const value = p.specifications.find(
-      (s) => s.key === f.label || s.key === f.key || s.key === f.label + ' (' + f.unit + ')'
-    )?.value;
-    if (value)
-      attrs[f.key] =
-        f.type === 'number'
-          ? Number(value)
-          : f.type === 'boolean'
-            ? { yes: true, no: false }[value.toLowerCase()]
-            : value;
-  }
-  validateCategoryAttributes(p.category[0], attrs, d.templateKey || undefined);
+  const derived = template ? classify(p.category, d.templateKey, p.specifications) : null;
+  if (p.catalogue !== undefined && canonicalHash(p.catalogue) !== canonicalHash(derived))
+    fail(400, 'Catalogue details changed. Request a fresh revision.');
+  const attrs = derived?.attributes || {};
   const payload = {
     ...categoryPayload(template || { label: 'Physical product', fields: [], axes: [] }),
     policyVersion: policy,
@@ -272,6 +265,7 @@ function blocks(snapshot) {
     const current = compile(snapshot.id, snapshot.revision, p, d);
     if (
       snapshot.schemaHash !== current.schemaHash ||
+      canonicalHash(snapshot.attrs || {}) !== canonicalHash(current.attrs) ||
       canonicalHash(snapshot.compilation) !== canonicalHash(current.compilation)
     )
       reasons.push('Product template changed. Request a revision.');
@@ -328,6 +322,13 @@ function legacyCheck(doc) {
       doc.qcApproval || doc.qcBlocked || doc.qcDraftRevision || doc.qcValidUntil)
     fail(409, 'Only active, unreviewed physical products can enter this review.');
   const p = snapshotFields(doc);
+  // Bind a pre-existing direct listing's type to the review without changing
+  // the version of older untyped submissions.
+  if (doc.catalogue?.templateKey) p.templateKey = doc.catalogue.templateKey;
+  return { ...legacyRequirements(p), version: canonicalHash([doc.id, String(doc.sellerId), p]) };
+}
+
+function legacyRequirements(p) {
   const blockers = [];
   const plan = categoryQc.categoryPlan(p.category, true);
   if (!plan) blockers.push('category_outside_rollout');
@@ -339,8 +340,7 @@ function legacyCheck(doc) {
     blockers.push('return_window_required');
   const photos = rows(p).flatMap(v => v.images || []);
   if (new Set(photos).size < 2 || photos.length > 8) blockers.push('gallery_required');
-  return { blockers, category: plan?.category, reclassify: !!plan?.reclassify,
-    version: canonicalHash([doc.id, String(doc.sellerId), p]) };
+  return { blockers, category: plan?.category, reclassify: !!plan?.reclassify };
 }
 
 async function legacyReview(id, sellerId, body) {
@@ -353,15 +353,17 @@ async function legacyReview(id, sellerId, body) {
     const review = work?.current && await Flag.findById(work.current).select('status').lean();
     if (review && review.status !== 'resolved') check.blockers.push('in_review');
     if (check.blockers.some(key => !correctionFields[key])) return { ...check, revision: work?.revision || 0 };
-    const { title, description, countryOfOrigin, images, variantListings, price, physical } = snapshotFields(product);
+    const { title, description, countryOfOrigin, images, variantListings, price, physical, specifications } = snapshotFields(product);
+    const templateKey = product.catalogue?.templateKey || '';
     return { ...check, revision: work?.revision || 0,
+      templates: legacyTemplates(check.category, specifications, templateKey),
       corrections: check.blockers.map(key => correctionFields[key]),
-      product: { title, description, countryOfOrigin, images, price, stock: physical.stock, returnWindowDays: physical.returnWindowDays,
+      product: { title, description, countryOfOrigin, images, price, templateKey, stock: physical.stock, returnWindowDays: physical.returnWindowDays,
         variants: variantListings.filter(v => v.active !== false).map(v => pick(v, ['id', 'values', 'images', 'price', 'stock'])) } };
   }
   if (!body || body.confirmed !== true || typeof body.version !== 'string' ||
       !Number.isSafeInteger(body.revision) || body.revision < 0 || typeof body.requestKey !== 'string' ||
-      Object.keys(body).some(k => !['confirmed', 'requestKey', 'revision', 'version', 'declarations', 'corrections'].includes(k)))
+      Object.keys(body).some(k => !['confirmed', 'requestKey', 'revision', 'version', 'declarations', 'corrections', 'catalogueAttributes'].includes(k)))
     fail(400, 'Confirm the current product and include only its QC declarations.');
   const result = await stage(product, { ...body, status: 'submitted' }, false,
     canonicalHash({ legacy: id, body }), true);
@@ -382,6 +384,25 @@ async function stage(doc, body, creating, payloadHash, legacy = false) {
   if (doc.$isValid('price') === false || doc.$isValid('physical') === false)
     fail(400, 'Invalid price or physical details.');
   const d = declarations(body.declarations);
+  if (legacy && doc.catalogue?.templateKey) {
+    if (d.templateKey && d.templateKey !== doc.catalogue.templateKey)
+      fail(400, 'Edit the product type before requesting verification.');
+    d.templateKey = doc.catalogue.templateKey;
+  }
+  if (body.templateKey !== undefined && body.templateKey !== d.templateKey)
+    throw Object.assign(new Error('Select the same product type in the listing and verification step.'),
+      { statusCode: 400, field: 'category' });
+  if (!legacy) p.catalogue = d.templateKey ? classify(p.category, d.templateKey, p.specifications, !submit) : null;
+  // The same values must reach the reviewer and the approved storefront.
+  if (p.listingIdentity) {
+    const { brand, manufacturer, condition, identifier } = p.listingIdentity;
+    for (const [key, value] of Object.entries({ brand, manufacturer, condition, identifier: identifier?.value })) {
+      if (value === undefined) continue;
+      if (d[key] && tidy(d[key], 150).replace(/\s+/g, ' ').normalize('NFC') !== value)
+        fail(400, 'Product identity does not match the verification details.');
+      d[key] = value;
+    }
+  }
   const hash = payloadHash || canonicalHash({ p, d, submit });
   const eventKey = 'submission:' + doc.sellerId + ':' + key;
   // An unsubmitted draft has no moderation record. It can be saved before the review store is provisioned.
@@ -444,6 +465,7 @@ async function stage(doc, body, creating, payloadHash, legacy = false) {
         if (!d.confirmElectronics) fail(400, 'Confirm this is an electronic product before requesting reclassification.');
         p.category = [check.category];
       }
+      proposeLegacyType(p, d.templateKey, body.catalogueAttributes, live.catalogue?.templateKey);
       work ||= new Work({ _id: doc._id, sellerId: doc.sellerId, revision: 0 });
     } else if (creating) {
       work = new Work({ _id: doc._id, sellerId: doc.sellerId, revision: 0 });
@@ -568,7 +590,7 @@ async function publish(f, work, decision, evidence, session) {
     description: p.description,
     legacyCategory: p.category[0],
     type: 'physical',
-    templateKey: d.templateKey || undefined,
+    templateKey: d.templateKey || null,
     categoryAttributes: attrs,
   };
   if (!work.published) await new CatalogProduct({ ...ids.product, ...product }).save({ session });
@@ -682,6 +704,7 @@ async function archive(product) {
   });
 }
 module.exports = {
+  legacyRequirements,
   legacyReview,
   enabled,
   settings,

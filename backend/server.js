@@ -601,6 +601,7 @@ if (['development', 'test'].includes(process.env.NODE_ENV)) {
     windowMs: 60000, max: 60, prefix: 'sponsored-preview', message: 'Preview limit reached.',
   }));
   app.use('/api/sponsored', previewLimiter, require('./routes/sponsoredRoutes'));
+  app.use('/api/lekhorin', previewLimiter, require('./routes/lekhorinRoutes'));
   app.use('/api/seller/advertising', apiLimiter, require('./routes/sellerAdvertisingRoutes'));
 }
 app.use('/api/seller', apiLimiter, sellerRoutes);

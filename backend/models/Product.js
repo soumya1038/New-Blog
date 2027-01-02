@@ -5,6 +5,7 @@ const productSchema = new mongoose.Schema({
   qcManaged: { type: Boolean, immutable: true },
   qcDraftRevision: Number,
   qcDraft: {type:mongoose.Schema.Types.Mixed,select:false},
+  initialDraft: { type: Boolean, select: false },
   qcApproval: mongoose.Schema.Types.ObjectId,
   qcValidUntil: Date,
   qcBlocked: Boolean,
@@ -21,8 +22,18 @@ const productSchema = new mongoose.Schema({
   warranty:      { type: String, default: '' },
   countryOfOrigin:{ type: String, default: '' },
   category:      [{ type: String }],
+  // Generated from the versioned template and specs, never accepted from the client.
+  catalogue: new mongoose.Schema({
+    templateKey: { type: String, required: true, enum: Object.keys(require('../utils/catalogCategoryAttributes').physicalTemplates) },
+    department: String, category: String, subcategory: String, productType: String,
+    attributes: mongoose.Schema.Types.Mixed,
+  }, { _id: false, minimize: false }),
   tags:          [{ type: String }],
   searchKeywords: { type: [String], default: undefined, select: false },
+  listingIdentity: new mongoose.Schema({
+    brand: String, manufacturer: String, modelNumber: String, condition: String, safetyWarning: String,
+    identifier: { type: { type: String }, value: String },
+  }, { _id: false }),
   images:        [{ type: String }],   // Cloudinary public URLs
   imagePublicIds:[{ type: String }],
   variantListings: [{
@@ -146,7 +157,7 @@ productSchema.pre('save', async function () {
     const base = this.title
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
+      .replace(/^-|-$/g, '') || 'product-' + this._id;
     let slug = base;
     let count = 1;
     while (await mongoose.model('Product').findOne({ slug, _id: { $ne: this._id } })) {

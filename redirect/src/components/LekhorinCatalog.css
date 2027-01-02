@@ -1,0 +1,331 @@
+/* Scoped styles for the focused marketplace catalogue header and category navigation.
+ * Uses SellerDashboardLayout (.sd-theme) light/dark palette tokens with safe fallbacks.
+ */
+
+.lekhorin-catalog {
+  --lk-surface: var(--sd-bg-surface, var(--bg-card, #ffffff));
+  --lk-surface-2: var(--sd-bg-surface-2, var(--bg-secondary, #f5f3f7));
+  --lk-text: var(--sd-text-primary, var(--text-primary, #1b1822));
+  --lk-text-muted: var(--text-secondary, var(--text-muted, #575066));
+  --lk-border: var(--sd-border, var(--border-color, #ded9e6));
+  --lk-brand: var(--sd-brand-primary, #5b21b6);
+  --lk-on-brand: var(--sd-on-brand, #ffffff);
+  --lk-ink: var(--sd-text-primary, var(--text-primary, #1b1822));
+  --lk-badge-bg: var(--sd-bg-surface, var(--bg-card, #ffffff));
+
+  position: relative;
+  margin-bottom: 1.25rem;
+  padding: 1rem;
+  border: 1px solid var(--lk-border);
+  border-radius: 1rem;
+  background: var(--lk-surface);
+  color: var(--lk-text);
+  box-shadow: 0 1px 2px rgba(15, 10, 25, 0.05);
+}
+
+.dark .lekhorin-catalog {
+  --lk-surface: var(--sd-bg-surface, var(--bg-card, #17151f));
+  --lk-surface-2: var(--sd-bg-surface-2, var(--bg-secondary, #232030));
+  --lk-text: var(--sd-text-primary, var(--text-primary, #f4f1f8));
+  --lk-text-muted: var(--text-secondary, var(--text-muted, #bbb3cb));
+  --lk-border: var(--sd-border, var(--border-color, #363047));
+  --lk-ink: var(--sd-text-primary, var(--text-primary, #f4f1f8));
+  --lk-badge-bg: var(--sd-bg-surface, var(--bg-card, #17151f));
+}
+
+.lekhorin-catalog--compact {
+  padding: 0.75rem 1rem;
+}
+
+.lekhorin-catalog--category {
+  padding: 0.875rem 1rem;
+}
+
+.lekhorin-catalog__top {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.lekhorin-catalog__intro {
+  min-width: 0;
+}
+
+.lekhorin-catalog__eyebrow {
+  margin: 0 0 0.2rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lk-text-muted);
+}
+
+.lekhorin-catalog__title {
+  margin: 0;
+  font-size: clamp(1.25rem, 1.05rem + 0.8vw, 1.625rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  color: var(--lk-text);
+  overflow-wrap: anywhere;
+}
+
+.lekhorin-catalog__subtitle {
+  margin: 0.3rem 0 0;
+  font-size: 0.875rem;
+  line-height: 1.45;
+  color: var(--lk-text-muted);
+}
+
+/* Active category bar (preserves .sp-category layout) */
+.lekhorin-catalog__category-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.lekhorin-catalog__clear-btn {
+  min-height: 2.75rem;
+  padding-inline: 0.9rem;
+  white-space: nowrap;
+}
+
+/* Collections navigation (primary landing filter group) */
+.lekhorin-catalog__collections {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.5rem;
+  margin-top: 1rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid var(--lk-border);
+}
+
+.lekhorin-catalog__collection-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0.55rem 0.9rem;
+  border: 1px solid var(--lk-border);
+  border-radius: 0.75rem;
+  background: var(--lk-surface-2);
+  color: var(--lk-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.lekhorin-catalog__collection-btn:hover {
+  border-color: var(--lk-brand);
+}
+
+.lekhorin-catalog__collection-btn.is-active {
+  border-color: var(--lk-brand);
+  background: var(--lk-brand);
+  color: var(--lk-on-brand);
+}
+
+/* Real category navigation strip derived from loaded products */
+.lekhorin-catalog__categories {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+
+.lekhorin-catalog__categories-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--lk-text-muted);
+}
+
+.lekhorin-catalog__category-list {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.125rem;
+  scrollbar-width: none;
+}
+
+.lekhorin-catalog__category-list::-webkit-scrollbar {
+  display: none;
+}
+
+.lekhorin-catalog__category-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.75rem;
+  padding: 0.45rem 0.85rem;
+  border: 1px solid var(--lk-border);
+  border-radius: 9999px;
+  background: var(--lk-surface);
+  color: var(--lk-text);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.lekhorin-catalog__category-btn:hover {
+  background: var(--lk-surface-2);
+  border-color: var(--lk-brand);
+}
+
+/* Lekhorin development wallet */
+.lekhorin-catalog__wallet {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.75rem;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 0.6rem 0.85rem;
+  border: 1px solid var(--lk-border);
+  border-radius: 0.875rem;
+  background: var(--lk-surface-2);
+  color: var(--lk-text);
+}
+
+.lekhorin-catalog__wallet-emblem {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 9999px;
+  border: 1px solid var(--lk-border);
+  background: var(--lk-badge-bg);
+  color: var(--lk-ink);
+}
+
+.lekhorin-catalog__icon {
+  display: block;
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+.lekhorin-catalog__wallet-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.lekhorin-catalog__wallet-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--lk-text-muted);
+}
+
+.lekhorin-catalog__wallet-balance {
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  color: var(--lk-text);
+  overflow-wrap: anywhere;
+}
+
+.lekhorin-catalog__wallet-badge {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  margin-top: 0.1rem;
+  padding: 0.12rem 0.45rem;
+  border: 1px solid var(--lk-border);
+  border-radius: 9999px;
+  background: var(--lk-badge-bg);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  color: var(--lk-text-muted);
+}
+
+/* Clear keyboard focus rings */
+.lekhorin-catalog__collection-btn:focus-visible,
+.lekhorin-catalog__category-btn:focus-visible,
+.lekhorin-catalog__clear-btn:focus-visible {
+  outline: 2px solid var(--lk-brand);
+  outline-offset: 2px;
+}
+
+@media (min-width: 640px) {
+  .lekhorin-catalog {
+    padding: 1.125rem 1.25rem;
+  }
+
+  .lekhorin-catalog__top {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+  }
+
+  .lekhorin-catalog__wallet {
+    flex-shrink: 0;
+    align-self: center;
+  }
+
+  .lekhorin-catalog__collections {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .lekhorin-catalog__collection-btn {
+    padding-inline: 1rem;
+  }
+
+  .lekhorin-catalog__categories {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.625rem;
+  }
+
+  .lekhorin-catalog__category-list {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    padding-bottom: 0;
+  }
+
+  .lekhorin-catalog__category-bar {
+    width: auto;
+    flex: 1 1 auto;
+  }
+}
+
+@media (min-width: 1024px) {
+  .lekhorin-catalog {
+    padding: 1.25rem 1.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lekhorin-catalog,
+  .lekhorin-catalog *,
+  .lekhorin-catalog *::before,
+  .lekhorin-catalog *::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}

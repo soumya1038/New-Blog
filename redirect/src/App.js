@@ -46,6 +46,7 @@ const UserProfile = lazy(() => import('./pages/UserProfile'));
 const Notifications = lazy(() => import('./pages/Notifications'));
 const Drafts = lazy(() => import('./pages/Drafts'));
 const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
+import { simulationSite } from './utils/simulationSite';
 const Moderation = lazy(() => import('./pages/Moderation'));
 const SellerVerification = lazy(() => import('./pages/Moderation/SellerVerification'));
 const VerifyEmail = lazy(() => import('./pages/VerifyEmail'));
@@ -688,7 +689,7 @@ function AppContent() {
             <Route path="/notifications" element={<Notifications />} />
             <Route path="/drafts" element={<Drafts />} />
             <Route path="/admin" element={<AdminDashboard />} />
-            {process.env.NODE_ENV === 'development' && <>
+            {(process.env.NODE_ENV === 'development' || simulationSite()) && <>
               <Route path="/admin/moderation/:id?" element={<Moderation />} />
               <Route path="/seller/verification" element={<SellerVerification />} />
             </>}

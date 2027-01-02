@@ -31,6 +31,7 @@ import {
 } from '../utils/checkoutAddressStorage';
 import { getSafeImageUrl } from '../utils/safeMediaUrls';
 import { getCartProductId, getCartLineKey } from '../utils/cartLine';
+import { marketplaceProductPath } from '../utils/marketplaceProductPath';
 import '../components/SellerDashboardLayout.css';
 import './Home.css';
 import './Checkout.css';
@@ -73,6 +74,21 @@ const formatVariantLabel = (variant) => {
     .filter(([, value]) => value !== undefined && value !== null && String(value).trim())
     .map(([key, value]) => `${key}: ${value}`)
     .join(' · ');
+};
+
+const hasValidQuote = (data) => {
+  const breakdown = data?.breakdown;
+  return Boolean(
+    data &&
+    typeof data === 'object' &&
+    breakdown &&
+    typeof breakdown === 'object' &&
+    Number.isFinite(breakdown.total) &&
+    breakdown.total >= 0 &&
+    (breakdown.platformFee === undefined || breakdown.platformFee === null || (
+      Number.isFinite(breakdown.platformFee) && breakdown.platformFee >= 0
+    ))
+  );
 };
 
 const CheckoutConfirmationOverlay = () => (
@@ -202,13 +218,27 @@ const AccountCheckout = ({ user }) => {
     ? REQUIRED_ADDRESS_FIELDS.filter(field => !String(address[field.key] || '').trim())
     : [];
   const addressComplete = missingAddressFields.length === 0;
-  const cartItems = cart.items.map(i => ({ productId: getCartProductId(i), variantId: i.variantId, qty: i.qty }));
+  const cartItems = cart.items.map(i => {
+    const livePrice = i.productId?.price;
+    const expectedUnitPricePaise = Number.isFinite(livePrice) && livePrice >= 0
+      ? Math.round(livePrice * 100)
+      : undefined;
+    return {
+      productId: getCartProductId(i),
+      variantId: i.variantId,
+      qty: i.qty,
+      ...(expectedUnitPricePaise !== undefined && Number.isFinite(expectedUnitPricePaise) && {
+        expectedUnitPricePaise,
+      }),
+    };
+  });
   const cartKey = JSON.stringify([cartItems, hasPhysical ? address : {}, user?._id]);
   const [quote, setQuote] = useState(null);
   const [refresh, requestPrices] = useState(0);
-  const needsQuote = Boolean(hasPhysical && addressComplete && user && !coupon && !confirmingOrder && !cartBusy);
+  const needsQuote = Boolean(cart.items.length > 0 && addressComplete && user && !coupon && !confirmingOrder && !cartBusy);
   const current = needsQuote && quote?.key === cartKey && quote.refresh === refresh ? quote : null;
   const invalidField = current?.field;
+  const quoteChanged = current?.code === 'QUOTE_CHANGED';
   function editDelivery(field) {
     setDeliveryOpen(true);
     setShowAddressForm(true);
@@ -222,7 +252,12 @@ const AccountCheckout = ({ user }) => {
       setFocusField('');
     }
   }, [focusField]);
-  const pricing = coupon || current?.data;
+  const activeCoupon = coupon && coupon.cartKey === cartKey ? coupon : null;
+  const pricing = activeCoupon || current?.data;
+  const breakdown = pricing?.breakdown && typeof pricing.breakdown === 'object' ? pricing.breakdown : null;
+  const hasValidPricing = Boolean(
+    hasValidQuote(pricing) && (activeCoupon || (needsQuote && current?.data && !current?.error))
+  );
 
   useEffect(() => {
     if (!needsQuote) {
@@ -234,13 +269,20 @@ const AccountCheckout = ({ user }) => {
       const [items, shippingAddress] = JSON.parse(cartKey);
       try {
         const { data } = await api.post('/coupons/quote', { cartItems: items, shippingAddress }, { signal: request.signal });
-        if (!request.signal.aborted) setQuote({ key: cartKey, refresh, data });
+        if (!request.signal.aborted) {
+          setQuote(
+            hasValidQuote(data)
+              ? { key: cartKey, refresh, data }
+              : { key: cartKey, refresh, error: 'Unable to check prices. Try again.' }
+          );
+        }
       } catch (err) {
         const issue = err.response?.data;
         if (!request.signal.aborted) {
           setQuote({
             key: cartKey,
             refresh,
+            code: issue?.code,
             field: issue?.code === 'INVALID_DELIVERY_ADDRESS' ? issue.field : undefined,
             error: issue?.message || 'Unable to check prices. Try again.',
           });
@@ -253,22 +295,35 @@ const AccountCheckout = ({ user }) => {
     };
   }, [cartKey, needsQuote, refresh]);
 
-  const subtotal = pricing?.breakdown.subtotal ?? cart.items.reduce((s, i) => s + (i.productId?.price ?? i.priceSnapshot ?? 0) * i.qty, 0);
+  const itemSubtotal = cart.items.reduce((s, i) => s + (i.productId?.price ?? i.priceSnapshot ?? 0) * i.qty, 0);
+  const subtotal = hasValidPricing && Number.isFinite(breakdown.subtotal) && breakdown.subtotal >= 0
+    ? breakdown.subtotal
+    : itemSubtotal;
   const physicalProducts = new Map(cart.items.filter(i => i.productId?.type === 'physical').map(i => [getCartProductId(i), i.productId]));
   const shippingFee = [...physicalProducts.values()].reduce((sum, product) => sum + (product.physical?.shippingFee || 0), 0);
   const hasUnavailableItems = cart.items.some(item => item.unavailable || !getCartProductId(item));
-  const eventDiscount = pricing?.breakdown.eventDiscount || 0;
-  const discount = pricing?.discount || 0;
+  const eventDiscount = hasValidPricing && Number.isFinite(breakdown.eventDiscount) && breakdown.eventDiscount > 0
+    ? breakdown.eventDiscount
+    : 0;
+  const discount = hasValidPricing && Number.isFinite(pricing.discount) && pricing.discount > 0
+    ? pricing.discount
+    : 0;
   const thresholdFreeShip = hasPhysical && subtotal >= FREE_SHIPPING_THRESHOLD;
-  const finalShip = pricing?.breakdown.shippingFee ?? (thresholdFreeShip ? 0 : shippingFee);
+  const hasQuotedShipping = Boolean(
+    hasValidPricing &&
+    Number.isFinite(breakdown.shippingFee) &&
+    breakdown.shippingFee >= 0
+  );
+  const finalShip = hasQuotedShipping
+    ? breakdown.shippingFee
+    : (thresholdFreeShip ? 0 : shippingFee);
   const freeShip = finalShip === 0;
   const remainingForFreeShipping = Math.max(FREE_SHIPPING_THRESHOLD - subtotal, 0);
   const freeShippingProgress = freeShip ? 100 : Math.min(100, (subtotal / FREE_SHIPPING_THRESHOLD) * 100);
-  const amountBeforePlatformFee = Math.max(0, subtotal - discount - eventDiscount + finalShip);
-  const platformFee = pricing?.breakdown.platformFee ?? (amountBeforePlatformFee > 0
-    ? parseFloat(process.env.REACT_APP_PLATFORM_TRANSACTION_FEE || '0')
-    : 0);
-  const total = pricing?.breakdown.total ?? Math.max(0, amountBeforePlatformFee + platformFee);
+  const platformFee = hasValidPricing && Number.isFinite(breakdown.platformFee) && breakdown.platformFee > 0
+    ? breakdown.platformFee
+    : null;
+  const total = hasValidPricing ? breakdown.total : null;
 
   const setAddr = (k, v) => setAddress(a => ({ ...a, [k]: v }));
 
@@ -881,6 +936,13 @@ const AccountCheckout = ({ user }) => {
                   const lineKey = getCartLineKey(item);
                   const title = product.title || item.titleSnapshot || 'Cart item';
                   const price = product.price ?? item.priceSnapshot ?? 0;
+                  const hasPriceChanged =
+                    Number.isFinite(product.price) &&
+                    product.price >= 0 &&
+                    Number.isFinite(item.priceSnapshot) &&
+                    item.priceSnapshot >= 0 &&
+                    Math.round(product.price * 100) !== Math.round(item.priceSnapshot * 100);
+                  const prevPriceParts = hasPriceChanged ? formatPriceParts(item.priceSnapshot) : null;
                   const compareAt = Number(matchedVariant?.compareAtPrice ?? product.compareAtPrice);
                   const hasDiscount = Number.isFinite(compareAt) && compareAt > price && price > 0;
                   const discountPct = hasDiscount ? Math.round(((compareAt - price) / compareAt) * 100) : 0;
@@ -894,7 +956,7 @@ const AccountCheckout = ({ user }) => {
                   const minQty = Math.max(parseInt(product.physical?.minimumOrderQuantity, 10) || 1, 1);
                   const maxQty = product.physical?.stock ?? 99;
                   const updating = !!cartUpdating || (!!pendingLine && pendingLine !== lineKey) || couponBusy || paymentBusy || coupon?.paymentStarted;
-                  const saving = pricing?.lines.find(row => getCartLineKey(row) === lineKey);
+                  const saving = hasValidPricing ? pricing?.lines?.find(row => getCartLineKey(row) === lineKey) : null;
                   const seller = product.sellerId && typeof product.sellerId === 'object' ? product.sellerId : null;
                   const sellerName = seller?.storeName || seller?.name || seller?.username || '';
                   const variantLabel = formatVariantLabel(matchedVariant);
@@ -906,7 +968,9 @@ const AccountCheckout = ({ user }) => {
                   const fileFormat = product.digital?.fileFormat ? String(product.digital.fileFormat).toUpperCase() : '';
                   const fileSize = formatFileSize(product.digital?.fileSize);
                   const maxDownloads = Number(product.digital?.maxDownloads);
-                  const productHref = product.slug ? `/marketplace/${product.slug}` : '';
+                  const productHref = product.slug
+                    ? marketplaceProductPath({ slug: product.slug, selectedVariantId: item.variantId })
+                    : '';
 
                   const hasItemActions = !isPhysical || (isPhysical && minQty > 1) || item.qty > minQty || item.unavailable || item.qty > 1;
 
@@ -962,6 +1026,12 @@ const AccountCheckout = ({ user }) => {
                             )}
                           </div>
 
+                          {hasPriceChanged && (
+                            <p className="m-0 text-xs" style={{ color: 'var(--sd-text-secondary)' }}>
+                              Price updated from ₹{prevPriceParts.whole}{prevPriceParts.paise ? `.${prevPriceParts.paise}` : ''} since added to cart.
+                            </p>
+                          )}
+
                           {ratingCount > 0 && ratingAvg > 0 && (
                             <span className="co-item__rating">
                               <Star size={12} fill="currentColor" strokeWidth={1.5} style={{ color: 'var(--sd-brand-primary)' }} aria-hidden="true" />
@@ -1004,9 +1074,13 @@ const AccountCheckout = ({ user }) => {
 
                             {isPhysical && (
                               <p>
-                                {freeShip || itemShippingFee === 0
-                                  ? 'Free shipping'
-                                  : `Shipping ₹${itemShippingFee.toLocaleString('en-IN')}`}
+                                {hasQuotedShipping
+                                  ? (freeShip || itemShippingFee === 0
+                                    ? 'Free shipping'
+                                    : `Shipping ₹${itemShippingFee.toLocaleString('en-IN')}`)
+                                  : (freeShip || itemShippingFee === 0
+                                    ? 'Free shipping (estimated)'
+                                    : `Est. shipping ₹${itemShippingFee.toLocaleString('en-IN')}`)}
                                 {itemEtaDays > 0 ? ` · Est. ${itemEtaDays} days` : ''}
                                 {returnWindowDays > 0 ? ` · ${returnWindowDays}-day returns` : ''}
                               </p>
@@ -1129,7 +1203,7 @@ const AccountCheckout = ({ user }) => {
                 {hasPhysical && (
                   <>
                     <div className="co-summary__row">
-                      <span>Shipping</span>
+                      <span>{hasQuotedShipping ? 'Shipping' : 'Shipping (estimated)'}</span>
                       <span>
                         {freeShip
                           ? <span style={{ color: 'var(--sd-success)', fontWeight: 600 }}>Free</span>
@@ -1148,7 +1222,7 @@ const AccountCheckout = ({ user }) => {
                     )}
                   </>
                 )}
-                {platformFee > 0 && (
+                {hasValidPricing && platformFee > 0 && (
                   <div className="co-summary__row">
                     <span>Platform fee</span>
                     <span>Rs. {platformFee.toLocaleString('en-IN')}</span>
@@ -1157,8 +1231,10 @@ const AccountCheckout = ({ user }) => {
               </div>
 
               <div className="co-summary__total">
-                <span>Total</span>
-                <span className="co-summary__total-val">Rs. {total.toLocaleString('en-IN')}</span>
+                <span>{hasValidPricing ? 'Total' : 'Item subtotal'}</span>
+                <span className="co-summary__total-val">
+                  Rs. {(hasValidPricing ? total : subtotal).toLocaleString('en-IN')}
+                </span>
               </div>
 
               {missingAddressFields.length > 0 && (
@@ -1209,7 +1285,7 @@ const AccountCheckout = ({ user }) => {
               {needsQuote && !current && (
                 <p role="status" className="co-status m-0">
                   <Loader2 size={13} className="animate-spin shrink-0" aria-hidden="true" />
-                  <span>Checking prices for your address…</span>
+                  <span>{hasPhysical ? 'Checking prices for your address…' : 'Checking prices…'}</span>
                 </p>
               )}
 
@@ -1221,8 +1297,15 @@ const AccountCheckout = ({ user }) => {
                       Fix delivery address
                     </button>
                   ) : (
-                    <button type="button" className="sd-home-btn-secondary sd-home-btn-xs" onClick={() => requestPrices(n => n + 1)}>
-                      Check again
+                    <button
+                      type="button"
+                      className="sd-home-btn-secondary sd-home-btn-xs"
+                      onClick={() => {
+                        if (quoteChanged) fetchCart();
+                        requestPrices(n => n + 1);
+                      }}
+                    >
+                      {quoteChanged ? 'Review updated prices' : 'Check again'}
                     </button>
                   )}
                 </div>
@@ -1231,10 +1314,11 @@ const AccountCheckout = ({ user }) => {
               <RazorpayButton
                 knobSize={26}
                 trackPadding={3}
-                cartQuote={current?.data?.couponQuote}
+                cartQuote={hasValidPricing ? current?.data?.couponQuote : undefined}
                 onPriceChange={() => {
                   if (coupon) api.delete('/coupons/hold/' + coupon.holdId).catch(() => {});
                   setCoupon(null);
+                  fetchCart();
                   requestPrices(n => n + 1);
                 }}
                 items={cartItems}
@@ -1242,7 +1326,7 @@ const AccountCheckout = ({ user }) => {
                 coupon={coupon}
                 onBusyChange={setPaymentBusy}
                 onReserved={() => setCoupon(currentCoupon => currentCoupon && { ...currentCoupon, paymentStarted: true })}
-                disabled={(needsQuote && !current?.data) || expired || couponBusy || !addressComplete || Boolean(confirmingOrder) || hasUnavailableItems || cartBusy}
+                disabled={!hasValidPricing || expired || couponBusy || !addressComplete || Boolean(confirmingOrder) || hasUnavailableItems || cartBusy}
                 onSuccess={handlePaymentSuccess}
                 onFailure={(msg) => setError(msg)}
               />

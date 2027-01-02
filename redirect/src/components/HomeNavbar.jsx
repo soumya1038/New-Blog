@@ -1,19 +1,19 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
   ChevronDown,
   FileText,
   Globe,
-  LayoutDashboard,
   LogOut,
   Menu,
   MessageSquare,
   Moon,
   Newspaper,
-  Package,
   Plus,
   Shield,
+  ShoppingBag,
+  ShoppingCart,
   Store,
   Sun,
   User,
@@ -46,6 +46,11 @@ import {
 } from '../utils/navTabs';
 import './SellerDashboardLayout.css';
 import '../pages/Home.css';
+
+const MARKETPLACE_SEARCH_SLOT_ID = 'marketplace-search-slot';
+const MARKETPLACE_SEARCH_SLOT_EVENT = 'lekhon:marketplace-search-slot';
+const MARKETPLACE_PROFILE_EVENT = 'lekhon:marketplace-open-profile';
+const MARKETPLACE_CART_EVENT = 'lekhon:marketplace-open-cart';
 
 const LANGUAGES = [
   { code: 'en', name: 'English', flag: '🇬🇧' },
@@ -81,6 +86,7 @@ export default function HomeNavbar({
   const { isDark, toggleTheme } = useTheme();
   const location = useLocation();
   const currentPath = normalizeNavPath(location.pathname);
+  const isMarketplaceCatalogue = currentPath === '/marketplace';
   const [showDropdown, setShowDropdown] = useState(false);
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
@@ -133,10 +139,56 @@ export default function HomeNavbar({
     setShowNotifications(false);
   };
 
+  const searchSlotRef = useCallback((node) => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent(MARKETPLACE_SEARCH_SLOT_EVENT, { detail: node || null }));
+    }
+  }, []);
+
+  const openMarketplaceProfile = () => {
+    closeMenus();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(MARKETPLACE_PROFILE_EVENT));
+    }
+  };
+
+  const openMarketplaceCart = () => {
+    closeMenus();
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event(MARKETPLACE_CART_EVENT));
+    }
+  };
+
   const triggerLogout = () => {
     closeMenus();
     onOpenLogoutModal?.();
   };
+
+  const sellerUsername = user?.username ? encodeURIComponent(user.username) : '';
+  const sellerStorePath = sellerUsername ? `/store/${sellerUsername}` : '/seller/dashboard';
+  const sellerCatalogueLinks = isMarketplaceCatalogue && isSeller
+    ? [
+        { key: 'store', to: sellerStorePath, label: t('My Store'), icon: StoreIcon },
+        { key: 'add-product', to: '/seller/add-product', label: t('Add product'), icon: PackagePlusIcon },
+        { key: 'dashboard', to: '/seller/dashboard', label: t('Dashboard'), icon: LayoutDashboardIcon },
+        { key: 'earnings', to: '/seller/earnings', label: t('Earnings'), icon: Wallet },
+      ]
+    : [];
+  const mobileSellerCatalogueLinks = sellerCatalogueLinks.filter((link) => !bottomTabPaths.has(link.to));
+
+  const renderSellerCatalogueLinks = (iconSize = 15, asMenuItem = false, links = sellerCatalogueLinks) =>
+    links.map(({ key, to, label, icon: Icon }) => (
+      <Link
+        key={key}
+        to={to}
+        role={asMenuItem ? 'menuitem' : undefined}
+        onClick={closeMenus}
+        className="sd-dropdown-item"
+      >
+        <Icon size={iconSize} strokeWidth={1.75} aria-hidden="true" />
+        <span>{label}</span>
+      </Link>
+    ));
 
   const getAnimatedRef = (tab) => {
     if (tab.iconKey === 'home') return homeIconRef;
@@ -196,7 +248,10 @@ export default function HomeNavbar({
 
   return (
     <>
-      <nav aria-label="Primary navigation" className="navbar sd-theme sd-topbar sd-home-bar">
+      <nav
+        aria-label="Primary navigation"
+        className={`navbar sd-theme sd-topbar sd-home-bar${isMarketplaceCatalogue ? ' sd-home-bar--catalogue' : ''}`}
+      >
         <div className="sd-home-bar__inner">
           {/* Left Zone: Brand Logo + Animated Website Name */}
           <div className="sd-home-bar__left">
@@ -208,8 +263,16 @@ export default function HomeNavbar({
             </Link>
           </div>
 
+          {isMarketplaceCatalogue && (
+            <div
+              id={MARKETPLACE_SEARCH_SLOT_ID}
+              ref={searchSlotRef}
+              className="sd-home-bar__search-slot"
+            />
+          )}
+
           {/* Center Zone (md+): mirrors MobileAppNav tabs for the active mode */}
-          <div className="hidden md:flex sd-home-bar__center">
+          <div className={`hidden md:flex sd-home-bar__center${isMarketplaceCatalogue ? ' sd-home-bar__center--catalogue' : ''}`}>
             {centerTabs.map((tab) => {
               const isActive = tab.matches ? pathMatches(currentPath, tab.matches) : false;
               const animatedRef = getAnimatedRef(tab);
@@ -339,13 +402,30 @@ export default function HomeNavbar({
                           <span>{t('My Drafts')}</span>
                         </Link>
                       </div>
+                      {isMarketplaceCatalogue && (
+                        <div className="sd-menu-group">
+                          <p className="sd-menu-section-label">{t('Marketplace')}</p>
+                          <button type="button" role="menuitem" onClick={openMarketplaceProfile} className="sd-dropdown-item">
+                            <ShoppingBag size={15} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{t('Marketplace Profile')}</span>
+                          </button>
+                          <button type="button" role="menuitem" onClick={openMarketplaceCart} className="sd-dropdown-item">
+                            <ShoppingCart size={15} strokeWidth={1.75} aria-hidden="true" />
+                            <span>{t('Open cart')}</span>
+                          </button>
+                        </div>
+                      )}
                       {isSeller && (
                         <div className="sd-menu-group">
                           <p className="sd-menu-section-label">{t('Seller')}</p>
-                          <Link to="/seller/dashboard" role="menuitem" onClick={closeMenus} className="sd-dropdown-item sd-home-bar__store-link">
-                            <StoreIcon size={15} strokeWidth={1.75} aria-hidden="true" />
-                            <span>{t('My Store')}</span>
-                          </Link>
+                          {sellerCatalogueLinks.length > 0 ? (
+                            renderSellerCatalogueLinks(15, true)
+                          ) : (
+                            <Link to="/seller/dashboard" role="menuitem" onClick={closeMenus} className="sd-dropdown-item sd-home-bar__store-link">
+                              <StoreIcon size={15} strokeWidth={1.75} aria-hidden="true" />
+                              <span>{t('My Store')}</span>
+                            </Link>
+                          )}
                         </div>
                       )}
                       <div className="sd-menu-group">
@@ -365,7 +445,7 @@ export default function HomeNavbar({
               )}
             </div>
 
-            {/* Mobile (< 768px): Bell, My Store (sellers only), Theme, Hamburger */}
+            {/* Mobile (< 768px): Bell, My Store (sellers only outside catalogue), Theme, Hamburger */}
             <div className="flex md:hidden items-center gap-0.5">
               {renderNotificationsButton(18, mobileBellRef)}
               {showMobileStoreShortcut && (
@@ -434,6 +514,29 @@ export default function HomeNavbar({
                 <X size={18} strokeWidth={1.75} />
               </button>
             </div>
+
+            {isMarketplaceCatalogue && (
+              <div className="sd-menu-group">
+                <p className="sd-menu-section-label">{t('Marketplace')}</p>
+                {user && (
+                  <button type="button" className="sd-dropdown-item" onClick={openMarketplaceProfile}>
+                    <ShoppingBag size={16} strokeWidth={1.75} aria-hidden="true" />
+                    <span>{t('Marketplace Profile')}</span>
+                  </button>
+                )}
+                <button type="button" className="sd-dropdown-item" onClick={openMarketplaceCart}>
+                  <ShoppingCart size={16} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{t('Open cart')}</span>
+                </button>
+              </div>
+            )}
+
+            {mobileSellerCatalogueLinks.length > 0 && (
+              <div className="sd-menu-group">
+                <p className="sd-menu-section-label">{t('Seller')}</p>
+                {renderSellerCatalogueLinks(16, false, mobileSellerCatalogueLinks)}
+              </div>
+            )}
 
             {(!bottomTabPaths.has('/news') || (user && !bottomTabPaths.has('/drafts'))) && (
               <div className="sd-menu-group">

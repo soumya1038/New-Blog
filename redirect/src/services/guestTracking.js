@@ -81,21 +81,41 @@ class GuestTrackingService {
     // Track page changes
     const originalPushState = history.pushState;
     const originalReplaceState = history.replaceState;
+    const isMarketplacePath = (pathname) =>
+      pathname === '/marketplace' || pathname === '/marketplace/';
+    const hasCataloguePreview = () => Boolean(history.state?.usr?.cataloguePreview);
+
+    let prevPathname = window.location.pathname;
+    let prevHasCataloguePreview = hasCataloguePreview();
+
+    const handleNavigation = () => {
+      const nextPathname = window.location.pathname;
+      const nextHasCataloguePreview = hasCataloguePreview();
+      const isLocalPreviewTransition =
+        nextPathname === prevPathname &&
+        isMarketplacePath(nextPathname) &&
+        (prevHasCataloguePreview || nextHasCataloguePreview);
+
+      prevPathname = nextPathname;
+      prevHasCataloguePreview = nextHasCataloguePreview;
+
+      if (!isLocalPreviewTransition) {
+        this.trackPageView(nextPathname);
+      }
+    };
 
     history.pushState = (...args) => {
       originalPushState.apply(history, args);
-      this.trackPageView(window.location.pathname);
+      handleNavigation();
     };
 
     history.replaceState = (...args) => {
       originalReplaceState.apply(history, args);
-      this.trackPageView(window.location.pathname);
+      handleNavigation();
     };
 
     // Track back/forward navigation
-    window.addEventListener('popstate', () => {
-      this.trackPageView(window.location.pathname);
-    });
+    window.addEventListener('popstate', handleNavigation);
 
     // Track page unload
     window.addEventListener('beforeunload', () => {
